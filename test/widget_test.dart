@@ -635,6 +635,42 @@ void main() {
       findsOneWidget,
     );
 
+    // The same field takes domain names, normalized from a pasted address.
+    await tester.enterText(field, 'nas.local');
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.text(SplitTunnelDomain.reservedError), findsOneWidget);
+    expect(controller.splitTunnel.excludedDomains, isEmpty);
+
+    await tester.enterText(field, 'https://WWW.Example.com/page');
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.text(SplitTunnelDomain.reservedError), findsNothing);
+    expect(
+      controller.splitTunnel.excludedDomains.map((domain) => domain.name),
+      ['www.example.com'],
+    );
+    final domainTile = find.byKey(
+      const ValueKey('split-tunnel-domain-www.example.com'),
+    );
+    expect(domainTile, findsOneWidget);
+    expect(find.text('Ce domaine et ses sous-domaines'), findsOneWidget);
+    expect(
+      find.text(
+        'Les sites hébergés sur les mêmes adresses IP qu’un domaine de la liste suivent la même règle.',
+      ),
+      findsOneWidget,
+    );
+    final removeDomain = find.descendant(
+      of: domainTile,
+      matching: find.byTooltip('Retirer'),
+    );
+    await tester.ensureVisible(removeDomain);
+    await tester.tap(removeDomain);
+    await tester.pumpAndSettle();
+    expect(controller.splitTunnel.excludedDomains, isEmpty);
+    expect(domainTile, findsNothing);
+
     final lan = find.byKey(const ValueKey('split-tunnel-lan'));
     await tester.ensureVisible(lan);
     await tester.tap(lan);

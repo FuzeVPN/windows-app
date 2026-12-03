@@ -785,9 +785,9 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
     super.dispose();
   }
 
-  void _addRange() {
+  void _addEntry() {
     String? error;
-    final next = _controller.splitTunnel.withAddedRange(
+    final next = _controller.splitTunnel.withAddedEntry(
       _rangeController.text,
       error: (value) => error = value,
     );
@@ -878,7 +878,7 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
             ),
           ],
           const Divider(height: 1),
-          if (settings.ranges.isEmpty)
+          if (settings.ranges.isEmpty && settings.domains.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
               child: Text(
@@ -890,7 +890,7 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                 style: muted,
               ),
             )
-          else
+          else ...[
             for (final range in settings.ranges)
               ListTile(
                 key: ValueKey('split-tunnel-range-${range.cidr}'),
@@ -905,6 +905,24 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                       )
                     : null,
               ),
+            for (final domain in settings.domains)
+              ListTile(
+                key: ValueKey('split-tunnel-domain-${domain.name}'),
+                leading: const Icon(Icons.language_outlined),
+                title: Text(
+                  domain.displayName,
+                  textDirection: TextDirection.ltr,
+                ),
+                subtitle: Text(context.tr('Ce domaine et ses sous-domaines')),
+                trailing: editable
+                    ? IconButton(
+                        tooltip: context.tr('Retirer'),
+                        icon: const Icon(Icons.close),
+                        onPressed: () => save(settings.withoutDomain(domain)),
+                      )
+                    : null,
+              ),
+          ],
           if (editable)
             Padding(
               padding: const EdgeInsets.fromLTRB(22, 12, 22, 8),
@@ -917,14 +935,16 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                       controller: _rangeController,
                       textDirection: TextDirection.ltr,
                       decoration: InputDecoration(
-                        labelText: context.tr('Adresse IP ou plage CIDR'),
-                        hintText: '192.168.1.0/24',
+                        labelText: context.tr(
+                          'Adresse IP, plage CIDR ou domaine',
+                        ),
+                        hintText: '192.168.1.0/24, example.com',
                         errorText: _rangeError == null
                             ? null
                             : context.tr(_rangeError!),
                         errorMaxLines: 3,
                       ),
-                      onSubmitted: (_) => _addRange(),
+                      onSubmitted: (_) => _addEntry(),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -932,11 +952,21 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                     padding: const EdgeInsets.only(top: 6),
                     child: FilledButton.tonal(
                       key: const ValueKey('split-tunnel-add'),
-                      onPressed: _addRange,
+                      onPressed: _addEntry,
                       child: Text(context.tr('Ajouter')),
                     ),
                   ),
                 ],
+              ),
+            ),
+          if (settings.domains.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+              child: Text(
+                context.tr(
+                  'Les sites hébergés sur les mêmes adresses IP qu’un domaine de la liste suivent la même règle.',
+                ),
+                style: muted,
               ),
             ),
           Padding(

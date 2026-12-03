@@ -95,6 +95,8 @@ class NetworkProtectionLifecycle {
     phase_ = NetworkProtectionPhase::inactive;
   }
 
+  const NetworkProtectionOptions& options() const { return options_; }
+
  private:
   NetworkProtectionOwner owner_ = NetworkProtectionOwner::wire_guard;
   NetworkProtectionOptions options_;

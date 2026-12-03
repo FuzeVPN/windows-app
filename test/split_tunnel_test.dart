@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
@@ -15,6 +17,17 @@ String? _error(String text) {
   SplitTunnelRange.tryParse(text, error: (value) => error = value);
   return error;
 }
+
+SplitTunnelDomain _domain(String text) => SplitTunnelDomain.tryParse(text)!;
+
+String? _domainError(String text) {
+  String? error;
+  SplitTunnelDomain.tryParse(text, error: (value) => error = value);
+  return error;
+}
+
+int _storageVersion(String value) =>
+    (jsonDecode(value) as Map<String, Object?>)['v']! as int;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -64,6 +77,76 @@ void main() {
       }
       expect(_error('192.168.0.0/16'), isNull);
       expect(_error('fd00::/8'), isNull);
+    });
+  });
+
+  group('domaines', () {
+    test('normalisent la saisie vers la forme canonique', () {
+      expect(_domain('Example.COM').name, 'example.com');
+      expect(_domain('  www.example.com.  ').name, 'www.example.com');
+      expect(_domain('*.example.com').name, 'example.com');
+      expect(
+        _domain('https://WWW.Example.com:8443/page?q=1').name,
+        'www.example.com',
+      );
+      expect(_domain('example.com/chemin').name, 'example.com');
+      expect(_domain('_service.example.com').name, '_service.example.com');
+      expect(_domain('1password.com').name, '1password.com');
+    });
+
+    test('encodent les noms internationalisés en punycode', () {
+      final bucher = _domain('Bücher.example');
+      expect(bucher.name, 'xn--bcher-kva.example');
+      expect(bucher.displayName, 'bücher.example');
+      expect(_domain('münchen.de').name, 'xn--mnchen-3ya.de');
+      expect(_domain('例え.テスト').name, 'xn--r8jz45g.xn--zckzah');
+      expect(_domain('例え.テスト').displayName, '例え.テスト');
+      expect(_domain('пример.рф').name, 'xn--e1afmkfd.xn--p1ai');
+      expect(_domain('example。com').name, 'example.com');
+      expect(_domain('xn--bcher-kva.example').displayName, 'bücher.example');
+    });
+
+    test('refusent les saisies invalides et les noms réservés', () {
+      for (final text in [
+        '',
+        'com',
+        'localhost',
+        'exa mple.com',
+        '-example.com',
+        'example-.com',
+        'example..com',
+        '${'a' * 64}.com',
+        'user@example.com',
+        '192.168.1.300',
+      ]) {
+        expect(
+          _domainError(text),
+          SplitTunnelDomain.invalidError,
+          reason: text,
+        );
+      }
+      for (final text in [
+        'nas.local',
+        'test.localhost',
+        'home.arpa',
+        'abc.onion',
+        'x.invalid',
+      ]) {
+        expect(
+          _domainError(text),
+          SplitTunnelDomain.reservedError,
+          reason: text,
+        );
+      }
+      expect(_domainError('local.example.com'), isNull);
+    });
+
+    test('couvrent leurs sous-domaines seulement', () {
+      final parent = _domain('example.com');
+      expect(parent.covers(_domain('example.com')), isTrue);
+      expect(parent.covers(_domain('a.b.example.com')), isTrue);
+      expect(parent.covers(_domain('badexample.com')), isFalse);
+      expect(_domain('www.example.com').covers(parent), isFalse);
     });
   });
 
@@ -146,6 +229,155 @@ void main() {
           .withAddedRange('2001:db8::/32', error: (value) => error = value)!;
       expect(include.includedRanges, [_range('2001:db8::/32')]);
       expect(include.excludedRanges, hasLength(15));
+    });
+
+    test('aiguillent une saisie vers une plage ou un domaine', () {
+      String? error;
+      var settings = SplitTunnelSettings.disabled.copyWith(enabled: true);
+      settings = settings.withAddedEntry(
+        '203.0.113.0/24',
+        error: (value) => error = value,
+      )!;
+      settings = settings.withAddedEntry(
+        'https://www.example.com/',
+        error: (value) => error = value,
+      )!;
+      expect(settings.excludedRanges, [_range('203.0.113.0/24')]);
+      expect(settings.excludedDomains, [_domain('www.example.com')]);
+      expect(
+        settings.withAddedEntry('10.0.0.300', error: (value) => error = value),
+        isNull,
+      );
+      expect(error, SplitTunnelDomain.invalidError);
+      expect(
+        settings.withAddedEntry('127.0.0.1', error: (value) => error = value),
+        isNull,
+      );
+      expect(error, SplitTunnelRange.reservedError);
+      expect(
+        settings.withAddedEntry('fe80::1%3', error: (value) => error = value),
+        isNull,
+      );
+      expect(error, SplitTunnelDomain.invalidError);
+    });
+
+    test('ajoutent, refusent les doublons, limitent et retirent des '
+        'domaines', () {
+      String? error;
+      var settings = SplitTunnelSettings.disabled.copyWith(enabled: true);
+      settings = settings.withAddedDomain(
+        'www.example.com',
+        error: (value) => error = value,
+      )!;
+      settings = settings.withAddedDomain(
+        'cdn.example.com',
+        error: (value) => error = value,
+      )!;
+      // A parent replaces the subdomains it covers.
+      settings = settings.withAddedDomain(
+        'example.com',
+        error: (value) => error = value,
+      )!;
+      expect(settings.excludedDomains, [_domain('example.com')]);
+      expect(
+        settings.withAddedDomain(
+          'shop.example.com',
+          error: (value) => error = value,
+        ),
+        isNull,
+      );
+      expect(error, SplitTunnelDomain.duplicateError);
+      for (var index = 1; index < SplitTunnelDomain.maximumCount; index++) {
+        settings = settings.withAddedDomain(
+          'site$index.example.org',
+          error: (value) => error = value,
+        )!;
+      }
+      expect(
+        settings.withAddedDomain(
+          'one-more.net',
+          error: (value) => error = value,
+        ),
+        isNull,
+      );
+      expect(error, SplitTunnelDomain.limitError);
+      settings = settings.withoutDomain(_domain('example.com'));
+      expect(settings.excludedDomains, hasLength(15));
+      final include = settings
+          .copyWith(mode: SplitTunnelMode.include)
+          .withAddedDomain('example.net', error: (value) => error = value)!;
+      expect(include.includedDomains, [_domain('example.net')]);
+      expect(include.excludedDomains, hasLength(15));
+    });
+
+    test('un domaine seul active le mode et part vers le service', () {
+      final settings = SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        excludedDomains: [_domain('example.com')],
+        includedDomains: [_domain('example.org')],
+      );
+      expect(settings.effectiveMode, 'exclude');
+      expect(settings.channelArguments, {
+        'splitTunnelMode': 'exclude',
+        'splitTunnelRoutes': <String>[],
+        'splitTunnelDomains': ['example.com'],
+        'splitTunnelLan': false,
+      });
+      final include = settings.copyWith(mode: SplitTunnelMode.include);
+      expect(include.effectiveMode, 'include');
+      expect(include.channelArguments['splitTunnelDomains'], ['example.org']);
+      expect(
+        settings
+            .copyWith(
+              excludedRanges: [_range('203.0.113.0/24')],
+              excludedDomains: [],
+            )
+            .channelArguments
+            .containsKey('splitTunnelDomains'),
+        isFalse,
+        reason: 'aucune clé de domaine sans domaine',
+      );
+    });
+
+    test('gardent la version 1 sans domaine et la version 2 avec', () {
+      final ranges = SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        excludedRanges: [_range('203.0.113.0/24')],
+      );
+      expect(_storageVersion(ranges.toStorageValue()), 1);
+      final domains = ranges.copyWith(
+        excludedDomains: [
+          _domain('example.com'),
+          _domain('xn--bcher-kva.example'),
+        ],
+        includedDomains: [_domain('example.org')],
+      );
+      expect(_storageVersion(domains.toStorageValue()), 2);
+      final restored = SplitTunnelSettings.tryParse(domains.toStorageValue())!;
+      expect(restored.excludedDomains, domains.excludedDomains);
+      expect(restored.includedDomains, domains.includedDomains);
+      expect(restored.excludedRanges, domains.excludedRanges);
+
+      final cleaned = SplitTunnelSettings.tryParse(
+        '{"v":2,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+        '"lan":false,"excludeDomains":["Example.com","nas.local",7,'
+        '"www.example.com","example.com","example.com"],'
+        '"includeDomains":[]}',
+      )!;
+      expect(cleaned.excludedDomains, [_domain('example.com')]);
+      expect(
+        SplitTunnelSettings.tryParse(
+          '{"v":2,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+          '"lan":false}',
+        ),
+        isNull,
+        reason: 'la version 2 exige ses listes de domaines',
+      );
+      final legacy = SplitTunnelSettings.tryParse(
+        '{"v":1,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+        '"lan":false,"excludeDomains":["example.com"]}',
+      )!;
+      expect(legacy.excludedDomains, isEmpty);
     });
 
     test('survivent à un aller-retour de stockage', () {

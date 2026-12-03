@@ -324,6 +324,7 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #include "runtime_namespace_test.h"
 #include "service_pipe_endpoint_test.h"
 #include "legacy_runtime_guard_test.h"
+#include "../split_tunnel_arguments.h"
 
 bool IsWireGuardTunnelConnected() { return false; }
 bool IsOpenVpnTunnelConnected() { return false; }
@@ -378,6 +379,15 @@ void ShutdownRuntimeSnapshots() {}
 bool SetAuthenticatedBrokerUiPath(std::wstring) { return true; }
 void ClearAuthenticatedBrokerUiPath() {}
 void RemoveWireGuardTunnelService() {}
+// The split-tunnel domain resolver changes NRPT and routes; this IPC
+// executable only checks that the broker asks for its recovery at start.
+int split_domain_recoveries = 0;
+namespace fuzevpn {
+bool RecoverSplitTunnelDomainState() {
+  ++split_domain_recoveries;
+  return true;
+}
+}  // namespace fuzevpn
 void HandleWireGuardPrivilegedCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     flutter::MethodResult<flutter::EncodableValue>* result) {
@@ -883,6 +893,55 @@ void TestProtocolValidation() {
   });
   Check(!accepted(EncodedCall("openvpn.prepareConnection", &long_range)),
         "split-tunnel range length bounded at the IPC boundary");
+  flutter::EncodableList domains;
+  for (int index = 0; index < 16; ++index)
+    domains.emplace_back(std::string(63, 'a') + "." + std::string(63, 'b') + "." +
+                         std::string(63, 'c') + "." + std::string(61, 'd'));
+  const flutter::EncodableValue split_domains(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelMode"), flutter::EncodableValue("include")},
+      {flutter::EncodableValue("splitTunnelDomains"), flutter::EncodableValue(domains)},
+  });
+  Check(accepted(EncodedCall("wireguard.prepareConnection", &split_domains)) &&
+        accepted(EncodedCall("openvpn.prepareConnection", &split_domains)),
+        "bounded split-tunnel domains accepted before decoding");
+  domains.emplace_back(std::string("example.com"));
+  const flutter::EncodableValue too_many_domains(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelDomains"), flutter::EncodableValue(domains)},
+  });
+  Check(!accepted(EncodedCall("wireguard.prepareConnection", &too_many_domains)),
+        "split-tunnel domain count bounded at the IPC boundary");
+  const flutter::EncodableValue long_domain(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelDomains"),
+       flutter::EncodableValue(flutter::EncodableList{flutter::EncodableValue(std::string(254, 'a'))})},
+  });
+  Check(!accepted(EncodedCall("openvpn.prepareConnection", &long_domain)),
+        "split-tunnel domain length bounded at the IPC boundary");
+  {
+    fuzevpn::SplitTunnelPolicy policy;
+    const flutter::EncodableMap decoded{
+        {flutter::EncodableValue("splitTunnelMode"), flutter::EncodableValue("exclude")},
+        {flutter::EncodableValue("splitTunnelDomains"),
+         flutter::EncodableValue(flutter::EncodableList{
+             flutter::EncodableValue("www.example.com"), flutter::EncodableValue("example.com")})},
+    };
+    Check(fuzevpn::DecodeSplitTunnelArguments(decoded, &policy) && policy.active() &&
+              policy.domains == std::vector<std::string>{"example.com"},
+          "split-tunnel domains decoded and normalized at the privileged boundary");
+    const flutter::EncodableMap wrong_item{
+        {flutter::EncodableValue("splitTunnelMode"), flutter::EncodableValue("exclude")},
+        {flutter::EncodableValue("splitTunnelDomains"),
+         flutter::EncodableValue(flutter::EncodableList{flutter::EncodableValue(true)})},
+    };
+    Check(!fuzevpn::DecodeSplitTunnelArguments(wrong_item, &policy),
+          "a non-text split-tunnel domain rejects the whole request");
+    const flutter::EncodableMap reserved{
+        {flutter::EncodableValue("splitTunnelMode"), flutter::EncodableValue("include")},
+        {flutter::EncodableValue("splitTunnelDomains"),
+         flutter::EncodableValue(flutter::EncodableList{flutter::EncodableValue("nas.local")})},
+    };
+    Check(!fuzevpn::DecodeSplitTunnelArguments(reserved, &policy),
+          "a reserved split-tunnel domain rejects the whole request");
+  }
   Check(!accepted(EncodedCall("wireguard.unknown")), "unknown methods rejected");
   const flutter::EncodableValue too_long(flutter::EncodableMap{
       {flutter::EncodableValue("accountId"), flutter::EncodableValue(std::string(129, 'x'))},
