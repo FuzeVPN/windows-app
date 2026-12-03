@@ -19,6 +19,7 @@ inline bool DecodeSplitTunnelArguments(const flutter::EncodableMap& arguments,
   if (!policy) return false;
   std::string mode;
   std::vector<std::string> ranges;
+  std::vector<std::string> domains;
   bool allow_lan = false;
   if (const auto it = arguments.find(flutter::EncodableValue("splitTunnelMode"));
       it != arguments.end()) {
@@ -36,13 +37,23 @@ inline bool DecodeSplitTunnelArguments(const flutter::EncodableMap& arguments,
       ranges.push_back(*value);
     }
   }
+  if (const auto it = arguments.find(flutter::EncodableValue("splitTunnelDomains"));
+      it != arguments.end()) {
+    const auto* list = std::get_if<flutter::EncodableList>(&it->second);
+    if (!list || list->size() > kMaxSplitTunnelDomains) return false;
+    for (const auto& item : *list) {
+      const auto* value = std::get_if<std::string>(&item);
+      if (!value) return false;
+      domains.push_back(*value);
+    }
+  }
   if (const auto it = arguments.find(flutter::EncodableValue("splitTunnelLan"));
       it != arguments.end()) {
     const auto* value = std::get_if<bool>(&it->second);
     if (!value) return false;
     allow_lan = *value;
   }
-  return DecodeSplitTunnelPolicy(mode, ranges, allow_lan, policy);
+  return DecodeSplitTunnelPolicy(mode, ranges, domains, allow_lan, policy);
 }
 
 }  // namespace fuzevpn

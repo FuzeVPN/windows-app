@@ -43,6 +43,7 @@
 #include "openvpn_ip_validation.h"
 #include "openvpn_attempt_failure.h"
 #include "diagnostics_network.h"
+#include "split_tunnel_domains.h"
 
 // ovpncli.cpp establishes the required Windows header order for OpenVPN Core.
 
@@ -492,6 +493,10 @@ class Client final : public openvpn::ClientAPI::OpenVPNClient,
                      public EngineInterfaceReceiver {
  public:
   explicit Client(const NetworkProtectionOptions& protection) : protection_(protection) {}
+  // Set before the worker starts; completed with the adapter on CONNECTED.
+  void SetSplitDomains(fuzevpn::SplitTunnelDomainSession session) {
+    split_domains_ = std::move(session);
+  }
   void SetEngineInterface(std::uint32_t index) override {
     NET_LUID luid{};
     interface_luid_ = index != 0 && index != 0xffffffffU &&
@@ -508,15 +513,21 @@ class Client final : public openvpn::ClientAPI::OpenVPNClient,
     diagnostics.Event(event.name);
     bool protection_ready = true;
     if (event.name == "CONNECTED") {
+      split_domains_.tunnel_luid = interface_luid_;
+      // Every (re)connection re-attaches the domain resolver to the adapter.
       protection_ready = interface_luid_ != 0 &&
           PromoteNetworkProtection(NetworkProtectionOwner::open_vpn,
-                                   interface_luid_, protection_);
+                                   interface_luid_, protection_) &&
+          fuzevpn::AttachSplitTunnelDomains(split_domains_);
       if (!protection_ready) {
         SetFailure("network_protection_failed");
         stop();
       }
       commands->connection_deadline = 0;
     } else if (event.name == "RECONNECTING") {
+      // Before the adapter is reopened: inclusion routes on it would make the
+      // DCO adapter look configured by someone else.
+      fuzevpn::DetachSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
       commands->connection_deadline = GetTickCount64() + 25000;
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -580,6 +591,7 @@ class Client final : public openvpn::ClientAPI::OpenVPNClient,
   std::condition_variable condition_;
   fuzevpn::OpenVpnConnectionState connection_;
   NetworkProtectionOptions protection_;
+  fuzevpn::SplitTunnelDomainSession split_domains_;
   std::uint64_t interface_luid_ = 0;
   fuzevpn::OpenVpnWorkerCompletion worker_completion_;
 };
@@ -590,6 +602,9 @@ std::shared_ptr<openvpn::Win::CommandControl> pending_cleanup;
 
 bool Stop() {
   ++diagnostic_generation;
+  // Every stop, including a failed attempt's, takes the resolver off the
+  // adapter first: inclusion routes left on it would block its reuse.
+  fuzevpn::DetachSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
   const auto commands = client ? client->commands : pending_cleanup;
   if (client) client->RequestStop();
   if (thread.joinable()) {
@@ -802,7 +817,17 @@ static bool ConnectLocked(const OpenVpnActivationInput& a) {
   diagnostic_user = user;
   retained_diagnostic = {};
   diagnostic_tick = 0;
-  client = std::make_unique<Client>(a.protection); openvpn::ClientAPI::Config config; config.content = std::move(profile); config.protoVersionOverride = 4; config.compressionMode = "no"; config.dco = true;
+  client = std::make_unique<Client>(a.protection);
+  {
+    fuzevpn::SplitTunnelDomainSession split_domains;
+    split_domains.owner = NetworkProtectionOwner::open_vpn;
+    split_domains.policy = a.protection.split;
+    split_domains.vpn_dns = a.dns;
+    split_domains.endpoints = {a.endpoint};
+    split_domains.tunnel_ipv6 = a.ipv6_enabled;
+    client->SetSplitDomains(std::move(split_domains));
+  }
+  openvpn::ClientAPI::Config config; config.content = std::move(profile); config.protoVersionOverride = 4; config.compressionMode = "no"; config.dco = true;
   const auto eval = client->eval_config(config); if (eval.error || !eval.autologin) { Erase(&config.content); client.reset(); SetFailure("openvpn_profile_rejected"); return false; }
   Client* const connecting_client = client.get();
   connecting_client->commands->activation_network = std::move(network_contract);
@@ -949,6 +974,8 @@ bool OpenVpnCoreDisconnect() {
   std::lock_guard<std::mutex> lock(core_mutex);
   reconnect_cache.reset();
   if (!Stop()) return false;
+  // Best effort, as for WireGuard: never keeps the tunnel or its policy up.
+  fuzevpn::StopSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
   if (!DisableNetworkProtection(NetworkProtectionOwner::open_vpn)) {
     SetFailure("network_protection_failed");
     return false;

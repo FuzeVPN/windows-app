@@ -16,6 +16,7 @@
 #include <softpub.h>
 #include <wintrust.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <filesystem>
@@ -45,6 +46,10 @@ std::wstring authenticated_broker_ui_path;
 std::uint64_t protection_generation = 1;
 fuzevpn_network_persistence::Intent protection_intent;
 thread_local unsigned internal_stop_depth = 0;
+// Addresses the split-tunnel domain resolver learned, and the policy they
+// belong to. Dynamic sessions built for another policy never receive them.
+fuzevpn::SplitTunnelPolicy split_domain_policy;
+std::vector<fuzevpn::IpPrefix> split_domain_addresses;
 
 constexpr wchar_t kUiExecutableName[] = L"fuzevpn_windows.exe";
 constexpr wchar_t kServiceExecutableName[] = L"fuzevpn-service.exe";
@@ -92,6 +97,8 @@ bool CloseEngineLocked() {
   CloseEngine(&engine_handle);
   protected_tunnel_luid = 0;
   protection_lifecycle.Clear();
+  split_domain_policy = {};
+  split_domain_addresses.clear();
   return true;
 }
 
@@ -372,6 +379,41 @@ bool AddSplitTunnelRangeFilter(HANDLE engine, const GUID& layer, const GUID& sub
                            static_cast<UINT32>(std::size(conditions)), name);
 }
 
+// Host prefixes learned by the split-tunnel domain resolver, with the same
+// weights as the listed ranges: an exclusion permit, or an inclusion block
+// outside the tunnel when the kill switch is on.
+bool AddSplitTunnelDomainFilters(HANDLE engine, const GUID& sublayer,
+                                 const NetworkProtectionOptions& options,
+                                 const std::vector<fuzevpn::IpPrefix>& addresses,
+                                 const FWPM_FILTER_CONDITION0& not_loopback) {
+  const bool include = options.split.mode == fuzevpn::SplitTunnelMode::include;
+  if (include && !options.kill_switch) return true;
+  for (const auto& address : addresses) {
+    for (const GUID& layer :
+         {address.ipv6 ? FWPM_LAYER_ALE_AUTH_CONNECT_V6 : FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+          address.ipv6 ? FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6 : FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4}) {
+      const bool added = include
+          ? AddSplitTunnelRangeFilter(engine, layer, sublayer, address, FWP_ACTION_BLOCK,
+                                      kSplitTunnelBlockWeight, not_loopback,
+                                      L"FuzeVPN — tunnel fractionné, domaine protégé")
+          : AddSplitTunnelRangeFilter(engine, layer, sublayer, address, FWP_ACTION_PERMIT,
+                                      kSplitTunnelPermitWeight, not_loopback,
+                                      L"FuzeVPN — tunnel fractionné, domaine exclu");
+      if (!added) return false;
+    }
+  }
+  return true;
+}
+
+FWPM_FILTER_CONDITION0 NotLoopbackCondition() {
+  FWPM_FILTER_CONDITION0 condition{};
+  condition.fieldKey = FWPM_CONDITION_FLAGS;
+  condition.matchType = FWP_MATCH_FLAGS_NONE_SET;
+  condition.conditionValue.type = FWP_UINT32;
+  condition.conditionValue.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
+  return condition;
+}
+
 // Installed only in the dynamic session, for both the prepared and tunnel
 // phases: exclusions keep working while the tunnel is down or reconnecting,
 // and vanish with the runtime so a crash falls back to the persistent policy.
@@ -380,6 +422,9 @@ bool AddSplitTunnelFilters(HANDLE engine, const GUID& sublayer,
                            const FWPM_FILTER_CONDITION0& not_loopback) {
   const auto& split = options.split;
   if (!split.active()) return true;
+  if (!split.domains.empty() && fuzevpn::SameSplitTunnelPolicy(split_domain_policy, split) &&
+      !AddSplitTunnelDomainFilters(engine, sublayer, options, split_domain_addresses,
+                                   not_loopback)) return false;
   const bool include = split.mode == fuzevpn::SplitTunnelMode::include;
   std::vector<fuzevpn::IpPrefix> bypass, blocked_lan;
   if (!include) {
@@ -939,6 +984,57 @@ bool DisableNetworkProtection(NetworkProtectionOwner owner) {
     return CloseEngineLocked();
   }
   return true;
+}
+
+bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
+                                   const std::vector<fuzevpn::IpPrefix>& addresses) {
+  if (!CanManageNetworkProtection() || policy.domains.empty()) return false;
+  std::lock_guard<std::mutex> lock(protection_mutex);
+  if (!fuzevpn::SameSplitTunnelPolicy(split_domain_policy, policy)) {
+    split_domain_policy = policy;
+    split_domain_addresses.clear();
+  }
+  std::vector<fuzevpn::IpPrefix> added;
+  for (const auto& address : addresses) {
+    const auto known = [&](const fuzevpn::IpPrefix& kept) {
+      return fuzevpn::SameIpPrefix(kept, address);
+    };
+    if (std::none_of(split_domain_addresses.begin(), split_domain_addresses.end(), known) &&
+        std::none_of(added.begin(), added.end(), known))
+      added.push_back(address);
+  }
+  if (added.empty()) return true;
+  // Only a live dynamic session built for this very policy takes them now;
+  // otherwise the next one built for it does.
+  const auto& active = protection_lifecycle.options();
+  if (transient_engine_handle && protection_lifecycle.Status(
+          protection_intent.wireguard ? NetworkProtectionOwner::wire_guard
+                                      : NetworkProtectionOwner::open_vpn).active &&
+      fuzevpn::SameSplitTunnelPolicy(active.split, policy)) {
+    auto& ids = installed_filter_ids[transient_engine_handle];
+    const std::size_t previous = ids.size();
+    if (Capture(Stage::transaction_begin, FwpmTransactionBegin0(transient_engine_handle, 0)) !=
+        ERROR_SUCCESS) return false;
+    const auto not_loopback = NotLoopbackCondition();
+    if (!AddSplitTunnelDomainFilters(transient_engine_handle, fuzevpn_network_persistence::kSublayer,
+                                     active, added, not_loopback) ||
+        Capture(Stage::transaction_commit, FwpmTransactionCommit0(transient_engine_handle)) !=
+            ERROR_SUCCESS) {
+      FwpmTransactionAbort0(transient_engine_handle);
+      // Aborted filters never existed: keep verification to committed ones.
+      installed_filter_ids[transient_engine_handle].resize(previous);
+      return false;
+    }
+    ++protection_generation;
+  }
+  split_domain_addresses.insert(split_domain_addresses.end(), added.begin(), added.end());
+  return true;
+}
+
+void ClearSplitTunnelDomainAddresses() {
+  std::lock_guard<std::mutex> lock(protection_mutex);
+  split_domain_policy = {};
+  split_domain_addresses.clear();
 }
 
 bool IsNetworkProtectionActive(NetworkProtectionOwner owner) {

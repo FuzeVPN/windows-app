@@ -21,6 +21,8 @@ enum class SplitTunnelMode : std::uint8_t { off, exclude, include };
 // Bounded by the UI and re-checked at the privileged boundary.
 constexpr std::size_t kMaxSplitTunnelPrefixes = 16;
 constexpr std::size_t kMaxSplitTunnelPrefixText = 64;
+constexpr std::size_t kMaxSplitTunnelDomains = 16;
+constexpr std::size_t kMaxSplitTunnelDomainText = 253;
 
 struct IpPrefix {
   bool ipv6 = false;
@@ -326,14 +328,77 @@ inline std::vector<IpPrefix> SubtractIpPrefixes(std::vector<IpPrefix> from,
   return from;
 }
 
+// Domain names arrive in canonical form: lowercase ASCII (IDNs already in
+// their xn-- form), at least two labels, no trailing dot. A domain always
+// covers its subdomains. Underscores are tolerated as in host records.
+inline bool IsCanonicalSplitTunnelDomain(std::string_view name) {
+  if (name.empty() || name.size() > kMaxSplitTunnelDomainText) return false;
+  std::size_t labels = 0;
+  std::string_view last;
+  for (std::size_t start = 0;;) {
+    const auto dot = name.find('.', start);
+    const auto label = name.substr(start, dot == std::string_view::npos ? dot : dot - start);
+    if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-')
+      return false;
+    for (const char character : label) {
+      if (!((character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') ||
+            character == '-' || character == '_')) return false;
+    }
+    ++labels;
+    last = label;
+    if (dot == std::string_view::npos) break;
+    start = dot + 1;
+  }
+  // A numeric top-level label would make an IPv4 literal look like a name.
+  const bool numeric_top = std::all_of(last.begin(), last.end(),
+                                       [](char character) { return character >= '0' && character <= '9'; });
+  return labels >= 2 && !numeric_top;
+}
+
+// `name` is `domain` itself or one of its subdomains.
+inline bool SplitTunnelDomainCovers(std::string_view domain, std::string_view name) {
+  if (name.size() == domain.size()) return name == domain;
+  return name.size() > domain.size() && name.substr(name.size() - domain.size()) == domain &&
+         name[name.size() - domain.size() - 1] == '.';
+}
+
+// Special-use names resolved locally or never on the Internet (RFC 6761,
+// RFC 6762, RFC 7686, RFC 8375): steering them would only break them.
+inline bool IsReservedSplitTunnelDomain(std::string_view name) {
+  for (const std::string_view reserved : {"localhost", "local", "invalid", "arpa", "onion"})
+    if (SplitTunnelDomainCovers(reserved, name)) return true;
+  return false;
+}
+
+// Sorted, without duplicates or subdomains of another entry, so that equal
+// settings compare equal and the resolver matches each name once.
+inline std::vector<std::string> NormalizeSplitTunnelDomains(std::vector<std::string> domains) {
+  std::sort(domains.begin(), domains.end(), [](const std::string& left, const std::string& right) {
+    return left.size() != right.size() ? left.size() < right.size() : left < right;
+  });
+  std::vector<std::string> result;
+  for (auto& domain : domains) {
+    const bool covered = std::any_of(result.begin(), result.end(), [&](const std::string& kept) {
+      return SplitTunnelDomainCovers(kept, domain);
+    });
+    if (!covered) result.push_back(std::move(domain));
+  }
+  std::sort(result.begin(), result.end());
+  return result;
+}
+
 struct SplitTunnelPolicy {
   SplitTunnelMode mode = SplitTunnelMode::off;
   std::vector<IpPrefix> prefixes;
+  // Resolved at run time by the service's split DNS resolver
+  // (split_tunnel_domains.h); never part of the static engine routes.
+  std::vector<std::string> domains;
   bool allow_lan = false;
 
   bool active() const {
-    if (mode == SplitTunnelMode::exclude) return !prefixes.empty() || allow_lan;
-    if (mode == SplitTunnelMode::include) return !prefixes.empty();
+    if (mode == SplitTunnelMode::exclude)
+      return !prefixes.empty() || !domains.empty() || allow_lan;
+    if (mode == SplitTunnelMode::include) return !prefixes.empty() || !domains.empty();
     return false;
   }
 };
@@ -341,18 +406,22 @@ struct SplitTunnelPolicy {
 inline bool SameSplitTunnelPolicy(const SplitTunnelPolicy& left,
                                   const SplitTunnelPolicy& right) {
   if (left.mode != right.mode || left.allow_lan != right.allow_lan ||
-      left.prefixes.size() != right.prefixes.size()) return false;
+      left.prefixes.size() != right.prefixes.size() || left.domains != right.domains)
+    return false;
   for (std::size_t index = 0; index < left.prefixes.size(); ++index)
     if (!SameIpPrefix(left.prefixes[index], right.prefixes[index])) return false;
   return true;
 }
 
 // Validates the UI's request at the privileged boundary. An inert request
-// (no range, or local network outside exclusion mode) normalizes to off.
+// (no range or domain, or local network outside exclusion mode) normalizes
+// to off.
 inline bool DecodeSplitTunnelPolicy(std::string_view mode,
                                     const std::vector<std::string>& ranges,
+                                    const std::vector<std::string>& domains,
                                     bool allow_lan, SplitTunnelPolicy* policy) {
-  if (!policy || ranges.size() > kMaxSplitTunnelPrefixes) return false;
+  if (!policy || ranges.size() > kMaxSplitTunnelPrefixes ||
+      domains.size() > kMaxSplitTunnelDomains) return false;
   SplitTunnelPolicy result;
   if (mode.empty() || mode == "off") result.mode = SplitTunnelMode::off;
   else if (mode == "exclude") result.mode = SplitTunnelMode::exclude;
@@ -364,11 +433,22 @@ inline bool DecodeSplitTunnelPolicy(std::string_view mode,
     if (!ParseIpPrefix(text, &prefix) || !IsAllowedSplitTunnelPrefix(prefix)) return false;
     prefixes.push_back(prefix);
   }
-  if (result.mode != SplitTunnelMode::off) result.prefixes = NormalizeIpPrefixes(std::move(prefixes));
+  for (const auto& domain : domains)
+    if (!IsCanonicalSplitTunnelDomain(domain) || IsReservedSplitTunnelDomain(domain)) return false;
+  if (result.mode != SplitTunnelMode::off) {
+    result.prefixes = NormalizeIpPrefixes(std::move(prefixes));
+    result.domains = NormalizeSplitTunnelDomains(domains);
+  }
   result.allow_lan = result.mode == SplitTunnelMode::exclude && allow_lan;
   if (!result.active()) result = SplitTunnelPolicy{};
   *policy = std::move(result);
   return true;
+}
+
+inline bool DecodeSplitTunnelPolicy(std::string_view mode,
+                                    const std::vector<std::string>& ranges,
+                                    bool allow_lan, SplitTunnelPolicy* policy) {
+  return DecodeSplitTunnelPolicy(mode, ranges, {}, allow_lan, policy);
 }
 
 // Host prefixes (/32 or /128) for literal addresses; anything else is skipped.

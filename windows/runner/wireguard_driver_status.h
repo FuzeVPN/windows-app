@@ -9,7 +9,7 @@
 
 namespace fuzevpn::wireguard_abi {
 // Layout of the published WireGuardNT 1.x configuration ABI. Only the first
-// (and sole configured) peer is read. No setters or private keys are exposed.
+// (and sole configured) peer is read. No private key is ever written.
 // https://git.zx2c4.com/wireguard-nt/plain/api/wireguard.h
 struct alignas(8) Interface {
   DWORD flags;
@@ -33,8 +33,22 @@ struct alignas(8) Peer {
   DWORD allowed_ips_count;
   DWORD padding_at_end;
 };
+// Follows each peer in a configuration buffer. Domain-based inclusion only
+// adds host prefixes to the existing peer (UPDATE_ONLY, no REPLACE flag):
+// keys, endpoint and the configured allowed IPs are left untouched.
+struct alignas(8) AllowedIp {
+  BYTE address[16];
+  ADDRESS_FAMILY family;
+  BYTE cidr;
+  DWORD flags;
+};
+constexpr DWORD kPeerHasPublicKey = 1u << 0;
+constexpr DWORD kPeerUpdateOnly = 1u << 7;
 static_assert(sizeof(Interface) == 80);
 static_assert(sizeof(Peer) == 136);
+static_assert(sizeof(AllowedIp) == 24);
+static_assert(offsetof(AllowedIp, family) == 16);
+static_assert(offsetof(AllowedIp, flags) == 20);
 static_assert(offsetof(Peer, tx_bytes) == 104);
 static_assert(offsetof(Peer, last_handshake) == 120);
 }  // namespace fuzevpn::wireguard_abi
