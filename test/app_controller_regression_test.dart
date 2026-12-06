@@ -381,9 +381,12 @@ void main() {
         await controller.initialize();
         final apiCalls = api.calls;
         api.forbidCalls = true;
-        wireGuard.statusUnavailable = true;
         now = now.add(const Duration(seconds: 11));
+        // Only a tunnel the runtime reports down is reconnected on a hint;
+        // its status then becomes unreadable.
+        wireGuard.connected = false;
         await window.emit(WindowsConnectivityEvent.networkAvailable);
+        wireGuard.statusUnavailable = true;
         await tester.pump(const Duration(seconds: 3));
         await tester.pump();
         expect(api.calls, apiCalls);

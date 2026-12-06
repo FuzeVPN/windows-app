@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 import 'diagnostics_models.dart';
@@ -120,7 +121,15 @@ class DiagnosticLog {
     return () => _observers.remove(observer);
   }
 
+  /// Test-only: redirects the log to a private file. `flutter test` runs test
+  /// files in parallel processes that share one profile, so a test asserting
+  /// on file content must not depend on the shared log's rotation.
+  @visibleForTesting
+  static String? debugFilePathOverride;
+
   static String? get filePath {
+    final override = debugFilePathOverride;
+    if (override != null) return override;
     final localAppData = Platform.environment['LOCALAPPDATA'];
     if (localAppData == null || localAppData.isEmpty) return null;
     return '$localAppData${Platform.pathSeparator}FuzeVPN'
@@ -265,6 +274,14 @@ class DiagnosticLog {
           _networkProtectionStages.contains(nativeStage)) {
         stage = nativeStage as String;
       }
+      if (error.code == 'invalid_configuration' &&
+          nativeStage == 'server_authorization') {
+        stage = 'server_authorization';
+        final refusal = details is Map ? details['reason'] : null;
+        if (serverAuthorizationReasons.contains(refusal)) {
+          reason = refusal as String;
+        }
+      }
       if (error.code == 'storage_failure' &&
           runtimeStorageStages.contains(nativeStage)) {
         stage = nativeStage as String;
@@ -335,10 +352,31 @@ class DiagnosticLog {
         'runtime_owned_by_another_user',
         'maintenance_in_progress',
         'invalid_argument',
+        // An identity change refused while a tunnel or protection is active.
+        'tunnel_active',
+        // A connect the service cancelled at the user's request (L-Cancel);
+        // the native local trace accepts it too (diagnostics_local.cpp).
+        'connection_cancelled',
       }.contains(value);
+
+  /// Why the service refused a server configuration (stage
+  /// server_authorization of invalid_configuration, docs/server-authorization.md).
+  static const serverAuthorizationReasons = {
+    'invalid_tunnel',
+    'partial_tunnel',
+    'dns_outside_tunnel',
+    'hostile_dns',
+    'hostile_endpoint',
+    'attestation_required',
+    'attestation_malformed',
+    'attestation_unknown_key',
+    'attestation_expired',
+    'attestation_invalid',
+  };
 
   static const _nativeInterruptionCodes = {
     'operation_cancelled',
+    'connection_cancelled',
     'permission_denied',
     'runtime_owned_by_another_user',
     'maintenance_in_progress',

@@ -461,12 +461,51 @@ void main() {
   );
 
   test(
-    'old preflight unauthorized response cannot expire a replacement token',
+    'no account sign-in replaces the session while a connection preflight runs',
     () async {
       final h = _Harness(VpnProtocol.wireGuard);
       final reply = Completer<Subscription>();
       h.api.billingReplies.add(reply.future);
       final connecting = h.app.quickConnect();
+      await _waitFor(() => h.api.billingCalls == 1);
+      final savedToken = h.store.savedToken;
+      // Audit v1.3.1 (M2): a sign-in may replace the local identity, which
+      // stops a tunnel natively; it waits for every VPN command to end.
+      expect(
+        await h.app.signIn(
+          email: 'synthetic@example.invalid',
+          password: 'synthetic',
+        ),
+        isFalse,
+      );
+      expect(
+        h.app.errorMessage,
+        'Déconnectez le VPN avant de vous connecter à votre compte.',
+      );
+      expect(h.store.savedToken, savedToken);
+      reply.completeError(
+        const ApiException(
+          statusCode: HttpStatus.unauthorized,
+          observedHttpStatus: HttpStatus.unauthorized,
+          errorCode: 'unauthorized',
+        ),
+      );
+      await connecting;
+      expect(h.store.savedToken, isNot('new-synthetic-token'));
+      expect(h.app.isConnectionBusy, isFalse);
+      h.expectNoVpnPreparation();
+    },
+  );
+
+  test(
+    'old subscription unauthorized response cannot expire a replacement token',
+    () async {
+      // The account panel's subscription request runs outside any VPN
+      // command, so a sign-in may replace the session while it is pending.
+      final h = _Harness(VpnProtocol.wireGuard);
+      final reply = Completer<Subscription>();
+      h.api.billingReplies.add(reply.future);
+      final refreshing = h.app.refreshSubscription();
       await _waitFor(() => h.api.billingCalls == 1);
       expect(
         await h.app.signIn(
@@ -482,7 +521,7 @@ void main() {
           errorCode: 'unauthorized',
         ),
       );
-      await connecting;
+      await refreshing;
       expect(h.app.profile, fixtures.account);
       expect(h.store.savedToken, 'new-synthetic-token');
       expect(h.store.tokenClears, 0);

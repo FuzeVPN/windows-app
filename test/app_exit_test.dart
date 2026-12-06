@@ -424,12 +424,36 @@ void main() {
     expect(find.text(_stillBlockedText), findsOneWidget);
     expect(find.text(_portableText), findsNothing);
     expect(tester.widget<OutlinedButton>(_disconnect).onPressed, isNotNull);
+    // Quit now closes without a confirmed stop: the dialog says that the
+    // kill switch may outlive the application.
+    expect(
+      find.byKey(const ValueKey('exit-protection-persists')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'If you quit now, the kill switch may keep blocking the Internet after FuzeVPN closes. Restart FuzeVPN and choose Disconnect to remove it.',
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(_quit);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(quitCalls, 1);
     expect(controller.stopRequests, 1);
+    await _close(tester, controller);
+  });
+
+  testWidgets('portable: no persistence warning while Quit still stops first', (
+    tester,
+  ) async {
+    final controller = _Controller(portable: true)..block();
+    await _open(tester, controller);
+    expect(
+      find.byKey(const ValueKey('exit-protection-persists')),
+      findsNothing,
+    );
     await _close(tester, controller);
   });
 

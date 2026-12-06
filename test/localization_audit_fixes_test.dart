@@ -63,20 +63,22 @@ void main() {
   });
 
   test('selective protection descriptions preserve their limits in every language', () {
+    // While connected, all UDP and TCP and all DNS outside the tunnel are
+    // blocked whatever these settings; the DNS one still drives OpenVPN.
     const webRtc =
-        'Bloque l’UDP hors du tunnel VPN. Pour couvrir aussi WebRTC via TCP/TLS, activez le kill switch.';
+        'Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.';
     const dns =
-        'Bloque le DNS hors du tunnel sur les ports 53 et 853. Pour couvrir aussi le DNS via HTTPS, activez le kill switch.';
+        'Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.';
     for (final language in AppLanguage.values.where(
       (language) => language != AppLanguage.system,
     )) {
       final strings = AppStrings.forLanguage(language);
       final translatedWeb = strings.text(webRtc);
       final translatedDns = strings.text(dns);
-      for (final token in ['UDP', 'VPN', 'WebRTC', 'TCP/TLS']) {
+      for (final token in ['UDP', 'TCP', 'WebRTC']) {
         expect(translatedWeb, contains(token), reason: language.name);
       }
-      for (final token in ['DNS', '53', '853', 'HTTPS']) {
+      for (final token in ['DNS', 'OpenVPN']) {
         expect(translatedDns, contains(token), reason: language.name);
       }
       if (language != AppLanguage.french) {
@@ -87,14 +89,13 @@ void main() {
     final english = AppStrings.forLanguage(AppLanguage.english);
     expect(
       english.text(webRtc),
-      'Blocks UDP outside the VPN tunnel. To also cover WebRTC over TCP/TLS, enable the kill switch.',
+      'While connected, all UDP and TCP traffic outside the tunnel is blocked, WebRTC included, whether this setting is on or off.',
     );
     expect(
       english.text(dns),
-      'Blocks DNS outside the tunnel on ports 53 and 853. To also cover DNS over HTTPS, enable the kill switch.',
+      'While connected, DNS outside the tunnel is always blocked. This setting also asks OpenVPN servers to block DNS outside the tunnel.',
     );
   });
-
   for (final scenario in [
     (
       AppLanguage.french,

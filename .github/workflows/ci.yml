@@ -34,21 +34,26 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $sdk = Join-Path $env:GITHUB_WORKSPACE '.toolchain/flutter'
           New-Item -ItemType Directory -Force (Split-Path $sdk) | Out-Null
-          git -c core.longpaths=true clone --depth 1 --branch 3.44.9 https://github.com/flutter/flutter.git $sdk
+          git -c core.longpaths=true clone --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git $sdk
           if ($LASTEXITCODE -ne 0) { throw 'Flutter checkout failed.' }
           git -C $sdk config core.longpaths true
           if ($LASTEXITCODE -ne 0) { throw 'Flutter checkout configuration failed.' }
           $revision = (git -C $sdk rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $revision -ne '6b182d2c7585eba26d4edce0f97630effd256c33') {
+          if ($LASTEXITCODE -ne 0 -or $revision -ne 'c197ca5199e9ee5661e865596c9c07294dfab51c') {
             throw 'Flutter upstream revision does not match the pinned SDK.'
           }
           $sdkBin = Join-Path $sdk 'bin'
           $sdkBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "PUB_CACHE=$(Join-Path $env:RUNNER_TEMP 'pub-cache')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # flutter.bat would otherwise download and run an unverified Dart SDK.
+          Import-Module ./tools/BuildSupport.psm1 -Force
+          Initialize-FuzePinnedDartSdk -FlutterRoot $sdk
           & (Join-Path $sdkBin 'flutter.bat') config --no-analytics
           if ($LASTEXITCODE -ne 0) { throw 'Flutter initialization failed.' }
           & (Join-Path $sdkBin 'flutter.bat') precache --windows
           if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows test tools are unavailable.' }
+          # Every Flutter cache tree the tests use must equal its pinned tree.
+          Sync-FuzeFlutterArtifacts -FlutterRoot $sdk
 
       - name: Resolve locked dependencies
         shell: pwsh
@@ -136,8 +141,56 @@ jobs:
           if ('${{ matrix.architecture }}' -eq 'x64') {
             Invoke-FuzeChecked $tools.CTest @('--test-dir', $build, '-C', 'Release', '--output-on-failure', '--no-tests=error')
           } else {
-            Write-Host 'ARM64 application and native tests compiled; execution needs an ARM64 Windows test machine.'
+            # Cross-compiled here; the native-arm64-tests job runs them on ARM64.
+            $manifest = & $tools.CTest --test-dir $build -C Release --show-only=json-v1
+            if ($LASTEXITCODE -ne 0) { throw 'The ARM64 test manifest could not be listed.' }
+            $manifest | Set-Content -LiteralPath (Join-Path $build 'native-tests.json') -Encoding utf8
+            $env:GITHUB_WORKSPACE | Set-Content -LiteralPath (Join-Path $build 'source-workspace.txt') -Encoding utf8
           }
+
+      - name: Verify the built native dependency versions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $testProfile = Join-Path $env:RUNNER_TEMP 'fuzevpn-test-runtime'
+          $testTemp = Join-Path $testProfile 'temp'
+          New-Item -ItemType Directory -Force $testTemp | Out-Null
+          $env:LOCALAPPDATA = $testProfile
+          $env:TEMP = $testTemp
+          $env:TMP = $testTemp
+          $env:PUB_CACHE = Join-Path $env:GITHUB_WORKSPACE '.toolchain/pub-cache'
+          # Never skipped here: the bootstrap above built this triplet.
+          $env:FUZEVPN_REQUIRE_NATIVE_DEPENDENCIES = '${{ matrix.architecture }}-windows'
+          & (Join-Path $env:GITHUB_WORKSPACE '.toolchain/flutter/bin/flutter.bat') test --no-pub test/dependency_lock_test.dart
+          if ($LASTEXITCODE -ne 0) { throw 'The built native dependencies do not match the pins.' }
+
+      # Unoptimized code keeps references that a Release link discards (a
+      # missing test double then only fails in Debug): link every native test
+      # in Debug too, and run the tests whose doubles exist for that reason.
+      - name: Link every native test in Debug
+        if: matrix.architecture == 'x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module .\tools\BuildSupport.psm1 -Force
+          $tools = Get-FuzeVisualStudioTools -Architecture x64
+          $build = Join-Path $env:GITHUB_WORKSPACE 'build/windows/x64'
+          Invoke-FuzeChecked $tools.CMake @('--build', $build, '--config', 'Debug', '--target', 'fuzevpn_native_tests', '--parallel', '6')
+          Invoke-FuzeChecked $tools.CTest @('--test-dir', $build, '-C', 'Debug', '--output-on-failure', '--no-tests=error', '-R', '^wireguard_local_identity$')
+
+      - name: Keep ARM64 native tests for execution on ARM64
+        if: matrix.architecture == 'arm64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-tests-arm64
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            build/windows/arm64/native-tests.json
+            build/windows/arm64/source-workspace.txt
+            build/windows/arm64/native-tests/Release/
+            build/windows/arm64/runner/Release/*.exe
+            build/windows/arm64/runner/Release/*.dll
 
       - name: Check isolated installer policies and PowerShell contracts
         if: matrix.architecture == 'x64'
@@ -155,3 +208,130 @@ jobs:
           .\tools\tests\dco-dependency-test.ps1
           .\tools\tests\openvpn-licensing-test.ps1
           .\tools\tests\native-test-registry-test.ps1
+          # Fork = pinned upstream tray_manager 0.5.3 + FUZEVPN-PATCHES.md only.
+          .\third_party\tray_manager\fuzevpn-verify-upstream.ps1 -Download
+          if ($LASTEXITCODE -ne 0) { throw 'The tray_manager fork has an undocumented difference from upstream.' }
+          # pwsh only: uses the three-argument File.Move.
+          .\tools\tests\build-provenance-test.ps1
+
+      - name: Compile ARM64 installer actions
+        if: matrix.architecture == 'arm64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module .\tools\BuildSupport.psm1 -Force
+          $tools = Get-FuzeVisualStudioTools -Architecture arm64
+          $build = Join-Path $env:GITHUB_WORKSPACE 'build/ci-installer-arm64'
+          Invoke-FuzeChecked $tools.CMake @('-S', 'installer', '-B', $build, '-G', 'Visual Studio 18 2026', '-A', 'ARM64')
+          Invoke-FuzeChecked $tools.CMake @('--build', $build, '--config', 'Release', '--target', 'fuzevpn_installer_actions', '--parallel', '6')
+
+  native-arm64-tests:
+    name: Native tests on ARM64
+    needs: native
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Retrieve ARM64 native tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-tests-arm64
+          path: build/windows/arm64
+
+      - name: Run every registered native test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64') { throw "Expected a native ARM64 runner, got $env:PROCESSOR_ARCHITECTURE." }
+          $build = Join-Path $env:GITHUB_WORKSPACE 'build/windows/arm64'
+          $tests = Join-Path $build 'native-tests/Release'
+          # The application bundle ships its Visual C++ runtime; the tests use the same files.
+          Get-ChildItem -LiteralPath (Join-Path $build 'runner/Release') -Filter '*.dll' |
+            Where-Object { $_.Name -match '^(msvcp140|vcruntime140)' } |
+            Copy-Item -Destination $tests -Force
+          # CTest recorded absolute paths of the build workspace; rebase them.
+          $source = (Get-Content -LiteralPath (Join-Path $build 'source-workspace.txt') -Raw).Trim().Replace('\', '/').TrimEnd('/')
+          $target = $env:GITHUB_WORKSPACE.Replace('\', '/').TrimEnd('/')
+          function Convert-TestPath([string]$Value) {
+            $normalized = $Value.Replace('\', '/')
+            if ($normalized.StartsWith($source + '/', [StringComparison]::OrdinalIgnoreCase)) {
+              return $target + $normalized.Substring($source.Length)
+            }
+            return $Value
+          }
+          $manifest = Get-Content -LiteralPath (Join-Path $build 'native-tests.json') -Raw | ConvertFrom-Json
+          if (@($manifest.tests).Count -eq 0) { throw 'The ARM64 test manifest is empty.' }
+          $failed = [Collections.Generic.List[string]]::new()
+          foreach ($test in $manifest.tests) {
+            $command = @($test.command | ForEach-Object { Convert-TestPath $_ })
+            $timeout = 60
+            $workingDirectory = $tests
+            foreach ($property in @($test.properties)) {
+              if ($property.name -eq 'TIMEOUT') { $timeout = [int]$property.value }
+              if ($property.name -eq 'WORKING_DIRECTORY') { $workingDirectory = Convert-TestPath $property.value }
+            }
+            $start = [Diagnostics.ProcessStartInfo]::new($command[0])
+            foreach ($argument in @($command | Select-Object -Skip 1)) { $start.ArgumentList.Add($argument) }
+            $start.WorkingDirectory = $workingDirectory
+            $start.UseShellExecute = $false
+            Write-Host "::group::$($test.name)"
+            $process = [Diagnostics.Process]::Start($start)
+            if (-not $process.WaitForExit($timeout * 1000)) {
+              $process.Kill($true)
+              $failed.Add("$($test.name) (timeout after $timeout s)")
+            } elseif ($process.ExitCode -ne 0) {
+              $failed.Add("$($test.name) (exit $($process.ExitCode))")
+            }
+            Write-Host '::endgroup::'
+          }
+          if ($failed.Count) { throw "ARM64 native tests failed: $($failed -join ', ')" }
+          Write-Host "$(@($manifest.tests).Count) ARM64 native tests passed on $env:PROCESSOR_ARCHITECTURE."
+
+  native-production:
+    name: Native production-policy build (x64, unsigned)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    env:
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Same verified public downloads and vcpkg binaries as the x64 development build.
+      - name: Restore public dependency cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .toolchain/downloads
+            .toolchain/vcpkg-binary-cache
+            .toolchain/pub-cache
+          key: native-${{ runner.os }}-x64-${{ hashFiles('tools/dependency-pins.json', 'third_party/openvpn3-core/vcpkg.json', 'third_party/openvpn3-core/vcpkg-configuration.json', 'third_party/openvpn3-core/fuzevpn-vcpkg-overlays/**', 'pubspec.lock') }}
+
+      - name: Prepare pinned public dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tools\bootstrap-windows.ps1 -Architecture x64
+
+      # Without -DevTest: FUZEVPN_ALLOW_PORTABLE_DEV=OFF, the policy of released
+      # builds. Nothing is signed; the outputs are not uploaded.
+      - name: Build production-policy application and every native test offline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tools\build-windows-multiarch.ps1 -Architecture x64 -Offline
+          Import-Module .\tools\BuildSupport.psm1 -Force
+          $tools = Get-FuzeVisualStudioTools -Architecture x64
+          $build = Join-Path $env:GITHUB_WORKSPACE 'build/windows/x64'
+          $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt') -Raw
+          if ($cache -notmatch '(?m)^FUZEVPN_ALLOW_PORTABLE_DEV:[A-Z]+=OFF\r?$') { throw 'The production-policy build enabled the development broker.' }
+          Invoke-FuzeChecked $tools.CMake @('--build', $build, '--config', 'Release', '--target', 'fuzevpn_native_tests', '--parallel', '6')
+          Invoke-FuzeChecked $tools.CTest @('--test-dir', $build, '-C', 'Release', '--output-on-failure', '--no-tests=error')

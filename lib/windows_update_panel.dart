@@ -34,6 +34,11 @@ class WindowsUpdatePanel extends StatelessWidget {
           installationError ??
           (failure == null || manualInstallation
               ? null
+              : failure.code == 'update_signature_invalid' &&
+                    failure.trustStatus == _certificateRevocationFailure
+              // The signature may be valid: Windows could not reach the
+              // revocation service (offline, captive portal).
+              ? 'L’état de révocation du certificat de la mise à jour n’a pas pu être vérifié (hors ligne ?). Réessayez une fois connecté.'
               : _updateError(failure.code));
       return Card(
         clipBehavior: Clip.antiAlias,
@@ -297,10 +302,25 @@ class WindowsUpdatePanel extends StatelessWidget {
         icon: const Icon(Icons.system_update_alt),
         titleTextStyle: Theme.of(dialogContext).textTheme.headlineSmall,
         title: Text(dialogContext.tr('Installer la mise à jour ?')),
-        content: Text(
-          dialogContext.tr(
-            'Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.',
-          ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              dialogContext.tr(
+                'Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.',
+              ),
+            ),
+            const SizedBox(height: 12),
+            // The installation stops the VPN and releases the kill switch
+            // before it starts: say so before the user accepts.
+            Text(
+              dialogContext.tr(
+                'Le kill switch sera aussi levé avant l’installation : jusqu’à votre prochaine connexion VPN, votre trafic passera sans protection VPN.',
+              ),
+              key: const ValueKey('update-kill-switch-notice'),
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -375,6 +395,10 @@ String _statusText(WindowsUpdateStatus state, {bool portable = false}) =>
         'Cette mise à jour n’est pas compatible avec cet ordinateur.',
       WindowsUpdateStatus.error => 'Échec de la mise à jour',
     };
+
+/// CERT_E_REVOCATION_FAILURE (0x800B010E), as the unsigned 32-bit value the
+/// failure model keeps.
+const _certificateRevocationFailure = 0x800B010E;
 
 String _updateError(String code) => switch (code) {
   'update_unsupported' =>

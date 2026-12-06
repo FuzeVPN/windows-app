@@ -6,6 +6,7 @@
 #include "api_bootstrap_resolver.h"
 #include "api_bootstrap_dns.h"
 #include "privileged_broker.h"
+#include "privileged_runtime.h"
 #include "secure_store_channel.h"
 #include "vpn_reconnect_binding.h"
 #include "wireguard_runtime_state.h"
@@ -16,6 +17,7 @@
 #include "diagnostics_network.h"
 #include "installation_security.h"
 #include "wireguard_config_storage.h"
+#include "wireguard_service_control.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -29,7 +31,9 @@
 #include <shlobj.h>
 #include <wincrypt.h>
 #include <winsvc.h>
+#include "connect_cancellation.h"
 #include "wireguard_driver_status.h"
+#include "wireguard_tunnel_host.h"
 // OpenSSL headers after every Windows header: they undefine wincrypt's
 // X509_NAME-style macros, which must not be redefined afterwards.
 #include "wireguard_keypair.h"
@@ -59,8 +63,6 @@ namespace {
 constexpr wchar_t kServiceName[] = L"WireGuardTunnel$FuzeVPN";
 constexpr wchar_t kServiceDisplayName[] = L"FuzeVPN — tunnel sécurisé";
 constexpr wchar_t kConfigFileName[] = L"FuzeVPN.conf";
-constexpr wchar_t kRuntimeDllName[] = L"tunnel.dll";
-constexpr wchar_t kServiceSwitch[] = L"--fuzevpn-wireguard-service";
 constexpr char kPrivateKeyStoreKey[] = "wireguard_private_key";
 constexpr char kPublicKeyStoreKey[] = "wireguard_public_key";
 constexpr char kAccountBindingStoreKey[] = "wireguard_account_id";
@@ -78,6 +80,11 @@ enum class TunnelFailure {
   kNetworkProtectionFailure,
   kHandshakeFailure,
   kEndpointResolutionFailure,
+  // An identity reset was refused because a tunnel, a reconnectable session
+  // or a WireGuard WFP policy is active (or its state cannot be read).
+  kTunnelActive,
+  // The connect was cancelled by its owner (L-Cancel, connect_cancellation.h).
+  kConnectionCancelled,
 };
 
 bool DisconnectTunnel(TunnelFailure* failure);
@@ -150,49 +157,11 @@ class ScopedServiceHandle {
   SC_HANDLE handle_;
 };
 
+// tunnel.dll (Go) is never loaded here: it runs only in the tunnel service
+// host, fuzevpn-tunnel.exe (wireguard_tunnel_host.h). These helpers use the
+// WireGuardNT C library, wireguard.dll, and release it after each call.
 class TunnelRuntime {
  public:
-  using TunnelServiceFunction = BOOL(__cdecl*)(LPCWSTR);
-
-  // tunnel.dll is a Go c-shared library: its DllMain starts a Go runtime whose
-  // threads, vectored exception handlers and power/console callbacks are never
-  // unregistered. Unmapping it kills the process silently later (sysmon wakes
-  // within 60 s), so once loaded it is pinned and never freed. Only the
-  // dedicated tunnel service process loads it; key pairs never need it.
-  // A failed LoadLibraryExW is not cached and a later call may retry.
-  static TunnelServiceFunction LoadTunnelService() {
-    static std::mutex load_mutex;
-    static HMODULE runtime_module = nullptr;
-    std::lock_guard<std::mutex> lock(load_mutex);
-    if (runtime_module == nullptr) {
-      const auto directory = ExecutableDirectory();
-      if (!directory.has_value()) {
-        return nullptr;
-      }
-      // tunnel.dll subsequently loads wireguard.dll. Keep the application
-      // directory in the safe DLL search path for the lifetime of this process.
-      SetDllDirectoryW(directory->c_str());
-      const auto path = *directory / kRuntimeDllName;
-      HMODULE loaded = LoadLibraryExW(
-          path.c_str(), nullptr,
-          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
-              LOAD_LIBRARY_SEARCH_SYSTEM32);
-      if (loaded == nullptr) {
-        return nullptr;
-      }
-      // Pin from the module base before resolving any export: the Go runtime
-      // is already running, even if an export later turns out to be missing.
-      // The load reference itself is deliberately never released either.
-      HMODULE pinned = nullptr;
-      GetModuleHandleExW(
-          GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-          reinterpret_cast<LPCWSTR>(loaded), &pinned);
-      runtime_module = loaded;
-    }
-    return reinterpret_cast<TunnelServiceFunction>(
-        GetProcAddress(runtime_module, "WireGuardTunnelService"));
-  }
-
   static bool AdapterLuid(std::uint64_t* result, std::uint64_t connection_deadline = 0) {
     const auto deadline = fuzevpn::WireGuardWaitDeadline(GetTickCount64(), 5000, connection_deadline);
     const auto directory = ExecutableDirectory();
@@ -219,7 +188,8 @@ class TunnelRuntime {
         }
         const auto now = GetTickCount64();
         if (now >= deadline) break;
-        Sleep(static_cast<DWORD>(std::min<std::uint64_t>(100, deadline - now)));
+        if (!fuzevpn_cancel::WaitUnlessConnectCancelled(
+                static_cast<DWORD>(std::min<std::uint64_t>(100, deadline - now)))) break;
       }
     }
     FreeLibrary(driver);
@@ -460,8 +430,11 @@ bool GetOrCreatePublicKey(const std::string& account_id,
   }
 
   // This is either a migrated installation with no account binding or a
-  // different VPN account. Stop any active tunnel before permanently removing
-  // its native-only identity so a key can never be reused across accounts.
+  // different VPN account. The old native-only identity is removed so a key
+  // can never be reused across accounts. At sign-in (release_network_protection)
+  // this is refused with kTunnelActive while a WireGuard session is active;
+  // inside a connection attempt the tunnel is stopped but its prepared WFP
+  // policy is always retained.
   if (!ResetIdentity(failure, release_network_protection)) {
     return false;
   }
@@ -571,6 +544,12 @@ bool IsValidConfiguration(const TunnelConfiguration& configuration,
       return false;
     }
   }
+  // AllowedIPs are never a server- or UI-chosen routing policy. A FuzeVPN
+  // tunnel always carries every address family it is configured for; the
+  // only exceptions are the client's own split-tunnel rules, which
+  // TunnelRoutes applies on top of this full set. The historical API form
+  // (no `addresses`) used to pass any list through: it must be exactly the
+  // IPv4 full tunnel as well, otherwise the configuration is rejected.
   if (configuration.addresses.size() == 2) {
     if (!fuzevpn::IsWireGuardUlaHostCidr(configuration.addresses[1]) ||
         configuration.allowed_ips.size() != 2 ||
@@ -578,8 +557,8 @@ bool IsValidConfiguration(const TunnelConfiguration& configuration,
         configuration.allowed_ips[1] != "::/0") {
       return false;
     }
-  } else if (configuration.allowed_ips.size() == 2 &&
-             configuration.allowed_ips[1] == "::/0") {
+  } else if (configuration.allowed_ips.size() != 1 ||
+             configuration.allowed_ips[0] != "0.0.0.0/0") {
     return false;
   }
   return true;
@@ -598,40 +577,46 @@ std::vector<std::string> TunnelRoutes(const TunnelConfiguration& configuration) 
 
 std::string ToWgQuickConfiguration(const TunnelConfiguration& configuration,
                                    const std::string& private_key) {
-  std::string result;
-  result.reserve(512);
-  result += "[Interface]\nPrivateKey = ";
-  result += private_key;
-  result += "\nAddress = ";
+  // Everything but the private key is assembled first. The buffer that
+  // receives the key is then allocated once at its final size and never
+  // grows: a reallocation would free an unwiped copy of the key. The caller
+  // wipes the returned string (moved, never copied) after writing it.
+  std::string tail = "\nAddress = ";
   for (size_t index = 0; index < configuration.addresses.size(); ++index) {
     if (index != 0) {
-      result += ", ";
+      tail += ", ";
     }
-    result += configuration.addresses[index];
+    tail += configuration.addresses[index];
   }
-  result += "\nDNS = ";
+  tail += "\nDNS = ";
   for (size_t index = 0; index < configuration.dns.size(); ++index) {
     if (index != 0) {
-      result += ", ";
+      tail += ", ";
     }
-    result += configuration.dns[index];
+    tail += configuration.dns[index];
   }
-  result += "\n\n[Peer]\nPublicKey = ";
-  result += configuration.server_public_key;
-  result += "\nEndpoint = ";
-  result += configuration.endpoint;
-  result += "\nAllowedIPs = ";
+  tail += "\n\n[Peer]\nPublicKey = ";
+  tail += configuration.server_public_key;
+  tail += "\nEndpoint = ";
+  tail += configuration.endpoint;
+  tail += "\nAllowedIPs = ";
   // /0 activates WireGuard's independent firewall. Retain that second safety
   // net for kill-switch sessions; equivalent /1 routes honor an explicit opt-out.
   // Split tunneling never uses /0: that firewall would block its exceptions.
   const auto routes = TunnelRoutes(configuration);
   for (size_t index = 0; index < routes.size(); ++index) {
     if (index != 0) {
-      result += ", ";
+      tail += ", ";
     }
-    result += routes[index];
+    tail += routes[index];
   }
-  result += "\nPersistentKeepalive = 25\n";
+  tail += "\nPersistentKeepalive = 25\n";
+  constexpr std::string_view kHead = "[Interface]\nPrivateKey = ";
+  std::string result;
+  result.reserve(kHead.size() + private_key.size() + tail.size());
+  result += kHead;
+  result += private_key;
+  result += tail;
   return result;
 }
 
@@ -641,12 +626,14 @@ std::optional<std::filesystem::path> TunnelConfigPath() {
   return directory.path() / kConfigFileName;
 }
 
-void RemoveRestrictedConfiguration() {
+// The configuration holds the private key. It is overwritten before it is
+// unlinked, and it is removed as soon as the tunnel service has loaded it.
+// Returns true once no configuration file remains.
+bool RemoveRestrictedConfiguration(bool require_overwrite = false) {
   fuzevpn_installation::ProtectedRuntimeDirectory directory;
-  if (!directory.Open(false)) return;
-  const auto path = directory.path() / kConfigFileName;
-  std::error_code error;
-  std::filesystem::remove(path, error);
+  if (!directory.Open(false)) return false;
+  return fuzevpn_installation::ScrubAndDeleteWireGuardConfiguration(
+      directory.path() / kConfigFileName, require_overwrite);
 }
 
 TunnelFailure FailureForLastError(DWORD error) {
@@ -671,7 +658,14 @@ bool WaitForServiceState(SC_HANDLE service, DWORD expected_state,
     }
     const auto now = GetTickCount64();
     if (now >= deadline) return false;
-    Sleep(static_cast<DWORD>(std::min<std::uint64_t>(100, deadline - now)));
+    // Only the connect path waits for RUNNING; a cancelled connect stops
+    // waiting and its caller cleans up like a failed candidate.
+    if (expected_state == SERVICE_RUNNING) {
+      if (!fuzevpn_cancel::WaitUnlessConnectCancelled(
+              static_cast<DWORD>(std::min<std::uint64_t>(100, deadline - now)))) return false;
+    } else {
+      Sleep(static_cast<DWORD>(std::min<std::uint64_t>(100, deadline - now)));
+    }
   } while (GetTickCount64() < deadline);
   return false;
 }
@@ -700,6 +694,40 @@ bool WaitForServiceDeletion(SC_HANDLE manager, DWORD timeout_ms,
   return false;
 }
 
+// Stops an opened tunnel service handle (SERVICE_QUERY_STATUS | SERVICE_STOP).
+// A service still START_PENDING cannot accept the stop yet: it is waited for
+// within the same bound instead of being left to come up as an orphan tunnel.
+bool StopOpenedService(SC_HANDLE service, TunnelFailure* failure,
+                       std::uint64_t connection_deadline = 0) {
+  const auto deadline = fuzevpn::WireGuardWaitDeadline(
+      GetTickCount64(), fuzevpn::kWireGuardServiceStopTimeoutMs, connection_deadline);
+  DWORD error = ERROR_SUCCESS;
+  const auto result = fuzevpn::StopWireGuardServiceWithin(
+      deadline,
+      [&](DWORD* state, DWORD* query_error) {
+        SERVICE_STATUS status{};
+        if (!QueryServiceStatus(service, &status)) {
+          *query_error = GetLastError();
+          return false;
+        }
+        *state = status.dwCurrentState;
+        return true;
+      },
+      [&](DWORD* control_error) {
+        SERVICE_STATUS status{};
+        if (ControlService(service, SERVICE_CONTROL_STOP, &status)) return true;
+        *control_error = GetLastError();
+        return false;
+      },
+      [] { return GetTickCount64(); },
+      [](std::uint64_t milliseconds) { Sleep(static_cast<DWORD>(milliseconds)); },
+      &error);
+  if (result == fuzevpn::WireGuardServiceStop::stopped) return true;
+  *failure = result == fuzevpn::WireGuardServiceStop::failed
+      ? FailureForLastError(error) : TunnelFailure::kServiceFailure;
+  return false;
+}
+
 bool StopServiceForReuse(TunnelFailure* failure, std::uint64_t connection_deadline = 0) {
   ScopedServiceHandle manager(
       OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
@@ -724,26 +752,7 @@ bool StopServiceForReuse(TunnelFailure* failure, std::uint64_t connection_deadli
     return false;
   }
 
-  SERVICE_STATUS status{};
-  if (!QueryServiceStatus(service.get(), &status)) {
-    *failure = FailureForLastError(GetLastError());
-    return false;
-  }
-  if (status.dwCurrentState == SERVICE_STOPPED) {
-    return true;
-  }
-  if (status.dwCurrentState != SERVICE_STOP_PENDING) {
-    if (!ControlService(service.get(), SERVICE_CONTROL_STOP, &status) &&
-        GetLastError() != ERROR_SERVICE_NOT_ACTIVE) {
-      *failure = FailureForLastError(GetLastError());
-      return false;
-    }
-  }
-  if (!WaitForServiceState(service.get(), SERVICE_STOPPED, 20000, connection_deadline)) {
-    *failure = TunnelFailure::kServiceFailure;
-    return false;
-  }
-  return true;
+  return StopOpenedService(service.get(), failure, connection_deadline);
 }
 
 bool StopAndDeleteService(TunnelFailure* failure) {
@@ -770,14 +779,8 @@ bool StopAndDeleteService(TunnelFailure* failure) {
     return false;
   }
 
-  SERVICE_STATUS status{};
-  if (QueryServiceStatus(service.get(), &status) &&
-      status.dwCurrentState != SERVICE_STOPPED) {
-    ControlService(service.get(), SERVICE_CONTROL_STOP, &status);
-    if (!WaitForServiceState(service.get(), SERVICE_STOPPED, 20000)) {
-      *failure = TunnelFailure::kServiceFailure;
-      return false;
-    }
+  if (!StopOpenedService(service.get(), failure)) {
+    return false;
   }
   bool deletion_requested = DeleteService(service.get()) != FALSE;
   if (!deletion_requested) {
@@ -800,23 +803,54 @@ bool StopAndDeleteService(TunnelFailure* failure) {
   return true;
 }
 
+// The service image is the sibling tunnel host, never this CET-compatible
+// broker (wireguard_tunnel_host.h). It shares this protected directory; an
+// absent or substituted (directory, reparse point) host starts nothing and is
+// reported as kRuntimeUnavailable. Checked before network protection is
+// prepared too, because the WireGuard policy permits the host's app ID and
+// would otherwise report a missing host as a filter failure.
+std::optional<std::filesystem::path> TunnelHostBesideBroker(TunnelFailure* failure) {
+  std::wstring executable(MAX_PATH, L'\0');
+  const DWORD size = GetModuleFileNameW(
+      nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+  if (size == 0 || size >= executable.size() - 1) {
+    *failure = TunnelFailure::kServiceFailure;
+    return std::nullopt;
+  }
+  executable.resize(size);
+  auto host = fuzevpn_tunnel_host::ExecutableBeside(executable);
+  const DWORD host_attributes = GetFileAttributesW(host.c_str());
+  if (host_attributes == INVALID_FILE_ATTRIBUTES ||
+      (host_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+    *failure = TunnelFailure::kRuntimeUnavailable;
+    return std::nullopt;
+  }
+  return host;
+}
+
+// The broker must never map the Go runtime (CET). A connect is refused, before
+// any filter or service change, if something has loaded tunnel.dll here.
+bool BrokerReadyForTunnel(TunnelFailure* failure) {
+  if (fuzevpn_tunnel_host::ProcessMapsGoTunnelRuntime()) {
+    *failure = TunnelFailure::kRuntimeUnavailable;
+    return false;
+  }
+  return TunnelHostBesideBroker(failure).has_value();
+}
+
 bool StartServiceForConfig(const std::filesystem::path& config_path,
                            TunnelFailure* failure, std::uint64_t connection_deadline = 0) {
   if (connection_deadline && GetTickCount64() >= connection_deadline) {
     *failure = TunnelFailure::kServiceFailure;
     return false;
   }
-  std::wstring executable(MAX_PATH, L'\0');
-  const DWORD size = GetModuleFileNameW(
-      nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-  if (size == 0 || size >= executable.size() - 1) {
+  const auto host = TunnelHostBesideBroker(failure);
+  if (!host.has_value()) return false;
+  const std::wstring command = fuzevpn_tunnel_host::ServiceCommandLine(*host, config_path);
+  if (command.empty()) {
     *failure = TunnelFailure::kServiceFailure;
     return false;
   }
-  executable.resize(size);
-  const std::wstring command = L"\"" + executable + L"\" " +
-                               kServiceSwitch + L" \"" +
-                               config_path.wstring() + L"\"";
   const wchar_t dependencies[] = L"Nsi\0TcpIp\0\0";
 
   ScopedServiceHandle manager(OpenSCManagerW(
@@ -862,9 +896,13 @@ bool StartServiceForConfig(const std::filesystem::path& config_path,
     *failure = FailureForLastError(GetLastError());
     return false;
   }
-  if (status.dwCurrentState != SERVICE_RUNNING &&
-      (!StartServiceW(service.get(), 0, nullptr) &&
-       GetLastError() != ERROR_SERVICE_ALREADY_RUNNING)) {
+  // Every caller stops the service first. A running or starting instance at
+  // this point was not started for this configuration and is never adopted.
+  if (status.dwCurrentState != SERVICE_STOPPED) {
+    *failure = TunnelFailure::kServiceFailure;
+    return false;
+  }
+  if (!StartServiceW(service.get(), 0, nullptr)) {
     *failure = FailureForLastError(GetLastError());
     return false;
   }
@@ -1017,8 +1055,11 @@ bool WaitForAuthenticatedPeer(const TunnelConfiguration& configuration,
           return TunnelRuntime::PeerStats(configuration.server_public_key, stats);
         }, observed_stats, stats_reads);
       },
-      [] { return IsServiceRunning(); },
-      [](std::uint64_t milliseconds) { Sleep(static_cast<DWORD>(milliseconds)); });
+      // A cancelled connect (L-Cancel) ends the wait like a stopped service.
+      [] { return !fuzevpn_cancel::ConnectCancellationRequested() && IsServiceRunning(); },
+      [](std::uint64_t milliseconds) {
+        fuzevpn_cancel::WaitUnlessConnectCancelled(static_cast<DWORD>(milliseconds));
+      });
 }
 
 // Written on the broker request thread, which carries the user's protected
@@ -1030,6 +1071,26 @@ void WriteAttemptSnapshot(const fuzevpn::WireGuardAttemptSnapshot& snapshot) noe
     WriteUserDiagnostic("native_diagnostic.log", FormatNativeDiagnosticTimestamp(now) +
         " area=wireguard event=connection_attempt_snapshot " +
         fuzevpn::FormatWireGuardAttemptSnapshot(snapshot) + "\r\n", true);
+  } catch (...) {
+  }
+}
+
+// Removes the configuration the tunnel service has just loaded. A scanner or
+// indexer may briefly hold the new file open: the overwrite is retried a few
+// times, then the file is at least unlinked. A file that still remains is
+// recorded; it never fails the connection, and the next Connect, Disconnect
+// or configuration write replaces or removes it.
+void RemoveLoadedConfiguration() noexcept {
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (RemoveRestrictedConfiguration(true)) return;
+    Sleep(100);
+  }
+  if (RemoveRestrictedConfiguration(false)) return;
+  try {
+    SYSTEMTIME now{};
+    GetSystemTime(&now);
+    WriteUserDiagnostic("native_diagnostic.log", FormatNativeDiagnosticTimestamp(now) +
+        " area=wireguard event=config_removal_failed\r\n", true);
   } catch (...) {
   }
 }
@@ -1086,6 +1147,10 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
     *failure = TunnelFailure::kInvalidConfiguration;
     return false;
   }
+  if (!BrokerReadyForTunnel(failure)) {
+    SecureErase(&private_key);
+    return false;
+  }
 
   // Arm a service-owned fail-closed policy before touching the existing
   // tunnel service or its configuration. Flutter normally prepares this phase
@@ -1104,10 +1169,19 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
         return true;
       },
       [&](const std::string& host, std::vector<std::string>* addresses) {
-        return ResolveWireGuardEndpointAddresses(host, connection_deadline, addresses);
+        // The bounded (6 s) lookup is not started for a cancelled connect.
+        if (fuzevpn_cancel::ConnectCancellationRequested()) return false;
+        return ResolveWireGuardEndpointAddresses(host, connection_deadline, addresses) &&
+               !fuzevpn_cancel::ConnectCancellationRequested();
       }, &numeric_endpoints);
   if (endpoint_result != fuzevpn::WireGuardEndpointResult::ready) {
     SecureErase(&private_key);
+    if (endpoint_result != fuzevpn::WireGuardEndpointResult::protection_failed &&
+        endpoint_result != fuzevpn::WireGuardEndpointResult::stop_failed &&
+        fuzevpn_cancel::ConnectCancellationRequested()) {
+      *failure = TunnelFailure::kConnectionCancelled;
+      return false;
+    }
     switch (endpoint_result) {
       case fuzevpn::WireGuardEndpointResult::invalid:
         *failure = TunnelFailure::kInvalidConfiguration; break;
@@ -1120,10 +1194,24 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
     }
     return false;
   }
+  // W-EnginePermit: the tunnel host's (and engine's) UDP permit admits only
+  // the candidates resolved above, not the host name's port at any address.
+  // A failure keeps the prepared policy and its previous endpoints
+  // (network_protection.h); no candidate is started without the narrowing.
+  if (!ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner::wire_guard, numeric_endpoints)) {
+    SecureErase(&private_key);
+    *failure = TunnelFailure::kNetworkProtectionFailure;
+    return false;
+  }
   // Only ephemeral copies become numeric. Retry under the same prepared policy
   // and retain the original hostname for the next reconnection's DNS lookup.
+  // Candidates end kWireGuardCleanupReserveMs early: the failure cleanup of
+  // the last one must still be able to wait for a START_PENDING service and
+  // stop it before the connection deadline.
+  const auto attempts_deadline =
+      connection_deadline - fuzevpn::kWireGuardCleanupReserveMs;
   const bool connected = fuzevpn::TryWireGuardEndpoints(numeric_endpoints,
-      connection_deadline, []() { return GetTickCount64(); },
+      attempts_deadline, []() { return GetTickCount64(); },
       [&](const std::string& endpoint, std::uint64_t attempt_deadline, size_t candidate_index) {
         using Outcome = fuzevpn::WireGuardAttemptResult;
         using Stage = fuzevpn::WireGuardAttemptStage;
@@ -1151,15 +1239,25 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
           const auto stop_started = GetTickCount64();
           const bool stopped = StopServiceForReuse(cleanup_failure, connection_deadline);
           snapshot.stop_ms = GetTickCount64() - stop_started;
+          // A tunnel service that could not be stopped stays visible to
+          // diagnostics; the next Connect or Disconnect stops it first.
+          if (!stopped) diagnostic_stop_failed = true;
           return stopped;
         };
         TunnelConfiguration resolved = configuration;
         resolved.endpoint = endpoint;
-        std::string config_text = ToWgQuickConfiguration(resolved, private_key);
-        const bool written = fuzevpn_installation::WriteWireGuardConfiguration(config_text, storage_failure);
-        SecureErase(&config_text);
+        // L-Cancel: no next candidate (and no key on disk) once the owner
+        // cancelled the connect.
+        const bool cancelled_before = fuzevpn_cancel::ConnectCancellationRequested();
+        bool written = false;
+        if (!cancelled_before) {
+          std::string config_text = ToWgQuickConfiguration(resolved, private_key);
+          written = fuzevpn_installation::WriteWireGuardConfiguration(config_text, storage_failure);
+          SecureErase(&config_text);
+        }
         if (!written) {
-          *failure = TunnelFailure::kStorageFailure;
+          *failure = cancelled_before ? TunnelFailure::kConnectionCancelled
+                                      : TunnelFailure::kStorageFailure;
           return finish(Outcome::failed);
         }
         const bool service_started = fuzevpn::TimeWireGuardServiceStart(
@@ -1169,10 +1267,17 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
             }, &snapshot.service_start_ms);
         if (!service_started) {
           TunnelFailure cleanup = TunnelFailure::kNone;
-          stop(&cleanup);
+          const bool stopped = stop(&cleanup);
           RemoveRestrictedConfiguration();
+          if (stopped && fuzevpn_cancel::ConnectCancellationRequested())
+            *failure = TunnelFailure::kConnectionCancelled;
           return finish(Outcome::failed);
         }
+        // The tunnel service reads its configuration once, before it reports
+        // RUNNING, and never again (wireguard-windows tunnel/service.go). The
+        // private key must not stay on disk for the session: every start,
+        // reconnect and next candidate writes a fresh file first.
+        RemoveLoadedConfiguration();
         // An adapter that cannot be opened and an unanswered handshake share
         // the public failure; the snapshot stage keeps them apart.
         snapshot.stage = Stage::adapter_open;
@@ -1186,12 +1291,17 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
               fuzevpn::WireGuardHandshakeWindow(candidate_index, numeric_endpoints.size()));
           snapshot.handshake_wait_ms = GetTickCount64() - wait_started;
         }
-        if (!authenticated) {
+        if (!authenticated || fuzevpn_cancel::ConnectCancellationRequested()) {
+          // A cancelled candidate is cleaned up like a failed one; the
+          // prepared protection is kept and no further candidate is tried.
+          const bool cancelled = fuzevpn_cancel::ConnectCancellationRequested();
           TunnelFailure cleanup = TunnelFailure::kNone;
           const bool stopped = stop(&cleanup);
           RemoveRestrictedConfiguration();
-          *failure = stopped ? TunnelFailure::kHandshakeFailure : cleanup;
-          return finish(stopped ? Outcome::retry : Outcome::failed);
+          *failure = !stopped ? cleanup
+                     : cancelled ? TunnelFailure::kConnectionCancelled
+                                 : TunnelFailure::kHandshakeFailure;
+          return finish(stopped && !cancelled ? Outcome::retry : Outcome::failed);
         }
         if (!PromoteNetworkProtection(NetworkProtectionOwner::wire_guard,
                                       interface_luid, configuration.protection)) {
@@ -1261,11 +1371,34 @@ bool SuspendTunnelForMigration(TunnelFailure* failure) {
   return true;
 }
 
+// A reset that may release the WireGuard WFP policy (account change at sign-in,
+// explicit identity removal) is refused while it would stop or release
+// anything: a tunnel service in any state but STOPPED, a prepared or promoted
+// WireGuard policy, or a state that cannot be read. Stopping the tunnel and
+// lifting the kill switch there would send traffic in clear while the UI
+// still reports the VPN as connected. The caller must disconnect first;
+// nothing is stopped, released or erased here. A reconnect cache or peer left
+// by a tunnel that has already stopped, with no policy, protects nothing:
+// the reset clears them instead of locking sign-in until an explicit
+// Disconnect. Every privileged call holds tunnel_mutex, so no connection can
+// start between this check and the reset.
+bool IsWireGuardSessionActive() {
+  const auto state = QueryServiceState();
+  if (!state || *state != SERVICE_STOPPED) return true;
+  return CanManageNetworkProtection() &&
+         (!IsNetworkProtectionStateKnown() ||
+          IsNetworkProtectionActive(NetworkProtectionOwner::wire_guard));
+}
+
 // Revocation of the current device must also remove its local identity. This
 // code executes entirely in the native runner: the private key is never read
 // into Dart or returned through the MethodChannel.
 bool ResetIdentity(TunnelFailure* failure,
                    bool release_network_protection = true) {
+  if (release_network_protection && IsWireGuardSessionActive()) {
+    *failure = TunnelFailure::kTunnelActive;
+    return false;
+  }
   reconnect_cache.reset();
   const bool stopped = StopServiceForReuse(failure);
   active_peer.StopResult(stopped);
@@ -1422,6 +1555,14 @@ std::pair<const char*, const char*> PublicFailure(TunnelFailure failure) {
     case TunnelFailure::kEndpointResolutionFailure:
       return {"endpoint_resolution_failed",
               "Le nom du serveur WireGuard n’a pas pu être résolu. Réessayez lorsque le réseau est disponible."};
+    case TunnelFailure::kTunnelActive:
+      // Stable code mapped by Dart to its localized "disconnect first" text.
+      return {"tunnel_active",
+              "Déconnectez le VPN avant de changer de compte."};
+    case TunnelFailure::kConnectionCancelled:
+      // The user cancelled the connect (L-Cancel); the prepared protection
+      // stays until the explicit Disconnect that follows.
+      return {"connection_cancelled", "La connexion VPN a été annulée."};
     case TunnelFailure::kNone:
       return {"tunnel_failure", "Le tunnel VPN n’a pas pu être démarré."};
   }
@@ -1527,8 +1668,16 @@ void HandleWireGuardPrivilegedCall(
       result->Error("api_bootstrap_unavailable", "API bootstrap resolution failed.");
       return;
     }
+    // Narrow the prepared UI exception to these addresses and hand the UI
+    // only those it can reach right now (L-AppPermits).
+    std::vector<std::string> permitted;
+    RecordNetworkProtectionApiAddresses(addresses, &permitted);
+    if (permitted.empty()) {
+      result->Error("api_bootstrap_unavailable", "API bootstrap resolution failed.");
+      return;
+    }
     flutter::EncodableList values;
-    for (const auto& address : addresses) values.emplace_back(address);
+    for (const auto& address : permitted) values.emplace_back(address);
     result->Success(flutter::EncodableValue(values));
     return;
   }
@@ -1539,6 +1688,14 @@ void HandleWireGuardPrivilegedCall(
         !DecodeProtectionOptions(*arguments, &protection)) {
       const auto [code, message] =
           PublicFailure(TunnelFailure::kInvalidConfiguration);
+      result->Error(code, message);
+      return;
+    }
+    // A missing tunnel host (or a Go runtime in this broker) is an incomplete
+    // installation, not a filter failure: report it before arming anything.
+    TunnelFailure host_failure = TunnelFailure::kNone;
+    if (!BrokerReadyForTunnel(&host_failure)) {
+      const auto [code, message] = PublicFailure(host_failure);
       result->Error(code, message);
       return;
     }
@@ -1613,7 +1770,23 @@ void HandleWireGuardPrivilegedCall(
     TunnelFailure failure = TunnelFailure::kNone;
     fuzevpn_installation::RuntimeStorageFailure storage_failure;
     if (ConnectTunnel(configuration, &failure, &storage_failure)) {
-      result->Success();
+      // M9: included ranges of a family the tunnel does not carry get no
+      // route; the service policy blocks them off-tunnel. Not a failure.
+      const auto unrouted = fuzevpn::SplitTunnelUnroutedPrefixes(
+          fuzevpn::WireGuardRoutes(configuration.allowed_ips, false),
+          configuration.protection.split);
+      if (unrouted.empty()) {
+        result->Success();
+      } else {
+        flutter::EncodableList ranges;
+        for (const auto& prefix : unrouted)
+          ranges.emplace_back(fuzevpn::FormatIpPrefix(prefix));
+        result->Success(flutter::EncodableValue(flutter::EncodableMap{
+            {flutter::EncodableValue("code"),
+             flutter::EncodableValue(std::string(fuzevpn::kSplitTunnelUnroutedRangesCode))},
+            {flutter::EncodableValue("splitTunnelUnroutedRanges"),
+             flutter::EncodableValue(std::move(ranges))}}));
+      }
     } else {
       ReportConnectFailure(result, failure, storage_failure);
     }
@@ -1701,19 +1874,17 @@ std::optional<int> RunWireGuardServiceCommandIfRequested() {
   if (arguments == nullptr) {
     return std::nullopt;
   }
-  const bool is_service = argument_count == 3 &&
-                          wcscmp(arguments[1], kServiceSwitch) == 0;
-  std::wstring config_path = is_service ? arguments[2] : L"";
+  const bool is_service = argument_count >= 2 &&
+                          wcscmp(arguments[1], fuzevpn_tunnel_host::kServiceSwitch) == 0;
   LocalFree(arguments);
   if (!is_service) {
     return std::nullopt;
   }
-
-  const auto tunnel_service = TunnelRuntime::LoadTunnelService();
-  if (tunnel_service == nullptr) {
-    return EXIT_FAILURE;
-  }
-  return tunnel_service(config_path.c_str()) ? EXIT_SUCCESS : EXIT_FAILURE;
+  // Only a registration written before fuzevpn-tunnel.exe existed points the
+  // tunnel service at this executable. Refuse it without mapping tunnel.dll:
+  // the Go runtime must never run in this CET-compatible process. The next
+  // Connect rewrites the service image (StartServiceForConfig).
+  return ERROR_NOT_SUPPORTED;
 }
 
 #ifndef FUZEVPN_SERVICE_PROCESS
@@ -1725,6 +1896,16 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
   channel->SetMethodCallHandler([](const auto& call, auto result) {
     if (call.method_name() == "trafficStatistics") {
       fuzevpn_runtime_absent::RoutePassiveReadOrNull("wireguard", call, std::move(result));
+      return;
+    }
+    if (call.method_name() == "cancelConnect") {
+      // L-Cancel: answered out of band, never queued behind the connect.
+      RequestPrivilegedConnectCancellation(std::move(result));
+      return;
+    }
+    if (call.method_name() == "releaseRuntimeAsAdministrator") {
+      // Audit M6: explicit elevated release of another account's runtime.
+      RequestElevatedRuntimeRelease(std::move(result));
       return;
     }
     if (call.method_name() == "resolveApiAddresses") {

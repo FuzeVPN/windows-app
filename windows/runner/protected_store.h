@@ -46,6 +46,11 @@ bool WriteProtectedValueDetailed(const std::string& key,
 bool DeleteProtectedValueDetailed(const std::string& key,
                                   ProtectedStoreFailure* failure);
 
+// Removes encrypted temporaries left by an interrupted write: those whose
+// writer process is gone or that are older than ten minutes. Runs at GUI
+// startup; deleting a value also removes that key's temporaries.
+void PurgeProtectedStoreTemporaries();
+
 // Stable Windows account identifier for isolating native reconnect state.
 // Empty means the account could not be established; callers must fail closed.
 std::string ProtectedStoreUserId();

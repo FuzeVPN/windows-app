@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -211,48 +212,45 @@ void main() {
     });
   }
 
-  test(
-    'native interruption trace preserves fixed references without exception text',
-    () async {
-      for (final code in [
-        'operation_cancelled',
-        'permission_denied',
-        'runtime_owned_by_another_user',
-        'maintenance_in_progress',
-      ]) {
-        final before = DiagnosticLog.recentLines.length;
-        await DiagnosticLog.recordFailure(
-          area: 'openvpn',
-          event: 'certificate_renewal_failed',
-          stage: 'certificate_renewal',
-          error: PlatformException(
-            code: code,
-            message: 'private-message',
-            details: {'private-field': 'private-detail'},
-          ),
-        );
-        final line = DiagnosticLog.recentLines.skip(before).single;
-        expect(line, contains('code=$code '));
-        expect(line, isNot(contains('native_operation_failed')));
-        expect(line, isNot(contains('private')));
-      }
+  test('native interruption trace preserves fixed references without exception text', () async {
+    for (final code in [
+      'operation_cancelled',
+      'permission_denied',
+      'runtime_owned_by_another_user',
+      'maintenance_in_progress',
+    ]) {
       final before = DiagnosticLog.recentLines.length;
       await DiagnosticLog.recordFailure(
         area: 'openvpn',
         event: 'certificate_renewal_failed',
-        error: PlatformException(code: 'operation_cancelled_private_secret'),
+        stage: 'certificate_renewal',
+        error: PlatformException(
+          code: code,
+          message: 'private-message',
+          details: {'private-field': 'private-detail'},
+        ),
       );
       final line = DiagnosticLog.recentLines.skip(before).single;
-      expect(line, contains('code=native_operation_failed '));
-      expect(line, isNot(contains('private_secret')));
-    },
-  );
+      expect(line, contains('code=$code '));
+      expect(line, isNot(contains('native_operation_failed')));
+      expect(line, isNot(contains('private')));
+    }
+    final before = DiagnosticLog.recentLines.length;
+    await DiagnosticLog.recordFailure(
+      area: 'openvpn',
+      event: 'certificate_renewal_failed',
+      error: PlatformException(code: 'operation_cancelled_private_secret'),
+    );
+    final line = DiagnosticLog.recentLines.skip(before).single;
+    expect(line, contains('code=native_operation_failed '));
+    expect(line, isNot(contains('private_secret')));
+  });
 
   // recentLines is a bounded ring shared by this file: slice after a marker.
   var marks = 0;
   String markTrace() {
     final marker = 'renewal_trace_mark_${marks++}';
-    DiagnosticLog.record(area: 'trace_test', event: marker);
+    unawaited(DiagnosticLog.record(area: 'trace_test', event: marker));
     return marker;
   }
 
@@ -274,36 +272,33 @@ void main() {
     );
   }
 
-  test(
-    'the local reader rejects renewal values outside the support vocabulary',
-    () async {
-      // Values of an earlier draft that the backend's closed lists refuse:
-      // one of them would make it reject the whole full report.
-      for (final line in [
-        '2026-11-10T12:00:00Z area=openvpn event=certificate_renewal_started '
-            'count=3',
-        '2026-11-10T12:00:00Z area=openvpn event=certificate_renewal_completed '
-            'count=90',
-        '2026-11-10T12:00:00Z area=openvpn event=started reason=proactive',
-        '2026-11-10T12:00:00Z area=openvpn event=native_connect_failed '
-            'code=openvpn_client_certificate_rejected',
-      ]) {
-        final collected = await collect([line]);
-        expect(collected['events'], isEmpty, reason: line);
-        expect(collected['discarded_lines'], 1, reason: line);
-      }
-      final accepted = await collect([
-        '2026-11-10T12:00:00Z area=openvpn event=started '
-            'code=certificate_expired stage=certificate_renewal count=0',
-        '2026-11-10T12:00:01Z area=openvpn event=attempt_failed '
-            'code=unknown_error stage=certificate_renewal attempt=1',
-        '2026-11-10T12:00:02Z area=openvpn event=completed '
-            'code=openvpn_certificate_expired stage=certificate_renewal count=90',
-      ]);
-      expect(accepted['discarded_lines'], 0);
-      expect(accepted['events'], hasLength(3));
-    },
-  );
+  test('the local reader rejects renewal values outside the support vocabulary', () async {
+    // Values of an earlier draft that the backend's closed lists refuse:
+    // one of them would make it reject the whole full report.
+    for (final line in [
+      '2026-11-10T12:00:00Z area=openvpn event=certificate_renewal_started '
+          'count=3',
+      '2026-11-10T12:00:00Z area=openvpn event=certificate_renewal_completed '
+          'count=90',
+      '2026-11-10T12:00:00Z area=openvpn event=started reason=proactive',
+      '2026-11-10T12:00:00Z area=openvpn event=native_connect_failed '
+          'code=openvpn_client_certificate_rejected',
+    ]) {
+      final collected = await collect([line]);
+      expect(collected['events'], isEmpty, reason: line);
+      expect(collected['discarded_lines'], 1, reason: line);
+    }
+    final accepted = await collect([
+      '2026-11-10T12:00:00Z area=openvpn event=started '
+          'code=certificate_expired stage=certificate_renewal count=0',
+      '2026-11-10T12:00:01Z area=openvpn event=attempt_failed '
+          'code=unknown_error stage=certificate_renewal attempt=1',
+      '2026-11-10T12:00:02Z area=openvpn event=completed '
+          'code=openvpn_certificate_expired stage=certificate_renewal count=90',
+    ]);
+    expect(accepted['discarded_lines'], 0);
+    expect(accepted['events'], hasLength(3));
+  });
 
   test(
     'a refused client certificate keeps its code only outside diagnostics',

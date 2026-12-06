@@ -5,7 +5,7 @@
 Use an x64 Windows 10 or 11 build host with PowerShell, Git and Visual Studio 2026 (version 18)
 with the C++ desktop workload and a Windows SDK. Install x64 C++ build tools
 for x64 builds and ARM64 C++ build tools for ARM64 builds. The pinned SDK is
-Flutter 3.44.9 with Dart 3.12.2. WiX source builds additionally use .NET 9.
+Flutter 3.47.9 with Dart 3.13.7. WiX source builds additionally use .NET 10 (pinned SDK 10.0.404).
 ARM64 packages are cross-compiled on the x64 host; the public build scripts do
 not support an ARM64 host.
 
@@ -13,7 +13,14 @@ The dependency versions and integrity pins are recorded in
 `tools/dependency-pins.json`, `pubspec.yaml`, `pubspec.lock` and the vendored
 OpenVPN build definitions. Bootstrap uses official upstream sources and checks
 their pinned identities. It does not require a FuzeVPN account, signing secrets
-or a VPN connection.
+or a VPN connection. Besides the source dependencies, the pins cover
+`vcpkg.exe`, every Flutter engine and Dart SDK archive and the expected digest
+of each extracted Flutter cache tree, the WireGuard DLL hashes and publisher,
+the WiX NuGet packages and the .NET SDK; [releasing](releasing.md#update-vendored-build-toolchains)
+explains how to refresh them. Native dependencies are built with the hardened
+overlay triplets in `tools/vcpkg-triplets/` (`/guard:cf`, and `/CETCOMPAT` on
+x64). The pinned OpenSSL is 3.5.10 LTS, built with `no-autoload-config` so that
+no system `openssl.cnf` is loaded into the service.
 
 ## Prepare and build
 
@@ -131,21 +138,58 @@ Invoke-FuzeChecked $tools.CTest @('--test-dir','build/windows/x64','-C','Release
 .\tools\tests\openvpn-licensing-test.ps1
 ```
 
+Among the registered tests, `pe_hardening` checks the CFG/CET/ASLR flags and
+the EH continuation metadata (`/guard:ehcont`) of the built first-party images,
+that only `fuzevpn-tunnel.exe` references tunnel.dll's Go entry point and that
+this host imports nothing but KERNEL32, `maintenance_process_wait` the bounded wait for the
+processes a maintenance stops, `openvpn_remote_cert` the CVE-2026-106017
+regression (`remote-cert-tls server` enforced by the vendored Core), and the
+installer project adds `installer_machine_data` (by-handle creation and removal
+of the protected machine data roots) and `installer_machine_data_sequence` (MSI
+authoring of those roots, the install-time ovpn-dco upgrade and the uninstall
+cleanup). The CMake option `FUZEVPN_CETCOMPAT_FOREIGN_RUNTIME_HOSTS` (default
+`OFF`) also links the UI executable, which hosts the Flutter engine and the
+Dart VM, with `/CETCOMPAT`; enable it only with a CET-compatible
+`flutter_windows.dll` (none of the pinned engine's is) and after the UI was
+exercised on CET hardware. The service executable is always CET-compatible;
+tunnel.dll's Go runtime runs in `fuzevpn-tunnel.exe`, which is always linked
+`/CETCOMPAT:NO`.
+
+The MSI only prepares `%ProgramData%\FuzeVPN` and `%ProgramData%\FuzeVPN-Updates`
+by handle, best effort; the runtime stays the fail-closed authority and
+re-validates or repairs them on every use. A full uninstall returns 3010 when
+removing the ovpn-dco adapter needs a Windows restart.
+
 The registry regression builds a fresh synthetic project, executes its registered
 fixtures, proves that manual probes stay excluded, and rejects an orphan CTest
 registration. These checks do not install a package, driver or Windows service.
 The OpenVPN licensing check also exercises the real notice/archive generation
 with isolated fixtures after the x64 native dependencies have been bootstrapped.
 
-The public CI workflow pins `actions/checkout` and `actions/cache` by full commit
-SHA and checks out Flutter 3.44.9 by its verified upstream commit. It runs
-analysis, translation checks and Flutter tests with a read-only repository
-token. Separate x64 and ARM64 jobs bootstrap pinned public dependencies, then
-build development-policy application binaries and the complete native test
-aggregate offline on the `windows-2025-vs2026` image with Visual Studio 2026
-and ARM64 C++ tools. The x64 job executes native tests, isolated installer policy
-tests and the PowerShell contracts above. ARM64 is a compilation check, not
-hardware qualification. The dependency cache holds public downloads, vcpkg
+The public workflows pin every action by full commit SHA, run with a read-only
+repository token and check out Flutter 3.47.9 by its verified upstream commit;
+the Dart SDK and Flutter cache trees are verified against
+`tools/dependency-pins.json` before use.
+
+- `ci.yml`: analysis, translation checks and Flutter tests (including
+  `test/dependency_lock_test.dart`, which is no longer skipped). Separate x64
+  and ARM64 jobs bootstrap pinned public dependencies, then build
+  development-policy application binaries and the complete native test
+  aggregate offline on the `windows-2025-vs2026` image. The x64 job executes
+  the native tests, isolated installer policy tests and the PowerShell
+  contracts above. `native-arm64-tests` runs the ARM64 native tests on a
+  `windows-11-arm` runner; this is execution on ARM64, not qualification of a
+  signed package on ARM64 hardware. `native-production` builds x64 with the
+  production policy (`FUZEVPN_ALLOW_PORTABLE_DEV=OFF`, unsigned) and runs every
+  native test against it.
+- `codeql.yml`: CodeQL `security-extended` queries on the C/C++ sources
+  (build mode `none`) and on the workflows.
+- `fuzz.yml`: on every push and pull request, replay of the seed corpus of the libFuzzer and
+  AddressSanitizer harnesses in `windows/fuzz/` and a short fuzzing run of
+  each; nightly, longer fuzzing and the complete native test suite built with
+  AddressSanitizer.
+
+None of these workflows has secrets. The dependency cache holds public downloads, vcpkg
 binaries keyed by ABI and the Dart package cache; it excludes signing material
 and previously built application binaries. CI does not sign, publish or install
 packages, change Windows services, or connect a VPN. The signed publication
@@ -155,14 +199,16 @@ are not part of this credential-free CI.
 Public source builds do not include a production signing key. Read
 [distribution](distribution.md) before creating packages for other users.
 
-## Historical WiX build dependency
+## WiX build dependencies
 
-The corresponding WiX 7.0.0 source archive retains its original SourceLink
-8.0.0 dependency. NuGet reports advisory
+The corresponding WiX 7.0.1 source archive references SourceLink 10.0.401, so
+the NuGet advisory warning
 [GHSA-23fw-v26w-5fgq](https://github.com/dotnet/sourcelink/security/advisories/GHSA-23fw-v26w-5fgq)
-for `Microsoft.Build.Tasks.Git 8.0.0`. The pinned .NET 9.0.319 SDK is patched,
-but the explicitly referenced historical NuGet package still raises the warning.
-This dependency generates build metadata; it is not a VPN runtime component.
-Public CI does not build WiX. Keep credentials out of Git remote URLs and build
+(NU1902 for `Microsoft.Build.Tasks.Git 8.0.0`) raised by the former WiX 7.0.0
+build no longer appears. Builds from the extracted archive, which has no `.git`
+directory, emit only SourceLink "repository not found" warnings. SourceLink
+generates build metadata; it is not a VPN runtime component. The build uses the
+pinned .NET 10 LTS SDK; `third_party/wix/WIX-SOURCE-BUILD.md` documents the
+complete WiX build. Public CI does not build WiX. Keep credentials out of Git remote URLs and build
 inputs. The 1.0.6 signed packages and their corresponding-source archives are
 published unchanged; any tooling update must be validated separately.

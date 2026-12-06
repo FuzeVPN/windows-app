@@ -239,6 +239,11 @@ class _ExperienceApi extends ApiClient {
 
 class _ExperienceWireGuard extends WireGuardBridge
     with NativeProtectionStatusFixture {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   bool connected = false;
   int connectCalls = 0;
 
@@ -264,6 +269,11 @@ class _ExperienceWireGuard extends WireGuardBridge
 
 class _ExperienceOpenVpn extends OpenVpnBridge
     with NativeProtectionStatusFixture {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   @override
   Future<void> prepareNetworkProtection() async {}
 

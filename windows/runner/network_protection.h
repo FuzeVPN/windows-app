@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "split_tunnel_policy.h"
 
@@ -33,8 +34,19 @@ void ClearAuthenticatedBrokerUiPath();
 // The broker supplies the already-authorized Windows SID, never frontend data.
 // Restore runs under the machine runtime lock before any status or request is
 // published and returns the persisted owner so IPC ownership survives a crash.
+// Audit M6: an account becomes the durable owner only once its tunnel is up
+// (PromoteNetworkProtection, after the tunnel's exceptions are committed; a
+// promotion that fails half-way keeps the record pending). A connection
+// attempt's persisted record names
+// no account, so Restore of a policy whose tunnel never came up keeps its
+// fail-closed block but returns an empty owner: no ownership lock survives a
+// restart without a tunnel.
 bool SetNetworkProtectionUser(const std::string& user);
 bool RestoreNetworkProtection(std::string* recovered_user);
+// True while the published policy is such a restored block of an attempt
+// that never reached its tunnel, and nothing has replaced it: no account owns
+// it, any account may stop it (Disconnect) or replace it (a new attempt).
+bool IsRetainedNetworkProtectionUnowned();
 bool PrepareNetworkProtectionForInternalStop();
 class ScopedNetworkProtectionRetention final {
  public:
@@ -45,20 +57,73 @@ class ScopedNetworkProtectionRetention final {
 };
 
 // Installs the fail-closed policy before a tunnel engine starts. When the kill
-// switch is enabled, only the privileged engine and the authenticated UI
-// executable may use the physical network, besides narrowly scoped DHCP
-// and IPv6 neighbour-discovery traffic. With the kill switch disabled this
-// preparation is an intentional no-op.
+// switch is enabled, only the privileged engine (VPN transport and bootstrap
+// DNS) and the authenticated UI executable (HTTPS to the API) may use the
+// physical network, besides narrowly scoped DHCP and IPv6 neighbour-discovery
+// traffic; forwarded traffic (WSL2, Hyper-V, Docker, connection sharing) is
+// blocked as well. The host's own DHCP server and DNS proxy stay reachable
+// from its internal virtual networks only (network_protection_host_services.h). With the kill switch disabled nothing is installed, and a
+// kill-switch-off policy this owner left for its previous tunnel is released.
 bool PrepareNetworkProtection(NetworkProtectionOwner owner,
                               const NetworkProtectionOptions& options);
 
 // Atomically replaces a prepared policy with the final service-owned policy.
 // The final policy permits the privileged VPN engine, the verified tunnel
-// interface and the same bounded network-configuration traffic. A failed
-// candidate installation leaves the active policy untouched.
+// interface and the same bounded network-configuration traffic. Local IPv4,
+// IPv6 and forwarded traffic are confined to the tunnel whatever the kill
+// switch, except the split-tunnel exceptions the user configured; without
+// the kill switch this whole policy is dynamic, never outlives the runtime,
+// and is released by the service itself once the tunnel interface is removed
+// or its link stays down (a dropped tunnel, not only Disconnect). A failed
+// candidate installation leaves the active policy untouched (without the
+// kill switch, nothing is left).
 bool PromoteNetworkProtection(NetworkProtectionOwner owner,
                               std::uint64_t tunnel_interface_luid,
                               const NetworkProtectionOptions& options);
+
+// W-EnginePermit: the VPN transport exception (the engine's UDP and, for
+// WireGuard, the tunnel service host's) admits only the endpoints of the
+// connection being established or kept. Each entry is "address:port",
+// "[ipv6]:port" or "host.name:port"; a host name admits its port at any
+// address until narrowed. At most 16 entries; a malformed list returns false.
+// Bootstrap DNS (port 53) stays permitted apart. While no endpoint of an
+// owner is bound in this process, its transport keeps admitting any UDP.
+// - Declare records the endpoints of the connect request being served. The
+//   broker calls it for every authorized connect request, before the engine
+//   runs, and Withdraw at the end of that request. The request's
+//   PrepareNetworkProtection of that owner binds them to its attempt; a
+//   request that never reaches it (refused, cancelled) changes nothing. A
+//   Prepare with nothing declared (the UI's prepareConnection, a cached
+//   reconnect) binds the endpoints of this owner's last attempt that reached
+//   its tunnel. A malformed list leaves nothing declared.
+// - Apply replaces the endpoints of the current attempt and rebuilds only
+//   the dynamic session of a live policy of that owner, in the same phase:
+//   for an engine that has just resolved a host name into its candidate
+//   addresses. On failure the previous endpoints and the previous dynamic
+//   session, with all its exceptions, are kept.
+bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
+                                             const std::vector<std::string>& endpoints);
+void WithdrawNetworkProtectionEngineEndpoints();
+bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
+                                           const std::vector<std::string>& endpoints);
+// The fixed port of the generated OpenVPN profile ("proto udp4", one
+// `remote`, openvpn_core_module.cpp): its endpoint is "address:1194".
+inline constexpr std::uint16_t kOpenVpnTransportPort = 1194;
+
+// Called by the engine with the API addresses its own bootstrap resolver has
+// just returned to the UI, before that reply is sent. The prepared UI
+// exception is then limited to HTTPS towards recorded addresses (at most 32,
+// most recent kept); until one is recorded it admits HTTPS towards any
+// address. A live address-limited exception is extended in place, never
+// narrowed. False when this process may not manage the policy or the live
+// extension failed (the previous exception then stays as it was).
+// `permitted`, when given, receives the addresses (as passed) the UI can
+// reach right now: all of them, unless a live address-limited exception
+// exists, in which case only those it admits. Reply with that list, and fail
+// the request when it is empty, rather than hand the UI an address its
+// exception would silently block.
+bool RecordNetworkProtectionApiAddresses(const std::vector<std::string>& addresses,
+                                         std::vector<std::string>* permitted = nullptr);
 
 // Persistent WFP objects survive UI/runtime exit; startup restores their intent
 // and verifies enforcement. Boot/BFE continuity requires supported-Windows VM
@@ -97,8 +162,10 @@ enum class PersistedNetworkProtection { absent, present, unknown };
 // Every failure (engine unavailable, access denied, lock timeout, damaged or
 // unsupported intent) is `unknown`: never guess present or absent. The outputs
 // are written only for `present`. `user` receives the SID of the Windows
-// account that armed the policy, the only one allowed to release it: compare
-// it, never display or log it.
+// account allowed to release the policy: compare it, never display or log it.
+// That is the account that armed it once its tunnel came up; a block left by
+// an attempt that never reached its tunnel has no owner (audit M6), and `user`
+// then receives the calling process's own account (unknown if unreadable).
 PersistedNetworkProtection ReadPersistedNetworkProtection(
     NetworkProtectionOwner* owner, bool* kill_switch,
     std::string* user = nullptr);

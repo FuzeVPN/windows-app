@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "flutter": {
-    "version": "3.44.9",
-    "dart_version": "3.12.2",
+    "version": "3.47.9",
+    "dart_version": "3.13.7",
     "repository": "https://github.com/flutter/flutter.git",
-    "tag": "3.44.9",
-    "commit": "6b182d2c7585eba26d4edce0f97630effd256c33",
-    "engine": "5a2a6a42cce67f965cf540fcecf616faca624aa1"
+    "tag": "3.47.9",
+    "commit": "c197ca5199e9ee5661e865596c9c07294dfab51c",
+    "engine": "89c39edfdfae2949f6806e4a315c0c08522238b7"
   },
   "vcpkg": {
     "repository": "https://github.com/microsoft/vcpkg.git",
@@ -17,12 +17,12 @@
     "host_triplet": "x64-windows"
   },
   "openvpn_dco": {
-    "version": "2.8.13",
-    "directory": "third_party/openvpn-dco/2.8.13",
-    "commit": "62a5db13f93a4b38ac193ee9cdfde1dbe2ab2b03",
-    "payload_manifest": "third_party/openvpn-dco/2.8.13/payload-sha256.json",
-    "source_archive": "third_party/openvpn-dco/2.8.13/source-2.8.13.zip",
-    "source_hash": "6e956400d5d130e706908df191c8154e017fa724ffe29ec2e62e352281b85d99"
+    "version": "2.8.15",
+    "directory": "third_party/openvpn-dco/2.8.15",
+    "commit": "a9e9f5d546c2beebb07b29867e42692b6241eeb5",
+    "payload_manifest": "third_party/openvpn-dco/2.8.15/payload-sha256.json",
+    "source_archive": "third_party/openvpn-dco/2.8.15/source-2.8.15.zip",
+    "source_hash": "0218267982427f0a557957b45c557470ce65532361220d1f008c26a17f1dfc8a"
   },
   "llvm": {
     "version": "21.1.8",
@@ -32,46 +32,239 @@
     "hash": "69ee513fb41bafd159f33c54fad44739e1c150fee37ddf0d5d4cfd88424b42a9177d828ba2a3f19f1a09a8cf84225bade94681fe075994c83e49cc84e15a0718"
   },
   "dotnet": {
-    "version": "9.0.319",
-    "name": "dotnet-sdk-9.0.319-win-x64.zip",
-    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/9.0.319/dotnet-sdk-9.0.319-win-x64.zip",
+    "version": "10.0.404",
+    "name": "dotnet-sdk-10.0.404-win-x64.zip",
+    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-win-x64.zip",
     "algorithm": "SHA512",
-    "hash": "663d866ad213602d8e267ea5eb575e79bf3f4b920b29f246017021551e93e895e1b2a1f0abee08ec26030eb95b818792a2a7a5835fbada90798ad66eb5c7b168"
+    "hash": "330ddd2665b43cd2e428216a0d8ea1ac7bb19b5434fdc530e62010dc3b52823a620bf95489d628e1ed6f5122401793ee4887cca4a019122361a1231497f632ee"
   },
   "wix": {
-    "version": "7.0.0",
-    "source_archive": "third_party/wix/wix-source-7.0.0-fuze-x64.zip",
-    "hash": "b84393a1966de1fc5542825b2659a5fe9fcac0da737439fd97a3288ff6574206",
+    "version": "7.0.1",
+    "source_archive": "third_party/wix/wix-source-7.0.1-fuze-x64.zip",
+    "hash": "d06eb4fdacb8b794a9bc6751c05e762bcbe0385e0145ccda0bc8dd332874d410",
     "prefix": ".toolchain/wix-source/"
   },
   "arm64_engine_artifacts": [
     {
-      "name": "windows-arm64-tools.zip",
-      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/5a2a6a42cce67f965cf540fcecf616faca624aa1/windows-arm64/artifacts.zip",
+      "name": "flutter-89c39edf-windows-arm64-artifacts.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-arm64/artifacts.zip",
       "algorithm": "SHA256",
-      "hash": "963fafe5a12e60835088f8732092f275499c9c3484be7e5286c2b6baed92f480",
+      "hash": "f31ffe4faeeef8f48625de026e3bcd873b402b9898f10ad40727952ec55e7372",
       "destination": "windows-arm64"
     },
     {
-      "name": "cpp-wrapper.zip",
-      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/5a2a6a42cce67f965cf540fcecf616faca624aa1/windows-arm64/flutter-cpp-client-wrapper.zip",
+      "name": "flutter-89c39edf-windows-arm64-cpp-client-wrapper.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-arm64/flutter-cpp-client-wrapper.zip",
       "algorithm": "SHA256",
-      "hash": "a7823aed90d22aafc523fb7cf7474af813b470d2eee8e63a340d8f9023d75c42",
+      "hash": "48ce2e40268f8f681ee44fe51cc5e5bace8ff6987e01bf76ee9bc329dc4a5b24",
       "destination": "windows-arm64"
     },
     {
-      "name": "windows-arm64-debug.zip",
-      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/5a2a6a42cce67f965cf540fcecf616faca624aa1/windows-arm64-debug/windows-arm64-flutter.zip",
+      "name": "flutter-89c39edf-windows-arm64-debug-flutter.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-arm64-debug/windows-arm64-flutter.zip",
       "algorithm": "SHA256",
-      "hash": "2173b32180fabebe1cd15ccf1ef330d7ab4ca6b74c731a66e386e5da0fa205fb",
+      "hash": "01cf40c4108698abe06e0ede7f0d8ca1ca723224eb486241d6c8f3be64d7c431",
       "destination": "windows-arm64"
     },
     {
-      "name": "windows-arm64-release.zip",
-      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/5a2a6a42cce67f965cf540fcecf616faca624aa1/windows-arm64-release/windows-arm64-flutter.zip",
+      "name": "flutter-89c39edf-windows-arm64-release-flutter.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-arm64-release/windows-arm64-flutter.zip",
       "algorithm": "SHA256",
-      "hash": "7da4ab8d7a8f1c588c747ca1ba8bb14bed691fbab627b433586ed84284c52051",
+      "hash": "1fc9922668afbe4327abeb451ee078113879b4d890be6390732596a363f6eba5",
       "destination": "windows-arm64-release"
     }
+  ],
+  "flutter_host_artifacts": [
+    {
+      "name": "flutter-89c39edf-dart-sdk-windows-x64.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/dart-sdk-windows-x64.zip",
+      "algorithm": "SHA256",
+      "hash": "0e372d083382b246e950953e8081c8a6ed60abd804704c95c55f2f2cbba339d6",
+      "destination": "dart-sdk",
+      "prefix": "dart-sdk/"
+    },
+    {
+      "name": "flutter-89c39edf-flutter-patched-sdk.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_patched_sdk.zip",
+      "algorithm": "SHA256",
+      "hash": "65f95eb1a3e2034c87dc701d42d71dea3b493b678d70940dccceb86ef6eb3151",
+      "destination": "artifacts/engine/common",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-89c39edf-flutter-patched-sdk-product.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_patched_sdk_product.zip",
+      "algorithm": "SHA256",
+      "hash": "22a67cf5f4922dce11e747b91f9c504ab6f92aef5df5fa0276c30356a9e64f5a",
+      "destination": "artifacts/engine/common",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-89c39edf-sky-engine.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/sky_engine.zip",
+      "algorithm": "SHA256",
+      "hash": "781667bc5e7e89c7fb41256cefd503c33246084dbd2d095063cca1d779c3f0f6",
+      "destination": "pkg/sky_engine",
+      "prefix": "sky_engine/"
+    },
+    {
+      "name": "flutter-89c39edf-flutter-gpu.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_gpu.zip",
+      "algorithm": "SHA256",
+      "hash": "5d222f47b02dac040bc8a3a0c60384bb992e656ee5a6cecd7ce797d086dcac90",
+      "destination": "pkg/flutter_gpu",
+      "prefix": "flutter_gpu/"
+    },
+    {
+      "name": "flutter-89c39edf-windows-x64-artifacts.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-x64/artifacts.zip",
+      "algorithm": "SHA256",
+      "hash": "dcbc242b9d46e4d47ee519658e292fffa0ccacc76ee417bac8230cf7af1b5bec",
+      "destination": "artifacts/engine/windows-x64",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-89c39edf-windows-x64-debug-flutter.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-x64-debug/windows-x64-flutter.zip",
+      "algorithm": "SHA256",
+      "hash": "d050a048d62e3753a05f9bfc044e1939eca9cb2e8b899723de3ddb37ba0df726",
+      "destination": "artifacts/engine/windows-x64",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-89c39edf-windows-x64-cpp-client-wrapper.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-x64/flutter-cpp-client-wrapper.zip",
+      "algorithm": "SHA256",
+      "hash": "aba9c16ffe1484262ff995fc0f58c4da24fabb15553ed23b18c92b3d2276195c",
+      "destination": "artifacts/engine/windows-x64",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-89c39edf-windows-x64-font-subset.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-x64/font-subset.zip",
+      "algorithm": "SHA256",
+      "hash": "12fa851a1350249702f27a16af688a1f74ed092186bf7d40bb890785be5434f4",
+      "destination": "artifacts/engine/windows-x64",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-89c39edf-windows-x64-profile-flutter.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-x64-profile/windows-x64-flutter.zip",
+      "algorithm": "SHA256",
+      "hash": "1ab477a4561d3b1e871d20ee579012c76449a7cbfb1960b50b98faef31e05904",
+      "destination": "artifacts/engine/windows-x64-profile",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-89c39edf-windows-x64-release-flutter.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/89c39edfdfae2949f6806e4a315c0c08522238b7/windows-x64-release/windows-x64-flutter.zip",
+      "algorithm": "SHA256",
+      "hash": "37c20db268f4c99808e9a95b03d0f10246f6cb81b7aa6497e978ac443175210a",
+      "destination": "artifacts/engine/windows-x64-release",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-material-fonts-3012db47f313.zip",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/fonts/3012db47f3130e62f7cc0beabff968a33cbec8d8/fonts.zip",
+      "algorithm": "SHA256",
+      "hash": "e56fa8e9bb4589fde964be3de451f3e5b251e4a1eafb1dc98d94add034dd5a86",
+      "destination": "artifacts/material_fonts",
+      "prefix": ""
+    },
+    {
+      "name": "flutter-gradle-wrapper-fd5c1f2c0135.tgz",
+      "url": "https://storage.googleapis.com/flutter_infra_release/gradle-wrapper/fd5c1f2c013565a3bea56ada6df9d2b8e96d56aa/gradle-wrapper.tgz",
+      "algorithm": "SHA256",
+      "hash": "31e9428baf1a2b2f485f1110c5899f852649b33d46a2e9b07f9d17752d50190a",
+      "destination": "artifacts/gradle_wrapper",
+      "prefix": "",
+      "format": "tgz",
+      "exclude": [
+        "gradle/wrapper/gradle-wrapper.properties",
+        "NOTICE"
+      ]
+    }
+  ],
+  "flutter_artifact_trees": {
+    "dart-sdk": "870e5bfbe5b704664002c9c1ea8944ccb24c136e0d05b8bf1140802323174a40",
+    "artifacts/engine/common": "75646ed3c269a735b359637d9f3d111f8ec227ade11cecc5cc6b785f63784720",
+    "pkg/sky_engine": "aa9528570a6d3cc2cfea1ab858f26313d5a12477dda9b1b4e017ffb6efa3f28a",
+    "pkg/flutter_gpu": "b11bfa81469f47f975200f63828fddf7a71ba086c0f89183c153dbc667442257",
+    "artifacts/engine/windows-x64": "bb87a5baa7a552cf4fc556fd24aa1e0f9ab16bd2c0fd012509594e1edd3725de",
+    "artifacts/engine/windows-x64-profile": "a99064b31c4c9132d18c801e067e86ebb1ed752de4dded71298c8da8337c4821",
+    "artifacts/engine/windows-x64-release": "8c5ac491591fc9476135c99df80955185df91df9c85b0f390a1222109252fecb",
+    "artifacts/material_fonts": "5253230f3373c48db5a3b58d0634fd979f2f445bd975bced35097e1c1c34ea51",
+    "artifacts/gradle_wrapper": "c200319f4bf221b1e6ba6b07749ce88a33a09a7aea031a7bdc8b47960c41835b",
+    "artifacts/engine/windows-arm64": "ad28ade6d2d089932b1f9aecdf7378b6be9fddef1ea041cf68dd5b264233d43c",
+    "artifacts/engine/windows-arm64-release": "fb1f683c5f8c5e4dced3e358e3f0007a7daf25ef3204adc03b43632b610c8862"
+  },
+  "vcpkg_tool": {
+    "release_tag": "2026-07-27",
+    "name": "vcpkg-tool-2026-07-27-vcpkg.exe",
+    "url": "https://github.com/microsoft/vcpkg-tool/releases/download/2026-07-27/vcpkg.exe",
+    "algorithm": "SHA256",
+    "hash": "13b8175e99a884c5ad34249218754b45541a1a63f216e92603aee57a285ac741",
+    "publisher": "Microsoft Corporation"
+  },
+  "wireguard": {
+    "directory": "third_party/wireguard/1.1",
+    "driver_version": "1.1",
+    "source_commit": "f0605c3e3dcc5ff801e19158fd6255378b99e17c",
+    "source_archive": "third_party/wireguard/1.1/wireguard-windows-1.1.1-source.zip",
+    "source_hash": "2c49616a38ed328b7ae92c0353228ec368d3b3c40262db23445e2a41a3d85357",
+    "tunnel_provenance": "third_party/wireguard/1.1/wireguard-tunnel-provenance.json",
+    "vendor_signature_provenance": "third_party/wireguard/1.1/vendor-signature-provenance.json",
+    "publisher_subject": "CN=WireGuard LLC, O=WireGuard LLC, S=Colorado, C=US, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=Ohio, OID.1.3.6.1.4.1.311.60.2.1.3=US, SERIALNUMBER=4227913",
+    "publisher_thumbprint": "1B3AFA5E2A76BB51F00020002DCCADB165689C33"
+  },
+  "wix_nuget_packages": [
+    { "id": "Microsoft.AspNetCore.App.Ref", "version": "8.0.34", "sha512": "53cadad68fe2f927dbdd0177d3f7f930a7dced45729a692151debb503c5dc7672a65d32b5f898a4bba27831de66d1426957d58367c94696f483ad8defd84ee9b" },
+    { "id": "Microsoft.Bcl.AsyncInterfaces", "version": "8.0.0", "sha512": "79cb0773d94465924cee4e471d90353d5d8df842c46ab2c572cb15d9b9fb5d0209a1a88d64392995335c5fe54a00d7c3194440b84c95142711bbb685cb5e9552" },
+    { "id": "Microsoft.Build.Tasks.Git", "version": "10.0.401", "sha512": "32220e5717fa152c170c9b2325fe30ba49eb8d7072f4cfd8c3d47119bf28ec364dfe248ba967bf4d6b95c16bbebf6cd7ce562e13de17a5c064590e4258d06587" },
+    { "id": "Microsoft.NETCore.App.Host.win-x64", "version": "8.0.34", "sha512": "2cbdbc0641932657038b2a06986d615a59aad3beef380f3be1ae0b566c292d55c64f00d1ba3ad8d5d471e7dcba03212dbe0baff703b6b8b03da3d016c9f90104" },
+    { "id": "Microsoft.NETCore.App.Ref", "version": "8.0.34", "sha512": "40ba6ce3628f373285d413ea5c32660ac52522641bbd73ace09f5968a24f00e19a1f726cd0c09a967ab6d771eef77fa67a2888bb51a76a37c325bf4460e90166" },
+    { "id": "Microsoft.NETCore.Platforms", "version": "1.1.0", "sha512": "6bf892c274596fe2c7164e3d8503b24e187f64d0b7bec6d9b05eb95f04086fceb7a85ea6b2685d42dc465c52f6f0e6f636c0b3fddac48f6f0125dfd83e92d106" },
+    { "id": "Microsoft.NETCore.Platforms", "version": "5.0.0", "sha512": "8493fe11648c7ecc20b6530490d30fd63744961345c0501a7a10b11046661da09b783ddceb8b3208ae52a72a8a94cafdce8dc1bd6073c32081e30d0e7407f174" },
+    { "id": "Microsoft.NETFramework.ReferenceAssemblies", "version": "1.0.3", "sha512": "e3b8317b290696a380a32abdd9e75e71ddae68049769beb895024c34089f41262aeddf53e30984330b1293f013e34d854a83223ae1e2afe417186795da8dc148" },
+    { "id": "Microsoft.NETFramework.ReferenceAssemblies.net472", "version": "1.0.3", "sha512": "3ef64aa456edb31b49062ea1272cedfe268aef5a8676ef66355a494f8dfe8b55a9db7ca6e7b615b9023e0449ceffdf4ada9c4f304818b73eb69fbc99144822d8" },
+    { "id": "Microsoft.SourceLink.Common", "version": "10.0.401", "sha512": "a5f1b42b54488182c9299b63293554e654c91dd00c42d8ca53b7b3417fd12bcd1dbaaa810a0af0e19bc4521af7accdb8eea0f7e5417b9a2d07a63da00825a5cc" },
+    { "id": "Microsoft.SourceLink.GitHub", "version": "10.0.401", "sha512": "e7d8569419315a4dfe8b75120c9c5496f28f8165908c93bbcda77c38e800253220d3683669d1092dccde22ff1d82d7566062f7acf124fd93b7ef97909616a0c5" },
+    { "id": "Microsoft.WindowsDesktop.App.Ref", "version": "8.0.34", "sha512": "5084826e136048a0a6e3d00b4f11b63fb5e6400079cfec1919bbaf054f439bcc6b8d2d59bf573a8c7054ad17210cf0bf5095d7b7518a4db1f50bbbc942ee7604" },
+    { "id": "NETStandard.Library", "version": "2.0.3", "sha512": "e78f0cea69c14895b1b089644077dbce8631a626055d96522f4d29e061d8bfc3e48aa1419e74faf265b998612c03f721f5f0cef4690f824150a5689764dee601" },
+    { "id": "Newtonsoft.Json", "version": "13.0.3", "sha512": "99b252bc77d1c5f5f7b51fd4ea7d5653e9961d7b3061cf9207f8643a9c7cc9965eebc84d6467f2989bb4723b1a244915cc232a78f894e8b748ca882a7c89fb92" },
+    { "id": "NuGet.Common", "version": "6.13.2", "sha512": "0a1c90dfea85b3f23261545ea1f0e3f0976b690aadf816b9ad016f7b7f7e9424647783e239b62f8c412920bf93ea2d89e36bcede93aaee6200191eabd5f23c84" },
+    { "id": "NuGet.Configuration", "version": "6.13.2", "sha512": "917da28cc4123d9ab1e938afffb9982ff565421df484e8235246ff469bbe7727c352f678a40b1834caa434e04460a643b50f76022b80f61cc8456ba05d8031e0" },
+    { "id": "NuGet.Credentials", "version": "6.13.2", "sha512": "c7e1ff247facb582e01be1c0a0c33b7ab284e5629c47006dcab8d497897c7331ab98641892e7f46d1b7012a34c27789453dd804850eff9ed5960b0022869c411" },
+    { "id": "NuGet.Frameworks", "version": "6.13.2", "sha512": "a0ca1571e0f95ad48170e7fbf6a01f929a70865219701eff42ee23fccf001991593fe26b53ff4a49c9b9d2b0a2f8c4da082fab2059218dc069599c7636b3f86e" },
+    { "id": "NuGet.Packaging", "version": "6.13.2", "sha512": "330c8bb3ec8013e330ed3be3036d6f3092842ec9fea6010459f581baebea6a934b16a7b0f3722400b6d185b015db82024ee507c946035404f6d20bf0ad9cf859" },
+    { "id": "NuGet.Protocol", "version": "6.13.2", "sha512": "19ef7097a74bad5bbbddfc89e9e2a07187fe61b5fbf9f68b6b5e6d6607a1b635a448cc3aaf3b91c40b23d2fdcbea43d1cd1ad2889a3a6f74f11ae9dff5ed7806" },
+    { "id": "NuGet.Versioning", "version": "6.13.2", "sha512": "2054ba3a3835a45f93f26c7b4e368cb2ddde101427232ff2e30b981c2b37619138e34b0d9620328c7d1630c52f069fed249b5e2ca89063e7ea39a193f90e801d" },
+    { "id": "System.Buffers", "version": "4.5.1", "sha512": "80da6158e55b9bcf7e0b5e6379b9cf45a632914f037b53c5bf5609576e3cd7821f7861956b73d74470d2d0c2e56dd235a5ef4ca6ffe7e192b820dc2d023aaff2" },
+    { "id": "System.Buffers", "version": "4.6.1", "sha512": "aaf7bf745c040b07a14969599a992bae521e0130afa3f1f0da4a3232b515703072e605c042b9f05fca47128aa08fc0e092b5ae596d43ad06c5aa831ba3e16fae" },
+    { "id": "System.Collections.Immutable", "version": "8.0.0", "sha512": "057a9591c22b8629afbde9baab60a15a4b96e976188abbdbe85961beec1a32806a05da5caf89de84904a3fae53c38d14a9c50cea80e8383b1e70cd328d9e8053" },
+    { "id": "System.Formats.Asn1", "version": "6.0.0", "sha512": "eb660feb32e7be616d148deb8f26dbae749e2ba8474026857c925fa0d850aab1132413de852b9c43123242ce56f861815bfae94970ffd0da8d5bb9adb4859784" },
+    { "id": "System.Formats.Asn1", "version": "8.0.1", "sha512": "066308a53e92126161627b52c968c4575e2e4dd3e3d757323f36aa9f79ebfafe267114ada51439837b227a776f00369f80e19ebc07482820e6c28a89eb3910ee" },
+    { "id": "System.IO.FileSystem.AccessControl", "version": "5.0.0", "sha512": "45a6b5446faa06612e90974bd7d542d9a1480c0583c0237e8732ffbceff1b70a6e12c23792145e7613bd00041bda26745b83d73008ee71a46da5c7a40a4568d3" },
+    { "id": "System.IO.Hashing", "version": "10.0.12", "sha512": "6a398cdcfa9db790ce4712ef0eb4ea219524dbf6ca5b84a4dcd059269d993e513dbe4defda958fe0c0da1157d7419bf5387d5875391cc0ef428bee1d5a9d7707" },
+    { "id": "System.Memory", "version": "4.5.4", "sha512": "8ece5491eb0fe332bc190f40cf76b3beee0c5f996325034861be221fdb0ff02fd59e4f7020b3c4a1f29a457f76ff76c4c95d46d38555e4f48c7a3bf172d87966" },
+    { "id": "System.Memory", "version": "4.5.5", "sha512": "e8c8e536c97b94ac3443c940b30dad43cf6e97dc7a8c3d989371048fe74e168606384f5e0143bdc0d86f7783bf9fdee8417964cb3a8a5d752713e90b125172dc" },
+    { "id": "System.Memory", "version": "4.6.3", "sha512": "35770d6255a85dee5ccfdb1bf07ba8eb1d9d099558921c0ab60134d27fcca08f15e1923feffb7e108e5b3a14059597c58e3a8cf3e53aa6b8d4fda011b7b1ffb4" },
+    { "id": "System.Numerics.Vectors", "version": "4.4.0", "sha512": "81d46b509b3546b8d6dc9079a7cda162303aef1a1e14bbe1d127522168d388df2a13195b16dfd1b57c1560d73906e909fdff4e2b34104ba81a9336c97874ea1e" },
+    { "id": "System.Numerics.Vectors", "version": "4.5.0", "sha512": "9c04ec0530f608aaf801837a791b33857e2ca6d2265a6049c01fd4e972825967e709cad3070f174829b7400f608e9a641d3afc3a45d4636d4c47dd43dd0657b3" },
+    { "id": "System.Numerics.Vectors", "version": "4.6.1", "sha512": "feb92fa547943e5098ff6a985502a252c8f920a69765ccb6f924001807de980772105e408088183853524cc5835e8d3d256157f4707ec15d720b28b63308b74c" },
+    { "id": "System.Reflection.Metadata", "version": "8.0.0", "sha512": "fbab0c76426379ed01ea79b702504197b710688d283e788bbef92b90586610dddfa3f84638d685770a4068ef8645395b65ee24459cc5c14ee4497416d11c89c6" },
+    { "id": "System.Runtime.CompilerServices.Unsafe", "version": "4.5.3", "sha512": "765d87d36a7b7415dee5b6cbd3a08ead9762915fbfacfad8a205a78d4a187cec6677da2407f7f7c2d1b55fe9f8c0257925c9b0bc193d402972c323979678baab" },
+    { "id": "System.Runtime.CompilerServices.Unsafe", "version": "6.0.0", "sha512": "d4057301be4ec4936f24b9ce003b5ec4d99681ab6d9b65d5393dd38d04cdec37784aaa12c1a8b50ac3767ed878dae425749490773fec01e734f93cf1045822b3" },
+    { "id": "System.Runtime.CompilerServices.Unsafe", "version": "6.1.2", "sha512": "b76697589641900911ad33a7c37d4e0442ca1154830f962f0b73b975768716c47aebf9d14ca9b5cb722ae8dc05239bb92252ab5987dd6a7eba57e18a2a463c85" },
+    { "id": "System.Security.AccessControl", "version": "5.0.0", "sha512": "ae6b03ad029d3eb6818a6c8bb56cf4904013fa535a67b8e621b783a029dd88aa2e471e002cbc7d720381ad8bc8c6b93111a08f6ce2d271af6d974bf4d02b6c81" },
+    { "id": "System.Security.Cryptography.Cng", "version": "5.0.0", "sha512": "b6bbe402495487333eff3f5b3e71a60cbce66ef0f49752250ba829151a738c62f295382d4cfaa6f14bfbb670c14ee05039b8c4641c4d4b46c28488bacd0095f7" },
+    { "id": "System.Security.Cryptography.Pkcs", "version": "6.0.4", "sha512": "db8bba63d2ff4b9bd7a35abaa754296000efd9de8ac6585564c5a1241ec782fa193f12e56807e717e62522bb77f127c6034b43af28fa62e599149d49290979a2" },
+    { "id": "System.Security.Cryptography.ProtectedData", "version": "4.4.0", "sha512": "5b011ec6f05dfb5ef27d8edf712f9f04697e1c00c47c226e29e0c9a814fb0fa8fabcac18bdf2f21aeab6cbf326aca3910ba99b630b61ee48e29ced663e14cbde" },
+    { "id": "System.Security.Principal.Windows", "version": "5.0.0", "sha512": "44a920aaaf22b2172d41319bb57ab2b8e1a4531d5f02192a6f53a81d875125195b60ba0b5a44a45981d137fd7b0f3a65b12959b5fd97afc0578cd84ef27467cd" },
+    { "id": "System.Text.Encoding.CodePages", "version": "8.0.0", "sha512": "77dadf6b1a73eeefb50507a6d76f5e3a20e0ae7d3f550c349265ae4e0d55f0ae4f0ef1b41be08dd810798a8e01dbba74e2caac746b5158b8e23d722523d473ed" },
+    { "id": "System.Text.Encodings.Web", "version": "8.0.0", "sha512": "ba0822c38c3b658aba9495642d269e882b827e3be4ad2dc1426d8a97d3cbc5a2277c5f80847d0cb9381078af01523328c4992caa058146d5d8ee6b8a08609c32" },
+    { "id": "System.Text.Json", "version": "8.0.6", "sha512": "b38a6696de5da36d12837a1fe854a34a40a85751270a66938b5a040a7fe4194845018e03f1d607daafaa8ff27a5bfe6d3cbc6f5dfa50ed376394f0915aba06ed" },
+    { "id": "System.Threading.Tasks.Extensions", "version": "4.5.4", "sha512": "68052086e77d3c7198737a3da163d67740b7c44f93250c39659b3bf21b6547a9abf64cbf40481f5c78f24361af3aaf47d52d188b371554a0928a7f7665c1fc14" },
+    { "id": "System.ValueTuple", "version": "4.5.0", "sha512": "fa00ebb5045d12c51274f64411c551981beceb1266a8606a4731063109b95ea1f15939197bf3d2ba899db61e593dc39bfce876908bba34286823525093ae3d8e" }
   ]
 }

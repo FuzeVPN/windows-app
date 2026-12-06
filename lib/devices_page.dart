@@ -26,11 +26,10 @@ class DevicesPage extends StatelessWidget {
           ? _NoticeCard(
               icon: Icons.lock_outline,
               title: 'Connectez-vous pour gérer vos appareils',
-              message:
-                  'Vous pourrez voir les appareils associés à votre compte et retirer un accès perdu.',
+              message: 'Vous pourrez voir les appareils associés à votre compte et retirer un accès perdu.',
               actionLabel: 'Se connecter',
               onAction: () {
-                _showSignInDialog(context, controller);
+                unawaited(_showSignInDialog(context, controller));
               },
             )
           : controller.isLoadingDevices
@@ -44,9 +43,7 @@ class DevicesPage extends StatelessWidget {
           ? _NoticeCard(
               icon: Icons.cloud_off_outlined,
               title: 'Service indisponible',
-              message:
-                  controller.deviceErrorMessage ??
-                  'La liste de vos appareils ne peut pas être chargée pour le moment.',
+              message: controller.deviceErrorMessage ?? 'La liste de vos appareils ne peut pas être chargée pour le moment.',
               actionLabel: 'Réessayer',
               onAction: controller.refreshDevices,
             )
@@ -251,9 +248,8 @@ class _DeviceRow extends StatelessWidget {
                       .tr('Ajouté le {date}')
                       .replaceAll(
                         '{date}',
-                        MaterialLocalizations.of(
-                          context,
-                        ).formatMediumDate(device.createdAt!.toLocal()),
+                        MaterialLocalizations.of(context)
+                            .formatMediumDate(device.createdAt!.toLocal()),
                       ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
@@ -422,7 +418,6 @@ Future<void> _confirmRevocation(
     DeviceRevocationResult.failed =>
       controller.deviceErrorMessage ?? 'Cet appareil n’a pas pu être retiré.',
   };
-  ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(context.tr(message))));
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(context.tr(message))));
 }

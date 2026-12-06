@@ -27,7 +27,9 @@ inline bool FuzeExecutable(std::wstring_view value) {
   const auto separator = path.find_last_of(L"\\/");
   const std::wstring_view name(path.data() + (separator == std::wstring::npos ? 0 : separator + 1),
       path.size() - (separator == std::wstring::npos ? 0 : separator + 1));
-  return name == L"fuzevpn-service.exe" || name == L"fuzevpn_windows.exe";
+  // fuzevpn-tunnel.exe hosts the WireGuard tunnel service (and its sockets).
+  return name == L"fuzevpn-service.exe" || name == L"fuzevpn_windows.exe" ||
+      name == L"fuzevpn-tunnel.exe";
 }
 inline bool VpnAdapter(std::wstring_view alias, std::wstring_view description) {
   const std::wstring detail = Fold(description);

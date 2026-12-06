@@ -385,6 +385,57 @@ _TunnelIpConfiguration _parseTunnelIpConfiguration(
   );
 }
 
+/// Optional API attestation of a configuration (docs/server-authorization.md,
+/// audit M4). Dart never trusts or interprets it: it is forwarded unchanged to
+/// the service, which verifies it against its pinned keys. A missing or
+/// malformed attestation is not forwarded; when the service requires one, it
+/// then refuses the connection (fail-closed).
+class ServerAuthorization {
+  const ServerAuthorization({
+    required this.keyId,
+    required this.expires,
+    required this.signature,
+  });
+
+  final String keyId;
+  final String expires;
+  final String signature;
+
+  /// Arguments of `wireguard.connect` / `openvpn.importAndConnect`, within
+  /// the service protocol's bounds (64 / 20 / 128 characters).
+  Map<String, Object> get channelArguments => {
+    'serverAuthorizationKeyId': keyId,
+    'serverAuthorizationExpires': expires,
+    'serverAuthorizationSignature': signature,
+  };
+
+  static final _keyId = RegExp(r'^[\x21-\x2b\x2d-\x7e]{1,64}$');
+  static final _expires = RegExp(r'^[0-9]{1,20}$');
+  static final _signature = RegExp(r'^[A-Za-z0-9+/=]{1,128}$');
+
+  static ServerAuthorization? fromJson(Map<String, dynamic> json) {
+    final keyId = json['server_authorization_key_id'];
+    final rawExpires = json['server_authorization_expires'];
+    final signature = json['server_authorization_signature'];
+    final expires = rawExpires is int && rawExpires >= 0
+        ? rawExpires.toString()
+        : rawExpires;
+    if (keyId is! String ||
+        expires is! String ||
+        signature is! String ||
+        !_keyId.hasMatch(keyId) ||
+        !_expires.hasMatch(expires) ||
+        !_signature.hasMatch(signature)) {
+      return null;
+    }
+    return ServerAuthorization(
+      keyId: keyId,
+      expires: expires,
+      signature: signature,
+    );
+  }
+}
+
 class DeviceConfiguration {
   const DeviceConfiguration({
     required this.deviceId,
@@ -395,6 +446,7 @@ class DeviceConfiguration {
     required this.allowedIps,
     this.addresses = const [],
     this.ipFamilies = const [IpFamily.ipv4],
+    this.serverAuthorization,
   });
   final String deviceId;
   final String address;
@@ -404,6 +456,7 @@ class DeviceConfiguration {
   final List<String> allowedIps;
   final List<String> addresses;
   final List<IpFamily> ipFamilies;
+  final ServerAuthorization? serverAuthorization;
 
   List<String> get effectiveAddresses =>
       addresses.isEmpty ? List.unmodifiable([address]) : addresses;
@@ -431,6 +484,19 @@ class DeviceConfiguration {
       address: address,
       historicalAllowedIps: historicalAllowedIps,
     );
+    // WireGuard is a full tunnel, whatever the response form (the historical
+    // one included): exactly what the native service accepts, so that an
+    // AllowedIPs list leaving destinations outside the tunnel is refused
+    // here, at parsing, rather than at connection.
+    final allowed = tunnel.allowedIps;
+    final fullTunnel =
+        (allowed.length == 1 && allowed[0] == '0.0.0.0/0') ||
+        (allowed.length == 2 &&
+            allowed[0] == '0.0.0.0/0' &&
+            allowed[1] == '::/0');
+    if (!fullTunnel) {
+      throw const FormatException('Configuration réseau invalide.');
+    }
     return DeviceConfiguration(
       deviceId: json['device_id'] as String,
       address: address,
@@ -440,6 +506,7 @@ class DeviceConfiguration {
       allowedIps: tunnel.allowedIps,
       addresses: tunnel.addresses,
       ipFamilies: tunnel.ipFamilies,
+      serverAuthorization: ServerAuthorization.fromJson(json),
     );
   }
 }
@@ -571,6 +638,7 @@ class OpenVpnActivation {
     this.addresses = const [],
     this.allowedIps = const [],
     this.ipFamilies = const [IpFamily.ipv4],
+    this.serverAuthorization,
   });
 
   final String deviceId;
@@ -588,6 +656,7 @@ class OpenVpnActivation {
   final List<String> addresses;
   final List<String> allowedIps;
   final List<IpFamily> ipFamilies;
+  final ServerAuthorization? serverAuthorization;
 
   List<String> get effectiveAddresses =>
       addresses.isEmpty ? List.unmodifiable([address]) : addresses;
@@ -720,6 +789,7 @@ class OpenVpnActivation {
       addresses: tunnel.addresses,
       allowedIps: tunnel.allowedIps,
       ipFamilies: tunnel.ipFamilies,
+      serverAuthorization: ServerAuthorization.fromJson(json),
     );
   }
 }

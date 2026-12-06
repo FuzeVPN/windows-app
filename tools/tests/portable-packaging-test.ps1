@@ -27,6 +27,8 @@ Check (-not $text.Contains("`r") -and -not $text.Contains([string][char]0) -and 
 $reverse = @($fixture); [Array]::Reverse($reverse)
 Check ([Convert]::ToBase64String($bytes) -ceq [Convert]::ToBase64String((ConvertTo-PortableManifest '1.2.3' @(Get-PortableRuntimePaths $reverse)))) 'Manifest order is deterministic.'
 MustReject { Get-PortableRuntimePaths @($fixture | Where-Object Path -ne 'fuzevpn-service.exe') } 'Missing service must fail.'
+Check ($commonRequired -ccontains 'fuzevpn-tunnel.exe') 'The native engine cache requires the WireGuard tunnel service image.'
+MustReject { Get-PortableRuntimePaths @($fixture | Where-Object Path -ne 'fuzevpn-tunnel.exe') } 'Missing WireGuard tunnel host must fail.'
 MustReject { Get-PortableRuntimePaths @($fixture + $fixture[0]) } 'Duplicate case-insensitive payload path must fail.'
 $armFixture = @($commonRequired + @('libssl-3-arm64.dll','libcrypto-3-arm64.dll') | ForEach-Object { [pscustomobject]@{ Path=$_; Length=12; Sha256=('a'*64) } })
 $armSelected = @(Get-PortableRuntimePaths $armFixture arm64)

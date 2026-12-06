@@ -7,6 +7,8 @@
 #include <sddl.h>
 #include <shlobj.h>
 
+#include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -294,6 +296,166 @@ inline bool ValidateInstallationTarget(const std::filesystem::path& directory) {
   return target.ValidateTarget(directory);
 }
 
+namespace repair_detail {
+inline bool HandlePathIs(HANDLE handle, const std::filesystem::path& expected) {
+  std::wstring final_path(32768, L'\0');
+  const DWORD length = GetFinalPathNameByHandleW(handle, final_path.data(),
+      static_cast<DWORD>(final_path.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  if (length == 0 || length >= final_path.size()) return false;
+  final_path.resize(length);
+  if (final_path.rfind(L"\\\\?\\", 0) == 0) final_path.erase(0, 4);
+  auto value = expected.wstring();
+  while (value.size() > 2 && value.back() == L'\\') value.pop_back();
+  while (final_path.size() > 2 && final_path.back() == L'\\') final_path.pop_back();
+  return SamePath(final_path, value);
+}
+
+// Only an elevated administrator or SYSTEM token (Administrators enabled) may
+// repair machine directories. A filtered UAC token has the group deny-only.
+inline bool AdministratorToken() {
+  BYTE sid[SECURITY_MAX_SID_SIZE]{};
+  DWORD size = sizeof(sid);
+  BOOL member = FALSE;
+  return CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, sid, &size) &&
+      CheckTokenMembership(nullptr, sid, &member) && member;
+}
+
+// Enables backup/restore (inspect and rename an object whose DACL denies the
+// caller) on a private copy of the process token for this thread only; the
+// process token and other threads are unchanged.
+// An existing impersonation is never replaced (or dropped by RevertToSelf).
+class RepairPrivilegeScope final {
+ public:
+  RepairPrivilegeScope() {
+    HANDLE existing = nullptr;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &existing)) {
+      CloseHandle(existing);
+      error_ = ERROR_CANNOT_IMPERSONATE;
+      return;
+    }
+    if (GetLastError() != ERROR_NO_TOKEN) { error_ = GetLastError(); return; }
+    if (!ImpersonateSelf(SecurityImpersonation)) { error_ = GetLastError(); return; }
+    impersonating_ = true;
+    HANDLE token = nullptr;
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, TRUE, &token)) {
+      error_ = GetLastError();
+      return;
+    }
+    bool all = true;
+    for (const wchar_t* name : {L"SeBackupPrivilege", L"SeRestorePrivilege"}) {
+      TOKEN_PRIVILEGES privileges{};
+      privileges.PrivilegeCount = 1;
+      privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+      if (!LookupPrivilegeValueW(nullptr, name, &privileges.Privileges[0].Luid) ||
+          !AdjustTokenPrivileges(token, FALSE, &privileges, 0, nullptr, nullptr) ||
+          GetLastError() == ERROR_NOT_ALL_ASSIGNED) all = false;
+    }
+    CloseHandle(token);
+    if (all) ready_ = true;
+    else error_ = ERROR_PRIVILEGE_NOT_HELD;
+  }
+  ~RepairPrivilegeScope() { if (impersonating_) RevertToSelf(); }
+  RepairPrivilegeScope(const RepairPrivilegeScope&) = delete;
+  RepairPrivilegeScope& operator=(const RepairPrivilegeScope&) = delete;
+  bool ready() const { return ready_; }
+  DWORD error() const { return error_; }
+
+ private:
+  bool impersonating_ = false;
+  bool ready_ = false;
+  DWORD error_ = ERROR_SUCCESS;
+};
+
+inline bool RenameAside(HANDLE handle, const std::filesystem::path& path) {
+  FILETIME now{};
+  GetSystemTimeAsFileTime(&now);
+  for (unsigned attempt = 0; attempt < 3; ++attempt) {
+    wchar_t suffix[64]{};
+    swprintf_s(suffix, L".untrusted-%08lx%08lx-%lx-%u", now.dwHighDateTime,
+               now.dwLowDateTime, GetCurrentProcessId(), attempt);
+    const std::wstring target = (path.parent_path() / (path.filename().wstring() + suffix)).wstring();
+    const size_t bytes = target.size() * sizeof(wchar_t);
+    std::vector<BYTE> storage(sizeof(FILE_RENAME_INFO) + bytes + sizeof(wchar_t));
+    auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
+    rename->ReplaceIfExists = FALSE;
+    rename->RootDirectory = nullptr;
+    rename->FileNameLength = static_cast<DWORD>(bytes);
+    memcpy(rename->FileName, target.c_str(), bytes);
+    if (SetFileInformationByHandle(handle, FileRenameInfo, rename,
+                                   static_cast<DWORD>(storage.size()))) return true;
+    const DWORD error = GetLastError();
+    if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS) return false;
+  }
+  return false;
+}
+}  // namespace repair_detail
+
+// Elevated repair of a fixed machine directory that an ordinary account may
+// have created before FuzeVPN (C:\ProgramData is writable by Users). Works by
+// handle only, never follows a reparse point and never recurses or changes
+// children. A directory that is not already owned by SYSTEM/Administrators
+// with a protected DACL is renamed aside with everything it holds; *renamed
+// then asks the caller to create it afresh. It is never re-permissioned in
+// place: handles opened before a repair keep the rights they were granted
+// (an owner's WRITE_DAC, a child left open), so an in-place repair could be
+// undone by whoever pre-created it. When renaming is impossible (a handle
+// without delete sharing, an open descendant), the repair fails and the
+// caller keeps its original rejection; a later attempt may succeed. This is
+// the same policy as the MSI (installer/protected_data_directories.h).
+// The caller must still re-validate the result by handle.
+inline bool RepairPrecreatedDirectory(const std::filesystem::path& path,
+                                      bool* renamed, DWORD* error = nullptr) {
+  const auto fail_with = [error](DWORD code) {
+    if (error != nullptr) *error = code;
+    SetLastError(code);
+    return false;
+  };
+  if (renamed != nullptr) *renamed = false;
+  if (renamed == nullptr || !IsCanonicalLocalAbsolutePath(path))
+    return fail_with(ERROR_INVALID_PARAMETER);
+  if (!repair_detail::AdministratorToken()) return fail_with(ERROR_ACCESS_DENIED);
+  repair_detail::RepairPrivilegeScope privileges;
+  if (!privileges.ready()) return fail_with(privileges.error());
+  // No FILE_SHARE_DELETE: a holder that refused delete sharing makes this a
+  // sharing violation, and nothing can rename the object under this handle.
+  HANDLE handle = CreateFileW(path.c_str(),
+      DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) return fail_with(GetLastError());
+  struct Handle {
+    HANDLE value;
+    ~Handle() { CloseHandle(value); }
+  } opened{handle};
+  BY_HANDLE_FILE_INFORMATION info{};
+  FILE_BASIC_INFO basic{};
+  if (!GetFileInformationByHandle(handle, &info) ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+      !GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)) ||
+      (basic.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+      (basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+      !repair_detail::HandlePathIs(handle, path)) return fail_with(ERROR_ACCESS_DENIED);
+  PSECURITY_DESCRIPTOR current = nullptr;
+  const DWORD queried = GetSecurityInfo(handle, SE_FILE_OBJECT,
+      OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr,
+      nullptr, &current);
+  if (queried != ERROR_SUCCESS) return fail_with(queried);
+  const bool already_protected = IsProtectedDescriptor(current, true);
+  LocalFree(current);
+  if (already_protected) {
+    if (error != nullptr) *error = ERROR_SUCCESS;
+    return true;  // Nothing to repair; the caller's re-validation decides.
+  }
+  if (!repair_detail::RenameAside(handle, path)) {
+    const DWORD code = GetLastError();
+    return fail_with(code == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : code);
+  }
+  *renamed = true;
+  if (error != nullptr) *error = ERROR_SUCCESS;
+  return true;
+}
+
 // Machine-owned tunnel configuration must not traverse an interactive user's
 // profile. Existing untrusted objects are rejected, never repaired by pathname.
 // Only fixed targets/operations and system error numbers may cross into reports.
@@ -354,7 +516,8 @@ class ProtectedRuntimeDirectory final {
         valid = failure->Set(component.second, "create", GetLastError());
         break;
       }
-      if (!Pin(root, false, component.second, failure)) {
+      if (!Pin(root, false, component.second, failure) &&
+          (!create || !RepairComponent(root, &security, component.second, failure))) {
         valid = false;
         break;
       }
@@ -366,6 +529,23 @@ class ProtectedRuntimeDirectory final {
   const std::filesystem::path& path() const { return directory_; }
 
  private:
+  // The SYSTEM/elevated writer repairs a component pre-created by an ordinary
+  // account (ProgramData lets Users create folders), then re-validates it by
+  // handle. A reparse point or any failure keeps the original rejection.
+  bool RepairComponent(const std::filesystem::path& path, SECURITY_ATTRIBUTES* security,
+                       const char* target, RuntimeStorageFailure* failure) {
+    const RuntimeStorageFailure rejected = *failure;
+    bool renamed = false;
+    if (!RepairPrecreatedDirectory(path, &renamed)) {
+      *failure = rejected;
+      return false;
+    }
+    if (renamed && !CreateDirectoryW(path.c_str(), security))
+      return failure->Set(target, "create", GetLastError());
+    *failure = {};
+    return Pin(path, false, target, failure);
+  }
+
   bool Pin(const std::filesystem::path& path, bool ancestor,
            const char* target, RuntimeStorageFailure* failure) {
     HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL,

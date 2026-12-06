@@ -176,6 +176,10 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelMode", Kind::text, false, 16},
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      // Optional API attestation of the configuration (server_authorization.h).
+      {"serverAuthorizationKeyId", Kind::text, false, 64},
+      {"serverAuthorizationExpires", Kind::text, false, 20},
+      {"serverAuthorizationSignature", Kind::text, false, 128},
   };
   constexpr Field openvpn[] = {
       {"certificatePem", Kind::text, true, 128 * 1024},
@@ -196,6 +200,9 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelMode", Kind::text, false, 16},
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      {"serverAuthorizationKeyId", Kind::text, false, 64},
+      {"serverAuthorizationExpires", Kind::text, false, 20},
+      {"serverAuthorizationSignature", Kind::text, false, 128},
   };
   bool valid = false;
   if (method == "wireguard.prepareConnection" || method == "openvpn.prepareConnection") {
@@ -211,6 +218,10 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
   } else if (method == "openvpn.importAndConnect") {
     valid = reader.Arguments(openvpn, std::size(openvpn));
   } else if (method == "broker.shutdown" || method == "diagnostics.collectSnapshot" ||
+             // Stop-only: disconnects both protocols and releases ownership.
+             method == "broker.releaseRuntime" ||
+             // Out-of-band channel only; a no-op on the request pipe.
+             method == "broker.cancelConnect" ||
              method == "wireguard.isConnected" || method == "openvpn.isConnected" ||
              method == "wireguard.isNetworkProtectionActive" ||
              method == "openvpn.isNetworkProtectionActive" ||

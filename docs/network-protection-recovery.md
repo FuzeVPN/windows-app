@@ -3,9 +3,15 @@
 Le kill switch conserve sa politique si l’interface ou le moteur privilégié
 s’arrête. Les exceptions de l’interface graphique et du tunnel sont
 temporaires : elles disparaissent avec le processus qui les a autorisées. Au
-démarrage suivant, le moteur restaure une protection préparée et le compte
-Windows propriétaire, puis attend une nouvelle connexion ou une déconnexion
-explicite. Il ne réutilise aucune ancienne exception d’interface tunnel.
+démarrage suivant, le moteur restaure une protection préparée, puis attend une
+nouvelle connexion ou une déconnexion explicite. Il ne réutilise aucune
+ancienne exception d’interface tunnel. Le compte Windows propriétaire n’est
+restauré que si son tunnel avait été établi (voir « Poste partagé »).
+
+Sans kill switch, rien n’est persistant : la politique n’existe que pendant
+qu’un tunnel est établi, dans la session WFP dynamique du moteur, et
+disparaît avec ce tunnel ou avec le moteur (voir « Kill switch désactivé »).
+Un redémarrage ou un plantage ne laisse alors aucun blocage.
 
 Pour rétablir l’accès réseau sans VPN, ouvrir FuzeVPN avec le même compte
 Windows et choisir **Déconnecter**. Fermer la fenêtre, quitter l’interface
@@ -21,8 +27,15 @@ délai dépassé, ni une annulation qui échoue, ni la fermeture de la fenêtre 
 le font. **Déconnecter** reste disponible pendant une connexion, une
 reconnexion automatique ou un renouvellement de certificat : l’opération en
 cours est annulée, puis le tunnel est arrêté et la protection retirée.
-L’annulation prend effet au retour de l’appel en cours, que rien n’interrompt ;
-l’interface affiche « Déconnexion en cours » jusque-là et n’annonce « Non
+L’interface envoie d’abord `cancelConnect` au moteur par un canal séparé, que
+seul le compte propriétaire de la connexion (ou un administrateur élevé) peut
+utiliser. Les deux moteurs cessent alors d’attendre : WireGuard n’essaie plus
+d’autre point de terminaison et interrompt l’attente de l’adaptateur, du
+service ou de la poignée de main ; OpenVPN interrompt son attente de 25 s. Ils
+nettoient la tentative comme un échec, conservent la protection préparée et
+renvoient `connection_cancelled`. Un moteur plus ancien répond qu’il n’a rien
+annulé, et l’annulation prend alors effet au retour de l’appel en cours.
+L’interface affiche « Déconnexion en cours » jusque-là et n’annonce « Non
 protégé » qu’après avoir relu l’absence des deux tunnels et des deux
 protections. Après une telle demande, FuzeVPN ne se connecte ni ne se
 reconnecte plus de lui-même jusqu’à la prochaine connexion demandée par
@@ -49,8 +62,37 @@ La confirmation **Quitter FuzeVPN** n’est jamais désactivée.
   **Déconnecter** pour réessayer. Un second appui sur **Quitter FuzeVPN**,
   pendant l’arrêt ou après son échec, ferme immédiatement : la protection
   alors conservée est signalée à la prochaine ouverture, comme décrit
-  ci-dessous. **Annuler** laisse l’application ouverte ; un arrêt déjà demandé
-  se termine quand même.
+  ci-dessous ; la fenêtre de confirmation prévient que le kill switch peut
+  continuer à bloquer Internet après la fermeture. **Annuler** laisse
+  l’application ouverte ; un arrêt déjà demandé se termine quand même.
+- Fermeture de session ou arrêt de Windows : une copie portable (ou de mode
+  inconnu) dont le VPN est engagé effectue la même déconnexion explicite, sous
+  une raison de blocage d’arrêt, à la réception de `WM_ENDSESSION` confirmant
+  la fin de session (accusé attendu 3 s, nettoyage borné à 20 s). Rien n’est
+  fait à `WM_QUERYENDSESSION` : si l’arrêt est annulé, le VPN et son kill
+  switch restent en place. Une copie installée laisse le VPN à son service.
+
+## Changement de compte et identité VPN
+
+La connexion à un compte, ou le changement de compte, est refusée tant qu’un
+tunnel est établi, qu’une protection est conservée ou de statut inconnu,
+qu’une commande VPN, un arrêt, une vérification, une révocation d’appareil ou
+une mise à jour est en cours (« Déconnectez le VPN avant de vous connecter à
+votre compte. »). Pendant la connexion au compte, aucune commande VPN autre
+qu’un arrêt ne démarre et les reconnexions en attente sont annulées. Côté
+moteur, le remplacement de l’identité WireGuard refuse lui-même avec le code
+`tunnel_active` dès qu’il devrait arrêter ou libérer quelque chose : service
+de tunnel autre qu’arrêté, politique WireGuard préparée ou promue, état du
+service ou de la protection illisible. Rien n’est alors arrêté ni retiré. Si
+l’interface ne voit ensuite aucun tunnel ni protection, elle passe en erreur
+avec l’action **Déconnecter**, qui arrête les deux moteurs et lève le refus.
+
+**Se déconnecter et oublier cet appareil** (fenêtre du compte) révoque
+l’appareil côté serveur, arrête les deux tunnels, efface l’identité VPN et le
+profil locaux, puis ferme la session. Un refus du serveur ne change rien.
+La déconnexion simple du compte conserve l’identité VPN pour une reconnexion
+ultérieure et révoque la session côté serveur ; une révocation qui échoue est
+conservée et rejouée plus tard.
 
 ## Interface ouverte sans moteur privilégié
 
@@ -84,20 +126,101 @@ phase préparée, pour ce protocole.
   développement.
 - Si l’intention appartient à un autre compte Windows, la déconnexion est
   refusée sans invite d’élévation. Seul ce compte, ou la récupération
-  administrateur décrite plus bas, peut retirer le blocage.
+  administrateur décrite plus bas, peut retirer le blocage. Une intention
+  laissée par une tentative de connexion dont le tunnel n’a jamais été établi
+  n’appartient à personne : tout compte peut la retirer par **Déconnecter**
+  (la lecture renvoie alors le compte de l’interface elle-même).
 
 À l’arrêt du moteur, une politique encore active est ramenée à sa base
 préparée, sans exception d’interface ni de tunnel, et conservée. Une politique
 déjà retirée par une déconnexion explicite n’est pas réinstallée.
 
+## Poste partagé : moteur détenu par un autre compte
+
+Le service libère de lui-même le moteur et le kill switch persistant d’un
+compte Windows qui n’a plus de session :
+
+- 30 s après la fermeture de la dernière session du compte propriétaire. Un
+  arrêt, un redémarrage, une mise en veille, une hibernation ou un démarrage
+  rapide (Fast Startup) ne déclenchent pas cette libération : la protection
+  est conservée.
+- Environ 5 s après l’ouverture de session d’un autre compte alors que le
+  propriétaire n’a aucune session (par exemple après un redémarrage).
+
+Le propriétaire ne devient durable qu’une fois son tunnel établi (audit M6,
+troisième remède). L’intention persistée d’une tentative de connexion
+(préparation avec le kill switch) ne nomme aucun compte ; la promotion au
+tunnel y inscrit le propriétaire, et toute nouvelle tentative l’efface de
+nouveau. Le propriétaire n’est inscrit qu’après la validation des exceptions
+du tunnel, par une seconde réécriture de la partie persistante : une
+promotion qui échoue à mi-chemin laisse l’intention sans propriétaire, et un
+échec de cette réécriture laisse le tunnel actif avec une intention toujours
+sans propriétaire (un redémarrage restaure alors un blocage sans verrou, jamais
+l’inverse). Pendant la vie du moteur, la tentative appartient au compte qui l’a
+lancée. Après un redémarrage, un plantage ou une relance du service :
+
+- une politique dont le tunnel avait été établi revient avec son propriétaire,
+  comme décrit ci-dessus ;
+- une politique dont le tunnel n’a jamais été établi garde son blocage
+  machine (traitement fail-closed : le kill switch armé reste appliqué, sans
+  exception d’interface ni de tunnel), mais aucun compte n’en est
+  propriétaire. Tout compte peut la retirer par **Déconnecter**, la remplacer
+  par sa propre connexion, ou faire une requête ponctuelle (identité, clé)
+  sans se l’approprier. Rien ne la libère automatiquement : la libération à la
+  fermeture de session ne s’applique qu’à un propriétaire, et la libération
+  administrateur n’est pas nécessaire.
+
+Une ancienne version (1.3.1 ou antérieure) lit une telle intention comme
+endommagée : après un retour arrière pendant une tentative de connexion, son
+moteur refuse de démarrer et le blocage reste en place jusqu’à la
+récupération administrateur.
+
+Dans tous les autres cas, une interface élevée ne peut pas arrêter le moteur
+d’un autre compte par une simple déconnexion. Seule la récupération explicite
+le permet : l’action « libération administrateur » de l’interface relance
+`fuzevpn_windows.exe --fuzevpn-release-runtime` élevé (invite UAC rattachée à
+la fenêtre FuzeVPN), qui appelle la méthode de service `broker.releaseRuntime`.
+Le service ne l’accorde qu’à un jeton élevé de BUILTIN\Administrators ; il
+déconnecte alors les deux protocoles et retire le moteur et le kill switch
+persistant de l’autre compte. Elle n’existe pas en mode portable.
+
+## Mise à jour intégrée
+
+La mise à jour proposée par l’application lève le kill switch avant de lancer
+l’installateur ou l’assistant portable : après la vérification de la
+publication et du téléchargement signé, elle effectue une déconnexion
+explicite (tunnel arrêté, protections retirées, absence des deux tunnels et
+des deux protections relue) et ne lance l’installation qu’ensuite. Jusqu’à la
+prochaine connexion VPN, le trafic passe donc sans protection VPN. La fenêtre
+de confirmation de l’installation le dit. Si l’arrêt échoue, la mise à jour
+n’est pas lancée et le blocage est conservé. Si la mise à jour est abandonnée,
+la reconnexion automatique qu’elle avait suspendue est rétablie, sauf si
+l’utilisateur a arrêté le VPN entre-temps, si la session a changé ou si la
+reconnexion automatique est désactivée.
+
+Un paquet de mise à jour n’est accepté que si son éditeur correspond aux
+binaires FuzeVPN en cours d’exécution (nom, clé publique de la racine,
+identité Artifact Signing) et si son statut de révocation est connu ; hors
+ligne, la mise à jour est reportée.
+
 ## Installation, réparation et désinstallation
 
-Une mise à niveau, une réparation ou son annulation conserve la protection
-pendant le remplacement des fichiers. Le service relancé restaure son état
-avant d’accepter des requêtes. Une désinstallation complète retire uniquement
-les règles possédées par FuzeVPN lors de sa validation finale. Un échec de
-suppression conserve le blocage et rétablit la porte de maintenance pour
-permettre une réparation ultérieure.
+Une mise à niveau, une réparation ou son annulation lancée hors de
+l’application conserve la protection pendant le remplacement des fichiers. Le
+service relancé restaure son état avant d’accepter des requêtes. Pendant
+l’installation, une action différée de l’installeur met à niveau un pilote
+ovpn-dco plus ancien que celui embarqué ; le service le fait aussi à chaque
+démarrage, sans attendre une connexion OpenVPN. L’installeur crée
+`%ProgramData%\FuzeVPN` et `%ProgramData%\FuzeVPN-Updates` par handle, au
+mieux ; le moteur reste l’autorité et revalide ou remplace ces dossiers à
+chaque usage.
+
+Une désinstallation complète retire uniquement les règles possédées par
+FuzeVPN lors de sa validation finale. Un échec de suppression conserve le
+blocage et rétablit la porte de maintenance pour permettre une réparation
+ultérieure. Elle retire aussi les adaptateurs ovpn-dco créés par FuzeVPN et,
+si aucun autre produit OpenVPN n’est enregistré, les paquets de pilote
+inutilisés ; elle renvoie 3010 si ce retrait demande un redémarrage.
 
 ## Récupération administrateur si la copie portable a disparu
 
@@ -142,12 +265,207 @@ Ne pas remplacer cette commande par l’élévation d’une copie déplacée de
 `fuzevpn-service.exe` : ce dernier charge les bibliothèques du moteur VPN et
 n’est pas le point d’entrée de récupération autonome.
 
-## Portée des protections sélectives
+## Kill switch désactivé
 
-Lorsque le kill switch est désactivé, la protection WebRTC bloque l’UDP hors
-du tunnel, et la protection DNS bloque les ports distants 53 et 853. WebRTC
-peut aussi utiliser TCP/TLS ; le DNS peut utiliser HTTPS. Le kill switch doit
-être activé pour couvrir également ces transports hors tunnel.
+Le kill switch ne décide que de ce qui se passe **sans tunnel**. Tant qu’un
+tunnel est établi, la politique est la même avec ou sans kill switch :
+
+- IPv4, IPv6 et trafic transféré (voir plus bas) ne sortent que par
+  l’interface du tunnel. Un réseau hostile qui annonce un sous-réseau
+  « on-link » ou des routes DHCP option 121 plus spécifiques (attaque de type
+  TunnelVision) ne fait donc plus sortir de trafic en clair : il est bloqué.
+- Seules sortent hors du tunnel les exceptions configurées par l’utilisateur
+  (tunnel fractionné, réseau local en mode exclusion), le moteur (transport VPN
+  et résolution d’amorçage), DHCP et la découverte de voisins IPv6.
+- Conséquence : sans tunnel fractionné, le réseau local n’est pas joignable
+  pendant la connexion, kill switch ou non. Pour l’autoriser, activer
+  l’exclusion avec l’accès au réseau local.
+- Les protections DNS et WebRTC sélectives sont englobées : tout ce qu’elles
+  bloquaient hors du tunnel l’est désormais. Elles n’installent plus de filtre
+  propre.
+
+Sans kill switch :
+
+- la préparation d’une connexion n’installe rien : le trafic sort sans VPN
+  pendant la connexion et la reconnexion ;
+- toute la politique du tunnel vit dans la session WFP dynamique : aucun
+  filtre persistant, aucune intention lisible par l’interface. Elle disparaît
+  avec **Déconnecter**, avec la tentative de connexion suivante du même
+  protocole (qui remplace ce tunnel), ou avec le moteur (arrêt, plantage,
+  redémarrage de Windows). DNS, UDP et IPv6 ne restent donc jamais coupés
+  après un redémarrage ou un plantage ;
+- elle disparaît aussi avec le tunnel lui-même, sans **Déconnecter** : le
+  moteur vérifie chaque seconde l’interface protégée et retire la politique
+  dès que cette interface n’existe plus (service de tunnel WireGuard arrêté
+  ou planté, carte supprimée) ou que son lien reste coupé pendant trois
+  vérifications consécutives (l’adaptateur ovpn-dco subsiste et signale
+  seulement son lien coupé après un événement fatal). Une coupure plus brève
+  ne retire rien ; un état d’interface illisible conserve le blocage. Une
+  lecture d’état retire aussi immédiatement la politique d’une interface
+  supprimée. La connexion suivante, manuelle comme automatique, joint donc
+  l’API sans dépendre d’une préparation ;
+- un échec de ce retrait laisse un état inconnu (aucun filtre ne s’applique
+  plus) et le moteur retente à la vérification suivante ;
+- jusqu’à la version 1.3.1, les blocages DNS, UDP et IPv6 de ce mode étaient
+  persistants alors que l’exception du tunnel était dynamique. Au démarrage
+  suivant, le moteur retire cette ancienne politique avant d’accepter une
+  requête ; un échec de ce retrait conserve le blocage et empêche le
+  démarrage, comme toute restauration en échec.
+
+## Trafic transféré : WSL2, Hyper-V, Docker, partage de connexion
+
+Le trafic qu’un invité WSL2 en mode NAT, une machine virtuelle Hyper-V ou
+Docker sur un commutateur NAT ou « Default Switch », ou un appareil utilisant
+le partage de connexion envoie est routé par l’hôte sans passer par les
+couches ALE. FuzeVPN le filtre aux couches `IPFORWARD` (IPv4 et IPv6) :
+
+- kill switch activé : blocage persistant de tout trafic transféré, dès la
+  préparation, après un plantage et au redémarrage (dès que BFE charge la
+  politique) ; avec le tunnel, autorisation dynamique du trafic dont
+  l’interface de réception ou d’émission est celle du tunnel ;
+- kill switch désactivé : même blocage, dynamique, pendant le tunnel
+  seulement ;
+- le trafic propre à l’hôte classé « pass-through » (hôte faible) reste
+  soumis à la seule décision ALE ;
+- tunnel fractionné : une plage exclue ou le réseau local autorisé est
+  joignable depuis l’invité (destination dans la plage ; réponses : source
+  dans la plage et destination privée). En inclusion, les plages listées ne
+  sont transférées que par le tunnel, le reste par la carte physique.
+
+Limites connues :
+
+- les couches `IPFORWARD` n’exposent aucun port : le blocage DNS du tunnel
+  fractionné ne s’applique pas au trafic transféré. Un invité peut donc
+  interroger en clair un résolveur situé dans une plage exclue (ou, en
+  inclusion, hors des plages listées) ;
+- démarrage de Windows : avec le kill switch, deux filtres de démarrage
+  (`BOOTTIME`) bloquent tout trafic transféré aux couches `IPFORWARD` avant
+  que BFE charge la politique persistante. WFP ne documente aucune
+  restriction de couche pour ces filtres, mais leur acceptation et leur
+  application à ces couches n’ont pas été observées sur une machine réelle :
+  ils sont ajoutés après la validation de la politique, dans une transaction
+  séparée, et un refus ne fait que priver de cette couverture (la politique
+  reste complète, aucun échec n’est signalé). À valider en VM ;
+- un commutateur Hyper-V **externe** (pont vers la carte physique) et le mode
+  réseau **mirrored** de WSL2 font sortir le trafic de l’invité sans le
+  router par la pile IP de l’hôte : aucun filtre `IPFORWARD` ni ALE ne le
+  voit. FuzeVPN n’agit pas sur ces invités : ils n’utilisent pas non plus le
+  tunnel de l’hôte quand il est établi. Utiliser le mode NAT de WSL2 et un
+  commutateur NAT ou « Default Switch », ou un VPN dans l’invité. Options
+  évaluées et écartées :
+  - les couches vSwitch de WFP (`FWPM_LAYER_INGRESS_VSWITCH_*`) ne voient le
+    trafic que si l’extension « Microsoft Windows Filtering Platform » est
+    activée sur chaque commutateur, ce que l’utilisateur ou un administrateur
+    peut défaire, et ne s’appliquent pas au mode mirrored ;
+  - le pare-feu Hyper-V (`MSFT_NetFirewallHyperVRule`,
+    `Set-NetFirewallHyperVVMSetting -DefaultOutboundAction`) n’existe qu’à
+    partir de Windows 11 22H2, ne s’applique qu’aux machines d’un créateur
+    enregistré (en pratique WSL, `{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}`),
+    pas aux machines Hyper-V classiques d’un commutateur externe, et une
+    stratégie d’entreprise peut ignorer les règles locales
+    (`AllowLocalFirewallRules`). Ses règles vivent dans le magasin du pare-feu
+    Windows, hors du fournisseur WFP de FuzeVPN : elles ne peuvent pas être
+    posées ni retirées dans la même transaction que le kill switch, ne
+    disparaissent pas avec le moteur et devraient être retirées séparément
+    par chaque chemin de récupération (déconnexion, plantage, maintenance,
+    désinstallation), sous peine de couper durablement WSL. Changer l’action
+    sortante par défaut écraserait en outre un réglage de l’utilisateur. Sans
+    machine virtuelle pour valider ce comportement, il n’est pas implémenté ;
+- services de l’hôte pour ses réseaux internes : tant que le confinement
+  bloque IPv4 hors tunnel (kill switch pendant la connexion, ou tunnel établi
+  avec ou sans kill switch), seuls le serveur DHCP (port 67, depuis le port
+  client 68, et ses réponses) et le proxy DNS (port local 53, UDP et TCP) de
+  l’hôte restent joignables, par le seul hôte de services système
+  (`svchost.exe`) et seulement depuis ses interfaces internes
+  (`network_protection_host_services.h`). Une interface est interne si elle
+  est active, n’est ni la boucle locale ni le tunnel, ne porte aucune route
+  par défaut (IPv4 ou IPv6) et a une adresse IPv4, et si elle est une carte
+  Ethernet ou Wi-Fi virtuelle (côté hôte d’un commutateur Hyper-V interne ou
+  NAT, dont « Default Switch » et WSL2, point d’accès mobile) ou porte
+  l’adresse du partage de connexion (`ScopeAddress` de `SharedAccess`,
+  192.168.137.1 par défaut). La carte physique et l’hôte d’un commutateur
+  externe, qui portent la route par défaut, n’en font jamais partie. Le
+  paquet doit en outre arriver par une interface interne (condition
+  `IP_ARRIVAL_INTERFACE`), et les réponses du serveur DHCP en repartir
+  (`IP_NEXTHOP_INTERFACE`) : l’ICS et la NAT Hyper-V activent le transfert sur
+  leurs interfaces, ce qui fait accepter par l’hôte, sur la carte physique, un
+  paquet destiné à une adresse interne (hôte faible) ; un poste du réseau
+  local qui route vers 192.168.137.1 par la carte physique n’atteint donc
+  aucun de ces services. Ces
+  autorisations sont locales (couches ALE) : rien de plus n’est transféré vers
+  la carte physique, et les requêtes que le proxy DNS envoie lui-même restent
+  confinées au tunnel. Elles ne vivent que dans la session dynamique (un
+  identifiant d’interface n’est jamais réutilisé après un redémarrage ou un
+  plantage, qui retombent sur le blocage). Limites : la liste des interfaces
+  est lue à chaque installation de la politique (préparation, promotion,
+  reconnexion) ; un commutateur créé ensuite n’est couvert qu’à la suivante.
+  Une carte virtuelle d’un autre produit sans route par défaut admettrait ces
+  deux services s’ils y écoutaient. IPv6 (DHCPv6 serveur) n’est pas ouvert. À
+  valider en VM ;
+- le passage effectif de la NAT WinNAT/ICS par les couches `IPFORWARD` doit
+  être confirmé en machine virtuelle, comme les autres transitions système.
+
+## Exceptions par application
+
+- Moteur privilégié, résolution d’amorçage : DNS sortant vers le port 53
+  (UDP, repli TCP), vers tout résolveur puisqu’ils suivent les cartes réseau.
+  Seule exception du moteur dans la base persistante.
+- Transport VPN (UDP du moteur et, pour WireGuard, de l’hôte du service de
+  tunnel) : limité aux points de terminaison de la connexion en cours, en
+  sortie comme en entrée (adresse et port). Le service les déclare pour chaque
+  demande de connexion autorisée, avant que le moteur arme sa politique
+  (`DeclareNetworkProtectionEngineEndpoints`) : l’endpoint WireGuard tel quel,
+  l’adresse OpenVPN avec le port fixe du profil généré (1194, une seule
+  directive `remote`, pas de liste). La déclaration ne vaut que pour sa
+  demande : la préparation (`PrepareNetworkProtection`) que le moteur exécute
+  pendant cette demande la lie à sa tentative, et le service la retire à la
+  fin de la demande (`WithdrawNetworkProtectionEngineEndpoints`). Une demande
+  refusée, annulée ou qui échoue avant la préparation ne change donc rien ;
+  une déclaration mal formée ou absente n’en laisse aucune. Une préparation
+  sans déclaration (la préparation de l’interface avant sa demande de
+  connexion, une reconnexion depuis le cache) reprend les points de
+  terminaison de la dernière tentative de ce protocole dont le tunnel a été
+  établi, qui est celle que le cache de reconnexion contient. Cette
+  autorisation vit dans la session
+  dynamique et change dans la même transaction que les autres exceptions ; un
+  plantage ne laisse que la résolution d’amorçage. Un nom d’hôte WireGuard
+  n’épingle que son port, à toute adresse, jusqu’à ce que le moteur remplace
+  les points de terminaison par les adresses résolues
+  (`ApplyNetworkProtectionEngineEndpoints`, qui ne reconstruit que la session
+  dynamique de la politique active, dans la même phase, candidat d’abord : un
+  échec garde la session précédente et toutes ses exceptions). Le moteur
+  WireGuard l’appelle dès sa résolution, avant le premier candidat
+  (`ConnectTunnel`) ; s’il échoue, la connexion échoue sans démarrer de
+  tunnel et la politique préparée reste en place. Les caches de
+  reconnexion ne vivent qu’en mémoire du service, comme ces liaisons : aucune
+  reconnexion depuis le cache n’a lieu après un redémarrage du service. Tant
+  qu’aucune demande de connexion d’un protocole n’a atteint sa préparation
+  dans le processus, son transport garde l’ancienne autorisation (tout UDP).
+  Aucune connexion TCP
+  entrante, aucun autre port TCP, aucun ICMP.
+- Interface, phase préparée seulement : HTTPS sortant (TCP 443) vers les
+  adresses de l’API que le résolveur d’amorçage du moteur lui a renvoyées,
+  ou vers toute adresse tant qu’aucune n’est connue. Une nouvelle adresse
+  étend l’exception en place, sans jamais la réduire. Ni DNS, ni UDP, ni
+  connexion entrante. Si l’extension échoue, le moteur ne transmet à
+  l’interface que les adresses que l’exception admet déjà
+  (`RecordNetworkProtectionApiAddresses`, paramètre `permitted`), et échoue
+  s’il n’en reste aucune, plutôt que de lui donner une adresse bloquée.
+
+## Descripteurs de sécurité WFP
+
+Deux descripteurs, protégés contre l’héritage, n’accordent l’écriture qu’à
+SYSTEM et aux administrateurs élevés. Le fournisseur, le sous-calque et tous
+les filtres appliqués utilisent le descripteur de gestion, illisible pour les
+autres comptes. Seul le filtre d’intention ajoute la lecture pour tous les
+comptes, afin que l’interface non élevée lise l’intention conservée.
+
+Jusqu’à la version 1.3.1, le fournisseur et le sous-calque recevaient eux
+aussi la lecture pour tous, et leur création laisse intact un objet existant.
+Avant chaque installation, hors transaction comme WFP l’exige, le moteur
+réapplique donc la DACL de gestion à ceux qui existent déjà
+(`RefreshManagementDescriptors`). Un échec n’installe rien et conserve la
+politique en place.
 
 ## Tunnel fractionné
 
@@ -164,8 +482,17 @@ défaut sont refusées.
     physique relevée à la connexion. La reconnexion la met à jour.
 - **Inclusion** : seules les plages listées passent par le VPN, moins
   l’adresse du serveur VPN. OpenVPN ignore alors un `redirect-gateway` poussé.
-  Si le serveur ne fournit pas d’IPv6, une plage IPv6 incluse n’a aucune route
-  dans le tunnel : bloquée avec le kill switch, elle sort sans VPN sinon.
+  Les plages listées sont bloquées hors du tunnel avec ou sans kill switch :
+  - si le serveur ne fournit pas d’IPv6, une plage IPv6 incluse n’a aucune
+    route dans le tunnel : elle est injoignable, jamais envoyée en clair. Les
+    deux moteurs joignent ces plages à leur réponse de connexion sous le code
+    stable `split_tunnel_ranges_unrouted` (`SplitTunnelUnroutedPrefixes`), et
+    l’interface affiche un avis après la connexion ;
+  - l’adresse du serveur, retirée des routes pour éviter une boucle, n’est
+    joignable en clair que par le moteur. Si elle provient d’un DNS local
+    falsifié qui la fait pointer vers une adresse listée (TunnelCrack
+    « ServerIP »), le trafic des applications vers cette adresse échoue au
+    lieu de fuir.
 - **Réseau local** (exclusion seulement) : liste fixe de plages non routables
   (RFC 1918, link-local, ULA et multidiffusion locale), jamais « le
   sous-réseau annoncé ». Un réseau hostile ne peut donc pas élargir
@@ -179,11 +506,13 @@ défaut sont refusées.
 Côté WFP, les exceptions sont des filtres de la session dynamique, en deux
 plages de poids :
 - poids 0xE : blocage du DNS, du réseau local quand son accès est désactivé
-  et, en inclusion avec kill switch, des plages protégées ;
+  et, en inclusion avec ou sans kill switch, des plages protégées ;
 - poids 0xD : autorisation des plages exclues ou du trafic hors inclusion.
 
 Ces plages se situent sous les autorisations moteur et interface VPN (0xF), et
-au-dessus de la base persistante (poids automatique).
+au-dessus des blocages de base (poids automatique), persistants avec le kill
+switch, dynamiques sans. Les règles d’adresse sont reproduites aux couches
+`IPFORWARD` (voir « Trafic transféré »).
 
 Avec le kill switch, les exceptions restent actives pendant la préparation et
 la reconnexion : comportement de Mullvad et PIA. En inclusion, les plages
@@ -224,7 +553,23 @@ Les tests `network_filters`, `native_security` et `runtime_network_recovery`
 utilisent des adaptateurs Windows simulés. Ils couvrent la persistance après
 perte de tous les handles, le retrait des exceptions UI/tunnel, la restauration
 du propriétaire, les échecs de transaction, la maintenance et les conditions
-de récupération administrateur. Une validation en machine virtuelle reste
+de récupération administrateur. `network_filters` couvre aussi le trafic
+transféré, le confinement au tunnel sans kill switch et sa disparition au
+plantage ou avec son interface (supprimée, lien coupé durablement, coupure
+brève, état illisible, échec puis reprise du retrait), le retrait au
+démarrage d’une ancienne politique sans kill switch, les plages incluses
+jamais envoyées en clair, la portée des exceptions par application, les
+adresses transmises après une extension refusée et le descripteur lisible par
+tous limité au filtre d’intention, y compris sur un fournisseur et un
+sous-calque hérités de 1.3.1, le propriétaire durable seulement après
+l’établissement du tunnel (bloc restauré sans propriétaire sinon), le
+transport limité aux points de terminaison déclarés, les services DHCP et DNS
+de l’hôte sur ses seules interfaces internes et les filtres de démarrage du
+trafic transféré, refus compris. La détection réelle de la suppression d’un
+adaptateur WireGuardNT et de la coupure du lien ovpn-dco reste à confirmer en
+machine virtuelle.
+Le modèle de filtrage de ce test combine les conditions d’un même champ par
+OU et celles de champs différents par ET, comme WFP. Une validation en machine virtuelle reste
 nécessaire pour mesurer les paquets réels au démarrage Windows, à l’arrêt de
 BFE et lors des transitions entre fournisseurs WFP. Les documents Microsoft
 décrivent différemment le chargement des filtres persistants d’un fournisseur

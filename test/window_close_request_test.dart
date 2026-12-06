@@ -18,12 +18,14 @@ void main() {
   // Dart side has answered that call.
   Future<void> native(String method) {
     final answered = Completer<void>();
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .handlePlatformMessage(
-          channel.name,
-          codec.encodeMethodCall(MethodCall(method)),
-          (_) => answered.complete(),
-        );
+    unawaited(
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            channel.name,
+            codec.encodeMethodCall(MethodCall(method)),
+            (_) => answered.complete(),
+          ),
+    );
     return answered.future;
   }
 

@@ -5,7 +5,17 @@ if(NOT DEFINED SOURCE_ROOT OR NOT DEFINED BUNDLE_DIR)
 endif()
 set(CORE "${SOURCE_ROOT}/third_party/openvpn3-core")
 set(WIREGUARD "${SOURCE_ROOT}/third_party/wireguard/1.1")
-set(DCO "${SOURCE_ROOT}/third_party/openvpn-dco/2.8.13")
+# The ovpn-dco payload follows the single pin in tools/dependency-pins.json.
+file(READ "${SOURCE_ROOT}/tools/dependency-pins.json" DEPENDENCY_PINS)
+string(JSON DCO_VERSION ERROR_VARIABLE DCO_PIN_ERROR GET "${DEPENDENCY_PINS}" openvpn_dco version)
+if(DCO_PIN_ERROR OR NOT DCO_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "tools/dependency-pins.json has no valid openvpn_dco version.")
+endif()
+string(JSON DCO_DIRECTORY ERROR_VARIABLE DCO_PIN_ERROR GET "${DEPENDENCY_PINS}" openvpn_dco directory)
+if(DCO_PIN_ERROR OR NOT DCO_DIRECTORY STREQUAL "third_party/openvpn-dco/${DCO_VERSION}")
+  message(FATAL_ERROR "tools/dependency-pins.json openvpn_dco directory does not match its version.")
+endif()
+set(DCO "${SOURCE_ROOT}/${DCO_DIRECTORY}")
 set(LICENSE_DIR "${BUNDLE_DIR}/licenses")
 file(MAKE_DIRECTORY "${LICENSE_DIR}")
 configure_file("${SOURCE_ROOT}/third_party/miniz/LICENSE"
@@ -16,6 +26,10 @@ configure_file("${SOURCE_ROOT}/third_party/tray_manager/FUZEVPN-PATCHES.md"
   "${LICENSE_DIR}/tray_manager-local-changes.md" COPYONLY)
 configure_file("${SOURCE_ROOT}/THIRD_PARTY_NOTICES.md"
   "${BUNDLE_DIR}/THIRD_PARTY_NOTICES.md" COPYONLY)
+# The Windows runner is derived from the Flutter templates (BSD-3-Clause),
+# whose notice must accompany binary redistributions (MSI and portable ZIP).
+configure_file("${SOURCE_ROOT}/licenses/Flutter-BSD-3-Clause.txt"
+  "${LICENSE_DIR}/Flutter-BSD-3-Clause.txt" COPYONLY)
 configure_file("${WIREGUARD}/NOTICE.md"
   "${LICENSE_DIR}/WireGuard-NOTICE.md" COPYONLY)
 configure_file("${WIREGUARD}/NOTICE.md"
@@ -37,8 +51,8 @@ if(OPENVPN_ENABLED)
     "${BUNDLE_DIR}/openvpn-dco/NOTICE.md" COPYONLY)
   configure_file("${DCO}/LICENSE.txt"
     "${BUNDLE_DIR}/openvpn-dco/LICENSE.txt" COPYONLY)
-  configure_file("${DCO}/source-2.8.13.zip"
-    "${BUNDLE_DIR}/openvpn-dco/source-2.8.13.zip" COPYONLY)
+  configure_file("${DCO}/source-${DCO_VERSION}.zip"
+    "${BUNDLE_DIR}/openvpn-dco/source-${DCO_VERSION}.zip" COPYONLY)
   configure_file("${CORE}/LICENSES/MPL-2.0.txt"
     "${LICENSE_DIR}/OpenVPN3-MPL-2.0.txt" COPYONLY)
   configure_file("${CORE}/FUZEVPN-PINNED-VERSION.txt"

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fuzevpn_ipc {
@@ -91,12 +92,15 @@ struct Win32Api {
                            BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0;
   }
   static DWORD ProcessId() { return GetCurrentProcessId(); }
+  // `first` creates the name (FILE_FLAG_FIRST_PIPE_INSTANCE: never joins a
+  // pipe someone else created); later instances join it. Every instance has
+  // the same security descriptor and instance limit.
   static HANDLE CreatePipe(const wchar_t* name, DWORD buffer_size,
-                           SECURITY_ATTRIBUTES* security) {
+                           SECURITY_ATTRIBUTES* security, DWORD instances, bool first) {
     return CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED |
-        FILE_FLAG_FIRST_PIPE_INSTANCE,
+        (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        1, buffer_size, buffer_size, 0, security);
+        instances, buffer_size, buffer_size, 0, security);
   }
   static void ClosePipe(HANDLE pipe) { CloseHandle(pipe); }
 };
@@ -253,27 +257,71 @@ class PublishedPipe final {
   PublishedPipe() = default;
   PublishedPipe(const PublishedPipe&) = delete;
   PublishedPipe& operator=(const PublishedPipe&) = delete;
+  static constexpr DWORD kMaximumInstances = 8;
   HANDLE pipe() const { return pipe_; }
+  // Every instance, the first included, in creation order.
+  std::vector<HANDLE> pipes() const {
+    std::vector<HANDLE> all;
+    if (pipe_ != INVALID_HANDLE_VALUE) all.push_back(pipe_);
+    all.insert(all.end(), extra_.begin(), extra_.end());
+    return all;
+  }
   bool Create(DWORD maximum_payload, SECURITY_ATTRIBUTES* security) {
-    if (pipe_ != INVALID_HANDLE_VALUE || maximum_payload == 0 || maximum_payload > 1024 * 1024) {
+    return Create(maximum_payload, security,
+                  [](HANDLE, const std::wstring&) { return true; }, [](HANDLE) {});
+  }
+  template <typename Arm, typename Disarm>
+  bool Create(DWORD maximum_payload, SECURITY_ATTRIBUTES* security, Arm&& arm,
+              Disarm&& disarm) {
+    return Create(maximum_payload, security, 1, std::forward<Arm>(arm),
+                  std::forward<Disarm>(disarm));
+  }
+  // `arm(pipe, name)` runs once each instance exists and before the name is
+  // published: the server arms its listen there, so no client can reach an
+  // instance nobody listens on (audit M5). `disarm(pipe)` runs before each
+  // pipe is closed on a later failure, so a pending listen is drained first.
+  // `instances` (1 to kMaximumInstances) instances share one random name: the
+  // first creates it exclusively, the others join it with the same security
+  // descriptor; all exist and are armed before the publication.
+  template <typename Arm, typename Disarm>
+  bool Create(DWORD maximum_payload, SECURITY_ATTRIBUTES* security, DWORD instances,
+              Arm&& arm, Disarm&& disarm) {
+    if (pipe_ != INVALID_HANDLE_VALUE || maximum_payload == 0 || maximum_payload > 1024 * 1024 ||
+        instances == 0 || instances > kMaximumInstances) {
       SetLastError(ERROR_INVALID_PARAMETER); return false;
     }
     record_.process_id = Api::ProcessId();
     if (record_.process_id == 0) { SetLastError(ERROR_INVALID_DATA); return false; }
     DWORD error = ERROR_GEN_FAILURE;
+    std::wstring name;
     for (unsigned attempt = 0; attempt < 3; ++attempt) {
       if (!Api::Random(&record_.nonce)) { SetLastError(ERROR_GEN_FAILURE); return false; }
-      const std::wstring name = PipeName(record_);
-      pipe_ = Api::CreatePipe(name.c_str(), maximum_payload, security);
+      name = PipeName(record_);
+      pipe_ = Api::CreatePipe(name.c_str(), maximum_payload, security, instances, true);
       if (pipe_ != INVALID_HANDLE_VALUE) break;
       error = GetLastError();
       if (error != ERROR_ACCESS_DENIED && error != ERROR_PIPE_BUSY) break;
     }
     if (pipe_ == INVALID_HANDLE_VALUE) { SetLastError(error); return false; }
-    if (!Store<Api>::Publish(record_, &error)) {
-      Api::ClosePipe(pipe_); pipe_ = INVALID_HANDLE_VALUE;
-      SetLastError(error); return false;
+    const std::wstring& published_name = name;
+    if (!arm(pipe_, published_name)) {
+      error = GetLastError();
+      return Abandon(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error, disarm);
     }
+    while (extra_.size() + 1 < instances) {
+      const HANDLE instance =
+          Api::CreatePipe(name.c_str(), maximum_payload, security, instances, false);
+      if (instance == INVALID_HANDLE_VALUE) {
+        error = GetLastError();
+        return Abandon(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error, disarm);
+      }
+      extra_.push_back(instance);
+      if (!arm(instance, published_name)) {
+        error = GetLastError();
+        return Abandon(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error, disarm);
+      }
+    }
+    if (!Store<Api>::Publish(record_, &error)) return Abandon(error, disarm);
     published_ = true;
     return true;
   }
@@ -281,13 +329,29 @@ class PublishedPipe final {
     const DWORD previous = GetLastError();
     if (published_) Store<Api>::ClearOwn(record_);
     published_ = false;
+    for (const HANDLE instance : extra_) Api::ClosePipe(instance);
+    extra_.clear();
     if (pipe_ != INVALID_HANDLE_VALUE) Api::ClosePipe(pipe_);
     pipe_ = INVALID_HANDLE_VALUE;
     SetLastError(previous);
   }
 
  private:
+  // Unpublished failure: every created instance is disarmed, then closed.
+  template <typename Disarm>
+  bool Abandon(DWORD error, Disarm& disarm) {
+    for (const HANDLE instance : extra_) disarm(instance);
+    disarm(pipe_);
+    for (const HANDLE instance : extra_) Api::ClosePipe(instance);
+    extra_.clear();
+    Api::ClosePipe(pipe_);
+    pipe_ = INVALID_HANDLE_VALUE;
+    SetLastError(error);
+    return false;
+  }
+
   HANDLE pipe_ = INVALID_HANDLE_VALUE;
+  std::vector<HANDLE> extra_;
   Record record_;
   bool published_ = false;
 };

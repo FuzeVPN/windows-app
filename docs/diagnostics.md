@@ -36,10 +36,13 @@ tokens, keys, tunnel configurations or raw API bodies. On Windows it lives in
 From version **1.0.7**, **Diagnostics** has one **Diagnostic** action. It runs
 available checks, reads the bounded current and rotated application trace,
 collects the sanitized native trace, and queries the Windows Service Control
-Manager directly. It prepares one complete report. The **Diagnostics** tab also
-holds the automatic error report switch. When that switch is on, the complete
-report is sent with the active account as soon as it is collected; otherwise it
-stays on the device until the user presses **Send**, once per collected report.
+Manager directly. It prepares one complete report, with the checks, the
+service state, traffic counters and technical logs. The complete report always
+stays on the device until the user presses **Send**, once per collected report,
+which is why it is tagged `manual`. The automatic switch in the **Diagnostics**
+tab covers only short error reports, which carry no traffic counters or logs;
+up to 1.3.1, the switch also sent the complete report as soon as it was
+collected.
 **Copy** places the complete document on the clipboard, with or without an
 account. The service observation remains available when the broker is broken;
 it does not start a service, elevate, disconnect or repair the VPN. During a VPN
@@ -99,6 +102,18 @@ Do not attach application-storage exports, account identifiers, tokens, VPN
 keys, real tunnel configurations, private API responses or unredacted user
 logs. Review screenshots and report content before sharing. Use the private
 process in [SECURITY.md](../SECURITY.md) for a potential vulnerability.
+
+Uncaught Dart errors (framework and platform dispatcher) are recorded by
+category only, as area `app`, event `uncaught_error`, without message or
+stack, and the interface keeps running. Native codes added by the 1.3.1 audit
+remediation are `tunnel_active` (identity change refused while a tunnel or
+protection is active; reported as `login_requires_disconnect` in support
+reports), `connection_cancelled` (connection cancelled by the user), and stage
+`server_authorization` with a fixed `reason` when the service refuses a
+configuration ([server authorization](server-authorization.md)). The native
+event `config_removal_failed` (area `wireguard`) stays in the local native
+trace; support reports do not carry it until the backend's closed vocabulary
+accepts it.
 
 Automated tests inject storage and native-bridge doubles. Use an isolated test
 profile from [development](development.md) when running them locally.

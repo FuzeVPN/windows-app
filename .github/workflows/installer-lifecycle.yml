@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Installer lifecycle
+
+# Builds unsigned DevTest installers for two versions and repackages the
+# base payload to exercise same-version upgrades through both EXE and MSI.
+# The disposable hosted runner also checks patch upgrade, repair, uninstall,
+# and service, file and directory state. Installer logs are retained.
+#
+# The signed release upgrade is advisory and requires a verifiable MSI.
+# A release newer than the candidate is skipped.
+on:
+  push:
+    branches: [main]
+  # Two full builds plus WiX from source: pull requests only when something
+  # that ends up in, or builds, the MSI changes. main always runs.
+  pull_request:
+    paths:
+      - 'installer/**'
+      - 'tools/**'
+      - 'windows/**'
+      - 'third_party/**'
+      - 'licenses/**'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/installer-lifecycle.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-lifecycle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lifecycle:
+    name: EXE and MSI install, upgrade, repair and uninstall (x64 DevTest)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
+    env:
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Verified public downloads and vcpkg ABI-keyed binaries only, as in ci.yml.
+      - name: Restore public dependency cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .toolchain/downloads
+            .toolchain/vcpkg-binary-cache
+            .toolchain/pub-cache
+          key: installer-${{ runner.os }}-x64-${{ hashFiles('tools/dependency-pins.json', 'third_party/openvpn3-core/vcpkg.json', 'third_party/openvpn3-core/vcpkg-configuration.json', 'third_party/openvpn3-core/fuzevpn-vcpkg-overlays/**', 'pubspec.lock') }}
+
+      - name: Prepare pinned public dependencies and WiX from source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tools\bootstrap-windows.ps1 -Architecture x64 -IncludeInstaller
+
+      - name: Build the base and upgrade installers (x64 DevTest)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pins = Get-Content -LiteralPath tools/dependency-pins.json -Raw | ConvertFrom-Json
+          $wixRoot = Join-Path $env:GITHUB_WORKSPACE '.toolchain/wix-source/build'
+          $installer = @{
+            Architecture = 'x64'; DevTest = $true
+            WixPath = Join-Path $wixRoot 'wix/Release/publish/wix/wix.dll'
+            BalExtensionPath = Join-Path $wixRoot 'Bal.wixext/Release/netstandard2.0/WixToolset.BootstrapperApplications.wixext.dll'
+            UtilExtensionPath = Join-Path $wixRoot 'Util.wixext/Release/netstandard2.0/WixToolset.Util.wixext.dll'
+            DotNetPath = Join-Path $env:GITHUB_WORKSPACE ".toolchain/dotnet-sdk-$($pins.dotnet.version)/dotnet.exe"
+          }
+          .\tools\build-windows-multiarch.ps1 -Architecture x64 -DevTest -Offline
+          .\tools\build-windows-installer.ps1 @installer -OutputDirectory (Join-Path $env:GITHUB_WORKSPACE 'dist/ci-lifecycle/base')
+          .\tools\build-windows-installer.ps1 @installer -SkipNativeBuild `
+            -OutputDirectory (Join-Path $env:GITHUB_WORKSPACE 'dist/ci-lifecycle/same-version')
+          # The upgrade package differs only by its version: bump the patch
+          # (and build number) in this disposable checkout and rebuild.
+          $pubspec = Join-Path $env:GITHUB_WORKSPACE 'pubspec.yaml'
+          $text = [IO.File]::ReadAllText($pubspec)
+          $match = [regex]::Match($text, '(?m)^version:\s*(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?\s*$')
+          if (-not $match.Success) { throw 'pubspec.yaml has no three-part version.' }
+          $build = if ($match.Groups[4].Success) { [int]$match.Groups[4].Value + 1 } else { 1 }
+          $next = "version: $($match.Groups[1].Value).$($match.Groups[2].Value).$([int]$match.Groups[3].Value + 1)+$build"
+          [IO.File]::WriteAllText($pubspec, $text.Remove($match.Index, $match.Length).Insert($match.Index, $next))
+          Write-Host "Upgrade package: $next"
+          .\tools\build-windows-multiarch.ps1 -Architecture x64 -DevTest -Offline
+          .\tools\build-windows-installer.ps1 @installer -OutputDirectory (Join-Path $env:GITHUB_WORKSPACE 'dist/ci-lifecycle/upgrade')
+
+      - name: Verify same-version EXE and MSI upgrades, patch upgrade, repair and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = @(Get-ChildItem -LiteralPath dist/ci-lifecycle/base -Filter 'FuzeVPN-*-x64-DEVTEST-UNSIGNED.msi')
+          $sameVersion = @(Get-ChildItem -LiteralPath dist/ci-lifecycle/same-version -Filter 'FuzeVPN-*-x64-DEVTEST-UNSIGNED.msi')
+          $upgrade = @(Get-ChildItem -LiteralPath dist/ci-lifecycle/upgrade -Filter 'FuzeVPN-*-x64-DEVTEST-UNSIGNED.msi')
+          if ($base.Count -ne 1 -or $sameVersion.Count -ne 1 -or $upgrade.Count -ne 1) { throw 'Expected one MSI per packaging step.' }
+          .\tools\tests\installer-lifecycle-test.ps1 -Scenario Lifecycle -BaseMsi $base[0].FullName `
+            -SameVersionMsi $sameVersion[0].FullName -UpgradeMsi $upgrade[0].FullName `
+            -LogDirectory (Join-Path $env:GITHUB_WORKSPACE 'dist/ci-lifecycle/logs')
+
+      # Advisory: the x64 MSI of the latest published release, used only if
+      # it carries the expected valid Authenticode signature and matches the
+      # release's SHA256SUMS.txt. No release or no MSI asset: skipped. A
+      # failure here is reported on the step but does not fail the job.
+      - name: Fetch the previous released MSI when available
+        id: previous
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $directory = Join-Path $env:RUNNER_TEMP 'previous-release'
+          New-Item -ItemType Directory -Force $directory | Out-Null
+          $release = gh release view --repo $env:GITHUB_REPOSITORY --json tagName,assets 2>$null | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $null -eq $release) { Write-Host '::notice::No published release: upgrade from a release skipped.'; $global:LASTEXITCODE = 0; exit 0 }
+          $asset = @($release.assets | Where-Object { $_.name -match '^FuzeVPN-\d+\.\d+\.\d+-x64\.msi$' })
+          if ($asset.Count -ne 1) { Write-Host "::notice::Release $($release.tagName) has no single x64 MSI: upgrade from a release skipped."; exit 0 }
+          if (-not ($release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' })) { throw "Release $($release.tagName) has an MSI but no SHA256SUMS.txt to verify it." }
+          gh release download $release.tagName --repo $env:GITHUB_REPOSITORY --dir $directory --pattern $asset[0].name --pattern 'SHA256SUMS.txt'
+          if ($LASTEXITCODE -ne 0) { throw 'Release download failed.' }
+          $msi = Join-Path $directory $asset[0].name
+          $expected = @()
+          foreach ($line in Get-Content -LiteralPath (Join-Path $directory 'SHA256SUMS.txt')) {
+            $entry = [regex]::Match($line, '^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($asset[0].name) + '\s*$')
+            if ($entry.Success) { $expected += $entry.Groups[1].Value }
+          }
+          if ($expected.Count -ne 1 -or (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ine $expected[0]) { throw 'The released MSI does not match SHA256SUMS.txt.' }
+          $signature = Get-AuthenticodeSignature -LiteralPath $msi
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -cne 'CN=FuzeVPN, O=FuzeVPN, L=Valenciennes, S=Nord, C=FR') {
+            throw "The released MSI is not validly signed by FuzeVPN ($($signature.Status))."
+          }
+          "msi=$msi" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Runs after the mandatory scenario has uninstalled everything (the
+      # script refuses to start on a machine with FuzeVPN installed).
+      - name: Upgrade from the previous release (advisory)
+        if: steps.previous.outcome == 'success' && steps.previous.outputs.msi != ''
+        continue-on-error: true
+        shell: pwsh
+        env:
+          PREVIOUS_RELEASE_MSI: ${{ steps.previous.outputs.msi }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = @(Get-ChildItem -LiteralPath dist/ci-lifecycle/same-version -Filter 'FuzeVPN-*-x64-DEVTEST-UNSIGNED.msi')
+          $upgrade = @(Get-ChildItem -LiteralPath dist/ci-lifecycle/upgrade -Filter 'FuzeVPN-*-x64-DEVTEST-UNSIGNED.msi')
+          if ($base.Count -ne 1 -or $upgrade.Count -ne 1) { throw 'Expected exactly one MSI per candidate.' }
+          $releaseName = [IO.Path]::GetFileNameWithoutExtension($env:PREVIOUS_RELEASE_MSI)
+          $candidate = if ($base[0].BaseName -eq "$releaseName-DEVTEST-UNSIGNED") { $base[0] } else { $upgrade[0] }
+          .\tools\tests\installer-lifecycle-test.ps1 -Scenario PreviousRelease -PreviousReleaseMsi $env:PREVIOUS_RELEASE_MSI `
+            -UpgradeMsi $candidate.FullName -LogDirectory (Join-Path $env:GITHUB_WORKSPACE 'dist/ci-lifecycle/logs')
+
+      - name: Keep msiexec logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-lifecycle-logs
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            dist/ci-lifecycle/logs/
+            dist/ci-lifecycle/*/msi-tables.json

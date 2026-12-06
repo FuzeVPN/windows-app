@@ -525,6 +525,11 @@ class AutomaticStore extends SecureStore {
 
 class AutomaticWireGuard extends WireGuardBridge
     with NativeProtectionStatusFixture {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   bool failConnect = false;
   bool failDisconnect = false;
   bool reportDisconnected = false;
@@ -590,6 +595,11 @@ class AutomaticWireGuard extends WireGuardBridge
 
 class AutomaticOpenVpn extends OpenVpnBridge
     with NativeProtectionStatusFixture {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   bool connected = false;
   bool protectionActive = false;
   bool failDisconnect = false;

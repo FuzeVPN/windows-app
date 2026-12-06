@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+import '../core/openvpn_bridge.dart';
+import '../core/secure_store.dart';
+import '../core/split_tunnel.dart';
+import '../core/window_bridge.dart';
+import '../core/wireguard_bridge.dart';
+import '../l10n/app_localizations.dart';
+import 'controller_trace.dart';
+
+/// The user's preferences: appearance and language, protocol, network
+/// protections, split tunneling, Windows integration and the favorite and
+/// recent locations. Owns their values, their startup load and their
+/// serialized, durable writes; [AppController] decides when a change is
+/// allowed (for example only while disconnected) and what it triggers.
+class AppPreferences {
+  AppPreferences({
+    required this._store,
+    required this._window,
+    required this._notify,
+    required this._isDisposed,
+  });
+
+  final SecureStore _store;
+  final WindowBridge _window;
+  final void Function() _notify;
+  final bool Function() _isDisposed;
+
+  ThemeMode themeMode = ThemeMode.light;
+  AppLanguage language = AppLanguage.system;
+  VpnProtocolPreference protocolPreference = VpnProtocolPreference.wireGuard;
+  VpnProtocol vpnProtocol = VpnProtocol.wireGuard;
+  bool killSwitchEnabled = true;
+  bool dnsProtectionEnabled = true;
+  bool webRtcProtectionEnabled = true;
+  bool automaticReconnectEnabled = true;
+  SplitTunnelSettings splitTunnel = SplitTunnelSettings.disabled;
+  bool launchWithWindows = false;
+  bool autoConnectOnLaunch = false;
+  bool windowsNotificationsEnabled = true;
+  Set<String> favoriteLocationIds = <String>{};
+  List<String> recentLocationIds = <String>[];
+  String? securitySettingsError;
+  String? splitTunnelSettingsError;
+  String? experienceSettingsError;
+
+  /// Writes reserved and not yet durable: no connection starts meanwhile.
+  int experienceWritesPending = 0;
+  int securityWritesPending = 0;
+
+  /// Each family of preferences is written strictly in order.
+  Future<void> experienceWriteQueue = Future.value();
+  Future<void> securityWriteQueue = Future.value();
+
+  SecuritySettings get securitySettings => SecuritySettings(
+    killSwitch: killSwitchEnabled,
+    dnsProtection: dnsProtectionEnabled,
+    webRtcProtection: webRtcProtectionEnabled,
+    automaticReconnect: automaticReconnectEnabled,
+  );
+
+  void applySecuritySettings(SecuritySettings value) {
+    killSwitchEnabled = value.killSwitch;
+    dnsProtectionEnabled = value.dnsProtection;
+    webRtcProtectionEnabled = value.webRtcProtection;
+    automaticReconnectEnabled = value.automaticReconnect;
+  }
+
+  /// Gives both engines the protections and split tunnel of the next
+  /// connection.
+  void configureNative(WireGuardBridge wireguard, OpenVpnBridge openVpn) {
+    wireguard.configureNetworkProtection(
+      killSwitch: killSwitchEnabled,
+      dnsProtection: dnsProtectionEnabled,
+      webRtcProtection: webRtcProtectionEnabled,
+    );
+    openVpn.configureNetworkProtection(
+      killSwitch: killSwitchEnabled,
+      dnsProtection: dnsProtectionEnabled,
+      webRtcProtection: webRtcProtectionEnabled,
+    );
+    wireguard.configureSplitTunnel(splitTunnel);
+    openVpn.configureSplitTunnel(splitTunnel);
+  }
+
+  /// Reads every saved preference at startup. An unreadable value keeps its
+  /// default; unreadable security settings keep the secure defaults and
+  /// say so, and unreadable split-tunnel settings leave it off.
+  Future<void> load() async {
+    final savedTheme = await traceOptionalLoad(
+      _store.themeMode(),
+      stage: 'preferences_theme',
+    );
+    themeMode = switch (savedTheme) {
+      'dark' => ThemeMode.dark,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.light,
+    };
+    final savedProtocol = await traceOptionalLoad(
+      _store.vpnProtocol(),
+      stage: 'preferences_protocol',
+    );
+    protocolPreference = switch (savedProtocol) {
+      'auto' => VpnProtocolPreference.automatic,
+      'openvpn' => VpnProtocolPreference.openVpn,
+      _ => VpnProtocolPreference.wireGuard,
+    };
+    vpnProtocol = switch (protocolPreference) {
+      VpnProtocolPreference.openVpn => VpnProtocol.openVpn,
+      VpnProtocolPreference.automatic ||
+      VpnProtocolPreference.wireGuard => VpnProtocol.wireGuard,
+    };
+    final securityClock = Stopwatch()..start();
+    traceControllerPhase('startup', 'preferences_security', 'begin');
+    try {
+      applySecuritySettings(await _store.securitySettings());
+      traceControllerPhase(
+        'startup',
+        'preferences_security',
+        'completed',
+        durationMs: securityClock.elapsedMilliseconds,
+      );
+    } catch (error) {
+      traceControllerFailure(
+        'startup',
+        'preferences_security',
+        error,
+        durationMs: securityClock.elapsedMilliseconds,
+      );
+      applySecuritySettings(SecuritySettings.secureDefaults);
+      traceControllerPhase(
+        'startup',
+        'preferences_security',
+        'fallback',
+        code: 'secure_defaults',
+      );
+      securitySettingsError = 'Les réglages de sécurité enregistrés sont illisibles. Les protections par défaut restent activées.';
+    }
+    // Split tunneling fails safe: any unreadable record leaves it off, so
+    // every destination keeps using the VPN.
+    try {
+      splitTunnel = await _store.splitTunnelSettings();
+    } catch (error) {
+      splitTunnel = SplitTunnelSettings.disabled;
+      if (error is FormatException) {
+        splitTunnelSettingsError = 'Les réglages du tunnel fractionné enregistrés sont illisibles. Il reste désactivé.';
+      }
+    }
+    launchWithWindows =
+        await traceOptionalLoad<bool>(
+          _window.isLaunchAtStartupEnabled(),
+          stage: 'windows_startup_preference',
+        ) ??
+        false;
+    autoConnectOnLaunch =
+        await traceOptionalLoad<String?>(
+          _store.autoConnectOnLaunch(),
+          stage: 'preferences_auto_connect',
+        ) ==
+        'true';
+    windowsNotificationsEnabled =
+        await traceOptionalLoad<String?>(
+          _store.windowsNotifications(),
+          stage: 'preferences_notifications',
+        ) !=
+        'false';
+    favoriteLocationIds = {
+      ...?await traceOptionalLoad<List<String>>(
+        _store.favoriteLocationIds(),
+        stage: 'preferences_favorites',
+      ),
+    };
+    recentLocationIds = [
+      ...?await traceOptionalLoad<List<String>>(
+        _store.recentLocationIds(),
+        stage: 'preferences_recent_locations',
+      ),
+    ];
+  }
+
+  /// The interface language, read once the connectivity listener runs.
+  Future<void> loadLanguage() async {
+    language = AppLanguageLocale.fromStorage(
+      await traceOptionalLoad<String?>(
+        _store.appLanguage(),
+        stage: 'preferences_language',
+      ),
+    );
+  }
+
+  /// Writes one appearance or selection preference after those already
+  /// queued; [commit] applies it only once it is durable.
+  Future<bool> persistExperience(
+    Future<void> Function() write,
+    void Function() commit,
+    String failureMessage,
+  ) async {
+    experienceWritesPending++;
+    _notify();
+    var saved = false;
+    final operation = experienceWriteQueue.then((_) async {
+      try {
+        await write();
+        if (_isDisposed()) return;
+        commit();
+        experienceSettingsError = null;
+        saved = true;
+      } catch (_) {
+        if (_isDisposed()) return;
+        experienceSettingsError = failureMessage;
+      }
+      _notify();
+    });
+    experienceWriteQueue = operation;
+    try {
+      await operation;
+      return saved;
+    } finally {
+      experienceWritesPending--;
+      if (!_isDisposed()) _notify();
+    }
+  }
+
+  /// Saves a change of the network protections after the writes already
+  /// queued. [mayStart] is checked when the write starts and [mayCommit]
+  /// before and after it; [onApplied] runs once the new values are applied.
+  Future<void> persistSecurity({
+    bool? killSwitch,
+    bool? dnsProtection,
+    bool? webRtcProtection,
+    bool? automaticReconnect,
+    required bool Function() mayStart,
+    required bool Function() mayCommit,
+    required void Function() onApplied,
+  }) {
+    // Reserve before the queue's first microtask: neither a tray action nor a
+    // connection button can capture preferences that are not durable yet.
+    securityWritesPending++;
+    final operation = securityWriteQueue.then((_) async {
+      try {
+        if (!mayStart() || !mayCommit()) return;
+        final current = securitySettings;
+        final next = SecuritySettings(
+          killSwitch: killSwitch ?? current.killSwitch,
+          dnsProtection: dnsProtection ?? current.dnsProtection,
+          webRtcProtection: webRtcProtection ?? current.webRtcProtection,
+          automaticReconnect: automaticReconnect ?? current.automaticReconnect,
+        );
+        securitySettingsError = null;
+        _notify();
+        await _store.saveSecuritySettings(next);
+        if (_isDisposed() || !mayCommit()) return;
+        applySecuritySettings(next);
+        onApplied();
+      } catch (_) {
+        if (_isDisposed()) return;
+        securitySettingsError =
+            'Les réglages de sécurité n’ont pas pu être enregistrés.';
+      } finally {
+        securityWritesPending--;
+        if (!_isDisposed()) _notify();
+      }
+    });
+    securityWriteQueue = operation;
+    _notify();
+    return operation;
+  }
+
+  /// Saves the split-tunnel preferences in the security queue: a connection
+  /// never starts with split preferences that are not durable yet.
+  Future<void> persistSplitTunnel(
+    SplitTunnelSettings value, {
+    required bool Function() mayStart,
+    required bool Function() mayCommit,
+    required void Function() onApplied,
+  }) {
+    securityWritesPending++;
+    final operation = securityWriteQueue.then((_) async {
+      try {
+        if (!mayStart() || !mayCommit()) return;
+        splitTunnelSettingsError = null;
+        _notify();
+        await _store.saveSplitTunnelSettings(value);
+        if (_isDisposed() || !mayCommit()) return;
+        splitTunnel = value;
+        onApplied();
+      } catch (_) {
+        if (_isDisposed()) return;
+        splitTunnelSettingsError =
+            'Le tunnel fractionné n’a pas pu être enregistré.';
+      } finally {
+        securityWritesPending--;
+        if (!_isDisposed()) _notify();
+      }
+    });
+    securityWriteQueue = operation;
+    _notify();
+    return operation;
+  }
+
+  bool isFavorite(Location location) =>
+      favoriteLocationIds.contains(location.id);
+
+  bool isRecent(Location location) => recentLocationIds.contains(location.id);
+
+  /// Favorites first, then recent locations, then by name.
+  List<Location> order(List<Location> locations) {
+    final result = [...locations];
+    result.sort((first, second) {
+      final firstFavorite = favoriteLocationIds.contains(first.id);
+      final secondFavorite = favoriteLocationIds.contains(second.id);
+      if (firstFavorite != secondFavorite) return firstFavorite ? -1 : 1;
+      final firstRecent = recentLocationIds.indexOf(first.id);
+      final secondRecent = recentLocationIds.indexOf(second.id);
+      if (firstRecent != secondRecent) {
+        if (firstRecent < 0) return 1;
+        if (secondRecent < 0) return -1;
+        return firstRecent.compareTo(secondRecent);
+      }
+      return first.displayName.compareTo(second.displayName);
+    });
+    return result;
+  }
+
+  Future<void> toggleFavorite(Location location) async {
+    final previous = {...favoriteLocationIds};
+    if (!favoriteLocationIds.add(location.id)) {
+      favoriteLocationIds.remove(location.id);
+    }
+    experienceSettingsError = null;
+    _notify();
+    try {
+      await _store.saveFavoriteLocationIds(favoriteLocationIds);
+    } catch (_) {
+      favoriteLocationIds = previous;
+      experienceSettingsError =
+          'Ce favori n’a pas pu être enregistré sur cet ordinateur.';
+      _notify();
+    }
+  }
+
+  /// Keeps the five most recent locations, best effort.
+  void recordRecent(String? locationId) {
+    if (locationId == null || locationId.isEmpty) return;
+    recentLocationIds = [
+      locationId,
+      ...recentLocationIds.where((item) => item != locationId),
+    ].take(5).toList(growable: false);
+    unawaited(_saveRecent());
+  }
+
+  Future<void> _saveRecent() async {
+    try {
+      await _store.saveRecentLocationIds(recentLocationIds);
+    } catch (_) {
+      // Recent locations are a convenience: an unsaved list stays in memory.
+    }
+  }
+
+  Future<void> setLaunchWithWindows(bool value) async {
+    final previous = launchWithWindows;
+    launchWithWindows = value;
+    experienceSettingsError = null;
+    _notify();
+    try {
+      await _window.setLaunchAtStartup(value);
+    } catch (_) {
+      launchWithWindows = previous;
+      experienceSettingsError =
+          'Le lancement avec Windows n’a pas pu être modifié.';
+      _notify();
+    }
+  }
+
+  /// Returns whether the new value was saved.
+  Future<bool> setAutoConnectOnLaunch(bool value) async {
+    final previous = autoConnectOnLaunch;
+    autoConnectOnLaunch = value;
+    experienceSettingsError = null;
+    _notify();
+    try {
+      await _store.saveAutoConnectOnLaunch(value);
+      return true;
+    } catch (_) {
+      autoConnectOnLaunch = previous;
+      experienceSettingsError =
+          'La connexion automatique n’a pas pu être enregistrée.';
+      _notify();
+      return false;
+    }
+  }
+
+  Future<void> setWindowsNotifications(bool value) async {
+    final previous = windowsNotificationsEnabled;
+    windowsNotificationsEnabled = value;
+    experienceSettingsError = null;
+    _notify();
+    try {
+      await _store.saveWindowsNotifications(value);
+    } catch (_) {
+      windowsNotificationsEnabled = previous;
+      experienceSettingsError =
+          'La préférence de notification n’a pas pu être enregistrée.';
+      _notify();
+    }
+  }
+}

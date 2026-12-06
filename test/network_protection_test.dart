@@ -9,6 +9,8 @@ import 'package:fuzevpn_windows/core/openvpn_bridge.dart';
 import 'package:fuzevpn_windows/core/secure_store.dart';
 import 'package:fuzevpn_windows/core/wireguard_bridge.dart';
 
+import 'support/controller_source.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -180,15 +182,12 @@ void main() {
   });
 
   test('les moteurs natifs conservent les protections par défaut', () {
-    final openVpn = File(
-      'windows/runner/openvpn_tunnel.cpp',
-    ).readAsStringSync();
-    final wireGuard = File(
-      'windows/runner/wireguard_tunnel.cpp',
-    ).readAsStringSync();
-    final options = File(
-      'windows/runner/network_protection.h',
-    ).readAsStringSync();
+    final openVpn = File('windows/runner/openvpn_tunnel.cpp')
+        .readAsStringSync();
+    final wireGuard = File('windows/runner/wireguard_tunnel.cpp')
+        .readAsStringSync();
+    final options = File('windows/runner/network_protection.h')
+        .readAsStringSync();
 
     expect(openVpn, contains('FlagOrDefault(args, "killSwitch", true)'));
     expect(openVpn, contains('FlagOrDefault(args, "dnsProtection", true)'));
@@ -223,12 +222,12 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           if (call.method == 'read' &&
-              call.arguments['key'] == 'security_settings') {
+              (call.arguments as Map)['key'] == 'security_settings') {
             return 'v2|0|1|0|0|1';
           }
           if (call.method == 'write' &&
-              call.arguments['key'] == 'security_settings') {
-            committedValue = call.arguments['value'] as String;
+              (call.arguments as Map)['key'] == 'security_settings') {
+            committedValue = (call.arguments as Map)['value'] as String;
           }
           return null;
         });
@@ -251,12 +250,12 @@ void main() {
     String? committedValue;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-          final key = call.arguments['key'];
+          final key = (call.arguments as Map)['key'];
           if (call.method == 'read' && key == 'security_settings') {
             return 'v1|0|1|0|1';
           }
           if (call.method == 'write' && key == 'security_settings') {
-            committedValue = call.arguments['value'] as String;
+            committedValue = (call.arguments as Map)['value'] as String;
           }
           return null;
         });
@@ -279,7 +278,7 @@ void main() {
     String? committedValue;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-          final key = call.arguments['key'];
+          final key = (call.arguments as Map)['key'];
           if (call.method == 'read') {
             return switch (key) {
               'kill_switch' => 'false',
@@ -290,7 +289,7 @@ void main() {
             };
           }
           if (call.method == 'write' && key == 'security_settings') {
-            committedValue = call.arguments['value'] as String;
+            committedValue = (call.arguments as Map)['value'] as String;
           }
           return null;
         });
@@ -332,46 +331,69 @@ void main() {
     },
   );
 
-  test(
-    'le moteur garde une base persistante et des exceptions dynamiques sans secret',
-    () {
-      final source = File(
-        'windows/runner/network_protection.cpp',
-      ).readAsStringSync();
-      final policy = File(
-        'windows/runner/network_protection_lifecycle.h',
-      ).readAsStringSync();
-      expect(source, contains('FWPM_SESSION_FLAG_DYNAMIC'));
-      expect(source, contains('FWPM_FILTER_FLAG_PERSISTENT'));
-      expect(source, contains('FWPM_FILTER_FLAG_BOOTTIME'));
-      expect(source, contains('FWPM_LAYER_ALE_AUTH_CONNECT_V4'));
-      expect(source, contains('FWPM_LAYER_ALE_AUTH_CONNECT_V6'));
-      expect(source, contains('FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4'));
-      expect(source, contains('FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6'));
-      expect(source, contains('FWPM_CONDITION_IP_PROTOCOL'));
-      expect(source, contains('IPPROTO_UDP'));
-      expect(policy, contains('options.web_rtc_protection'));
-      expect(
-        policy,
-        contains('options.web_rtc_protection && !options.kill_switch'),
-      );
-      expect(policy, isNot(contains('options.ipv6_protection')));
-      expect(source, contains('protection IPv6 obligatoire'));
-      expect(source, contains('protection WebRTC UDP IPv4'));
-      expect(source, isNot(contains('protection WebRTC UDP IPv6')));
-      expect(source, isNot(contains('certificatePem')));
-      expect(source, isNot(contains('tlsCryptV2ClientKey')));
-      expect(
-        policy,
-        isNot(contains('options.kill_switch || options.ipv6_protection')),
-      );
-    },
-  );
+  test('le moteur garde une base persistante et des exceptions dynamiques sans secret', () {
+    final source = File('windows/runner/network_protection.cpp')
+        .readAsStringSync();
+    final policy = File('windows/runner/network_protection_lifecycle.h')
+        .readAsStringSync();
+    expect(source, contains('FWPM_SESSION_FLAG_DYNAMIC'));
+    expect(source, contains('FWPM_FILTER_FLAG_PERSISTENT'));
+    expect(source, contains('FWPM_FILTER_FLAG_BOOTTIME'));
+    expect(source, contains('FWPM_LAYER_ALE_AUTH_CONNECT_V4'));
+    expect(source, contains('FWPM_LAYER_ALE_AUTH_CONNECT_V6'));
+    expect(source, contains('FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4'));
+    expect(source, contains('FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6'));
+    expect(source, contains('FWPM_CONDITION_IP_PROTOCOL'));
+    expect(source, contains('IPPROTO_UDP'));
+    // A tunnel confines IPv4, IPv6 and forwarded traffic whatever the kill
+    // switch (TunnelVision); without the kill switch nothing persists, so
+    // DNS and UDP are never left cut after a reboot or a crash.
+    expect(
+      policy,
+      contains('const bool confine = options.kill_switch || !prepared;'),
+    );
+    expect(policy, isNot(contains('block_dns')));
+    expect(policy, isNot(contains('block_udp')));
+    expect(policy, isNot(contains('options.ipv6_protection')));
+    expect(source, contains('protection IPv6 obligatoire'));
+    expect(source, contains('IPv4 confiné au tunnel'));
+    expect(source, isNot(contains('protection WebRTC UDP')));
+    expect(source, isNot(contains('certificatePem')));
+    expect(source, isNot(contains('tlsCryptV2ClientKey')));
+    expect(
+      policy,
+      isNot(contains('options.kill_switch || options.ipv6_protection')),
+    );
+  });
+
+  test('le trafic transféré (WSL2, Hyper-V, partage de connexion) suit la protection', () {
+    final source = File('windows/runner/network_protection.cpp')
+        .readAsStringSync();
+    expect(source, contains('FWPM_LAYER_IPFORWARD_V4'));
+    expect(source, contains('FWPM_LAYER_IPFORWARD_V6'));
+    expect(source, contains('FWPM_CONDITION_IP_FORWARD_INTERFACE'));
+    expect(source, contains('FWP_CONDITION_FLAG_IS_OUTBOUND_PASS_THRU'));
+    expect(source, contains('FuzeVPN — trafic transféré hors VPN'));
+    expect(source, contains('FuzeVPN — trafic transféré par le VPN'));
+  });
+
+  test('seul le filtre d’intention est lisible par tous les comptes', () {
+    final persistence = File('windows/runner/network_protection_persistence.h')
+        .readAsStringSync();
+    final management = RegExp(r'kManagementSddl\[\] = L"([^"]*)"')
+        .firstMatch(persistence);
+    final intent = RegExp(r'kIntentSddl\[\] = L"([^"]*)"')
+        .firstMatch(persistence);
+    expect(management, isNotNull);
+    expect(intent, isNotNull);
+    expect(management!.group(1), isNot(contains(';;;WD)')));
+    expect(intent!.group(1), contains('(A;;GR;;;WD)'));
+    expect(intent.group(1), startsWith(management.group(1)!));
+  });
 
   test('WireGuard génère une interface avec les deux adresses', () {
-    final source = File(
-      'windows/runner/wireguard_tunnel.cpp',
-    ).readAsStringSync();
+    final source = File('windows/runner/wireguard_tunnel.cpp')
+        .readAsStringSync();
 
     expect(source, contains('configuration.addresses[index]'));
     expect(source, contains('configuration.allowed_ips[1] != "::/0"'));
@@ -383,10 +405,57 @@ void main() {
     expect(source, contains('StringListArgument(*arguments, "addresses"'));
   });
 
+  test('WireGuard protège tunnel, clé et kill switch', () {
+    final source = File('windows/runner/wireguard_tunnel.cpp')
+        .readAsStringSync();
+
+    // Account change with an active session: refused, nothing released.
+    final definition = source.indexOf(
+      'bool release_network_protection = true) {',
+    );
+    expect(definition, greaterThanOrEqualTo(0));
+    final reset = source.substring(definition);
+    final guard = reset.indexOf('IsWireGuardSessionActive()');
+    expect(guard, greaterThanOrEqualTo(0));
+    expect(reset.indexOf('StopServiceForReuse('), greaterThan(guard));
+    expect(reset.indexOf('DisableNetworkProtection('), greaterThan(guard));
+    expect(source, contains('return {"tunnel_active",'));
+    // The historical API form cannot narrow AllowedIPs.
+    expect(source, contains('configuration.allowed_ips.size() != 1 ||'));
+    // The private configuration leaves disk once the service has loaded it.
+    final start = source.indexOf(
+      'StartServiceForConfig(*path, failure, attempt_deadline)',
+    );
+    // RemoveLoadedConfiguration is only called once the service is RUNNING,
+    // unlike the RemoveRestrictedConfiguration of the failure branches.
+    final removal = source.indexOf('RemoveLoadedConfiguration();', start);
+    final adapter = source.indexOf(
+      'TunnelRuntime::AdapterLuid(&interface_luid, attempt_deadline)',
+      start,
+    );
+    final failedBranch = source.indexOf('if (!service_started) {', start);
+    final failedReturn = source.indexOf(
+      'return finish(Outcome::failed);',
+      failedBranch,
+    );
+    expect(start, greaterThanOrEqualTo(0));
+    expect(failedBranch, greaterThan(start));
+    expect(removal, greaterThan(failedReturn));
+    expect(adapter, greaterThan(removal));
+    // A briefly held file is retried for its overwrite, then still unlinked.
+    expect(
+      source,
+      contains('if (RemoveRestrictedConfiguration(true)) return;'),
+    );
+    expect(source, contains('event=config_removal_failed'));
+    // A START_PENDING service is awaited, then stopped.
+    expect(source, contains('fuzevpn::StopWireGuardServiceWithin('));
+    expect(source, contains('fuzevpn::kWireGuardCleanupReserveMs'));
+  });
+
   test('remplace la session WFP seulement après le commit candidat', () {
-    final source = File(
-      'windows/runner/network_protection.cpp',
-    ).readAsStringSync();
+    final source = File('windows/runner/network_protection.cpp')
+        .readAsStringSync();
 
     final commit = source.indexOf('FwpmTransactionCommit0(candidate_engine)');
     final swap = source.indexOf('HANDLE previous_engine = engine_handle;');
@@ -403,9 +472,8 @@ void main() {
   test(
     'la phase préparée autorise le service et la GUI attendus seulement',
     () {
-      final source = File(
-        'windows/runner/network_protection.cpp',
-      ).readAsStringSync();
+      final source = File('windows/runner/network_protection.cpp')
+          .readAsStringSync();
 
       expect(source, contains('kUiExecutableName[] = L"fuzevpn_windows.exe"'));
       expect(
@@ -426,9 +494,8 @@ void main() {
   );
 
   test('la promotion refuse un propriétaire ou des options différents', () {
-    final source = File(
-      'windows/runner/network_protection_lifecycle.h',
-    ).readAsStringSync();
+    final source = File('windows/runner/network_protection_lifecycle.h')
+        .readAsStringSync();
 
     expect(source, contains('phase_ == NetworkProtectionPhase::prepared'));
     expect(source, contains('owner_ == owner'));
@@ -441,12 +508,10 @@ void main() {
   // including ordinary application port-53 traffic during preparation.
 
   test('les échecs de connexion ne désactivent plus la protection WFP', () {
-    final wireGuard = File(
-      'windows/runner/wireguard_tunnel.cpp',
-    ).readAsStringSync();
-    final openVpn = File(
-      'windows/runner/openvpn_core_module.cpp',
-    ).readAsStringSync();
+    final wireGuard = File('windows/runner/wireguard_tunnel.cpp')
+        .readAsStringSync();
+    final openVpn = File('windows/runner/openvpn_core_module.cpp')
+        .readAsStringSync();
 
     final connectStart = wireGuard.indexOf('bool ConnectTunnel(');
     final disconnectStart = wireGuard.indexOf(
@@ -490,12 +555,10 @@ void main() {
   });
 
   test('prépare avant le moteur et promeut seulement avec le LUID', () {
-    final wireGuard = File(
-      'windows/runner/wireguard_tunnel.cpp',
-    ).readAsStringSync();
-    final openVpn = File(
-      'windows/runner/openvpn_core_module.cpp',
-    ).readAsStringSync();
+    final wireGuard = File('windows/runner/wireguard_tunnel.cpp')
+        .readAsStringSync();
+    final openVpn = File('windows/runner/openvpn_core_module.cpp')
+        .readAsStringSync();
 
     final wireGuardPrepare = wireGuard.indexOf(
       'fuzevpn::PrepareWireGuardEndpoints(configuration.endpoint',
@@ -537,12 +600,10 @@ void main() {
   });
 
   test('les moteurs utilisent l’identité de leur véritable adaptateur', () {
-    final wireGuard = File(
-      'windows/runner/wireguard_tunnel.cpp',
-    ).readAsStringSync();
-    final openVpn = File(
-      'windows/runner/openvpn_core_module.cpp',
-    ).readAsStringSync();
+    final wireGuard = File('windows/runner/wireguard_tunnel.cpp')
+        .readAsStringSync();
+    final openVpn = File('windows/runner/openvpn_core_module.cpp')
+        .readAsStringSync();
     expect(wireGuard, contains('WireGuardGetAdapterLUID'));
     expect(wireGuard, contains('WireGuardOpenAdapter'));
     expect(openVpn, contains('connected->vpn_interface_index'));
@@ -551,25 +612,23 @@ void main() {
   });
 
   test('un résultat Flutter obsolète ne déclenche pas de déconnexion', () {
-    final controller = File('lib/app_controller.dart').readAsStringSync();
+    final controller = controllerLibrarySource();
 
     expect(controller, isNot(contains('_safe<void>(_wireguard.disconnect())')));
     expect(controller, isNot(contains('_safe<void>(_openVpn.disconnect())')));
   });
 
   test('le stockage Windows remplace atomiquement les préférences', () {
-    final source = File(
-      'windows/runner/secure_store_channel.cpp',
-    ).readAsStringSync();
+    final source = File('windows/runner/secure_store_channel.cpp')
+        .readAsStringSync();
     expect(source, contains('MOVEFILE_REPLACE_EXISTING'));
     expect(source, contains('MOVEFILE_WRITE_THROUGH'));
     expect(source, contains('security_settings'));
   });
 
   test('supprime complètement le service WireGuard à la sortie du broker', () {
-    final source = File(
-      'windows/runner/wireguard_tunnel.cpp',
-    ).readAsStringSync();
+    final source = File('windows/runner/wireguard_tunnel.cpp')
+        .readAsStringSync();
     expect(source, contains('WaitForServiceDeletion'));
     expect(source, contains('ERROR_SERVICE_MARKED_FOR_DELETE'));
     expect(source, contains('service.reset()'));
@@ -577,9 +636,8 @@ void main() {
   });
 
   test('réutilise le service WireGuard entre deux connexions', () {
-    final wireGuard = File(
-      'windows/runner/wireguard_tunnel.cpp',
-    ).readAsStringSync();
+    final wireGuard = File('windows/runner/wireguard_tunnel.cpp')
+        .readAsStringSync();
 
     expect(wireGuard, isNot(contains('ShutdownPrivilegedBroker();')));
     expect(wireGuard, contains('StopServiceForReuse(failure)'));
@@ -592,9 +650,8 @@ void main() {
   });
 
   test('termine uniquement le moteur OpenVPN de façon déterministe', () {
-    final openVpn = File(
-      'windows/runner/openvpn_core_module.cpp',
-    ).readAsStringSync();
+    final openVpn = File('windows/runner/openvpn_core_module.cpp')
+        .readAsStringSync();
 
     expect(openVpn, contains('bool Stop()'));
     expect(openVpn, contains('WaitForCompletion(std::chrono::seconds(20))'));

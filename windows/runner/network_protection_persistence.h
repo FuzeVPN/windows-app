@@ -13,14 +13,25 @@
 // Shared with the elevated installer recovery path. Ownership is identified by
 // stable GUIDs, never display names or an executable path which an update moves.
 namespace fuzevpn_network_persistence {
+// Two descriptors, both protected from inheritance and writable only by
+// SYSTEM and elevated administrators:
+// - management (default): provider, sublayer and every enforcing filter.
+//   Nobody else may read them;
+// - intent: the single intent filter (kIntentFilter) additionally grants
+//   read access to every account, so that the unprivileged UI can learn that
+//   a policy survives with no runtime (ReadPersistedNetworkProtection).
+inline constexpr wchar_t kManagementSddl[] = L"O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)";
+inline constexpr wchar_t kIntentSddl[] = L"O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;WD)";
 struct SecurityDescriptor {
   PSECURITY_DESCRIPTOR value = nullptr;
-  SecurityDescriptor() {
+  explicit SecurityDescriptor(bool readable_intent = false) {
     ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        L"O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;WD)",
+        readable_intent ? kIntentSddl : kManagementSddl,
         SDDL_REVISION_1, &value, nullptr);
   }
   ~SecurityDescriptor() { if (value) LocalFree(value); }
+  SecurityDescriptor(const SecurityDescriptor&) = delete;
+  SecurityDescriptor& operator=(const SecurityDescriptor&) = delete;
 };
 inline constexpr GUID kProvider = {0x455a55a4, 0xba48, 0x4a67,
     {0xa0, 0x1b, 0x97, 0x96, 0x26, 0x19, 0x70, 0x41}};
@@ -34,8 +45,19 @@ struct Intent {
   bool kill_switch = true;
   bool dns = true;
   bool web_rtc = true;
+  // Audit M6: whether the owner's tunnel came up under this policy. Only an
+  // established policy makes its owner durable: the persisted record of a
+  // connection attempt that never reached its tunnel names no account, so a
+  // restart restores its fail-closed block without an ownership lock.
+  bool established = true;
+  // The live owner. Persisted only while `established`.
   std::string user;
 };
+
+// Option bit of a policy whose tunnel never came up (no persisted owner).
+// Builds up to 1.3.1 do not know it and treat such a record as damaged
+// (unknown, fail closed): only a downgrade during a connection attempt meets it.
+inline constexpr UINT8 kPendingFlag = 8;
 
 inline bool ValidUser(const std::string& user) {
   if (user.size() < 5 || user.size() > 184 || user.rfind("S-1-", 0) != 0) return false;
@@ -48,14 +70,19 @@ inline bool ValidUser(const std::string& user) {
   return digit;
 }
 
+// An established intent requires a valid owner. A pending one never writes
+// its owner, which may be empty (a pending policy restored after a restart).
 inline std::vector<UINT8> Encode(const Intent& intent) {
-  if (!ValidUser(intent.user)) return {};
+  if (intent.established ? !ValidUser(intent.user)
+                         : !intent.user.empty() && !ValidUser(intent.user)) return {};
+  const std::string owner = intent.established ? intent.user : std::string();
   std::vector<UINT8> bytes{'F', 'Z', 'N', 'P', 1,
       static_cast<UINT8>(intent.wireguard ? 0 : 1),
       static_cast<UINT8>((intent.kill_switch ? 1 : 0) |
-          (intent.dns ? 2 : 0) | (intent.web_rtc ? 4 : 0)),
-      static_cast<UINT8>(intent.user.size())};
-  bytes.insert(bytes.end(), intent.user.begin(), intent.user.end());
+          (intent.dns ? 2 : 0) | (intent.web_rtc ? 4 : 0) |
+          (intent.established ? 0 : kPendingFlag)),
+      static_cast<UINT8>(owner.size())};
+  bytes.insert(bytes.end(), owner.begin(), owner.end());
   return bytes;
 }
 
@@ -63,14 +90,16 @@ inline bool Decode(const FWP_BYTE_BLOB& blob, Intent* intent) {
   if (!blob.data || blob.size < 8 || blob.size > 192 ||
       blob.data[0] != 'F' || blob.data[1] != 'Z' || blob.data[2] != 'N' ||
       blob.data[3] != 'P' || blob.data[4] != 1 || blob.data[5] > 1 ||
-      (blob.data[6] & ~7U) || blob.size != 8U + blob.data[7]) return false;
+      (blob.data[6] & ~15U) || blob.size != 8U + blob.data[7]) return false;
   Intent candidate;
   candidate.wireguard = blob.data[5] == 0;
   candidate.kill_switch = (blob.data[6] & 1) != 0;
   candidate.dns = (blob.data[6] & 2) != 0;
   candidate.web_rtc = (blob.data[6] & 4) != 0;
+  candidate.established = (blob.data[6] & kPendingFlag) == 0;
   candidate.user.assign(reinterpret_cast<const char*>(blob.data + 8), blob.data[7]);
-  if (!ValidUser(candidate.user)) return false;
+  // A pending record names nobody; an established one names a valid account.
+  if (candidate.established ? !ValidUser(candidate.user) : !candidate.user.empty()) return false;
   *intent = std::move(candidate);
   return true;
 }
@@ -153,6 +182,27 @@ inline DWORD EnsureProvider(HANDLE engine) {
   provider.displayData.name = const_cast<wchar_t*>(L"FuzeVPN — protection persistante");
   const DWORD status = FwpmProviderAdd0(engine, &provider, security.value);
   return status == static_cast<DWORD>(FWP_E_ALREADY_EXISTS) ? ERROR_SUCCESS : status;
+}
+
+// EnsureProvider and the sublayer creation keep an existing object as it is.
+// Builds up to 1.3.1 gave the provider and the sublayer the read-for-everyone
+// descriptor; re-apply the management DACL to whichever already exists. WFP
+// refuses security changes inside a transaction: call this before beginning
+// one. A missing object is not an error (the transaction creates it with the
+// management descriptor).
+inline DWORD RefreshManagementDescriptors(HANDLE engine) {
+  SecurityDescriptor security;
+  if (!security.value) return ERROR_ACCESS_DENIED;
+  PACL dacl = nullptr;
+  BOOL present = FALSE, defaulted = FALSE;
+  if (!GetSecurityDescriptorDacl(security.value, &present, &dacl, &defaulted) || !present || !dacl)
+    return ERROR_INVALID_SECURITY_DESCR;
+  DWORD status = FwpmProviderSetSecurityInfoByKey0(engine, &kProvider, DACL_SECURITY_INFORMATION,
+                                                   nullptr, nullptr, dacl, nullptr);
+  if (status != ERROR_SUCCESS && status != static_cast<DWORD>(FWP_E_PROVIDER_NOT_FOUND)) return status;
+  status = FwpmSubLayerSetSecurityInfoByKey0(engine, &kSublayer, DACL_SECURITY_INFORMATION,
+                                             nullptr, nullptr, dacl, nullptr);
+  return status == static_cast<DWORD>(FWP_E_SUBLAYER_NOT_FOUND) ? ERROR_SUCCESS : status;
 }
 
 // Only call after the installer has acquired its protected maintenance gate,

@@ -93,27 +93,50 @@ class OpenVpnBridge {
       }) ??
       (throw StateError('CSR OpenVPN indisponible.'));
 
-  Future<void> importAndConnect(OpenVpnActivation activation) =>
-      _channel.invokeMethod<void>('importAndConnect', {
-        'certificatePem': activation.certificatePem,
-        'caCertificatePem': activation.caCertificatePem,
-        'tlsCryptV2ClientKey': activation.tlsCryptV2ClientKey,
-        'endpoint': activation.endpoint,
-        'dns': activation.dns,
-        'address': activation.address,
-        'addresses': activation.effectiveAddresses,
-        'allowedIps': activation.allowedIps,
-        'ipv6Enabled': activation.supportsIpv6,
-        'serverName': activation.serverName,
-        'remoteCertTlsServer': activation.remoteCertTlsServer,
-        'ciphers': activation.ciphers,
-        'killSwitch': _killSwitch,
-        'dnsProtection': _dnsProtection,
-        'webRtcProtection': _webRtcProtection,
-        ..._splitTunnel,
-      });
+  /// Included split-tunnel ranges the last successful [importAndConnect]
+  /// could not route (no IPv6 in the tunnel, M9): the service keeps them
+  /// blocked outside the tunnel. Empty otherwise.
+  List<String> unroutedSplitTunnelRanges = const [];
+
+  Future<void> importAndConnect(OpenVpnActivation activation) async {
+    unroutedSplitTunnelRanges = const [];
+    final result = await _channel.invokeMethod<Object?>('importAndConnect', {
+      'certificatePem': activation.certificatePem,
+      'caCertificatePem': activation.caCertificatePem,
+      'tlsCryptV2ClientKey': activation.tlsCryptV2ClientKey,
+      'endpoint': activation.endpoint,
+      'dns': activation.dns,
+      'address': activation.address,
+      'addresses': activation.effectiveAddresses,
+      'allowedIps': activation.allowedIps,
+      'ipv6Enabled': activation.supportsIpv6,
+      'serverName': activation.serverName,
+      'remoteCertTlsServer': activation.remoteCertTlsServer,
+      'ciphers': activation.ciphers,
+      'killSwitch': _killSwitch,
+      'dnsProtection': _dnsProtection,
+      'webRtcProtection': _webRtcProtection,
+      ..._splitTunnel,
+      ...?activation.serverAuthorization?.channelArguments,
+    });
+    unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
+  }
 
   Future<void> disconnect() => _channel.invokeMethod<void>('disconnect');
+
+  /// Interrupts a connect in flight; the service answers it out of band.
+  /// False when nothing was in flight or the native side cannot interrupt
+  /// (portable copy, older service): the caller then waits as before.
+  Future<bool> cancelConnect() async {
+    try {
+      final result = await _channel
+          .invokeMethod<Object?>('cancelConnect')
+          .timeout(const Duration(seconds: 3));
+      return result is Map && result['cancelled'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// Stops the old OpenVPN tunnel while retaining the prepared WFP policy for
   /// a server migration. Only an explicit Disconnect releases that policy.

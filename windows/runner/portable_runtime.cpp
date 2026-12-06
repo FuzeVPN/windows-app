@@ -3,8 +3,13 @@
 #include "broker_development_policy.h"
 #include "installation_security.h"
 #include "runtime_architecture.h"
+#include "runtime_namespace.h"
 #include <aclapi.h>
 #include <bcrypt.h>
+#ifndef PSAPI_VERSION
+#define PSAPI_VERSION 2  // K32GetMappedFileNameW from kernel32: no psapi.dll import
+#endif
+#include <psapi.h>
 #include <sddl.h>
 #include <shlobj.h>
 #include <softpub.h>
@@ -97,6 +102,8 @@ bool ValidManifest(const Manifest& manifest) {
   constexpr const char* required[] = {
       "fuzevpn-service.exe", "lz4.dll", fuzevpn_architecture::kOpenSslDll,
       fuzevpn_architecture::kOpenCryptoDll,
+      // The WireGuard tunnel service image (wireguard_tunnel_host.h).
+      "fuzevpn-tunnel.exe",
       "tunnel.dll", "wireguard.dll", "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll",
       "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
       "vcruntime140.dll", "openvpn-dco/notice.md",
@@ -249,15 +256,21 @@ class SecurityDescriptor {
   PSECURITY_DESCRIPTOR descriptor_ = nullptr;
   SECURITY_ATTRIBUTES attributes_{};
 };
+// Prefix: fuzevpn_ipc::kMachineRuntimeNamespace (administrators' boundary).
+constexpr wchar_t kPreparationMutex[] = L"FuzeVPNPrivilegedRuntimeV2\\PortableRuntimePrepare";
 class PreparationLock {
  public:
   ~PreparationLock() { if (owned_) ReleaseMutex(handle_); if (handle_) CloseHandle(handle_); }
   bool Acquire(DWORD* error) {
+    // A public Global\ name could be pre-created (and held) by any account.
+    // The administrators' private namespace cannot be, and is shared across
+    // sessions by every elevated helper and the SYSTEM service.
+    if (!fuzevpn_ipc::BindMachineRuntimeNamespace()) return Fail(GetLastError(), error);
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)",
         SDDL_REVISION_1, &descriptor, nullptr)) return Fail(GetLastError(), error);
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
-    handle_ = CreateMutexW(&attributes, FALSE, L"Global\\FuzeVPN-PortableRuntime-Prepare-v1");
+    handle_ = CreateMutexW(&attributes, FALSE, kPreparationMutex);
     LocalFree(descriptor);
     if (!handle_) return Fail(GetLastError(), error);
     const DWORD wait = WaitForSingleObject(handle_, 30000);
@@ -300,19 +313,57 @@ bool ParseManifest(std::string_view text, Manifest* manifest, DWORD* error) {
   *manifest = std::move(parsed);
   return Success(error);
 }
+bool ReadModuleManifest(HMODULE module, Manifest* manifest, DWORD* error) {
+  if (!module || !manifest) return Fail(ERROR_INVALID_PARAMETER, error);
+  HRSRC found = FindResourceW(module, MAKEINTRESOURCEW(kManifestResourceId), MAKEINTRESOURCEW(10));
+  const DWORD size = found ? SizeofResource(module, found) : 0;
+  HGLOBAL loaded = size && size <= kMaximumManifestBytes ? LoadResource(module, found) : nullptr;
+  const auto* bytes = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
+  if (!bytes) return Fail(ERROR_INVALID_DATA, error);
+  // Parse a private copy: the hash and the parsed entries describe the same bytes.
+  const std::string text(bytes, size);
+  return ParseManifest(text, manifest, error) ? Success(error) : Fail(ERROR_INVALID_DATA, error);
+}
 bool ReadEmbeddedManifest(const std::filesystem::path& executable, Manifest* manifest, DWORD* error) {
   fuzevpn_update::PinnedFile pinned;
   if (!pinned.Open(executable, true)) return Fail(ERROR_ACCESS_DENIED, error);
   HMODULE resource = LoadLibraryExW(executable.c_str(), nullptr,
       LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
   if (!resource) return Fail(GetLastError(), error);
-  HRSRC found = FindResourceW(resource, MAKEINTRESOURCEW(kManifestResourceId), MAKEINTRESOURCEW(10));
-  const DWORD size = found ? SizeofResource(resource, found) : 0;
-  HGLOBAL loaded = size && size <= kMaximumManifestBytes ? LoadResource(resource, found) : nullptr;
-  const auto* bytes = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
-  const bool valid = bytes && ParseManifest(std::string_view(bytes, size), manifest, error);
+  const bool valid = ReadModuleManifest(resource, manifest, error);
   FreeLibrary(resource);
   return valid ? Success(error) : Fail(ERROR_INVALID_DATA, error);
+}
+bool IsRunningImage(const fuzevpn_update::PinnedFile& file, DWORD* error) {
+  if (file.get() == INVALID_HANDLE_VALUE) return Fail(ERROR_INVALID_HANDLE, error);
+  // The memory manager names the file actually backing this process image,
+  // as it is now (after any rename), as an NT device path. It is opened by
+  // that device path only, never through a DOS name or a reparse point.
+  std::wstring device(32768, L'\0');
+  const DWORD length = GetMappedFileNameW(GetCurrentProcess(), GetModuleHandleW(nullptr),
+      device.data(), static_cast<DWORD>(device.size()));
+  if (length == 0 || length >= device.size() || device.rfind(L"\\Device\\", 0) != 0)
+    return Fail(ERROR_ACCESS_DENIED, error);
+  device.resize(length);
+  HANDLE image = CreateFileW((L"\\\\?\\GLOBALROOT" + device).c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (image == INVALID_HANDLE_VALUE) return Fail(ERROR_ACCESS_DENIED, error);
+  BY_HANDLE_FILE_INFORMATION running{}, pinned{};
+  bool same = GetFileInformationByHandle(image, &running) &&
+      GetFileInformationByHandle(file.get(), &pinned) &&
+      running.dwVolumeSerialNumber == pinned.dwVolumeSerialNumber &&
+      running.nFileIndexHigh == pinned.nFileIndexHigh &&
+      running.nFileIndexLow == pinned.nFileIndexLow;
+  FILE_ID_INFO running_id{}, pinned_id{};
+  if (same && GetFileInformationByHandleEx(image, FileIdInfo, &running_id, sizeof(running_id)) &&
+      GetFileInformationByHandleEx(file.get(), FileIdInfo, &pinned_id, sizeof(pinned_id))) {
+    same = running_id.VolumeSerialNumber == pinned_id.VolumeSerialNumber &&
+        std::equal(std::begin(running_id.FileId.Identifier), std::end(running_id.FileId.Identifier),
+                   std::begin(pinned_id.FileId.Identifier));
+  }
+  CloseHandle(image);
+  return same ? Success(error) : Fail(ERROR_ACCESS_DENIED, error);
 }
 std::filesystem::path RuntimeCachePath(const Manifest& manifest) {
   if (!ValidManifest(manifest)) return {};

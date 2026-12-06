@@ -346,3 +346,21 @@ class SplitTunnelSettings {
     );
   }
 }
+
+/// Stable code a native engine reports in its connect reply when included
+/// ranges of an address family the tunnel does not carry get no route (M9).
+const splitTunnelRangesUnroutedCode = 'split_tunnel_ranges_unrouted';
+
+/// The unrouted ranges of a native connect reply, or an empty list. The
+/// native side keeps them blocked outside the tunnel: this is a notice, not
+/// a failure.
+List<String> unroutedSplitTunnelRangesFromReply(Object? reply) {
+  if (reply is! Map || reply['code'] != splitTunnelRangesUnroutedCode) {
+    return const [];
+  }
+  final ranges = reply['splitTunnelUnroutedRanges'];
+  if (ranges is! List) return const [];
+  return List.unmodifiable(
+    ranges.whereType<String>().where((range) => range.length <= 64).take(256),
+  );
+}

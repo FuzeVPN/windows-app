@@ -68,6 +68,7 @@ class DiagnosticCheckView {
 // text. These additional native references are not part of the API v1 schema.
 const _localDiagnosticCodes = {
   'api_resolver_invalid_response',
+  connectionCancelledCode,
   'maintenance_in_progress',
   'network_unreachable',
   'runtime_detection_failed',
@@ -185,7 +186,7 @@ extension AppDiagnostics on AppController {
       !diagnosticRunning &&
       !diagnosticRepairRunning &&
       !isConnectionBusy &&
-      !_isSigningOut &&
+      !_session.isSigningOut &&
       !_automaticReconnectInProgress &&
       !isLocationMigrationActive;
 
@@ -200,7 +201,7 @@ extension AppDiagnostics on AppController {
       ) &&
       !diagnosticRunning &&
       !diagnosticRepairRunning &&
-      !_isSigningOut;
+      !_session.isSigningOut;
 
   String? get diagnosticDeliveryError {
     final code = diagnostics.lastFailure?.code;
@@ -247,9 +248,8 @@ extension AppDiagnostics on AppController {
 
   String? get diagnosticPreview => preparedDiagnosticReport == null
       ? null
-      : const JsonEncoder.withIndent(
-          '  ',
-        ).convert(preparedDiagnosticReport!.json);
+      : const JsonEncoder.withIndent('  ')
+            .convert(preparedDiagnosticReport!.json);
 
   /// The complete support report merges the persisted and current app trace
   /// with native evidence; this getter remains for internal compatibility.
@@ -269,7 +269,7 @@ extension AppDiagnostics on AppController {
       !diagnosticExportRunning &&
       !diagnosticSendRunning &&
       !_completeDiagnosticRunning &&
-      !_isSigningOut;
+      !_session.isSigningOut;
 
   /// The current complete diagnostic was collected while automatic sending was
   /// off, for the signed-in account, and has not been handed to delivery yet.
@@ -337,13 +337,13 @@ extension AppDiagnostics on AppController {
 
   Future<void> _runCompleteDiagnostic() async {
     final account = profile?.userId;
-    final sessionEpoch = _sessionEpoch;
+    final sessionEpoch = _session.epoch;
     _unsentCompleteDiagnosticId = null;
     _unsentCompleteDiagnosticAccount = null;
     await collectLocalDiagnosticExport();
     if (_disposed ||
-        _isSigningOut ||
-        sessionEpoch != _sessionEpoch ||
+        _session.isSigningOut ||
+        sessionEpoch != _session.epoch ||
         account != profile?.userId) {
       return;
     }
@@ -351,38 +351,27 @@ extension AppDiagnostics on AppController {
     if (report == null) {
       diagnosticMessage = 'Le diagnostic est incomplet. Réessayez.';
     } else if (account == null) {
-      diagnosticMessage =
-          'Diagnostic complet collecté. Connectez-vous à votre compte pour l’envoyer.';
-    } else if (!diagnostics.automaticConsent) {
-      // Without automatic sending, the report stays on this device until the
-      // user explicitly sends it.
+      diagnosticMessage = 'Diagnostic complet collecté. Connectez-vous à votre compte pour l’envoyer.';
+    } else {
+      // The complete report (logs, traffic counters) is tagged "manual", the
+      // only consent its server contract accepts: it therefore stays on this
+      // device until the user explicitly sends it, whatever the automatic
+      // setting, which covers only the short error reports.
       _unsentCompleteDiagnosticId = report.reportId;
       _unsentCompleteDiagnosticAccount = account;
-      diagnosticMessage =
-          'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier ou l’envoyer à l’assistance.';
-    } else {
-      diagnosticExportRunning = true;
-      _notifyDiagnosticView();
-      try {
-        await _deliverCompleteDiagnostic(
-          report,
-          account: account,
-          sessionEpoch: sessionEpoch,
-        );
-      } finally {
-        diagnosticExportRunning = false;
-      }
+      diagnosticMessage = 'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier ou l’envoyer à l’assistance.';
     }
     _notifyDiagnosticView();
   }
 
-  /// Sends, once, a complete diagnostic which was collected while automatic
-  /// sending was off. A new diagnostic run is required to send again.
+  /// Sends, once, the complete diagnostic just collected: only this explicit
+  /// action sends it (tagged manual), whatever the automatic setting. A new
+  /// diagnostic run is required to send again.
   Future<void> sendCompleteDiagnostic() async {
     if (!canSendCompleteDiagnostic) return;
     final report = preparedDiagnosticReport!;
     final account = profile!.userId;
-    final sessionEpoch = _sessionEpoch;
+    final sessionEpoch = _session.epoch;
     _unsentCompleteDiagnosticId = null;
     _unsentCompleteDiagnosticAccount = null;
     diagnosticSendRunning = true;
@@ -406,7 +395,7 @@ extension AppDiagnostics on AppController {
   }) async {
     final received = await diagnostics.sendPreparedReport(report);
     if (_disposed ||
-        sessionEpoch != _sessionEpoch ||
+        sessionEpoch != _session.epoch ||
         account != profile?.userId ||
         !identical(preparedDiagnosticReport, report)) {
       return;
@@ -488,9 +477,8 @@ extension AppDiagnostics on AppController {
           for (final event in nativeLog['events'] as List? ?? const [])
             {'source': 'native', ...Map<String, Object?>.from(event as Map)},
         ]..sort((a, b) {
-          final order = DateTime.parse(
-            a['timestamp'] as String,
-          ).compareTo(DateTime.parse(b['timestamp'] as String));
+          final order = DateTime.parse(a['timestamp'] as String)
+              .compareTo(DateTime.parse(b['timestamp'] as String));
           return order != 0 ? order : jsonEncode(a).compareTo(jsonEncode(b));
         });
     Map<String, Object?> metadata(Map<String, Object?> value) =>
@@ -606,7 +594,7 @@ extension AppDiagnostics on AppController {
   bool get canRepairDiagnosticCleanup {
     final runtime = diagnosticResults?['runtime'];
     return !isConnectionBusy &&
-        !_isSigningOut &&
+        !_session.isSigningOut &&
         !runtimeOwnedByAnotherUser &&
         !diagnosticRepairRunning &&
         runtime is Map &&
@@ -632,7 +620,7 @@ extension AppDiagnostics on AppController {
 
   void _bindDiagnosticSession() {
     final account = profile?.userId;
-    if (account == null || _disposed || _isSigningOut) return;
+    if (account == null || _disposed || _session.isSigningOut) return;
     if (diagnostics.accountId != null && diagnostics.accountId != account) {
       _diagnosticGeneration++;
       preparedDiagnosticReport = null;
@@ -640,22 +628,22 @@ extension AppDiagnostics on AppController {
       _diagnosticSupport = null;
       diagnosticMessage = null;
     }
-    final epoch = _sessionEpoch;
+    final epoch = _session.epoch;
     unawaited(_loadDiagnosticEnvironment());
     unawaited(
       diagnostics.sessionChanged(
         accountId: account,
         tokenProvider: () async {
           if (_disposed ||
-              _isSigningOut ||
-              epoch != _sessionEpoch ||
+              _session.isSigningOut ||
+              epoch != _session.epoch ||
               profile?.userId != account) {
             return null;
           }
           final token = await _accessToken();
           return _disposed ||
-                  _isSigningOut ||
-                  epoch != _sessionEpoch ||
+                  _session.isSigningOut ||
+                  epoch != _session.epoch ||
                   profile?.userId != account
               ? null
               : token;
@@ -700,7 +688,7 @@ extension AppDiagnostics on AppController {
   }
 
   Future<bool> setDiagnosticAutomaticConsent(bool value) async {
-    if (profile == null || _isSigningOut || _disposed) return false;
+    if (profile == null || _session.isSigningOut || _disposed) return false;
     final saved = await diagnostics.setAutomaticConsent(value);
     if (!_disposed) _notifyDiagnosticView();
     return saved;
@@ -822,8 +810,8 @@ extension AppDiagnostics on AppController {
       );
     } catch (error) {
       final code = _localDiagnosticCode(switch (error) {
-        ApiException error => error.diagnosticErrorCode,
-        PlatformException error => error.code,
+        final ApiException error => error.diagnosticErrorCode,
+        final PlatformException error => error.code,
         TlsException _ => 'tls_handshake_failed',
         SocketException _ => 'network_unreachable',
         TimeoutException _ => 'request_timeout',
@@ -831,8 +819,8 @@ extension AppDiagnostics on AppController {
         _ => 'unexpected_error',
       })!;
       final nativeCode = switch (error) {
-        ApiException error => error.windowsError,
-        SocketException error => error.osError?.errorCode,
+        final ApiException error => error.windowsError,
+        final SocketException error => error.osError?.errorCode,
         _ => null,
       };
       final windowsError =
@@ -992,7 +980,7 @@ extension AppDiagnostics on AppController {
 
   Future<void> repairDiagnosticCleanup() async {
     if (!canRepairDiagnosticCleanup || diagnosticRunning) return;
-    final sessionEpoch = _sessionEpoch;
+    final sessionEpoch = _session.epoch;
     final account = profile?.userId;
     diagnosticRepairRunning = true;
     final stopwatch = Stopwatch()..start();
@@ -1004,6 +992,12 @@ extension AppDiagnostics on AppController {
       await _runConnectionCommand(
         (operationId) async {
           _transitionConnection(operationId, VpnStatus.disconnecting);
+          // "Finish the disconnection" is an explicit stop, like Disconnect:
+          // nothing reconnects on its own afterwards, neither the automatic
+          // reconnection, a migration's reconnection nor the launch one.
+          _userStoppedVpn = true;
+          _deferredStartupAutoConnect = false;
+          _migration.reconnectProtocol = null;
           _cancelAutomaticReconnect();
           try {
             await _disconnectActiveTunnel();
@@ -1056,9 +1050,9 @@ extension AppDiagnostics on AppController {
     }
     stopwatch.stop();
     if (_disposed ||
-        sessionEpoch != _sessionEpoch ||
+        sessionEpoch != _session.epoch ||
         account != profile?.userId ||
-        _isSigningOut) {
+        _session.isSigningOut) {
       return;
     }
     // A competing connection can make the recollection unavailable. Clear the
@@ -1070,15 +1064,15 @@ extension AppDiagnostics on AppController {
     _diagnosticSupport = null;
     await runUserDiagnostic();
     if (_disposed ||
-        sessionEpoch != _sessionEpoch ||
+        sessionEpoch != _session.epoch ||
         account != profile?.userId ||
-        _isSigningOut ||
+        _session.isSigningOut ||
         _diagnosticGeneration != previousDiagnosticGeneration + 1 ||
         diagnosticResults == null) {
       if (!_disposed &&
-          sessionEpoch == _sessionEpoch &&
+          sessionEpoch == _session.epoch &&
           account == profile?.userId &&
-          !_isSigningOut &&
+          !_session.isSigningOut &&
           _diagnosticGeneration == previousDiagnosticGeneration) {
         diagnosticMessage = 'Le diagnostic est incomplet. Réessayez.';
         _notifyDiagnosticView();
@@ -1133,6 +1127,7 @@ extension AppDiagnostics on AppController {
     final failed = event.endsWith('_failed');
     final cancelled = const {
       'operation_cancelled',
+      connectionCancelledCode,
       'permission_denied',
       'runtime_owned_by_another_user',
       'maintenance_in_progress',
@@ -1160,11 +1155,14 @@ extension AppDiagnostics on AppController {
         event: outcome,
         // A handled step such as openvpn_profile_release_required keeps its
         // code in the local trace only; v1 would report it as unknown_error.
-        // Recovered native errors keep their catalogued v1 code.
-        code:
-            outcome == 'error' ||
-                outcome == 'cancelled' ||
-                diagnosticCodes.contains(code)
+        // Recovered native errors keep their catalogued v1 code. A connect
+        // the user cancelled is no error: its local-only code stays out of
+        // the report, where v1 would call it unknown_error.
+        code: code == connectionCancelledCode
+            ? null
+            : outcome == 'error' ||
+                  outcome == 'cancelled' ||
+                  diagnosticCodes.contains(code)
             ? code
             : null,
       ),
@@ -1217,6 +1215,7 @@ extension AppDiagnostics on AppController {
   }) {
     if (const {
       'operation_cancelled',
+      connectionCancelledCode,
       'permission_denied',
       'runtime_owned_by_another_user',
       'maintenance_in_progress',
@@ -1246,7 +1245,7 @@ extension AppDiagnostics on AppController {
 
   void _emitDiagnosticError(DiagnosticError error) {
     if (_disposed ||
-        _isSigningOut ||
+        _session.isSigningOut ||
         profile == null ||
         const {
           'invalid_credentials',

@@ -62,6 +62,8 @@ void main() {
           const SocketException('synthetic'),
           const ApiException(statusCode: 502, errorCode: 'synthetic_failure'),
         ]) {
+          // The client under test closes or aborts it; the test checks which.
+          // ignore: close_sinks
           final request = _FailingRequest(stage, error);
           final api = ApiClient(
             client: _FailingClient(request),

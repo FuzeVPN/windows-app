@@ -2,12 +2,17 @@
 
 ## Reporting a vulnerability
 
-Please use
+Private vulnerability reporting is enabled for this repository. Report
+vulnerabilities through
 [GitHub's private vulnerability report](https://github.com/FuzeVPN/windows-app/security/advisories/new)
-when it is available. Otherwise use the
-[official FuzeVPN website](https://fuzevpn.com) to find the current support contact
-and request a secure reporting channel before sending sensitive material. Do not disclose credentials or a
-working exploit in a public issue.
+(the **Security** tab, then **Report a vulnerability**). The report is visible
+only to the maintainers and to you. Do not disclose credentials, a working
+exploit or vulnerability details in a public issue, discussion or pull request.
+
+If you cannot use GitHub, use the
+[official FuzeVPN website](https://fuzevpn.com) to find the current support
+contact and ask for a secure reporting channel before sending sensitive
+material.
 
 Include the app version, Windows version and architecture, distribution type
 (installed or portable), a concise description, reproducible steps using a
@@ -15,15 +20,33 @@ test account, and the expected security impact. Redact tokens, keys, account
 identifiers, IP addresses and any personal data. Maintainers may ask for a
 minimal synthetic reproduction.
 
-## Scope and releases
+## Supported versions
+
+| Version | Supported |
+| --- | --- |
+| 1.3.x (latest 1.3 release) | Yes |
+| 1.0.x and earlier | No |
+
+Security fixes are released only as a new 1.3.x release; earlier 1.3.x
+releases are not patched separately. Install the latest signed release, from
+the [GitHub releases](https://github.com/FuzeVPN/windows-app/releases) or the
+in-app updater, before checking whether a problem still occurs. Development
+builds and forks are not official signed releases and are not supported.
+
+Versions 1.0.6 to 1.0.8 installed the OpenVPN DCO driver 2.8.7, which a local
+user can use to freeze the machine (CVE-2026-105390). Installing a supported
+release replaces an outdated FuzeVPN-installed driver during installation and
+again when the service starts, without waiting for an OpenVPN connection.
+
+## Scope
 
 This repository contains the Windows client, native helpers and packaging
-sources. The hosted FuzeVPN backend and third-party VPN implementations are
-maintained separately. If a finding concerns an upstream component, identify
-that component and its version so that it can be routed to the appropriate
-maintainers.
+sources. The hosted FuzeVPN backend, the VPN servers and third-party VPN
+implementations are maintained separately. If a finding concerns an upstream
+component, identify that component and its version so that it can be routed
+to the appropriate maintainers.
 
-Use the latest signed release when checking whether a problem still occurs.
-The initial public source release is 1.0.6. Development builds and forks are
-not official signed releases. Security fixes will be documented in release
-notes; this policy does not promise a fixed response or support period.
+Fixed vulnerabilities are described in the release notes. The findings of the
+1.3.1 security review and their remediation status are recorded in
+[docs/audit-1.3.1-remediation.md](docs/audit-1.3.1-remediation.md). This
+policy does not promise a fixed response time.

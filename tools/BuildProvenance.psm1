@@ -3,7 +3,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $script:projectRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Import-Module (Join-Path $script:projectRoot 'installer/InstallerTools.psm1')
-$script:applicationNames=@('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe')
+$script:applicationNames=@('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe')
 
 function Initialize-FuzeBuildProvenanceApi {
   if ('FuzeBuildProvenance' -as [type]) { return }
@@ -144,6 +144,8 @@ function Read-FuzeBuildReceipt {
   $cache=Assert-ProjectPath $receipt.source_cmake_cache $script:projectRoot
   if ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -cne $receipt.cmake_cache_sha256) { throw 'CMake configuration changed after the recorded successful build; rebuild before packaging.' }
   [void](Assert-FuzeCompiledBuildPolicy -ReleaseDirectory $release -Architecture $Architecture -Development:$Development)
+  # Unsigned tunnel.dll must stay the pinned build up to and after signing.
+  Assert-WireGuardRuntimeFiles -ReleaseDirectory $release -ProjectRoot $script:projectRoot -Architecture $Architecture
   return $receipt
 }
 
@@ -154,7 +156,10 @@ function Write-FuzeBuildReceiptFile {
   $temporary=$ReceiptPath+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
   try {
     [IO.File]::WriteAllText($temporary,($Receipt | ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
-    [IO.File]::Move($temporary,$ReceiptPath,$true)
+    # File.Move(..., overwrite) does not exist on .NET Framework (Windows
+    # PowerShell 5.1); File.Replace keeps the replacement atomic there too.
+    if([IO.File]::Exists($ReceiptPath)){[IO.File]::Replace($temporary,$ReceiptPath,[NullString]::Value)}
+    else{[IO.File]::Move($temporary,$ReceiptPath)}
   } finally { if(Test-Path -LiteralPath $temporary){Remove-Item -LiteralPath $temporary} }
 }
 
@@ -168,6 +173,8 @@ function New-FuzeBuildReceipt {
   $ReceiptPath=Assert-ProjectPath $ReceiptPath $script:projectRoot
   if ($ReceiptPath.StartsWith($release.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Build receipts must remain outside the signed release payload.' }
   [void](Assert-FuzeCompiledBuildPolicy -ReleaseDirectory $release -Architecture $Architecture -Development:$Development)
+  # The prebuilt WireGuard DLLs copied by CMake must be the pinned ones.
+  Assert-WireGuardRuntimeFiles -ReleaseDirectory $release -ProjectRoot $script:projectRoot -Architecture $Architecture
   $inventory=@(Get-FuzeProvenanceInventory $release)
   $receipt=[ordered]@{schema=1;phase='compiled';architecture=$Architecture;portable_development=[bool]$Development;
     source_release=$release;source_cmake_cache=$cache;cmake_cache_sha256=(Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant();

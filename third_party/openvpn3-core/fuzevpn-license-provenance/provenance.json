@@ -1,8 +1,9 @@
 {
   "Change": "Downstream licensing metadata correction only",
   "Date": "2026-10-19",
+  "Status": "Superseded upstream. The downstream correction applied to base 28469efe3ae770268b2b5c6aa607ed1489e101f0 only; the vendored tree now uses the upstream headers unchanged.",
   "BaseCommit": "28469efe3ae770268b2b5c6aa607ed1489e101f0",
-  "OfficialPatchCommit": null,
+  "OfficialPatchCommit": "e54eb6688d68cd32d0d9f644434db82c789f9fb1",
   "SPDX": "MPL-2.0 OR AGPL-3.0-only WITH openvpn3-openssl-exception",
   "Authority": [
     "https://github.com/OpenVPN/openvpn3/issues/445#issuecomment-6059978285",
@@ -39,6 +40,30 @@
       "CorrectedSha256": "b95770144346030211619d3b94196c77c301be739f40554175a7754b95d3bae5",
       "UnchangedTailSha256": "7958ad31637a1d471c4829215e863c27113606bc282208f06b1112abcfb47b31",
       "HistoricalNoticeEntry": "openvpn/asio/asioresolverres.hpp.notice.txt"
+    }
+  ],
+  "OfficialPatchTitle": "Fix licensing headers in various files (Github: OpenVPN/openvpn3#445)",
+  "OfficialPatchReleases": [
+    "release/3.11.8",
+    "OpenVPN 3 master since 566cd3a5e9edaa835911468dc1e6c4cae2af143e"
+  ],
+  "CurrentBaseCommit": "566cd3a5e9edaa835911468dc1e6c4cae2af143e",
+  "CurrentFiles": [
+    {
+      "Path": "openvpn/crypto/tls_crypt_v2.hpp",
+      "UpstreamSha256": "1b024491b038aaeeee0a46970194af48dcd92cb58a90d19a070a386458c26c17"
+    },
+    {
+      "Path": "openvpn/mbedtls/util/pem.hpp",
+      "UpstreamSha256": "9c2ea3df6d112b9644a35940d01dc3ca76af003537b2e6c93994a02c4ef1a632"
+    },
+    {
+      "Path": "openvpn/openssl/util/pem.hpp",
+      "UpstreamSha256": "b8c0126ba848a799080e2cd568fc2abcac1d014f70498619c41083fb40195ee6"
+    },
+    {
+      "Path": "openvpn/asio/asioresolverres.hpp",
+      "UpstreamSha256": "5b8aa0afd018fb585535fdba229e40c55532f072de7afea2746b7baef30aa539"
     }
   ]
 }

@@ -93,9 +93,30 @@ int main() {
   Reset(); VirtualDefaults(); Add(17, 17, {"192.168.1.1", "192.168.1.2"});
   Add(42, 4200, {"10.44.0.1"}); fixture_preferred_luid = 4200;
   servers = Servers();
-  Check(servers.size() == 3 && servers[0].interface_index == 42 &&
-      servers[1].interface_index == 17,
-      "real private DNS of the preferred active tunnel keeps priority over physical DNS");
+  Check(servers.size() == 1 && servers[0].interface_index == 42,
+      "an up tunnel adapter is the only DNS path: no clear-text retry through physical DNS");
+
+  Reset(); Add(17, 17, {"192.168.1.1"}); Add(42, 4200, {"10.44.0.1", "10.44.0.2"});
+  fixture_preferred_luid = 4200;
+  servers = Servers();
+  Check(servers.size() == 2 && servers[0].interface_index == 42 &&
+      servers[1].interface_index == 42,
+      "every tunnel DNS server is tried, wherever the tunnel adapter is listed");
+
+  Reset(); Add(17, 17, {"192.168.1.1"}); Add(42, 4200, {});
+  fixture_preferred_luid = 4200;
+  Check(Servers().empty(), "an up tunnel without DNS fails closed instead of using physical DNS");
+
+  Reset(); Add(17, 17, {"192.168.1.1"}); Add(42, 4200, {"10.44.0.1"}, false);
+  fixture_preferred_luid = 4200;
+  servers = Servers();
+  Check(servers.size() == 1 && servers[0].interface_index == 17,
+      "a tunnel adapter that is down no longer carries traffic: physical DNS is used");
+
+  Reset(); Add(17, 17, {"192.168.1.1"}); fixture_preferred_luid = 4200;
+  servers = Servers();
+  Check(servers.size() == 1 && servers[0].interface_index == 17,
+      "a recorded tunnel whose adapter is gone leaves the physical DNS usable");
 
   Reset(); Add(17, 17, {"fd00::53", "fe80::53", "2606:4700:4700::1111"});
   servers = Servers();

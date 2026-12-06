@@ -14,9 +14,12 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -46,6 +49,7 @@ struct Filter {
   HANDLE dynamic_owner = nullptr;
   GUID provider{};
   GUID sublayer{};
+  bool world_readable = false;
 };
 struct Session {
   bool committed = false;
@@ -55,6 +59,7 @@ struct Session {
   bool remove_provider = false;
   bool add_provider = false;
   bool add_layer = false;
+  bool open_transaction = false;
 };
 std::map<HANDLE, Session> sessions;
 std::map<UINT64, Filter> active_filters;
@@ -85,6 +90,33 @@ DWORD key_read_status = ERROR_SUCCESS;
 UINT32 last_open_lock_wait_ms = 0;
 bool last_open_dynamic = false;
 unsigned transactions = 0;
+// Descriptors of an existing provider and sublayer (L-WfpSD): 1.3.1 created
+// them readable by every account.
+bool provider_world_readable = false, layer_world_readable = false;
+DWORD security_set_status = ERROR_SUCCESS;
+unsigned security_sets = 0;
+// Tunnel interfaces as the IP Helper reports them (M8 tunnel lifetime).
+enum class Link { up, down, removed, unreadable };
+std::map<UINT64, Link> links;
+// The service's thread-pool timer, driven by hand.
+PTP_TIMER_CALLBACK timer_callback = nullptr;
+bool timer_armed = false;
+unsigned char timer_object = 0;
+// The host's interfaces as IP Helper enumerates them (M1 host services).
+struct HostInterface {
+  UINT64 luid;
+  ULONG type;
+  bool hardware;
+  bool up;
+  bool default_route;
+  std::vector<std::array<UINT8, 4>> ipv4;
+};
+std::vector<HostInterface> host_interfaces;
+// A WFP that refuses boot-time filters at the forwarding layers.
+bool refuse_boot_forwarding = false;
+DWORD host_enumeration_status = NO_ERROR;
+const wchar_t* ics_scope = nullptr;  // registry ScopeAddress, absent when null
+std::set<void*> mib_tables;
 void Check(bool condition, const char* message) {
   if (!condition) { std::cerr << message << '\n'; std::exit(EXIT_FAILURE); }
 }
@@ -109,6 +141,19 @@ void CheckManagementAcl(PSECURITY_DESCRIPTOR descriptor) {
     }
   }
 }
+// True when the descriptor lets every account read the object.
+bool GrantsEveryoneRead(PSECURITY_DESCRIPTOR descriptor) {
+  PACL acl = nullptr; BOOL present = FALSE, defaulted = FALSE;
+  if (!GetSecurityDescriptorDacl(descriptor, &present, &acl, &defaulted) || !present || !acl) return false;
+  for (DWORD index = 0; index < acl->AceCount; ++index) {
+    void* raw = nullptr;
+    if (!GetAce(acl, index, &raw)) continue;
+    const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(raw);
+    PSID sid = const_cast<DWORD*>(&ace->SidStart);
+    if (IsWellKnownSid(sid, WinWorldSid) && (ace->Mask & (GENERIC_READ | GENERIC_ALL))) return true;
+  }
+  return false;
+}
 }
 
 bool CanManageNetworkProtection() { return capture::can_manage; }
@@ -121,8 +166,135 @@ DWORD WINAPI FakeGetModuleFileNameW(HMODULE, LPWSTR path, DWORD count) {
   return static_cast<DWORD>(std::size(fixed) - 1);
 }
 NETIO_STATUS WINAPI FakeConvertInterfaceLuidToIndex(const NET_LUID* luid, PNET_IFINDEX index) {
+  const auto link = capture::links.find(luid->Value);
+  if (link != capture::links.end() && link->second == capture::Link::removed) return ERROR_FILE_NOT_FOUND;
   *index = static_cast<NET_IFINDEX>(luid->Value);
   return *index ? NO_ERROR : ERROR_INVALID_PARAMETER;
+}
+NETIO_STATUS WINAPI FakeGetIfEntry2(PMIB_IF_ROW2 row) {
+  const auto link = capture::links.find(row->InterfaceLuid.Value);
+  const auto state = link == capture::links.end() ? capture::Link::up : link->second;
+  if (state == capture::Link::removed) return ERROR_FILE_NOT_FOUND;
+  if (state == capture::Link::unreadable) return ERROR_ACCESS_DENIED;
+  row->OperStatus = state == capture::Link::up ? IfOperStatusUp : IfOperStatusDown;
+  row->MediaConnectState = state == capture::Link::up ? MediaConnectStateConnected
+                                                      : MediaConnectStateDisconnected;
+  return NO_ERROR;
+}
+template <typename Table, typename Row>
+Table* AllocateMibTable(ULONG entries) {
+  const size_t bytes = sizeof(Table) + sizeof(Row) * (entries ? entries : 1);
+  auto* table = static_cast<Table*>(std::calloc(1, bytes));
+  table->NumEntries = entries;
+  capture::mib_tables.insert(table);
+  return table;
+}
+NETIO_STATUS WINAPI FakeGetIfTable2(PMIB_IF_TABLE2* table) {
+  if (capture::host_enumeration_status != NO_ERROR) return capture::host_enumeration_status;
+  const auto& source = capture::host_interfaces;
+  *table = AllocateMibTable<MIB_IF_TABLE2, MIB_IF_ROW2>(static_cast<ULONG>(source.size()));
+  for (size_t index = 0; index < source.size(); ++index) {
+    auto& row = (*table)->Table[index];
+    row.InterfaceLuid.Value = source[index].luid;
+    row.Type = source[index].type;
+    row.OperStatus = source[index].up ? IfOperStatusUp : IfOperStatusDown;
+    row.InterfaceAndOperStatusFlags.HardwareInterface = source[index].hardware;
+  }
+  return NO_ERROR;
+}
+NETIO_STATUS WINAPI FakeGetIpForwardTable2(ADDRESS_FAMILY family, PMIB_IPFORWARD_TABLE2* table) {
+  capture::Check(family == AF_UNSPEC, "default routes of both families are considered");
+  std::vector<UINT64> upstream;
+  for (const auto& entry : capture::host_interfaces)
+    if (entry.default_route) upstream.push_back(entry.luid);
+  // A non-default route on every interface, plus the default routes.
+  const auto count = capture::host_interfaces.size() + upstream.size();
+  *table = AllocateMibTable<MIB_IPFORWARD_TABLE2, MIB_IPFORWARD_ROW2>(static_cast<ULONG>(count));
+  size_t row = 0;
+  for (const auto& entry : capture::host_interfaces) {
+    (*table)->Table[row].InterfaceLuid.Value = entry.luid;
+    (*table)->Table[row++].DestinationPrefix.PrefixLength = 24;
+  }
+  for (const auto luid : upstream) {
+    (*table)->Table[row].InterfaceLuid.Value = luid;
+    (*table)->Table[row++].DestinationPrefix.PrefixLength = 0;
+  }
+  return NO_ERROR;
+}
+NETIO_STATUS WINAPI FakeGetUnicastIpAddressTable(ADDRESS_FAMILY family, PMIB_UNICASTIPADDRESS_TABLE* table) {
+  capture::Check(family == AF_INET, "the internal interfaces are recognised by their IPv4 addresses");
+  size_t count = 0;
+  for (const auto& entry : capture::host_interfaces) count += entry.ipv4.size();
+  *table = AllocateMibTable<MIB_UNICASTIPADDRESS_TABLE, MIB_UNICASTIPADDRESS_ROW>(static_cast<ULONG>(count));
+  size_t row = 0;
+  for (const auto& entry : capture::host_interfaces) {
+    for (const auto& address : entry.ipv4) {
+      auto& value = (*table)->Table[row++];
+      value.InterfaceLuid.Value = entry.luid;
+      value.Address.si_family = AF_INET;
+      std::memcpy(&value.Address.Ipv4.sin_addr, address.data(), 4);
+    }
+  }
+  return NO_ERROR;
+}
+VOID WINAPI FakeFreeMibTable(PVOID table) {
+  capture::Check(capture::mib_tables.erase(table) == 1, "each IP Helper table is freed once");
+  std::free(table);
+}
+LSTATUS WINAPI FakeRegGetValueW(HKEY root, LPCWSTR key, LPCWSTR value, DWORD flags, LPDWORD,
+                                PVOID data, LPDWORD size) {
+  capture::Check(root == HKEY_LOCAL_MACHINE && std::wstring(key).find(L"SharedAccess") != std::wstring::npos &&
+                 std::wstring(value) == L"ScopeAddress" && flags == RRF_RT_REG_SZ,
+                 "only the connection sharing scope address is read");
+  if (!capture::ics_scope) return ERROR_FILE_NOT_FOUND;
+  const auto bytes = (wcslen(capture::ics_scope) + 1) * sizeof(wchar_t);
+  if (*size < bytes) return ERROR_MORE_DATA;
+  std::memcpy(data, capture::ics_scope, bytes);
+  *size = static_cast<DWORD>(bytes);
+  return ERROR_SUCCESS;
+}
+PTP_TIMER WINAPI FakeCreateThreadpoolTimer(PTP_TIMER_CALLBACK callback, PVOID, PTP_CALLBACK_ENVIRON) {
+  capture::Check(capture::timer_callback == nullptr, "the tunnel watch timer is created once");
+  capture::timer_callback = callback;
+  return reinterpret_cast<PTP_TIMER>(&capture::timer_object);
+}
+VOID WINAPI FakeSetThreadpoolTimer(PTP_TIMER timer, PFILETIME due, DWORD period, DWORD) {
+  capture::Check(timer == reinterpret_cast<PTP_TIMER>(&capture::timer_object), "known timer armed");
+  capture::Check(due == nullptr || (period > 0 && period <= 5000 &&
+                 static_cast<LONG>(due->dwHighDateTime) < 0), "relative, periodic and frequent tunnel checks");
+  capture::timer_armed = due != nullptr;
+}
+VOID WINAPI FakeWaitForThreadpoolTimerCallbacks(PTP_TIMER, BOOL) {}
+VOID WINAPI FakeCloseThreadpoolTimer(PTP_TIMER) {}
+DWORD WINAPI FakeFwpmSecurityInfoByKey0(HANDLE engine, bool present, bool* world_readable,
+                                        DWORD missing, SECURITY_INFORMATION information,
+                                        const SID* owner, const SID* group, const ACL* dacl, const ACL* sacl) {
+  capture::Check(!capture::sessions.at(engine).open_transaction,
+                 "WFP refuses security changes inside a transaction");
+  capture::Check(information == DACL_SECURITY_INFORMATION && !owner && !group && !sacl && dacl,
+                 "only the DACL is replaced");
+  ++capture::security_sets;
+  if (capture::security_set_status != ERROR_SUCCESS) return capture::security_set_status;
+  if (!present) return missing;
+  SECURITY_DESCRIPTOR descriptor{};
+  capture::Check(InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) &&
+                 SetSecurityDescriptorDacl(&descriptor, TRUE, const_cast<ACL*>(dacl), FALSE),
+                 "refreshed DACL is well formed");
+  capture::Check(!capture::GrantsEveryoneRead(&descriptor), "refreshed DACL grants no read to every account");
+  *world_readable = false;
+  return ERROR_SUCCESS;
+}
+DWORD WINAPI FakeFwpmProviderSetSecurityInfoByKey0(HANDLE engine, const GUID*, SECURITY_INFORMATION information,
+                                                   const SID* owner, const SID* group, const ACL* dacl,
+                                                   const ACL* sacl) {
+  return FakeFwpmSecurityInfoByKey0(engine, capture::provider_present, &capture::provider_world_readable,
+      static_cast<DWORD>(FWP_E_PROVIDER_NOT_FOUND), information, owner, group, dacl, sacl);
+}
+DWORD WINAPI FakeFwpmSubLayerSetSecurityInfoByKey0(HANDLE engine, const GUID*, SECURITY_INFORMATION information,
+                                                   const SID* owner, const SID* group, const ACL* dacl,
+                                                   const ACL* sacl) {
+  return FakeFwpmSecurityInfoByKey0(engine, capture::layer_present, &capture::layer_world_readable,
+      static_cast<DWORD>(FWP_E_SUBLAYER_NOT_FOUND), information, owner, group, dacl, sacl);
 }
 DWORD WINAPI FakeFwpmEngineOpen0(const wchar_t*, UINT32, SEC_WINNT_AUTH_IDENTITY_W*,
                                 const FWPM_SESSION0* session, HANDLE* out) {
@@ -151,10 +323,12 @@ DWORD WINAPI FakeFwpmTransactionBegin0(HANDLE engine, UINT32) {
   auto& session = capture::sessions.at(engine);
   session.filters.clear(); session.deleted.clear();
   session.add_provider = session.add_layer = session.remove_provider = false;
+  session.open_transaction = true;
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmTransactionCommit0(HANDLE engine) {
   capture::events.emplace_back("commit");
+  capture::sessions.at(engine).open_transaction = false;
   if (capture::fail_commit || capture::fail_commit_after == 0) return ERROR_ACCESS_DENIED;
   if (capture::fail_commit_after > 0) --capture::fail_commit_after;
   auto& session = capture::sessions.at(engine);
@@ -170,12 +344,14 @@ DWORD WINAPI FakeFwpmTransactionAbort0(HANDLE engine) {
   auto& session = capture::sessions.at(engine);
   session.filters.clear(); session.deleted.clear();
   session.add_provider = session.add_layer = session.remove_provider = false;
+  session.open_transaction = false;
   capture::events.emplace_back("abort");
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmSubLayerAdd0(HANDLE engine, const FWPM_SUBLAYER0* layer, PSECURITY_DESCRIPTOR security) {
   capture::Check(security && (layer->flags & FWPM_SUBLAYER_FLAG_PERSISTENT), "persistent sublayer ACL supplied");
   capture::CheckManagementAcl(security);
+  capture::Check(!capture::GrantsEveryoneRead(security), "the sublayer is not readable by every account");
   if (capture::layer_present && !capture::sessions.at(engine).remove_provider) return static_cast<DWORD>(FWP_E_ALREADY_EXISTS);
   capture::sessions.at(engine).add_layer = true;
   return ERROR_SUCCESS;
@@ -183,6 +359,7 @@ DWORD WINAPI FakeFwpmSubLayerAdd0(HANDLE engine, const FWPM_SUBLAYER0* layer, PS
 DWORD WINAPI FakeFwpmProviderAdd0(HANDLE engine, const FWPM_PROVIDER0* provider, PSECURITY_DESCRIPTOR security) {
   capture::Check(security && (provider->flags & FWPM_PROVIDER_FLAG_PERSISTENT), "persistent provider ACL supplied");
   capture::CheckManagementAcl(security);
+  capture::Check(!capture::GrantsEveryoneRead(security), "the provider is not readable by every account");
   if (capture::provider_present && !capture::sessions.at(engine).remove_provider) return static_cast<DWORD>(FWP_E_ALREADY_EXISTS);
   capture::sessions.at(engine).add_provider = true;
   return ERROR_SUCCESS;
@@ -237,6 +414,9 @@ DWORD WINAPI FakeFwpmFilterAdd0(HANDLE engine, const FWPM_FILTER0* filter,
   capture::CheckManagementAcl(security);
   if (capture::fail_filter_after == 0) return ERROR_ACCESS_DENIED;
   if (capture::fail_filter_after > 0) --capture::fail_filter_after;
+  if (capture::refuse_boot_forwarding && (filter->flags & FWPM_FILTER_FLAG_BOOTTIME) &&
+      (filter->layerKey == FWPM_LAYER_IPFORWARD_V4 || filter->layerKey == FWPM_LAYER_IPFORWARD_V6))
+    return static_cast<DWORD>(FWP_E_INVALID_FLAGS);
   capture::Filter copy{filter->layerKey, filter->action.type,
                        filter->weight.type == FWP_UINT8 ? int(filter->weight.uint8) : -1, {}};
   copy.id = ++capture::next_filter_id;
@@ -244,6 +424,7 @@ DWORD WINAPI FakeFwpmFilterAdd0(HANDLE engine, const FWPM_FILTER0* filter,
   copy.key = filter->filterKey;
   copy.provider = *filter->providerKey;
   copy.sublayer = filter->subLayerKey;
+  copy.world_readable = capture::GrantsEveryoneRead(security);
   if (filter->providerData.size) copy.metadata.assign(filter->providerData.data,
       filter->providerData.data + filter->providerData.size);
   const bool dynamic = capture::sessions.at(engine).dynamic;
@@ -357,6 +538,18 @@ DWORD WINAPI FakeFwpmFilterEnum0(HANDLE, HANDLE enumeration, UINT32 requested, F
 
 #define GetModuleFileNameW FakeGetModuleFileNameW
 #define ConvertInterfaceLuidToIndex FakeConvertInterfaceLuidToIndex
+#define GetIfEntry2 FakeGetIfEntry2
+#define GetIfTable2 FakeGetIfTable2
+#define GetIpForwardTable2 FakeGetIpForwardTable2
+#define GetUnicastIpAddressTable FakeGetUnicastIpAddressTable
+#define FreeMibTable FakeFreeMibTable
+#define RegGetValueW FakeRegGetValueW
+#define CreateThreadpoolTimer FakeCreateThreadpoolTimer
+#define SetThreadpoolTimer FakeSetThreadpoolTimer
+#define WaitForThreadpoolTimerCallbacks FakeWaitForThreadpoolTimerCallbacks
+#define CloseThreadpoolTimer FakeCloseThreadpoolTimer
+#define FwpmProviderSetSecurityInfoByKey0 FakeFwpmProviderSetSecurityInfoByKey0
+#define FwpmSubLayerSetSecurityInfoByKey0 FakeFwpmSubLayerSetSecurityInfoByKey0
 #define FwpmEngineOpen0 FakeFwpmEngineOpen0
 #define FwpmEngineClose0 FakeFwpmEngineClose0
 #define FwpmTransactionBegin0 FakeFwpmTransactionBegin0
@@ -389,6 +582,13 @@ struct Flow {
   UINT64 remote_port = 53;
   std::array<UINT8, 16> local_address{}, remote_address{};
   bool loopback = false;
+  // Forwarding layers: `luid` is the receiving interface, `forward_luid` the
+  // sending one, local/remote_address the source/destination.
+  UINT64 forward_luid = 0;
+  UINT32 flags = 0;
+  // ALE: the interface an inbound packet arrived on, or an outbound one
+  // leaves through. Zero means `luid` (no weak-host routing).
+  UINT64 arrival_luid = 0, nexthop_luid = 0;
 };
 bool AddressMatches(const std::array<UINT8, 16>& address, const Condition& condition) {
   for (unsigned bit = 0; bit < condition.prefix; ++bit) {
@@ -405,8 +605,13 @@ bool Permitted(const Flow& flow) {
       for (const auto& [id, filter] : active_filters) {
         (void)id;
         if (filter.weight != weight || filter.layer != flow.layer) continue;
-        bool matches = true;
+        // Boot-time filters stop applying once BFE runs (it loads the
+        // persistent policy instead); flows here model a running system.
+        if (filter.flags & FWPM_FILTER_FLAG_BOOTTIME) continue;
+        // WFP ORs conditions sharing a field and ANDs the fields.
+        std::map<std::string, bool> fields;
         for (const auto& c : filter.conditions) {
+          bool matches = true;
           if (c.field == FWPM_CONDITION_ALE_APP_ID) matches &= c.app == flow.app;
           else if (c.field == FWPM_CONDITION_IP_LOCAL_INTERFACE) matches &= c.integer == flow.luid;
           else if (c.field == FWPM_CONDITION_IP_PROTOCOL) matches &= c.integer == flow.protocol;
@@ -414,10 +619,24 @@ bool Permitted(const Flow& flow) {
           else if (c.field == FWPM_CONDITION_IP_LOCAL_PORT) matches &= c.integer == flow.local_port;
           else if (c.field == FWPM_CONDITION_IP_REMOTE_ADDRESS) matches &= AddressMatches(flow.remote_address, c);
           else if (c.field == FWPM_CONDITION_IP_LOCAL_ADDRESS) matches &= AddressMatches(flow.local_address, c);
-          else if (c.field == FWPM_CONDITION_FLAGS)
-            matches &= c.match == FWP_MATCH_FLAGS_NONE_SET && !flow.loopback;
+          else if (c.field == FWPM_CONDITION_IP_FORWARD_INTERFACE) matches &= c.integer == flow.forward_luid;
+          else if (c.field == FWPM_CONDITION_IP_ARRIVAL_INTERFACE)
+            matches &= c.integer == (flow.arrival_luid ? flow.arrival_luid : flow.luid);
+          else if (c.field == FWPM_CONDITION_IP_NEXTHOP_INTERFACE)
+            matches &= c.integer == (flow.nexthop_luid ? flow.nexthop_luid : flow.luid);
+          else if (c.field == FWPM_CONDITION_IP_SOURCE_ADDRESS) matches &= AddressMatches(flow.local_address, c);
+          else if (c.field == FWPM_CONDITION_IP_DESTINATION_ADDRESS)
+            matches &= AddressMatches(flow.remote_address, c);
+          else if (c.field == FWPM_CONDITION_FLAGS) {
+            const UINT64 flags = flow.flags | (flow.loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0u);
+            matches &= c.match == FWP_MATCH_FLAGS_NONE_SET && (flags & c.integer) == 0;
+          }
           else Check(false, "unhandled condition field in test");
+          const std::string key(reinterpret_cast<const char*>(&c.field), sizeof(GUID));
+          fields[key] = fields[key] || matches;
         }
+        const bool matches = std::all_of(fields.begin(), fields.end(),
+                                         [](const auto& field) { return field.second; });
         if (matches) {
           if (filter.action == FWP_ACTION_BLOCK) return false;
           return true;
@@ -669,7 +888,970 @@ UINT64 IntentFilterId() {
   Check(false, "the persistent intent filter exists");
   return 0;
 }
+
+std::wstring SystemService() {
+  wchar_t directory[MAX_PATH]{};
+  GetSystemDirectoryW(directory, MAX_PATH);
+  return std::wstring(directory) + L"\\svchost.exe";
 }
+
+const wchar_t kEngine[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-service.exe";
+const wchar_t kInstalledUi[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn_windows.exe";
+
+Flow From(const wchar_t* app, Flow flow) {
+  flow.app = app;
+  return flow;
+}
+
+void SimulateCrash() {
+  CloseEngine(&engine_handle);
+  CloseEngine(&transient_engine_handle);
+  protection_lifecycle.Clear();
+  protection_intent = {};
+}
+
+bool AnyPersistentFilter() {
+  return std::any_of(active_filters.begin(), active_filters.end(), [](const auto& entry) {
+    return (entry.second.flags & (FWPM_FILTER_FLAG_PERSISTENT | FWPM_FILTER_FLAG_BOOTTIME)) != 0;
+  });
+}
+
+// What 1.3.1 and earlier persisted without the kill switch: the intent and
+// DNS/UDP blocks that outlived the dynamic tunnel exception.
+void PlantLegacySelectivePolicy(const std::string& user) {
+  fuzevpn_network_persistence::Intent intent;
+  intent.wireguard = true;
+  intent.kill_switch = false;
+  intent.user = user;
+  const auto persistent = [](GUID layer, FWP_ACTION_TYPE action, int weight,
+                             std::vector<Condition> conditions) {
+    Filter filter{layer, action, weight, std::move(conditions)};
+    filter.id = ++next_filter_id;
+    filter.flags = FWPM_FILTER_FLAG_PERSISTENT;
+    filter.provider = fuzevpn_network_persistence::kProvider;
+    filter.sublayer = fuzevpn_network_persistence::kSublayer;
+    return filter;
+  };
+  const Condition not_loopback{FWPM_CONDITION_FLAGS, FWP_MATCH_FLAGS_NONE_SET, FWP_UINT32,
+                               FWP_CONDITION_FLAG_IS_LOOPBACK};
+  auto marker = persistent(FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT, 15,
+      {Condition{FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE, 0, SystemService()},
+       Condition{FWPM_CONDITION_IP_LOCAL_PORT, FWP_MATCH_EQUAL, FWP_UINT16, 68},
+       Condition{FWPM_CONDITION_IP_REMOTE_PORT, FWP_MATCH_EQUAL, FWP_UINT16, 67}});
+  marker.key = fuzevpn_network_persistence::kIntentFilter;
+  marker.metadata = fuzevpn_network_persistence::Encode(intent);
+  active_filters[marker.id] = marker;
+  for (const GUID& layer : {FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4}) {
+    for (const UINT64 port : {UINT64(53), UINT64(853)}) {
+      const auto dns = persistent(layer, FWP_ACTION_BLOCK, -1,
+          {not_loopback, Condition{FWPM_CONDITION_IP_REMOTE_PORT, FWP_MATCH_EQUAL, FWP_UINT16, port}});
+      active_filters[dns.id] = dns;
+    }
+    const auto udp = persistent(layer, FWP_ACTION_BLOCK, -1,
+        {not_loopback, Condition{FWPM_CONDITION_IP_PROTOCOL, FWP_MATCH_EQUAL, FWP_UINT8, IPPROTO_UDP}});
+    active_filters[udp.id] = udp;
+  }
+  for (const GUID& layer : {FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6}) {
+    const auto ipv6 = persistent(layer, FWP_ACTION_BLOCK, -1, {not_loopback});
+    active_filters[ipv6.id] = ipv6;
+  }
+  provider_present = layer_present = true;
+}
+
+// A packet routed by this host (WSL2/Hyper-V/Docker NAT, connection sharing).
+Flow Forwarded(const char* source, const char* destination, UINT64 arrival, UINT64 departure) {
+  const auto from = fuzevpn::MakeIpPrefix(source);
+  const auto to = fuzevpn::MakeIpPrefix(destination);
+  Check(from.ipv6 == to.ipv6, "forwarded fixture uses one family");
+  Flow flow;
+  flow.layer = to.ipv6 ? FWPM_LAYER_IPFORWARD_V6 : FWPM_LAYER_IPFORWARD_V4;
+  flow.app.clear();
+  flow.local_address = from.bytes;
+  flow.remote_address = to.bytes;
+  flow.luid = arrival;
+  flow.forward_luid = departure;
+  return flow;
+}
+
+constexpr UINT64 kPhysical = 11, kVirtualSwitch = 77, kTunnel = 42;
+
+// M1: forwarded traffic never takes the ALE layers. It is confined to the
+// tunnel by the same persistent/dynamic structure as local traffic.
+void ForwardedTraffic() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "forwarding fixture owner");
+  const NetworkProtectionOptions guarded;
+  const auto vm_out = Forwarded("172.20.0.2", "198.51.100.1", kVirtualSwitch, kPhysical);
+  const auto vm_in = Forwarded("198.51.100.1", "172.20.0.2", kPhysical, kVirtualSwitch);
+  const auto vm6_out = Forwarded("fd00::2", "2001:4860::1", kVirtualSwitch, kPhysical);
+  const auto shared = Forwarded("192.168.137.5", "198.51.100.1", 88, kPhysical);
+  const auto vm_tunnel = Forwarded("172.20.0.2", "198.51.100.1", kVirtualSwitch, kTunnel);
+  const auto tunnel_vm = Forwarded("198.51.100.1", "172.20.0.2", kTunnel, kVirtualSwitch);
+  Check(Permitted(vm_out) && Permitted(shared), "fixture starts with no policy");
+  Check(PrepareNetworkProtection(owner, guarded), "prepare kill switch with forwarding blocks");
+  Check(std::count_if(active_filters.begin(), active_filters.end(), [](const auto& entry) {
+          return IsForwardLayer(entry.second.layer) && entry.second.action == FWP_ACTION_BLOCK &&
+                 (entry.second.flags & FWPM_FILTER_FLAG_PERSISTENT) && entry.second.dynamic_owner == nullptr;
+        }) == 2, "one persistent forwarding block per family");
+  Check(!Permitted(vm_out) && !Permitted(vm_in) && !Permitted(vm6_out) && !Permitted(shared),
+        "while connecting, VM, WSL2 and shared-connection traffic cannot leave with the real address");
+  Flow pass_through = vm_out;
+  pass_through.flags = FWP_CONDITION_FLAG_IS_OUTBOUND_PASS_THRU;
+  Check(Permitted(pass_through), "weak-host pass-through is this host's own traffic, left to the ALE policy");
+  Check(PromoteNetworkProtection(owner, kTunnel, guarded), "promote with forwarding exceptions");
+  Check(Permitted(vm_tunnel) && Permitted(tunnel_vm), "forwarded traffic through the tunnel flows both ways");
+  Check(!Permitted(vm_out) && !Permitted(vm_in) && !Permitted(vm6_out),
+        "forwarded traffic steered off the tunnel stays blocked once connected");
+  SimulateCrash();
+  Check(!Permitted(vm_out) && !Permitted(vm_tunnel) && !Permitted(tunnel_vm),
+        "a crash keeps forwarding blocked and drops the tunnel exception");
+  std::string restored;
+  Check(RestoreNetworkProtection(&restored) && !Permitted(vm_out) && !Permitted(vm_tunnel),
+        "restored baseline still blocks forwarding");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && Permitted(vm_out),
+        "Disconnect removes the forwarding blocks");
+
+  // Split policy mirrored on the forwarding layers.
+  const auto exclude = SplitOptions(true, "exclude", {"203.0.113.0/24"}, true);
+  Check(PrepareNetworkProtection(owner, exclude) && PromoteNetworkProtection(owner, kTunnel, exclude),
+        "promote forwarded exclusion");
+  Check(Permitted(Forwarded("172.20.0.2", "203.0.113.10", kVirtualSwitch, kPhysical)) &&
+        Permitted(Forwarded("203.0.113.10", "172.20.0.2", kPhysical, kVirtualSwitch)),
+        "an excluded range is reachable from a VM, replies included");
+  Check(Permitted(Forwarded("172.20.0.2", "192.168.1.20", kVirtualSwitch, kPhysical)),
+        "local network access applies to forwarded traffic");
+  Check(!Permitted(vm_out), "other forwarded destinations stay in the tunnel");
+  Check(DisableNetworkProtection(owner) && sessions.empty(), "forwarded exclusion removed");
+  const auto include = SplitOptions(false, "include", {"198.51.100.0/24", "2001:db8::/32"}, false);
+  Check(PromoteNetworkProtection(owner, kTunnel, include), "promote forwarded inclusion without kill switch");
+  Check(!Permitted(vm_out) && Permitted(vm_tunnel), "an included range leaves a VM only through the tunnel");
+  Check(!Permitted(Forwarded("fd00::2", "2001:db8::1", kVirtualSwitch, kPhysical)),
+        "an included IPv6 range is never forwarded in clear");
+  Check(Permitted(Forwarded("172.20.0.2", "203.0.113.10", kVirtualSwitch, kPhysical)),
+        "non-included forwarded traffic uses the physical network, as for the host");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && Permitted(vm_out),
+        "forwarded inclusion removed");
+
+  // Boot-time forwarding blocks are extra coverage: a WFP that refuses them
+  // still gets the complete persistent policy, and no failure is reported.
+  const auto boot_forwarding = [] {
+    return std::count_if(active_filters.begin(), active_filters.end(), [](const auto& entry) {
+      return IsForwardLayer(entry.second.layer) && (entry.second.flags & FWPM_FILTER_FLAG_BOOTTIME);
+    });
+  };
+  Check(PrepareNetworkProtection(owner, guarded) && boot_forwarding() == 2, "boot-time forwarding blocks added");
+  Check(PromoteNetworkProtection(owner, kTunnel, guarded) && boot_forwarding() == 2 && Permitted(vm_tunnel) &&
+        IsNetworkProtectionStateKnown(), "the boot-time blocks never apply while BFE runs");
+  refuse_boot_forwarding = true;
+  Check(PrepareNetworkProtection(owner, guarded) && boot_forwarding() == 0 && !Permitted(vm_out) &&
+        IsNetworkProtectionStateKnown() && fuzevpn_network_failure::Read().status == 0,
+        "a refused boot-time forwarding block neither fails nor weakens the policy");
+  refuse_boot_forwarding = false;
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(),
+        "boot-time forwarding fixture removed");
+  const NetworkProtectionOptions off{false, true, true};
+  Check(PromoteNetworkProtection(owner, kTunnel, off) && boot_forwarding() == 0,
+        "without kill switch nothing persists, at boot time either");
+  Check(DisableNetworkProtection(owner) && sessions.empty(), "kill-switch-off forwarding fixture removed");
+}
+
+// M8/M10: without the kill switch nothing is persistent and nothing guards a
+// connection attempt, but a promoted tunnel confines IPv4, IPv6 and forwarded
+// traffic (TunnelVision: DHCP option 121, on-link routes) in the dynamic
+// session only, which vanishes with the runtime.
+void KillSwitchOffConfinement() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "kill-switch-off fixture owner");
+  const NetworkProtectionOptions off{false, true, true};
+  Check(PrepareNetworkProtection(owner, off) && sessions.empty() && active_filters.empty(),
+        "no kill switch: a connection attempt installs nothing");
+  Check(PromoteNetworkProtection(owner, kTunnel, off), "promote without kill switch");
+  Check(!AnyPersistentFilter() && sessions.size() == 2, "without kill switch every filter is dynamic");
+  Check(ReadPersistedAsUi().state == PersistedNetworkProtection::absent,
+        "no intent persists that would outlive the tunnel");
+  Check(IsNetworkProtectionStateKnown() && IsNetworkProtectionActive(owner) &&
+        IsTunnelNetworkProtectionActive(owner) && ObserveNetworkProtection().known,
+        "a dynamic-only policy is verified and observable");
+  const auto status = GetNetworkProtectionStatus(owner);
+  Check(status.active && !status.kill_switch && status.phase == NetworkProtectionStatus::Phase::tunnel,
+        "status reports the tunnel phase without kill switch");
+  Check(!Permitted(To("198.51.100.1", 443)) && !Permitted(To("198.51.100.1", 50000, IPPROTO_TCP, true)),
+        "IPv4 steered off the tunnel is blocked in both directions (TunnelVision)");
+  Check(!Permitted(To("192.168.1.20", 445)), "an on-link network is not reachable unless excluded");
+  Check(!Permitted(To("2001:4860::1", 443)), "IPv6 outside the tunnel stays blocked");
+  Check(!Permitted(To("192.0.2.53", 53, IPPROTO_UDP)), "DNS outside the tunnel is blocked");
+  Flow tunnel = To("198.51.100.1", 443);
+  tunnel.luid = kTunnel;
+  Check(Permitted(tunnel), "the tunnel interface carries everything");
+  Flow dhcp = From(SystemService().c_str(), To("255.255.255.255", 67, IPPROTO_UDP));
+  dhcp.local_port = 68;
+  Check(Permitted(dhcp), "DHCP survives the confinement");
+  Check(Permitted(From(kEngine, To("198.51.100.7", 51820, IPPROTO_UDP))), "the engine reaches its endpoint");
+  Flow self = To("198.51.100.20", 445);
+  self.loopback = true;
+  Check(Permitted(self), "loopback is never confined");
+  Check(!Permitted(Forwarded("172.20.0.2", "198.51.100.1", kVirtualSwitch, kPhysical)) &&
+        Permitted(Forwarded("172.20.0.2", "198.51.100.1", kVirtualSwitch, kTunnel)),
+        "forwarded traffic is confined to the tunnel too");
+
+  // A runtime crash or reboot: the confinement vanishes with the dynamic
+  // session; DNS, UDP and IPv6 are never left cut (M10).
+  SimulateCrash();
+  Check(active_filters.empty() && Permitted(To("192.0.2.53", 53, IPPROTO_UDP)) &&
+        Permitted(To("198.51.100.1", 3478, IPPROTO_UDP)) && Permitted(To("2001:4860::1", 443)) &&
+        Permitted(Forwarded("172.20.0.2", "198.51.100.1", kVirtualSwitch, kPhysical)),
+        "after a crash without kill switch nothing stays blocked");
+  std::string restored = "untouched";
+  Check(RestoreNetworkProtection(&restored) && restored.empty() && engine_handle == nullptr &&
+        active_filters.empty(), "the next start arms nothing");
+
+  // The next connection attempt replaces the tunnel: its confinement goes.
+  // (The broker binds the authorized account before each request.)
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") &&
+        PromoteNetworkProtection(owner, kTunnel, off) && !Permitted(To("198.51.100.1", 443)),
+        "promote again");
+  Check(!SetNetworkProtectionUser("S-1-5-21-123-456-789-1002"),
+        "another account cannot take over a live kill-switch-off policy");
+  Check(PrepareNetworkProtection(NetworkProtectionOwner::open_vpn, off) && sessions.size() == 2 &&
+        !Permitted(To("198.51.100.1", 443)), "another protocol's attempt does not release this tunnel's policy");
+  Check(PrepareNetworkProtection(owner, off) && sessions.empty() && active_filters.empty() &&
+        !IsNetworkProtectionActive(owner) && Permitted(To("198.51.100.1", 443)),
+        "this owner's next attempt releases the previous tunnel's confinement");
+
+  // Engine shutdown keeps the confinement while tunnels stop; the process
+  // exit then removes it.
+  Check(PromoteNetworkProtection(owner, kTunnel, off), "promote before an internal stop");
+  events.clear();
+  Check(PrepareNetworkProtectionForInternalStop() && events.empty() && !Permitted(To("198.51.100.1", 443)),
+        "an internal stop rebuilds nothing and keeps confining while tunnels stop");
+  {
+    ScopedNetworkProtectionRetention drain;
+    Check(DisableNetworkProtection(owner) && sessions.size() == 2, "the drain's tunnel stop keeps it");
+  }
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty() && !provider_present,
+        "Disconnect removes the kill-switch-off policy");
+
+  // A failed dynamic installation claims nothing: no empty persistent session
+  // is published as a retained policy.
+  fail_filter_after = 0;
+  Check(!PromoteNetworkProtection(owner, kTunnel, off) && engine_handle == nullptr && sessions.empty() &&
+        !IsNetworkProtectionActive(owner) && IsNetworkProtectionStateKnown(),
+        "a failed promotion without kill switch leaves a clean, known absence");
+  fail_filter_after = -1;
+
+  // Switching the kill switch on for the next attempt arms the persistent
+  // baseline in one replacement.
+  Check(PromoteNetworkProtection(owner, kTunnel, off), "kill-switch-off tunnel before a guarded attempt");
+  const NetworkProtectionOptions on;
+  Check(PrepareNetworkProtection(owner, on) && AnyPersistentFilter() && sessions.size() == 2 &&
+        !Permitted(tunnel) && !Permitted(To("198.51.100.1", 443)),
+        "a guarded attempt replaces the old tunnel's dynamic policy with the persistent baseline");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(), "guarded attempt removed");
+
+  // M9 and TunnelCrack ServerIP: listed ranges never leave in clear, kill
+  // switch or not.
+  const auto include = SplitOptions(false, "include", {"198.51.100.0/24", "2001:db8::/32"}, false);
+  Check(PromoteNetworkProtection(owner, kTunnel, include), "promote inclusion without kill switch");
+  Check(!Permitted(To("2001:db8::1", 443)),
+        "an included IPv6 range the IPv4-only tunnel cannot route is blocked, not sent in clear");
+  Check(!Permitted(To("198.51.100.10", 443)), "an included IPv4 range never leaves outside the tunnel");
+  Check(!Permitted(To("198.51.100.7", 443)) && Permitted(From(kEngine, To("198.51.100.7", 51820, IPPROTO_UDP))),
+        "an endpoint carved out of the routes is reachable in clear only by the engine (ServerIP)");
+  Check(Permitted(To("203.0.113.10", 443)) && Permitted(To("2001:4860::1", 443)),
+        "non-included destinations keep using the physical network");
+  Flow included = To("2001:db8::1", 443);
+  included.luid = kTunnel;
+  Check(Permitted(included), "an included range is permitted over the tunnel interface");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(),
+        "inclusion fixture removed");
+}
+
+void TunnelWatchTick() {
+  Check(timer_callback != nullptr, "the tunnel watch timer exists");
+  timer_callback(nullptr, nullptr, reinterpret_cast<PTP_TIMER>(&timer_object));
+}
+
+// M8: without the kill switch the confinement belongs to its tunnel. A tunnel
+// that drops without a Disconnect (tunnel service crash, adapter removed,
+// fatal OpenVPN event) must not leave the machine cut off: the next manual
+// Connect first calls the API outside any tunnel.
+void TunnelLifetime() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const NetworkProtectionOptions off{false, true, true};
+  const auto ordinary = To("198.51.100.1", 443);
+  const auto api = From(kInstalledUi, To("203.0.113.80", 443));
+  links.clear();
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PromoteNetworkProtection(owner, kTunnel, off) &&
+        timer_armed && !Permitted(ordinary), "a kill-switch-off tunnel arms the tunnel watch");
+
+  // ovpn-dco keeps its adapter: a link that stays down releases the policy,
+  // a short flap does not.
+  links[kTunnel] = Link::down;
+  TunnelWatchTick();
+  TunnelWatchTick();
+  links[kTunnel] = Link::up;
+  TunnelWatchTick();
+  links[kTunnel] = Link::down;
+  TunnelWatchTick();
+  TunnelWatchTick();
+  Check(IsTunnelNetworkProtectionActive(owner) && !Permitted(ordinary),
+        "a link flap shorter than the grace period keeps the confinement");
+  Check(GetNetworkProtectionStatus(owner).phase == NetworkProtectionStatus::Phase::tunnel,
+        "a status query never releases a tunnel whose link is merely down");
+  TunnelWatchTick();
+  Check(engine_handle == nullptr && sessions.empty() && active_filters.empty() && !timer_armed &&
+        Permitted(ordinary) && Permitted(api) && !GetNetworkProtectionStatus(owner).active &&
+        IsNetworkProtectionStateKnown(),
+        "a link down for the whole grace period releases the confinement: the next Connect reaches the API");
+  links.clear();
+
+  // A removed adapter (WireGuard tunnel service gone) is released at once,
+  // by the next tick or by the next status query.
+  Check(PromoteNetworkProtection(owner, kTunnel, off), "promote again");
+  links[kTunnel] = Link::removed;
+  TunnelWatchTick();
+  Check(engine_handle == nullptr && sessions.empty() && Permitted(ordinary) && !timer_armed,
+        "a removed tunnel interface releases the confinement on the next check");
+  links.clear();
+  Check(PromoteNetworkProtection(owner, kTunnel, off), "promote once more");
+  links[kTunnel] = Link::removed;
+  Check(!GetNetworkProtectionStatus(owner).active && engine_handle == nullptr && Permitted(ordinary),
+        "a status query releases a removed tunnel even without the timer");
+  Check(DisableNetworkProtection(owner) && sessions.empty(), "Disconnect after the release succeeds");
+  links.clear();
+
+  // An interface whose state cannot be read keeps the confinement.
+  Check(PromoteNetworkProtection(owner, kTunnel, off), "promote with an unreadable interface");
+  links[kTunnel] = Link::unreadable;
+  for (unsigned tick = 0; tick < 10; ++tick) TunnelWatchTick();
+  Check(IsTunnelNetworkProtectionActive(owner) && !Permitted(ordinary),
+        "an unreadable interface state keeps the confinement (fail closed)");
+  links.clear();
+
+  // The tick never waits for the policy lock.
+  links[kTunnel] = Link::removed;
+  {
+    std::lock_guard<std::mutex> lock(protection_mutex);
+    std::async(std::launch::async, [] { TunnelWatchTick(); }).get();
+    Check(engine_handle != nullptr, "a busy policy lock skips the tick instead of blocking");
+  }
+  // A failed release is retried by the next tick.
+  fail_commit = true;
+  TunnelWatchTick();
+  Check(engine_handle != nullptr && timer_armed && Permitted(ordinary) && !IsNetworkProtectionStateKnown(),
+        "a failed release drops the dynamic confinement and keeps retrying the cleanup");
+  fail_commit = false;
+  TunnelWatchTick();
+  Check(engine_handle == nullptr && sessions.empty() && !provider_present && !timer_armed &&
+        IsNetworkProtectionStateKnown(), "the retry completes the release");
+  links.clear();
+
+  // A new tunnel replaces the old one: only the protected interface counts.
+  Check(PromoteNetworkProtection(owner, kTunnel, off), "first tunnel");
+  Check(PromoteNetworkProtection(owner, kTunnel + 1, off), "reconnected tunnel on a new adapter");
+  links[kTunnel] = Link::removed;
+  for (unsigned tick = 0; tick < 5; ++tick) TunnelWatchTick();
+  Check(IsTunnelNetworkProtectionActive(owner) && !Permitted(ordinary),
+        "the removal of a replaced adapter releases nothing");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && !timer_armed, "kill-switch-off fixture removed");
+  links.clear();
+
+  // With the kill switch, blocking after a drop is the point: never released.
+  const NetworkProtectionOptions on;
+  Check(PrepareNetworkProtection(owner, on) && PromoteNetworkProtection(owner, kTunnel, on) && !timer_armed,
+        "a kill-switch policy arms no tunnel watch");
+  links[kTunnel] = Link::removed;
+  TunnelWatchTick();
+  Check(IsTunnelNetworkProtectionActive(owner) && GetNetworkProtectionStatus(owner).active &&
+        !Permitted(ordinary), "the kill switch keeps blocking after its tunnel is gone");
+  links.clear();
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(), "kill-switch fixture removed");
+}
+
+// Per-application exceptions admit only what each process sends outside the
+// tunnel (L-AppPermits).
+void ApplicationExceptions() {
+  const auto owner = NetworkProtectionOwner::open_vpn;
+  const NetworkProtectionOptions guarded;
+  api_bootstrap_hosts.clear();
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, guarded),
+        "prepare application exception fixture");
+  Check(Permitted(From(kEngine, To("198.51.100.7", 1194, IPPROTO_UDP))) &&
+        Permitted(From(kEngine, To("2001:db8::7", 51820, IPPROTO_UDP))),
+        "the engine reaches VPN endpoints over UDP");
+  Check(Permitted(From(kEngine, To("192.0.2.53", 53, IPPROTO_UDP))) &&
+        Permitted(From(kEngine, To("192.0.2.53", 53, IPPROTO_TCP))),
+        "the engine's bootstrap resolver uses UDP with a TCP fallback");
+  Check(!Permitted(From(kEngine, To("198.51.100.7", 443))) && !Permitted(From(kEngine, To("198.51.100.7", 80))),
+        "the engine has no other TCP exception");
+  Check(!Permitted(From(kEngine, To("198.51.100.7", 50000, IPPROTO_TCP, true))) &&
+        Permitted(From(kEngine, To("198.51.100.7", 51820, IPPROTO_UDP, true))),
+        "the engine accepts no TCP connection; inbound UDP stays for the VPN transport");
+  Flow icmp = From(kEngine, To("198.51.100.7", 0, IPPROTO_ICMP));
+  Check(!Permitted(icmp), "the engine has no ICMP exception");
+  Check(Permitted(From(kInstalledUi, To("203.0.113.80", 443))) &&
+        Permitted(From(kInstalledUi, To("2001:db8::80", 443))),
+        "before any API address is known, the UI may reach HTTPS");
+  Check(!Permitted(From(kInstalledUi, To("192.0.2.53", 53, IPPROTO_UDP))) &&
+        !Permitted(From(kInstalledUi, To("192.0.2.53", 53, IPPROTO_TCP))),
+        "the UI resolves nothing itself");
+  Check(!Permitted(From(kInstalledUi, To("203.0.113.80", 80))) &&
+        !Permitted(From(kInstalledUi, To("203.0.113.80", 443, IPPROTO_UDP))),
+        "the UI has no plain-HTTP or UDP exception");
+  Check(!Permitted(From(kInstalledUi, To("203.0.113.80", 443, IPPROTO_TCP, true))),
+        "the UI accepts no inbound connection");
+
+  // The engine reports the API addresses it resolved for the UI.
+  std::vector<std::string> permitted;
+  Check(RecordNetworkProtectionApiAddresses({"203.0.113.80", "2001:db8::80", "bogus", "127.0.0.1", "10.0.0.0/8"},
+                                            &permitted) && permitted.size() == 5,
+        "record bootstrap addresses; a generic exception lets the UI use them all");
+  Check(api_bootstrap_hosts.size() == 2, "only literal, routable host addresses are recorded");
+  Check(Permitted(From(kInstalledUi, To("198.51.100.9", 443))),
+        "a generic exception already installed is not narrowed mid-preparation");
+  Check(PrepareNetworkProtection(owner, guarded), "prepare again with known API addresses");
+  Check(Permitted(From(kInstalledUi, To("203.0.113.80", 443))) &&
+        Permitted(From(kInstalledUi, To("2001:db8::80", 443))),
+        "the UI reaches the recorded API addresses");
+  Check(!Permitted(From(kInstalledUi, To("198.51.100.9", 443))) &&
+        !Permitted(From(kInstalledUi, To("2001:4860::1", 443))),
+        "the UI exception is limited to the recorded API addresses");
+  const auto sessions_before = sessions.size();
+  Check(RecordNetworkProtectionApiAddresses({"203.0.113.81"}) && sessions.size() == sessions_before &&
+        Permitted(From(kInstalledUi, To("203.0.113.81", 443))) &&
+        Permitted(From(kInstalledUi, To("203.0.113.80", 443))),
+        "a new API address extends the live exception in place, keeping the previous ones");
+  Check(RecordNetworkProtectionApiAddresses({"203.0.113.81", "203.0.113.80"}, &permitted) &&
+        permitted == std::vector<std::string>{"203.0.113.81", "203.0.113.80"},
+        "addresses the live exception admits are all handed to the UI");
+  fail_commit = true;
+  Check(!RecordNetworkProtectionApiAddresses({"203.0.113.82", "203.0.113.81"}, &permitted) &&
+        !Permitted(From(kInstalledUi, To("203.0.113.82", 443))) &&
+        Permitted(From(kInstalledUi, To("203.0.113.81", 443))) && IsNetworkProtectionStateKnown(),
+        "a failed extension keeps the committed exception and verified state");
+  Check(permitted == std::vector<std::string>{"203.0.113.81"},
+        "after a failed extension only the addresses the UI can reach are handed to it");
+  Check(!RecordNetworkProtectionApiAddresses({"203.0.113.82"}, &permitted) && permitted.empty(),
+        "nothing reachable: the caller fails the request instead of handing out a blocked address");
+  fail_commit = false;
+  Check(PromoteNetworkProtection(owner, kTunnel, guarded), "promote application exception fixture");
+  Check(!Permitted(From(kInstalledUi, To("203.0.113.80", 443))),
+        "the tunnel phase has no UI exception outside the tunnel");
+  Check(RecordNetworkProtectionApiAddresses({"203.0.113.83"}, &permitted) &&
+        !Permitted(From(kInstalledUi, To("203.0.113.83", 443))) &&
+        permitted == std::vector<std::string>{"203.0.113.83"},
+        "recording during the tunnel phase adds no exception; the UI goes through the tunnel");
+  for (unsigned index = 0; index < 40; ++index)
+    RecordNetworkProtectionApiAddresses({"198.18.0." + std::to_string(index + 1)});
+  Check(api_bootstrap_hosts.size() == kMaxApiBootstrapHosts &&
+        fuzevpn::SameIpPrefix(api_bootstrap_hosts.back(), fuzevpn::MakeIpPrefix("198.18.0.40")),
+        "the recorded set is bounded, most recent kept");
+  can_manage = false;
+  Check(!RecordNetworkProtectionApiAddresses({"203.0.113.84"}), "only the privileged engine records addresses");
+  can_manage = true;
+  Check(DisableNetworkProtection(owner) && sessions.empty(), "application exception fixture removed");
+  api_bootstrap_hosts.clear();
+}
+
+// W-CET: tunnel.dll runs in the WireGuard tunnel service image beside the
+// engine, fuzevpn-tunnel.exe, never in the CET-compatible engine. WireGuardNT
+// sockets belong to that process: a WireGuard policy admits its UDP, and only
+// its UDP; an OpenVPN policy does not admit it at all.
+void WireGuardTunnelHost() {
+  const wchar_t kTunnelHost[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-tunnel.exe";
+  const auto endpoint = [&](const char* address, bool inbound = false) {
+    return From(kTunnelHost, To(address, 51820, IPPROTO_UDP, inbound));
+  };
+  const NetworkProtectionOptions guarded;
+  api_bootstrap_hosts.clear();
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") &&
+        PrepareNetworkProtection(NetworkProtectionOwner::wire_guard, guarded),
+        "prepare WireGuard tunnel host fixture");
+  Check(Permitted(endpoint("198.51.100.7")) && Permitted(endpoint("2001:db8::7")) &&
+        Permitted(endpoint("198.51.100.7", true)),
+        "the WireGuard tunnel host reaches its endpoint over UDP, both families, both directions");
+  Check(!Permitted(From(kTunnelHost, To("192.0.2.53", 53, IPPROTO_TCP))) &&
+        !Permitted(From(kTunnelHost, To("198.51.100.7", 443))) &&
+        !Permitted(From(kTunnelHost, To("198.51.100.7", 50000, IPPROTO_TCP, true))),
+        "the WireGuard tunnel host has no TCP exception");
+  Check(!Permitted(From(L"C:\\Users\\Public\\fuzevpn-tunnel.exe", To("198.51.100.7", 51820, IPPROTO_UDP))),
+        "only the host beside the engine is admitted");
+  Check(DisableNetworkProtection(NetworkProtectionOwner::wire_guard) && active_filters.empty(),
+        "WireGuard tunnel host fixture removed");
+
+  const NetworkProtectionOptions off{false, true, true};
+  Check(PrepareNetworkProtection(NetworkProtectionOwner::wire_guard, off) &&
+        PromoteNetworkProtection(NetworkProtectionOwner::wire_guard, kTunnel, off),
+        "promote WireGuard without kill switch");
+  Check(Permitted(endpoint("198.51.100.7")), "the confined tunnel keeps its own transport without kill switch");
+  Check(DisableNetworkProtection(NetworkProtectionOwner::wire_guard) && active_filters.empty(),
+        "kill-switch-off tunnel host fixture removed");
+
+  Check(PrepareNetworkProtection(NetworkProtectionOwner::open_vpn, guarded), "prepare OpenVPN fixture");
+  Check(!Permitted(endpoint("198.51.100.7")) && Permitted(From(kEngine, To("198.51.100.7", 1194, IPPROTO_UDP))),
+        "an OpenVPN policy admits the engine but not the WireGuard tunnel host");
+  Check(DisableNetworkProtection(NetworkProtectionOwner::open_vpn) && active_filters.empty(),
+        "OpenVPN tunnel host fixture removed");
+}
+
+// L-WfpSD: only the intent filter is readable by every account.
+void DescriptorScope() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") &&
+        PrepareNetworkProtection(owner, SplitOptions(true, "exclude", {"203.0.113.0/24"}, true)) &&
+        PromoteNetworkProtection(owner, kTunnel, SplitOptions(true, "exclude", {"203.0.113.0/24"}, true)),
+        "descriptor fixture");
+  std::size_t readable = 0;
+  for (const auto& [id, filter] : active_filters) {
+    (void)id;
+    if (!filter.world_readable) continue;
+    ++readable;
+    Check(IsEqualGUID(filter.key, fuzevpn_network_persistence::kIntentFilter),
+          "no enforcing filter is readable by every account");
+  }
+  Check(readable == 1, "the intent filter alone carries the read-for-everyone descriptor");
+  Check(DisableNetworkProtection(owner) && PromoteNetworkProtection(owner, kTunnel, NetworkProtectionOptions{false, true, true}) &&
+        std::none_of(active_filters.begin(), active_filters.end(),
+                     [](const auto& entry) { return entry.second.world_readable; }),
+        "a kill-switch-off policy exposes nothing");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(), "descriptor fixture removed");
+
+  // A provider and sublayer created by 1.3.1 kept their read-for-everyone
+  // descriptor, and creation leaves an existing object alone.
+  provider_present = layer_present = true;
+  provider_world_readable = layer_world_readable = true;
+  security_set_status = ERROR_ACCESS_DENIED;
+  const NetworkProtectionOptions guarded;
+  Check(!PrepareNetworkProtection(owner, guarded) && sessions.empty() && active_filters.empty() &&
+        provider_world_readable && engine_handle == nullptr,
+        "a descriptor that cannot be tightened installs nothing");
+  Check(std::string(fuzevpn_network_failure::Read().stage) == "wfp_provider_add" &&
+        fuzevpn_network_failure::Read().status == ERROR_ACCESS_DENIED,
+        "the descriptor failure reports its Windows status");
+  security_set_status = ERROR_SUCCESS;
+  security_sets = 0;
+  Check(PrepareNetworkProtection(owner, guarded) && !provider_world_readable && !layer_world_readable &&
+        security_sets == 2, "an existing provider and sublayer get the management descriptor back");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && !provider_present, "legacy descriptor fixture removed");
+  security_sets = 0;
+  Check(PrepareNetworkProtection(owner, guarded) && security_sets == 2 && provider_present,
+        "absent objects are not an error: the transaction creates them with the management descriptor");
+  Check(DisableNetworkProtection(owner) && sessions.empty(), "descriptor refresh fixture removed");
+}
+}
+
+namespace capture {
+fuzevpn_network_persistence::Intent PersistedIntent() {
+  const auto& marker = active_filters.at(IntentFilterId());
+  FWP_BYTE_BLOB blob{static_cast<UINT32>(marker.metadata.size()),
+                     const_cast<UINT8*>(marker.metadata.data())};
+  fuzevpn_network_persistence::Intent intent;
+  Check(fuzevpn_network_persistence::Decode(blob, &intent), "the persisted intent decodes");
+  return intent;
+}
+
+// W-EnginePermit: the VPN transport exception admits only the endpoints of the
+// connection being established or kept, updated with the other runtime
+// exceptions; bootstrap DNS stays apart.
+void EngineTransport() {
+  const wchar_t kTunnelHost[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-tunnel.exe";
+  const auto udp = [](const wchar_t* app, const char* address, UINT16 port, bool inbound = false) {
+    return From(app, To(address, port, IPPROTO_UDP, inbound));
+  };
+  const NetworkProtectionOptions guarded;
+  const auto openvpn = NetworkProtectionOwner::open_vpn;
+  const auto wireguard = NetworkProtectionOwner::wire_guard;
+  pending_transport = attempt_transport = established_transport = {};
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "transport fixture owner");
+
+  // OpenVPN: one literal endpoint with the profile's fixed port.
+  Check(DeclareNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.7:" + std::to_string(kOpenVpnTransportPort)}) &&
+        PrepareNetworkProtection(openvpn, guarded), "prepare with a declared OpenVPN endpoint");
+  const auto check_openvpn = [&](const char* phase) {
+    Check(Permitted(udp(kEngine, "198.51.100.7", 1194)) && Permitted(udp(kEngine, "198.51.100.7", 1194, true)), phase);
+    Check(!Permitted(udp(kEngine, "198.51.100.8", 1194)) && !Permitted(udp(kEngine, "198.51.100.7", 1195)) &&
+          !Permitted(udp(kEngine, "198.51.100.8", 1194, true)) && !Permitted(udp(kEngine, "2001:db8::7", 1194)) &&
+          !Permitted(udp(kEngine, "198.51.100.8", 3478)),
+          "the engine sends and accepts no other UDP outside the tunnel");
+    Check(Permitted(udp(kEngine, "192.0.2.53", 53)) && Permitted(From(kEngine, To("192.0.2.53", 53, IPPROTO_TCP))) &&
+          Permitted(udp(kEngine, "2001:db8::53", 53)), "bootstrap DNS stays available to any resolver");
+    Check(!Permitted(udp(kTunnelHost, "198.51.100.7", 1194)), "an OpenVPN policy admits no tunnel service host");
+  };
+  check_openvpn("the engine reaches and hears only the declared endpoint");
+  Check(std::none_of(active_filters.begin(), active_filters.end(), [](const auto& entry) {
+          const auto& c = entry.second.conditions;
+          const bool engine = std::any_of(c.begin(), c.end(), [](const auto& item) { return item.app == kEngine; });
+          const bool dns = std::any_of(c.begin(), c.end(), [](const auto& item) {
+            return item.field == FWPM_CONDITION_IP_REMOTE_PORT && item.integer == 53;
+          });
+          return engine && !dns && entry.second.dynamic_owner == nullptr;
+        }), "the transport exception is runtime-only: nothing but bootstrap DNS persists for the engine");
+  Check(PromoteNetworkProtection(openvpn, kTunnel, guarded), "promote with the declared endpoint");
+  check_openvpn("the tunnel phase keeps the same transport exception");
+  SimulateCrash();
+  Check(!Permitted(udp(kEngine, "198.51.100.7", 1194)) && Permitted(udp(kEngine, "192.0.2.53", 53)),
+        "after a crash only bootstrap DNS remains for the engine");
+  std::string restored;
+  Check(RestoreNetworkProtection(&restored) && SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") &&
+        DisableNetworkProtection(openvpn) && sessions.empty() && active_filters.empty(), "OpenVPN transport removed");
+  const NetworkProtectionOptions off{false, true, true};
+  Check(PromoteNetworkProtection(openvpn, kTunnel, off), "promote without kill switch");
+  Check(Permitted(udp(kEngine, "198.51.100.7", 1194)) && !Permitted(udp(kEngine, "198.51.100.8", 1194)),
+        "the confined tunnel admits only its own transport without kill switch");
+  Check(DisableNetworkProtection(openvpn) && sessions.empty(), "kill-switch-off transport removed");
+
+  // WireGuard host name: only its port until the engine narrows it live.
+  Check(DeclareNetworkProtectionEngineEndpoints(wireguard, {"vpn.example.net:51820"}) &&
+        PrepareNetworkProtection(wireguard, guarded), "prepare with a WireGuard host name");
+  Check(Permitted(udp(kTunnelHost, "198.51.100.20", 51820)) && Permitted(udp(kTunnelHost, "2001:db8::20", 51820)) &&
+        Permitted(udp(kEngine, "198.51.100.21", 51820)) && !Permitted(udp(kTunnelHost, "198.51.100.20", 51821)) &&
+        !Permitted(udp(kTunnelHost, "198.51.100.20", 53)),
+        "a host name admits its port at any address, and nothing else");
+  const auto sessions_before = sessions.size();
+  Check(ApplyNetworkProtectionEngineEndpoints(wireguard, {"198.51.100.20:51820", "[2001:db8::20]:51820"}) &&
+        sessions.size() == sessions_before && GetNetworkProtectionStatus(wireguard).phase ==
+            NetworkProtectionStatus::Phase::prepared,
+        "the resolved candidates replace the live exception in the same phase");
+  Check(Permitted(udp(kTunnelHost, "198.51.100.20", 51820)) && Permitted(udp(kTunnelHost, "2001:db8::20", 51820)) &&
+        !Permitted(udp(kTunnelHost, "198.51.100.21", 51820)) && !Permitted(udp(kEngine, "198.51.100.21", 51820)) &&
+        !Permitted(To("198.51.100.20", 443)), "only the resolved candidates remain reachable");
+  fail_commit = true;
+  Check(!ApplyNetworkProtectionEngineEndpoints(wireguard, {"198.51.100.30:51820"}) &&
+        Permitted(udp(kTunnelHost, "198.51.100.20", 51820)) && !Permitted(udp(kTunnelHost, "198.51.100.30", 51820)) &&
+        IsNetworkProtectionStateKnown(), "a failed live update keeps the previous exception");
+  fail_commit = false;
+  Check(attempt_transport.endpoints.size() == 2, "and the previous endpoints");
+  const auto in_tunnel = [&] { Flow flow = To("198.51.100.1", 443); flow.luid = kTunnel; return flow; };
+  Check(PromoteNetworkProtection(wireguard, kTunnel, guarded), "promote the resolved WireGuard attempt");
+  const UINT64 persistent_intent = IntentFilterId();
+  const auto commits_before = std::count(events.begin(), events.end(), "commit");
+  Check(ApplyNetworkProtectionEngineEndpoints(wireguard, {"198.51.100.20:51820"}) &&
+        GetNetworkProtectionStatus(wireguard).phase == NetworkProtectionStatus::Phase::tunnel &&
+        Permitted(in_tunnel()) &&
+        !Permitted(udp(kTunnelHost, "2001:db8::20", 51820)), "a live update keeps the tunnel phase and its interface");
+  Check(IntentFilterId() == persistent_intent &&
+        std::count(events.begin(), events.end(), "commit") == commits_before + 1,
+        "a live update rebuilds the dynamic session alone, in one transaction");
+  // The dynamic session alone is rebuilt: a failed commit keeps the previous
+  // session, with the tunnel's interface, transport and other exceptions.
+  fail_commit = true;
+  Check(!ApplyNetworkProtectionEngineEndpoints(wireguard, {"198.51.100.30:51820"}) &&
+        GetNetworkProtectionStatus(wireguard).phase == NetworkProtectionStatus::Phase::tunnel &&
+        Permitted(in_tunnel()) && Permitted(udp(kTunnelHost, "198.51.100.20", 51820)) &&
+        !Permitted(udp(kTunnelHost, "198.51.100.30", 51820)) && !Permitted(To("198.51.100.1", 443)) &&
+        IsNetworkProtectionStateKnown() && IsTunnelNetworkProtectionActive(wireguard),
+        "a failed live update of a tunnel keeps the tunnel and every exception it had");
+  fail_commit = false;
+  for (const std::vector<std::string>& malformed : std::vector<std::vector<std::string>>{
+           {"bogus"}, {"198.51.100.1"}, {"198.51.100.1:0"}, {"198.51.100.1:70000"}, {"[198.51.100.1]:5"},
+           {"2001:db8::1:51820"}, {"198.51.100.0/24:5"}, {"host name:5"}, {"..:5"}, {"1.2.3:5"},
+           std::vector<std::string>(17, "198.51.100.1:5")}) {
+    Check(!DeclareNetworkProtectionEngineEndpoints(wireguard, malformed) &&
+          !ApplyNetworkProtectionEngineEndpoints(wireguard, malformed) &&
+          attempt_transport.endpoints.size() == 1 && !pending_transport.declared,
+          "a malformed endpoint list changes nothing live and leaves nothing declared");
+  }
+  Check(DisableNetworkProtection(wireguard) && sessions.empty(), "WireGuard transport removed");
+  Check(ApplyNetworkProtectionEngineEndpoints(wireguard, {"198.51.100.40:51820"}) && sessions.empty(),
+        "without a live policy an update is only recorded");
+
+  // Endpoints declared for the other protocol, or never bound for this one,
+  // leave the former transport exception (any UDP).
+  attempt_transport = established_transport = {};
+  Check(DeclareNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.7:1194"}) &&
+        PrepareNetworkProtection(wireguard, guarded) && Permitted(udp(kTunnelHost, "203.0.113.9", 4500)),
+        "endpoints of another protocol never restrict this one");
+  Check(DisableNetworkProtection(wireguard) && sessions.empty(), "mismatch fixture removed");
+
+  // A declaration reaches only the attempt its own request arms; a cached
+  // reconnect goes back to the endpoints of the attempt that last connected.
+  pending_transport = attempt_transport = established_transport = {};
+  const auto reaches = [&](const char* address) {
+    return Permitted(udp(kEngine, address, 1194)) && Permitted(udp(kEngine, address, 1194, true));
+  };
+  Check(DeclareNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.7:1194"}) &&
+        PrepareNetworkProtection(openvpn, guarded) && PromoteNetworkProtection(openvpn, kTunnel, guarded) &&
+        reaches("198.51.100.7"), "server A connected");
+  WithdrawNetworkProtectionEngineEndpoints();
+  // A connect to server B ended before its Prepare (cancelled, broker not
+  // ready): the broker withdraws its declaration with the request.
+  Check(DeclareNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.8:1194"}), "server B declared");
+  WithdrawNetworkProtectionEngineEndpoints();
+  Check(PrepareNetworkProtection(openvpn, guarded) && reaches("198.51.100.7") && !reaches("198.51.100.8"),
+        "a cached reconnect after a connect that never reached its Prepare still reaches server A");
+  // A connect to server B that reached its Prepare but not its tunnel.
+  Check(DeclareNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.8:1194"}) &&
+        PrepareNetworkProtection(openvpn, guarded) && reaches("198.51.100.8") && !reaches("198.51.100.7"),
+        "the attempt to server B admits server B only");
+  WithdrawNetworkProtectionEngineEndpoints();
+  Check(PrepareNetworkProtection(openvpn, guarded) && reaches("198.51.100.7") && !reaches("198.51.100.8"),
+        "a cached reconnect after that failed attempt goes back to the server that last connected");
+  // A refused declaration replaces an earlier one with nothing.
+  Check(DeclareNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.9:1194"}) &&
+        !DeclareNetworkProtectionEngineEndpoints(openvpn, {"bogus"}) &&
+        PrepareNetworkProtection(openvpn, guarded) && reaches("198.51.100.7") && !reaches("198.51.100.9"),
+        "a malformed declaration leaves nothing declared");
+  // The UI's prepareConnection (nothing declared) precedes its connect request.
+  Check(PrepareNetworkProtection(openvpn, guarded) &&
+        DeclareNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.9:1194"}) &&
+        PrepareNetworkProtection(openvpn, guarded) && reaches("198.51.100.9") && !reaches("198.51.100.7") &&
+        PromoteNetworkProtection(openvpn, kTunnel, guarded) && reaches("198.51.100.9"),
+        "the connect request's own Prepare binds its server");
+  WithdrawNetworkProtectionEngineEndpoints();
+  Check(PrepareNetworkProtection(openvpn, guarded) && reaches("198.51.100.9") && !reaches("198.51.100.7"),
+        "the server that last connected is the one a cached reconnect reaches");
+  Check(DisableNetworkProtection(openvpn) && sessions.empty(), "binding fixture removed");
+
+  can_manage = false;
+  Check(!DeclareNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.7:1194"}) &&
+        !ApplyNetworkProtectionEngineEndpoints(openvpn, {"198.51.100.7:1194"}),
+        "only the privileged engine declares endpoints");
+  can_manage = true;
+  pending_transport = attempt_transport = established_transport = {};
+
+  // The OpenVPN profile the core receives uses that single remote and port.
+  std::ifstream source(std::filesystem::path(__FILE__).parent_path() / ".." / "runner" / "openvpn_core_module.cpp");
+  const std::string text((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
+  Check(text.find("proto udp4\\nremote \" + a.endpoint + \" " + std::to_string(kOpenVpnTransportPort) + "\\n") !=
+            std::string::npos && text.find("remote-random") == std::string::npos,
+        "the generated OpenVPN profile has one remote on the declared port");
+}
+
+// Audit M1 regression: the confinement blocked the DHCP server and DNS proxy
+// this host runs for Hyper-V/WSL2 NAT switches, connection sharing and the
+// hotspot. Exactly those services are permitted again, inbound from the
+// internal interfaces only, never from the physical network, and nothing more
+// is forwarded.
+void HostInternalServices() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  constexpr UINT64 kDefaultSwitch = 90, kHotspot = 91, kSharedPort = 92, kExternalSwitch = 93,
+                   kOtherVpn = 94, kStoppedSwitch = 95, kLookalike = 96;
+  host_interfaces = {
+      {kPhysical, 6, true, true, true, {{192, 168, 1, 20}}},
+      {kDefaultSwitch, 6, false, true, false, {{172, 20, 16, 1}}},
+      {kHotspot, 71, false, true, false, {{192, 168, 137, 1}}},
+      // Connection sharing to a physical port, scope address configured.
+      {kSharedPort, 6, true, true, false, {{192, 168, 50, 1}}},
+      // The host adapter of an external switch carries the physical network.
+      {kExternalSwitch, 6, false, true, true, {{10, 0, 0, 5}}},
+      {kOtherVpn, 53, false, true, false, {{10, 8, 0, 2}}},
+      {kStoppedSwitch, 6, false, false, false, {{172, 21, 0, 1}}},
+      // A physical LAN without gateway that is not the sharing scope.
+      {kLookalike, 6, true, true, false, {{192, 168, 137, 1}}},
+      {kTunnel, 53, false, true, false, {{10, 64, 0, 2}}},
+  };
+  ics_scope = L"192.168.50.1";
+  const auto service = [](GUID layer, UINT64 luid, UINT64 local_port, UINT64 remote_port,
+                          UINT64 protocol = IPPROTO_UDP) {
+    Flow flow;
+    flow.app = SystemService();
+    flow.layer = layer;
+    flow.luid = luid;
+    flow.protocol = protocol;
+    flow.local_port = local_port;
+    flow.remote_port = remote_port;
+    return flow;
+  };
+  const auto dhcp_request = [&](UINT64 luid) {
+    return service(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, luid, 67, 68);
+  };
+  const auto dhcp_answer = [&](UINT64 luid) {
+    return service(FWPM_LAYER_ALE_AUTH_CONNECT_V4, luid, 67, 68);
+  };
+  const auto dns_query = [&](UINT64 luid, UINT64 protocol = IPPROTO_UDP) {
+    return service(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, luid, 53, 50000, protocol);
+  };
+  const auto internal_served = [&](UINT64 luid) {
+    return Permitted(dhcp_request(luid)) && Permitted(dhcp_answer(luid)) && Permitted(dns_query(luid)) &&
+           Permitted(dns_query(luid, IPPROTO_TCP));
+  };
+  const auto none_served = [&](UINT64 luid) {
+    return !Permitted(dhcp_request(luid)) && !Permitted(dhcp_answer(luid)) && !Permitted(dns_query(luid)) &&
+           !Permitted(dns_query(luid, IPPROTO_TCP));
+  };
+  const auto check_scope = [&](const char* phase) {
+    Check(internal_served(kDefaultSwitch) && internal_served(kHotspot) && internal_served(kSharedPort), phase);
+    Check(none_served(kPhysical) && none_served(kExternalSwitch) && none_served(kOtherVpn) &&
+          none_served(kStoppedSwitch) && none_served(kLookalike),
+          "no host service is reachable from the physical network, an external switch or another adapter");
+    Flow other = dns_query(kDefaultSwitch);
+    other.app = L"ordinary-app.exe";
+    Check(!Permitted(other), "only the system service host may answer on the internal interfaces");
+    // Weak host: forwarding makes the host accept, on the physical NIC, a
+    // packet for an internal address. Such a packet reaches no host service.
+    const auto through_physical = [&](Flow flow, bool inbound) {
+      (inbound ? flow.arrival_luid : flow.nexthop_luid) = kPhysical;
+      return flow;
+    };
+    Check(!Permitted(through_physical(dns_query(kDefaultSwitch), true)) &&
+          !Permitted(through_physical(dns_query(kHotspot, IPPROTO_TCP), true)) &&
+          !Permitted(through_physical(dhcp_request(kSharedPort), true)) &&
+          !Permitted(through_physical(dhcp_answer(kDefaultSwitch), false)),
+          "a LAN host routing to an internal address through the physical NIC reaches no host service");
+    Flow between = dns_query(kDefaultSwitch);
+    between.arrival_luid = kHotspot;
+    Check(Permitted(between), "a query arriving on another internal network is still served");
+    Check(!Permitted(service(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, kDefaultSwitch, 445, 50000, IPPROTO_TCP)) &&
+          !Permitted(service(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, kDefaultSwitch, 67, 50000)) &&
+          !Permitted(service(FWPM_LAYER_ALE_AUTH_CONNECT_V4, kDefaultSwitch, 50000, 53)) &&
+          !Permitted(service(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, kDefaultSwitch, 53, 50000)),
+          "no other port, no outbound DNS and no IPv6 service is opened");
+    Check(!Permitted(Forwarded("172.20.16.5", "198.51.100.1", kDefaultSwitch, kPhysical)) &&
+          !Permitted(Forwarded("192.168.137.5", "192.0.2.53", kHotspot, kPhysical)),
+          "guests are still never forwarded to the physical network");
+    Check(mib_tables.empty(), "every IP Helper table is released");
+  };
+  const NetworkProtectionOptions guarded;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, guarded),
+        "prepare host services fixture");
+  check_scope("while connecting, internal networks keep their host DHCP server and DNS proxy");
+  Check(PromoteNetworkProtection(owner, kTunnel, guarded), "promote host services fixture");
+  check_scope("with the tunnel up, internal networks keep their host DHCP server and DNS proxy");
+  Check(Permitted(Forwarded("172.20.16.5", "198.51.100.1", kDefaultSwitch, kTunnel)),
+        "guests keep reaching the tunnel");
+  Check(std::none_of(active_filters.begin(), active_filters.end(), [](const auto& entry) {
+          return entry.second.dynamic_owner == nullptr &&
+                 std::any_of(entry.second.conditions.begin(), entry.second.conditions.end(), [](const auto& c) {
+                   return c.field == FWPM_CONDITION_IP_LOCAL_INTERFACE;
+                 });
+        }), "interface-bound permits are runtime-only, never persistent");
+  SimulateCrash();
+  Check(none_served(kDefaultSwitch) && none_served(kHotspot),
+        "a crash falls back to blocking them: interface identifiers are never trusted across a restart");
+  std::string restored;
+  Check(RestoreNetworkProtection(&restored) && none_served(kDefaultSwitch), "nor after a restart");
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && DisableNetworkProtection(owner) &&
+        sessions.empty() && active_filters.empty(), "host services fixture removed");
+
+  const NetworkProtectionOptions off{false, true, true};
+  Check(PrepareNetworkProtection(owner, off) && PromoteNetworkProtection(owner, kTunnel, off),
+        "promote without kill switch");
+  check_scope("without kill switch, the tunnel's confinement leaves the internal services reachable");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(),
+        "kill-switch-off host services fixture removed");
+
+  // The default scope address applies when none is configured; an
+  // unreadable interface list opens nothing.
+  ics_scope = nullptr;
+  Check(PrepareNetworkProtection(owner, guarded) && Permitted(dhcp_request(kLookalike)) &&
+        none_served(kSharedPort) && internal_served(kDefaultSwitch),
+        "without a configured scope, the default sharing address identifies the shared adapter");
+  host_enumeration_status = ERROR_ACCESS_DENIED;
+  Check(PrepareNetworkProtection(owner, guarded) && none_served(kDefaultSwitch) && none_served(kHotspot) &&
+        IsNetworkProtectionStateKnown(), "an unreadable interface list installs the policy without these permits");
+  host_enumeration_status = NO_ERROR;
+  Check(DisableNetworkProtection(owner) && sessions.empty(), "enumeration fixture removed");
+
+  // Selection rules on their own.
+  std::vector<fuzevpn_host_services::InterfaceFacts> many;
+  for (UINT64 luid = 1; luid <= 40; ++luid) many.push_back({luid, 6, true, false, false, {{172, 30, 0, 1}}});
+  Check(fuzevpn_host_services::SelectInternalInterfaces(many, 0, {192, 168, 137, 1}).size() ==
+            fuzevpn_host_services::kMaxInternalInterfaces,
+        "the internal interface list is bounded");
+  for (const wchar_t* malformed : {L"", L"192.168.1", L"192.168.1.1.1", L"256.1.1.1", L"a.b.c.d", L"1..1.1",
+                                   L"0001.1.1.1"}) {
+    const std::array<std::uint8_t, 4> fallback{192, 168, 137, 1};
+    Check(fuzevpn_host_services::ParseScopeAddress(malformed) == fallback,
+          "a malformed scope address falls back to the Windows default");
+  }
+  Check((fuzevpn_host_services::ParseScopeAddress(L"10.1.2.3") == std::array<std::uint8_t, 4>{10, 1, 2, 3}),
+        "a configured scope address is parsed");
+  host_interfaces.clear();
+}
+
+// Audit M6 (remedy 3): a connection attempt that never reached its tunnel
+// persists no owner, so a restart restores its fail-closed block without an
+// ownership lock; tunnel-up makes the owner durable; a new attempt drops it.
+void PendingOwnership() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const NetworkProtectionOptions guarded;
+  const std::string account_a = "S-1-5-21-123-456-789-1001", account_b = "S-1-5-21-123-456-789-1002";
+  const auto ordinary = To("198.51.100.1", 443);
+  std::string reader;
+  Check(CurrentProcessAccount(&reader) == ERROR_SUCCESS && reader != account_a && reader != account_b,
+        "the reading process has its own account");
+  SimulateCrash();
+  Check(sessions.empty() && active_filters.empty() && !PrepareNetworkProtection(owner, guarded) &&
+        sessions.empty(), "an attempt needs the account the broker bound for it");
+
+  Check(SetNetworkProtectionUser(account_a) && PrepareNetworkProtection(owner, guarded), "attempt by account A");
+  auto intent = PersistedIntent();
+  Check(!intent.established && intent.user.empty() && intent.kill_switch && intent.wireguard,
+        "a connection attempt persists its fail-closed policy but no owner");
+  Check(!IsRetainedNetworkProtectionUnowned() && !SetNetworkProtectionUser(account_b),
+        "the live attempt belongs to its account while the runtime lives");
+
+  SimulateCrash();
+  std::string recovered = "untouched";
+  Check(RestoreNetworkProtection(&recovered) && recovered.empty() && IsRetainedNetworkProtectionUnowned() &&
+        !Permitted(ordinary) && GetNetworkProtectionStatus(owner).phase == NetworkProtectionStatus::Phase::prepared,
+        "a restart keeps the pending block fail-closed and restores no ownership lock");
+  Check(ReadPersistedAsUi().user == reader, "with no runtime, any account reads that it may release the block");
+  events.clear();
+  Check(PrepareNetworkProtectionForInternalStop() && IsRetainedNetworkProtectionUnowned() &&
+        !PersistedIntent().established, "an internal stop retains the block, still unowned");
+  Check(SetNetworkProtectionUser(account_b) && IsRetainedNetworkProtectionUnowned(),
+        "binding an account for a borrowed request does not claim the block");
+  Check(PrepareNetworkProtection(owner, guarded) && !IsRetainedNetworkProtectionUnowned() &&
+        !SetNetworkProtectionUser(account_a) && !PersistedIntent().established,
+        "another account's new attempt replaces the block and owns it while it runs");
+
+  // The owner becomes durable only once the tunnel's exceptions committed.
+  // Promotion commits the persistent policy, its boot-time blocks, the
+  // tunnel's dynamic exceptions, then rewrites the persistent record.
+  fail_commit_after = 2;
+  Check(!PromoteNetworkProtection(owner, kTunnel, guarded) && !PersistedIntent().established &&
+        PersistedIntent().user.empty() && !Permitted(ordinary),
+        "a promotion whose tunnel exceptions fail to commit leaves the record pending");
+  fail_commit_after = -1;
+  SimulateCrash();
+  Check(RestoreNetworkProtection(&recovered) && recovered.empty() && IsRetainedNetworkProtectionUnowned(),
+        "so a restart after it restores no ownership lock");
+  Check(SetNetworkProtectionUser(account_b) && PrepareNetworkProtection(owner, guarded), "account B retries");
+  fail_commit_after = 3;
+  Check(PromoteNetworkProtection(owner, kTunnel, guarded) && IsTunnelNetworkProtectionActive(owner) &&
+        !PersistedIntent().established && PersistedIntent().user.empty(),
+        "a tunnel whose owner could not be recorded keeps working; its record stays pending");
+  fail_commit_after = -1;
+  Check(PrepareNetworkProtectionForInternalStop() && !PersistedIntent().established,
+        "and an internal stop keeps it pending");
+  Check(PrepareNetworkProtection(owner, guarded), "account B reconnects");
+
+  Check(PromoteNetworkProtection(owner, kTunnel, guarded), "account B's tunnel comes up");
+  intent = PersistedIntent();
+  Check(intent.established && intent.user == account_b, "tunnel-up makes the owner durable");
+  Check(PrepareNetworkProtectionForInternalStop() && PersistedIntent().established &&
+        PersistedIntent().user == account_b, "an internal stop of a tunnel keeps its durable owner");
+  SimulateCrash();
+  Check(RestoreNetworkProtection(&recovered) && recovered == account_b && !IsRetainedNetworkProtectionUnowned() &&
+        !SetNetworkProtectionUser(account_a) && ReadPersistedAsUi().user == account_b && !Permitted(ordinary),
+        "after a restart an established policy brings its owner back");
+  Check(SetNetworkProtectionUser(account_b) && PrepareNetworkProtection(owner, guarded) &&
+        !PersistedIntent().established && PersistedIntent().user.empty(),
+        "the owner's next attempt is again a pending one");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty() && !provider_present,
+        "pending ownership fixture removed");
+
+  // Format: a pending record never names an account; an established one must.
+  fuzevpn_network_persistence::Intent established;
+  established.user = account_a;
+  auto bytes = fuzevpn_network_persistence::Encode(established);
+  Check(!bytes.empty() && !(bytes[6] & fuzevpn_network_persistence::kPendingFlag), "established encoding");
+  bytes[6] |= fuzevpn_network_persistence::kPendingFlag;
+  FWP_BYTE_BLOB blob{static_cast<UINT32>(bytes.size()), bytes.data()};
+  fuzevpn_network_persistence::Intent decoded;
+  Check(!fuzevpn_network_persistence::Decode(blob, &decoded), "a pending record that names an account is damaged");
+  established.user.clear();
+  Check(fuzevpn_network_persistence::Encode(established).empty(), "an established record needs an owner");
+  auto pending = established;
+  pending.established = false;
+  pending.user = account_a;
+  bytes = fuzevpn_network_persistence::Encode(pending);
+  blob = {static_cast<UINT32>(bytes.size()), bytes.data()};
+  Check(bytes.size() == 8 && fuzevpn_network_persistence::Decode(blob, &decoded) && !decoded.established &&
+        decoded.user.empty(), "a pending record round-trips without its live owner");
+}
+}  // namespace capture
 
 int main() {
   using namespace capture;
@@ -748,8 +1930,14 @@ int main() {
   Check(PrepareNetworkProtection(owner, options), "prepare production filters");
   Check(sessions.size() == 2, "persistent baseline and dynamic prepared exceptions committed");
   Check(std::count_if(active_filters.begin(), active_filters.end(), [](const auto& entry) {
-      return (entry.second.flags & FWPM_FILTER_FLAG_BOOTTIME) && entry.second.action == FWP_ACTION_BLOCK;
+      return (entry.second.flags & FWPM_FILTER_FLAG_BOOTTIME) && entry.second.action == FWP_ACTION_BLOCK &&
+             !IsForwardLayer(entry.second.layer);
     }) == 4, "four boot-time packet blocks cover IPv4 IPv6 inbound and outbound before BFE initializes");
+  Check(std::count_if(active_filters.begin(), active_filters.end(), [](const auto& entry) {
+      return (entry.second.flags & FWPM_FILTER_FLAG_BOOTTIME) && entry.second.action == FWP_ACTION_BLOCK &&
+             IsForwardLayer(entry.second.layer) && entry.second.conditions.empty() &&
+             IsEqualGUID(entry.second.provider, fuzevpn_network_persistence::kProvider);
+    }) == 2, "boot-time blocks cover forwarded traffic of both families before BFE initializes (M1)");
   ControlTrafficAndDns();
   Flow engine;
   engine.app = L"C:\\Program Files\\FuzeVPN\\fuzevpn-service.exe";
@@ -772,7 +1960,10 @@ int main() {
         "failed commit preserves previous session");
   fail_commit = false; events.clear();
   Check(PromoteNetworkProtection(owner, 42, options), "initial promotion succeeds");
-  Check(events == std::vector<std::string>{"open", "commit", "open", "commit", "close", "close"},
+  // Then, the tunnel's exceptions committed, the persistent part is rewritten
+  // once to name its owner as established (audit M6), keeping that session.
+  Check(events == std::vector<std::string>{"open", "commit", "commit", "open", "commit", "close", "close",
+                                           "open", "commit", "commit", "close"},
         "actual production replacement commits candidate before closing old session");
   ControlTrafficAndDns();
   Flow tunnel;
@@ -780,7 +1971,7 @@ int main() {
   Check(Permitted(tunnel), "ordinary DNS allowed over tunnel interface");
   events.clear();
   Check(PromoteNetworkProtection(owner, 43, options), "internal OpenVPN reconnect may repromote");
-  Check(events == std::vector<std::string>{"open", "commit", "open", "commit", "close", "close"},
+  Check(events == std::vector<std::string>{"open", "commit", "commit", "open", "commit", "close", "close"},
         "repeat promotion preserves replacement ordering");
   Check(!Permitted(tunnel), "old interface loses permit after reconnect");
   tunnel.luid = 43;
@@ -839,6 +2030,7 @@ int main() {
   Check(SetAuthenticatedBrokerUiPath(portable_ui), "authenticated portable frontend path accepted before filters");
   Check(PrepareNetworkProtection(owner, options), "portable preparation keeps production filtering");
   Flow frontend; frontend.app = portable_ui;
+  frontend.protocol = IPPROTO_TCP; frontend.remote_port = 443;
   Check(Permitted(frontend), "prepared broker policy permits the authenticated portable GUI");
   frontend.app = L"C:\\Program Files\\FuzeVPN\\fuzevpn_windows.exe";
   Check(!Permitted(frontend), "portable broker does not grant an obsolete sibling GUI exception");
@@ -893,13 +2085,16 @@ int main() {
     Check(!GetNetworkProtectionStatus(owner).active && !IsNetworkProtectionActive(owner),
           "an unprivileged process reports no policy of its own while BFE still blocks");
     can_manage = true;
-    // ...while the durable intent names the protocol, the kill switch and the
-    // Windows account that armed the policy still blocking the network.
+    // ...while the durable intent names the protocol and the kill switch. A
+    // connection attempt that never reached its tunnel persisted no owner
+    // (audit M6): the account allowed to release it is the reader's own.
     const auto orphaned = ReadPersistedAsUi();
+    std::string reader;
+    Check(CurrentProcessAccount(&reader) == ERROR_SUCCESS, "the test process has an account");
     Check(orphaned.state == PersistedNetworkProtection::present &&
           orphaned.owner == NetworkProtectionOwner::open_vpn && orphaned.kill_switch &&
-          orphaned.user == "S-1-5-21-123-456-789-1001" && !Permitted(physical),
-          "with no runtime the UI reads the persisted owner, kill switch and account");
+          orphaned.user == reader && !Permitted(physical),
+          "with no runtime the UI reads the persisted protocol and kill switch, and may release a pending block");
     // Optional outputs: a caller interested only in presence passes none.
     can_manage = false;
     Check(ReadPersistedNetworkProtection(nullptr, nullptr) == PersistedNetworkProtection::present &&
@@ -929,13 +2124,17 @@ int main() {
         "failed startup restoration never removes surviving baseline");
   fail_commit = false;
   disabled_provider = true;
-  Check(RestoreNetworkProtection(&restored_user) && restored_user == "S-1-5-21-123-456-789-1001" &&
+  Check(RestoreNetworkProtection(&restored_user) && restored_user.empty() &&
+        IsRetainedNetworkProtectionUnowned() &&
         GetNetworkProtectionStatus(owner).phase == NetworkProtectionStatus::Phase::prepared &&
-        !Permitted(permitted_ui) && !disabled_provider && NetworkProtectionBootstrapTunnelLuid() == 0,
-        "startup recovers SID and conservative prepared policy without stale UI or tunnel permission");
-  Check(!SetNetworkProtectionUser("S-1-5-21-123-456-789-1002"),
-        "another Windows user cannot take over retained protection");
-  fail_commit_after = 1;
+        !Permitted(permitted_ui) && !Permitted(physical) && !disabled_provider &&
+        NetworkProtectionBootstrapTunnelLuid() == 0,
+        "startup keeps the pending block fail-closed, without owner, stale UI or tunnel permission");
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1002") &&
+        SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"),
+        "no account owns a restored pending block: any account may bind it");
+  // Commits: the policy, its boot-time forwarding blocks, then the dynamic part.
+  fail_commit_after = 2;
   Check(!PromoteNetworkProtection(owner, 70, options) && IsNetworkProtectionActive(owner) &&
         GetNetworkProtectionStatus(owner).phase == NetworkProtectionStatus::Phase::prepared && !Permitted(physical),
         "failed dynamic exception commit publishes only the committed conservative baseline");
@@ -946,7 +2145,11 @@ int main() {
   CloseEngine(&engine_handle); CloseEngine(&transient_engine_handle); protection_lifecycle.Clear();
   Check(!Permitted(restored_tunnel) && !Permitted(physical),
         "crash cannot retain a tunnel LUID permit that might be reused after reboot");
-  Check(RestoreNetworkProtection(&restored_user), "restore after tunnel crash");
+  Check(RestoreNetworkProtection(&restored_user) && restored_user == "S-1-5-21-123-456-789-1001" &&
+        !IsRetainedNetworkProtectionUnowned(),
+        "restore after a tunnel crash recovers the owner its tunnel made durable");
+  Check(!SetNetworkProtectionUser("S-1-5-21-123-456-789-1002"),
+        "another Windows user cannot take over an established retained protection");
   {
     ScopedNetworkProtectionRetention retain_policy;
     Check(DisableNetworkProtection(owner) && IsNetworkProtectionActive(owner),
@@ -1021,15 +2224,12 @@ int main() {
   Check(ReadPersistedAsUi().state == PersistedNetworkProtection::absent,
         "administrator recovery leaves a confirmed absence");
 
-  // Selective protection armed by the other protocol with the kill switch off:
-  // the read must report that owner and flag, not defaults. The seed holds the
-  // opposite values so that an unwritten output cannot pass.
-  const NetworkProtectionOptions selective{false, true, true};
-  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1002") &&
-        PromoteNetworkProtection(NetworkProtectionOwner::wire_guard, 55, selective),
-        "prepare WireGuard selective-protection fixture");
-  CloseEngine(&engine_handle); CloseEngine(&transient_engine_handle); protection_lifecycle.Clear();
-  protection_intent = {};
+  // A kill-switch-off policy left by 1.3.1 or earlier, armed by the other
+  // protocol: the read must report that owner and flag, not defaults. The seed
+  // holds the opposite values so that an unwritten output cannot pass.
+  PlantLegacySelectivePolicy("S-1-5-21-123-456-789-1002");
+  Check(!Permitted(To("192.0.2.53", 53, IPPROTO_UDP)) && !Permitted(To("198.51.100.1", 3478, IPPROTO_UDP)),
+        "the legacy fixture reproduces DNS and UDP cut with no tunnel");
   const PersistedRead opposite{PersistedNetworkProtection::unknown, NetworkProtectionOwner::open_vpn, true,
                                "untouched"};
   {
@@ -1068,12 +2268,30 @@ int main() {
   damaged("an intent whose account is not a SID is unknown");
   Check(ReadPersistedAsUi(opposite).state == PersistedNetworkProtection::present,
         "the restored intent is readable again");
-  Check(RestoreNetworkProtection(&restored_user) && restored_user == "S-1-5-21-123-456-789-1002" &&
-        DisableNetworkProtection(NetworkProtectionOwner::wire_guard) && active_filters.empty() &&
-        sessions.empty(), "the runtime started for an explicit disconnect restores then removes the policy");
+  // M10: the next runtime start removes it before any request, whatever the
+  // reason it starts (reboot, crash recovery, an explicit Disconnect).
+  fail_commit = true;
+  Check(!RestoreNetworkProtection(&restored_user) && !Permitted(To("192.0.2.53", 53, IPPROTO_UDP)),
+        "a failed legacy cleanup keeps the policy and fails startup");
+  fail_commit = false;
+  Check(RestoreNetworkProtection(&restored_user) && restored_user.empty() && active_filters.empty() &&
+        !provider_present && sessions.empty() && engine_handle == nullptr &&
+        DisableNetworkProtection(NetworkProtectionOwner::wire_guard),
+        "startup removes a legacy kill-switch-off policy: no tunnel exists to protect");
+  Check(Permitted(To("192.0.2.53", 53, IPPROTO_UDP)) && Permitted(To("198.51.100.1", 3478, IPPROTO_UDP)) &&
+        Permitted(To("2001:4860::1", 443)), "DNS, UDP and IPv6 work again without a Disconnect");
   Check(ReadPersistedAsUi().state == PersistedNetworkProtection::absent,
         "the UI then reads a confirmed absence");
   SplitTunnelPolicies();
+  ForwardedTraffic();
+  KillSwitchOffConfinement();
+  TunnelLifetime();
+  ApplicationExceptions();
+  WireGuardTunnelHost();
+  DescriptorScope();
+  PendingOwnership();
+  HostInternalServices();
+  EngineTransport();
   std::cout << "Production network filter construction tests passed (no packets or WFP changes)\n";
   return EXIT_SUCCESS;
 }

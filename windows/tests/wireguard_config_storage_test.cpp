@@ -2,6 +2,7 @@
 // All filesystem APIs are substituted: no real ProgramData/profile/VPN access.
 #include <windows.h>
 #include <aclapi.h>
+#include <algorithm>
 #include <sddl.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -19,6 +20,9 @@ enum class Failure { none, lookup, open, metadata, type, path, alias, security,
 Failure fail = Failure::none;
 std::map<HANDLE, std::wstring> handles;
 unsigned next_handle = 100, writes = 0, deletes = 0;
+// Bytes of the abandoned temporary file overwritten with zeros before unlink.
+unsigned scrubbed = 0;
+constexpr DWORD kTemporarySize = sizeof("private-test-configuration") - 1;
 bool readable_runtime = false, private_attributes_seen = false;
 bool Config(HANDLE handle) { return handles.at(handle).find(L".conf.tmp.") != std::wstring::npos; }
 bool Target(HANDLE handle) { return handles.at(handle) == L"C:\\ProgramData\\FuzeVPN"; }
@@ -62,6 +66,12 @@ HANDLE WINAPI Open(LPCWSTR path, DWORD access, DWORD, LPSECURITY_ATTRIBUTES secu
 BOOL WINAPI Info(HANDLE handle, LPBY_HANDLE_FILE_INFORMATION info) {
   if (fail == Failure::metadata && Target(handle)) { SetLastError(ERROR_READ_FAULT); return FALSE; }
   *info = {};
+  if (Config(handle)) {
+    info->dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
+    info->nNumberOfLinks = 1;
+    info->nFileSizeLow = kTemporarySize;
+    return TRUE;
+  }
   info->dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
   if (fail == Failure::type && Target(handle)) info->dwFileAttributes |= FILE_ATTRIBUTE_REPARSE_POINT;
   return TRUE;
@@ -100,7 +110,11 @@ BOOL WINAPI Directory(LPCWSTR path, LPSECURITY_ATTRIBUTES) {
   }
   SetLastError(ERROR_ALREADY_EXISTS); return FALSE;
 }
-BOOL WINAPI Write(HANDLE, LPCVOID, DWORD size, LPDWORD written, LPOVERLAPPED) {
+BOOL WINAPI Write(HANDLE, LPCVOID data, DWORD size, LPDWORD written, LPOVERLAPPED) {
+  const auto* bytes = static_cast<const char*>(data);
+  if (size != 0 && std::all_of(bytes, bytes + size, [](char value) { return value == 0; })) {
+    scrubbed += size; *written = size; return TRUE;
+  }
   ++writes;
   if (fail == Failure::write) { SetLastError(ERROR_DISK_FULL); return FALSE; }
   *written = fail == Failure::short_write ? size - 1 : size; return TRUE;
@@ -139,7 +153,12 @@ BOOL WINAPI Descriptor(LPCWSTR text, DWORD revision, PSECURITY_DESCRIPTOR* outpu
 #define MoveFileExW Move
 #define DeleteFileW Delete
 #define ConvertStringSecurityDescriptorToSecurityDescriptorW Descriptor
+// The fixture's global `fail` would otherwise be reported (C4459, /WX) as
+// shadowed by unrelated locals of the same name in the included headers.
+#pragma warning(push)
+#pragma warning(disable : 4459)
 #include "wireguard_config_storage.h"
+#pragma warning(pop)
 #undef SHGetKnownFolderPath
 #undef CreateFileW
 #undef GetFileInformationByHandle
@@ -181,13 +200,15 @@ int main() {
         Case{Failure::flush, "config_flush", ERROR_WRITE_FAULT},
         Case{Failure::close, "config_close", ERROR_INVALID_HANDLE},
         Case{Failure::replace, "config_replace", ERROR_ACCESS_DENIED}}) {
-      fail = test.failure; writes = deletes = 0; private_attributes_seen = false;
+      fail = test.failure; writes = deletes = scrubbed = 0; private_attributes_seen = false;
       RuntimeStorageFailure failure;
       if (WriteWireGuardConfiguration("private-test-configuration", &failure) ||
           failure.stage != std::string("wg_storage_") + test.stage || failure.win32_error != test.code)
         throw std::runtime_error(std::string("failure details lost: ") + test.stage);
       if (fail <= Failure::file_owner && writes != 0) throw std::runtime_error("unsafe write after security rejection");
       if (fail <= Failure::file_create && deletes != 0) throw std::runtime_error("removed a file not created by this operation");
+      if (fail > Failure::file_create && (scrubbed != kTemporarySize || deletes != 1))
+        throw std::runtime_error("abandoned temporary configuration must be overwritten before unlink");
       if (!handles.empty()) throw std::runtime_error("pinned handle leaked");
     }
     fail = Failure::none;

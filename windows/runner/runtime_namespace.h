@@ -6,6 +6,8 @@
 #include <sddl.h>
 
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace fuzevpn_ipc {
 namespace detail {
@@ -94,6 +96,55 @@ class RuntimeNamespaceBinding final {
   HANDLE handle_ = nullptr;
 };
 
+// The same binding algorithm for a per-account namespace. Its boundary holds
+// the caller's own user SID, so only that account's processes (in any
+// session) can create or open it; unlike a Global\ name, another account
+// cannot pre-create it, hold its objects or deny access to them.
+struct CurrentUserNamespaceApi : RuntimeNamespaceApi {
+  static bool UserSid(std::vector<BYTE>* storage) {
+    HANDLE token = nullptr;
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token) &&
+        (GetLastError() != ERROR_NO_TOKEN ||
+         !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))) return false;
+    DWORD bytes = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+    bool ok = bytes >= sizeof(TOKEN_USER) && bytes <= 4096;
+    if (ok) {
+      storage->assign(bytes, 0);
+      ok = GetTokenInformation(token, TokenUser, storage->data(), bytes, &bytes) != FALSE;
+    }
+    const DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(token);
+    if (!ok) SetLastError(error == ERROR_SUCCESS ? ERROR_INVALID_SID : error);
+    return ok;
+  }
+  // Called by the binding algorithm to fill the boundary: the token user.
+  static bool AddAdministrators(HANDLE* boundary) {
+    std::vector<BYTE> user;
+    return UserSid(&user) &&
+        AddSIDToBoundaryDescriptor(boundary, reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid);
+  }
+  // Owner defaults to the user; only the user and SYSTEM may open it.
+  static HANDLE Create(SECURITY_ATTRIBUTES*, HANDLE boundary, const wchar_t* alias) {
+    std::vector<BYTE> user;
+    LPWSTR sid = nullptr;
+    if (!UserSid(&user) ||
+        !ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid, &sid))
+      return nullptr;
+    const std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")(A;;GA;;;SY)";
+    LocalFree(sid);
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+            &descriptor, nullptr)) return nullptr;
+    SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
+    HANDLE created = CreatePrivateNamespaceW(&security, boundary, alias);
+    const DWORD error = created ? ERROR_SUCCESS : GetLastError();
+    LocalFree(descriptor);
+    if (!created) SetLastError(error);
+    return created;
+  }
+};
+
 }  // namespace detail
 
 inline constexpr wchar_t kMachineRuntimeNamespace[] = L"FuzeVPNPrivilegedRuntimeV2";
@@ -108,6 +159,18 @@ inline bool BindMachineRuntimeNamespace() {
   static detail::RuntimeNamespaceBinding<> binding;
   std::lock_guard<std::mutex> guard(binding_mutex);
   return binding.Bind(kMachineRuntimeBoundary, kMachineRuntimeNamespace);
+}
+
+// Per-account namespace for user-level locks that must work across sessions
+// (for example the diagnostics queue of one account's GUI instances).
+inline constexpr wchar_t kUserNamespace[] = L"FuzeVPNUserV1";
+inline constexpr wchar_t kUserNamespaceBoundary[] = L"FuzeVPN-User-v1";
+
+inline bool BindCurrentUserNamespace() {
+  static std::mutex binding_mutex;
+  static detail::RuntimeNamespaceBinding<detail::CurrentUserNamespaceApi> binding;
+  std::lock_guard<std::mutex> guard(binding_mutex);
+  return binding.Bind(kUserNamespaceBoundary, kUserNamespace);
 }
 
 }  // namespace fuzevpn_ipc

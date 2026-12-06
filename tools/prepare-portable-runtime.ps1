@@ -42,7 +42,7 @@ function Get-PortableRuntimePaths {
   param([Parameter(Mandatory)][object[]]$Inventory, [ValidateSet('x64','arm64')][string]$Architecture='x64')
   $opensslSuffix = if ($Architecture -eq 'arm64') { 'arm64' } else { 'x64' }
   $required = @(
-    'fuzevpn-service.exe','lz4.dll',"libssl-3-$opensslSuffix.dll","libcrypto-3-$opensslSuffix.dll",'tunnel.dll','wireguard.dll',
+    'fuzevpn-service.exe','fuzevpn-tunnel.exe','lz4.dll',"libssl-3-$opensslSuffix.dll","libcrypto-3-$opensslSuffix.dll",'tunnel.dll','wireguard.dll',
     'concrt140.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll',
     'msvcp140_codecvt_ids.dll','vcruntime140.dll',
     'openvpn-dco/NOTICE.md','openvpn-dco/win10/ovpn-dco.inf','openvpn-dco/win10/ovpn-dco.cat',
@@ -225,7 +225,7 @@ if (-not $ManifestPath) { $ManifestPath = Join-Path $ReleaseDirectory 'portable-
 $ManifestPath = Assert-ProjectPath $ManifestPath $projectRoot
 $publicVersion = Get-ProjectPublicVersion $projectRoot
 $helper = Join-Path $ReleaseDirectory 'fuzevpn-runtime.exe'
-foreach ($name in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe')) {
+foreach ($name in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe')) {
   $file = Assert-ProjectPath (Join-Path $ReleaseDirectory $name) $projectRoot
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing portable application: $name" }
   $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)

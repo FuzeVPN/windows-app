@@ -101,21 +101,44 @@ class WireGuardBridge {
   Future<bool> reconnect() async =>
       await _channel.invokeMethod<bool>('reconnect') ?? false;
 
-  Future<void> connect(DeviceConfiguration configuration) =>
-      _channel.invokeMethod('connect', {
-        'deviceId': configuration.deviceId,
-        'address': configuration.address,
-        'addresses': configuration.effectiveAddresses,
-        'dns': configuration.dns,
-        'serverPublicKey': configuration.serverPublicKey,
-        'endpoint': configuration.endpoint,
-        'allowedIps': configuration.allowedIps,
-        'killSwitch': _killSwitch,
-        'dnsProtection': _dnsProtection,
-        'webRtcProtection': _webRtcProtection,
-        ..._splitTunnel,
-      });
+  /// Included split-tunnel ranges the last successful [connect] could not
+  /// route (no IPv6 in the tunnel, M9): the service keeps them blocked
+  /// outside the tunnel. Empty otherwise.
+  List<String> unroutedSplitTunnelRanges = const [];
+
+  Future<void> connect(DeviceConfiguration configuration) async {
+    unroutedSplitTunnelRanges = const [];
+    final result = await _channel.invokeMethod<Object?>('connect', {
+      'deviceId': configuration.deviceId,
+      'address': configuration.address,
+      'addresses': configuration.effectiveAddresses,
+      'dns': configuration.dns,
+      'serverPublicKey': configuration.serverPublicKey,
+      'endpoint': configuration.endpoint,
+      'allowedIps': configuration.allowedIps,
+      'killSwitch': _killSwitch,
+      'dnsProtection': _dnsProtection,
+      'webRtcProtection': _webRtcProtection,
+      ..._splitTunnel,
+      ...?configuration.serverAuthorization?.channelArguments,
+    });
+    unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
+  }
   Future<void> disconnect() => _channel.invokeMethod('disconnect');
+
+  /// Interrupts a connect in flight; the service answers it out of band.
+  /// False when nothing was in flight or the native side cannot interrupt
+  /// (portable copy, older service): the caller then waits as before.
+  Future<bool> cancelConnect() async {
+    try {
+      final result = await _channel
+          .invokeMethod<Object?>('cancelConnect')
+          .timeout(const Duration(seconds: 3));
+      return result is Map && result['cancelled'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// Stops the adapter without releasing the prepared WFP policy.
   Future<void> suspendForMigration() =>

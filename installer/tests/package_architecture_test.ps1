@@ -92,7 +92,7 @@ try {
 } finally {
   Set-Item -Path Function:Assert-FuzeBuildReceipt -Value $originalReceiptAssertion
 }
-$runtimeCommon=@('fuzevpn-service.exe','lz4.dll','tunnel.dll','wireguard.dll','concrt140.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll','msvcp140_codecvt_ids.dll','vcruntime140.dll',
+$runtimeCommon=@('fuzevpn-service.exe','fuzevpn-tunnel.exe','lz4.dll','tunnel.dll','wireguard.dll','concrt140.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll','msvcp140_codecvt_ids.dll','vcruntime140.dll',
  'openvpn-dco/NOTICE.md','openvpn-dco/win10/ovpn-dco.inf','openvpn-dco/win10/ovpn-dco.cat','openvpn-dco/win10/ovpn-dco.sys','openvpn-dco/win11/ovpn-dco.inf','openvpn-dco/win11/ovpn-dco.cat','openvpn-dco/win11/ovpn-dco.sys','THIRD_PARTY_NOTICES.md','WIREGUARD_NOTICE.md','licenses/OpenVPN3-corresponding-source.zip')
 function Runtime-Fixture([string]$Arch) {
   $names=$runtimeCommon + @("libssl-3-$Arch.dll","libcrypto-3-$Arch.dll")

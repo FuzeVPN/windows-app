@@ -92,6 +92,8 @@ bool RetryTransient(const Operation& operation, DWORD* error, int* attempts) {
 
 bool IsAllowedKey(const std::string& key) {
   return key == "access_token" || key == "renewable_session" ||
+         // Unconfirmed sign-out revocations (L-SessionRevoke), bounded JSON.
+         key == "pending_session_revocations" ||
          key == "selected_location" ||
          key == "theme_mode" || key == "vpn_protocol" ||
          key == "app_language" || key == "kill_switch" ||
@@ -147,6 +149,84 @@ std::filesystem::path PathFor(const std::string& key) {
   if (path.empty()) return {};
   path /= std::wstring(key.begin(), key.end()) + L".bin";
   return path;
+}
+
+// WriteSecret names its encrypted temporaries
+// "<key>.bin.tmp.<pid>.<thread>.<tick>.<sequence>". Only exactly that shape,
+// with a valid key, is ever considered for removal.
+constexpr ULONGLONG kAbandonedTemporaryAge = 10ull * 60 * 1000 * 10000;  // 10 min, FILETIME units
+constexpr unsigned kMaximumPurgedEntries = 512;
+
+bool ParseTemporaryName(const std::wstring& name, std::string* key, DWORD* pid) {
+  constexpr wchar_t kMarker[] = L".bin.tmp.";
+  const size_t marker = name.find(kMarker);
+  if (marker == std::wstring::npos || marker == 0 || marker > 80) return false;
+  std::string parsed_key;
+  for (size_t i = 0; i < marker; ++i) {
+    const wchar_t c = name[i];
+    if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_')) return false;
+    parsed_key += static_cast<char>(c);
+  }
+  size_t position = marker + std::size(kMarker) - 1;
+  uint64_t fields[4]{};
+  for (int field = 0; field < 4; ++field) {
+    const size_t start = position;
+    while (position < name.size() && name[position] >= L'0' && name[position] <= L'9') {
+      if (position - start >= 20) return false;
+      fields[field] = fields[field] * 10 + static_cast<unsigned>(name[position++] - L'0');
+    }
+    if (position == start) return false;
+    if (field < 3 && (position == name.size() || name[position++] != L'.')) return false;
+  }
+  if (position != name.size() || fields[0] > MAXDWORD) return false;
+  *key = std::move(parsed_key);
+  *pid = static_cast<DWORD>(fields[0]);
+  return true;
+}
+
+// Gone means Windows has no such process (or it already exited). An existing
+// but inaccessible process (another account, SYSTEM) is treated as alive.
+bool WriterGone(DWORD pid) {
+  if (pid == GetCurrentProcessId()) return false;
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+  if (process == nullptr) return GetLastError() == ERROR_INVALID_PARAMETER;
+  const bool exited = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+  CloseHandle(process);
+  return exited;
+}
+
+// Removes DPAPI ciphertext copies left by an interrupted WriteSecret. Must run
+// within the store impersonation. With a key (a deletion), every temporary of
+// that key from another process goes, since the deletion wins over a racing
+// write; otherwise only abandoned ones: writer gone, or older than 10 minutes.
+void PurgeTemporaries(const std::filesystem::path& directory, const std::string& only_key) {
+  if (directory.empty()) return;
+  const std::wstring pattern =
+      (only_key.empty() ? std::wstring(L"*") : std::wstring(only_key.begin(), only_key.end())) +
+      L".bin.tmp.*";
+  WIN32_FIND_DATAW entry{};
+  HANDLE enumeration = FindFirstFileW((directory / pattern).c_str(), &entry);
+  if (enumeration == INVALID_HANDLE_VALUE) return;
+  FILETIME current{};
+  GetSystemTimeAsFileTime(&current);
+  const ULONGLONG now = (static_cast<ULONGLONG>(current.dwHighDateTime) << 32) | current.dwLowDateTime;
+  unsigned examined = 0;
+  do {
+    if (++examined > kMaximumPurgedEntries) break;
+    if ((entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
+      continue;
+    std::string key;
+    DWORD pid = 0;
+    const std::wstring name(entry.cFileName);
+    if (!ParseTemporaryName(name, &key, &pid) || (!only_key.empty() && key != only_key)) continue;
+    const ULONGLONG written = (static_cast<ULONGLONG>(entry.ftLastWriteTime.dwHighDateTime) << 32) |
+        entry.ftLastWriteTime.dwLowDateTime;
+    const bool old = written <= now && now - written >= kAbandonedTemporaryAge;
+    const bool foreign = pid != GetCurrentProcessId();
+    if (old || (!only_key.empty() && foreign) || WriterGone(pid))
+      DeleteFileW((directory / name).c_str());
+  } while (FindNextFileW(enumeration, &entry));
+  FindClose(enumeration);
 }
 
 const std::string* StringArgument(const flutter::EncodableMap& args, const char* name) {
@@ -230,9 +310,12 @@ bool DeleteSecret(const std::string& key, ProtectedStoreFailure* failure) {
   if (path.empty()) return StoreFailed(failure, "secure_store_path", GetLastError());
   DWORD error = ERROR_SUCCESS;
   int attempts = 0;
-  if (!RetryTransient([&] { return DeleteFileW(path.c_str()) != FALSE; },
-                      &error, &attempts) &&
-      error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+  const bool deleted = RetryTransient([&] { return DeleteFileW(path.c_str()) != FALSE; },
+                                      &error, &attempts);
+  // A deleted secret leaves no encrypted copy behind, even from an earlier
+  // interrupted write. Best effort: the outcome is the value's deletion.
+  PurgeTemporaries(path.parent_path(), key);
+  if (!deleted && error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
     return StoreFailed(failure, "secure_store_delete", error, attempts);
   if (failure != nullptr) failure->attempts = attempts;
   return true;
@@ -362,6 +445,12 @@ std::string ProtectedStoreUserId() {
   return result;
 }
 
+void PurgeProtectedStoreTemporaries() {
+  ScopedStoreImpersonation impersonation;
+  if (!impersonation.valid()) return;
+  PurgeTemporaries(UserStoreDirectory(), std::string());
+}
+
 bool WriteUserDiagnostic(const std::string& filename, const std::string& text,
                          bool append) {
   if (text.size() > 4096 ||
@@ -395,6 +484,8 @@ bool WriteUserDiagnostic(const std::string& filename, const std::string& text,
 
 #ifndef FUZEVPN_SERVICE_PROCESS
 void RegisterSecureStoreChannel(flutter::FlutterEngine* engine) {
+  // Startup: drop ciphertext copies abandoned by an interrupted write.
+  PurgeProtectedStoreTemporaries();
   auto channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       engine->messenger(), "com.fuzevpn/windows_secure_store", &flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler([](const auto& call, auto result) {

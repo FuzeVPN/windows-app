@@ -208,6 +208,14 @@ void WireGuardSnapshotChecks() {
       Text(std::get<Map>(Events(operations)[0]), "event") == "importAndConnect_started" &&
       Text(std::get<Map>(Events(operations)[2]), "event") == "prepareIdentityForAccount_failed",
       "camelCase operation breadcrumbs are read; unknown spellings and areas are not");
+  const auto refusal = SanitizeNativeDiagnosticTail(
+      Line("area=wireguard event=native_error code=tunnel_active") +
+      Line("area=wireguard event=config_removal_failed") +
+      Line("area=openvpn event=config_removal_failed"));
+  Check(Events(refusal).size() == 2 && Integer(refusal, "discarded_lines") == 1 &&
+      Text(std::get<Map>(Events(refusal)[0]), "code") == "tunnel_active" &&
+      Text(std::get<Map>(Events(refusal)[1]), "event") == "config_removal_failed",
+      "the tunnel_active refusal code and the WireGuard config removal event are kept");
 }
 void ServiceChecks() {
   scenario = Scenario::manager_denied;

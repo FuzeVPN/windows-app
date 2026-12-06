@@ -382,10 +382,40 @@ inline std::vector<IpPrefix> SplitTunnelHostPrefixes(const std::vector<std::stri
   return result;
 }
 
+// Stable code an engine reports, with the ranges of SplitTunnelUnroutedPrefixes,
+// when an inclusion lists a range of an address family the tunnel does not
+// carry (typically IPv6 on an IPv4-only location). Such a range gets no route
+// and the service policy blocks it outside the tunnel whatever the kill
+// switch (network_protection.cpp): it is unreachable, never sent in clear.
+inline constexpr char kSplitTunnelUnroutedRangesCode[] = "split_tunnel_ranges_unrouted";
+
+// Included ranges whose family `full_tunnel` has no route for. Empty outside
+// inclusion mode: exclusions only ever widen what stays outside the tunnel.
+inline std::vector<IpPrefix> SplitTunnelUnroutedPrefixes(const std::vector<std::string>& full_tunnel,
+                                                         const SplitTunnelPolicy& policy) {
+  bool ipv4 = false, ipv6 = false;
+  for (const auto& text : full_tunnel) {
+    IpPrefix prefix;
+    if (ParseIpPrefix(text, &prefix)) (prefix.ipv6 ? ipv6 : ipv4) = true;
+  }
+  std::vector<IpPrefix> result;
+  if (policy.mode != SplitTunnelMode::include) return result;
+  for (const auto& prefix : policy.prefixes)
+    if (!(prefix.ipv6 ? ipv6 : ipv4)) result.push_back(prefix);
+  return result;
+}
+
 // Tunnel routes for an active policy, starting from the engine's full-tunnel
 // routes (never a /0: that would arm wireguard-windows' own block-all, which
 // a lower-priority provider cannot exempt). VPN DNS servers always stay in
 // the tunnel; the VPN endpoint never enters it.
+// In inclusion mode the endpoint is carved out of the listed ranges to avoid
+// a routing loop. When it was resolved by unauthenticated local DNS, an
+// attacker could aim it at a listed address (TunnelCrack ServerIP). The
+// service policy therefore blocks every listed range outside the tunnel,
+// kill switch or not, and only the engine's own exception (VPN transport)
+// reaches that address in clear: other traffic to it fails instead of
+// leaking. Not carving it out would loop the handshake into the tunnel.
 inline std::vector<std::string> SplitTunnelRoutes(const std::vector<std::string>& full_tunnel,
                                                   const SplitTunnelPolicy& policy,
                                                   const std::vector<IpPrefix>& vpn_dns,

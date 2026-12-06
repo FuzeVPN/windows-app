@@ -276,7 +276,13 @@ struct UpdateChannel::Impl {
   }
   ~Impl() {
     channel->SetMethodCallHandler(nullptr);
-    stopping = true;
+    {
+      // Publish the stop under the worker's mutex: otherwise the worker can
+      // test its predicate, miss this store and notification, then block
+      // forever, and the join below never returns (lost wakeup).
+      std::lock_guard<std::mutex> lock(mutex);
+      stopping = true;
+    }
     ready.notify_all();
     if (worker.joinable()) worker.join();
     for (auto& completion : completions) completion.result->Error("update_cancelled");

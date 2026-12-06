@@ -191,10 +191,10 @@ void main() {
       disk = {};
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
-            final key = call.arguments['key'] as String;
+            final key = (call.arguments as Map)['key'] as String;
             if (call.method == 'read') return disk[key];
             if (call.method == 'write') {
-              disk[key] = call.arguments['value'] as String;
+              disk[key] = (call.arguments as Map)['value'] as String;
             }
             return null;
           });

@@ -4,7 +4,9 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $PSScriptRoot 'generated'
-$locales = @(Get-Content (Join-Path $PSScriptRoot 'locales.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+# Windows PowerShell 5.1 emits a JSON array as one object; unroll it so both
+# editions iterate the locales individually.
+$locales = @(Get-Content (Join-Path $PSScriptRoot 'locales.json') -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
 $reference = Get-Content (Join-Path $PSScriptRoot 'source.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $keys = @($reference.PSObject.Properties.Name | Sort-Object -CaseSensitive)
 $nativeKeys = @((1..14 | ForEach-Object { "native.$_" }) + @('native.WindowsCode','native.WarningFormat','msi.Downgrade','msi.WindowsX64','msi.Rollback','msi.ServiceDisplayName','msi.ServiceDescription'))

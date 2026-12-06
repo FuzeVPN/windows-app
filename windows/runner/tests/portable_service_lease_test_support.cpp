@@ -134,10 +134,19 @@ HANDLE WINAPI LeaseProcess(DWORD access, BOOL, DWORD) {
   if (access != (SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION)) { SetLastError(ERROR_ACCESS_DENIED); return nullptr; }
   return FixtureHandle(44);
 }
-HANDLE WINAPI LeaseMutex(LPSECURITY_ATTRIBUTES, BOOL, LPCWSTR) { return FixtureHandle(43); }
-DWORD WINAPI LeaseSecurity(HANDLE, SE_OBJECT_TYPE, SECURITY_INFORMATION, PSID* owner, PSID*,
+std::vector<std::wstring> fixture_mutex_names;
+bool fixture_namespace_bound = true;
+// The public Global\ marker is handle 48, with its own creator and holder.
+std::wstring fixture_marker_sddl;
+bool fixture_marker_busy = false;
+HANDLE WINAPI LeaseMutex(LPSECURITY_ATTRIBUTES, BOOL, LPCWSTR name) {
+  fixture_mutex_names.emplace_back(name ? name : L"");
+  return FixtureHandle(fixture_mutex_names.back().rfind(L"Global\\", 0) == 0 ? 48 : 43);
+}
+DWORD WINAPI LeaseSecurity(HANDLE handle, SE_OBJECT_TYPE, SECURITY_INFORMATION, PSID* owner, PSID*,
     PACL* acl, PACL*, PSECURITY_DESCRIPTOR* descriptor) {
-  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(fixture_mutex_sddl.c_str(), SDDL_REVISION_1,
+  const auto& sddl = handle == FixtureHandle(48) ? fixture_marker_sddl : fixture_mutex_sddl;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
       descriptor, nullptr)) return GetLastError();
   BOOL defaulted = FALSE, present = FALSE;
   GetSecurityDescriptorOwner(*descriptor, owner, &defaulted);
@@ -146,6 +155,7 @@ DWORD WINAPI LeaseSecurity(HANDLE, SE_OBJECT_TYPE, SECURITY_INFORMATION, PSID* o
 }
 DWORD WINAPI LeaseWait(HANDLE handle, DWORD timeout) {
   if (handle == FixtureHandle(43)) return fixture_mutex_busy ? WAIT_TIMEOUT : WAIT_OBJECT_0;
+  if (handle == FixtureHandle(48)) return fixture_marker_busy ? WAIT_TIMEOUT : WAIT_OBJECT_0;
   if (handle == FixtureHandle(44)) return fixture_old_exited ||
       (fixture_old_exit_at && fixture_now >= fixture_old_exit_at) ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
   if (handle == FixtureHandle(46)) return fixture_parent_alive ? WAIT_TIMEOUT : WAIT_OBJECT_0;
@@ -171,10 +181,16 @@ void ResetLease() {
   fixture_helper_state = fixture_engine_state = fixture_service_state = fuzevpn_handoff::LeaseProcessState::dead;
   fixture_config = L"\"C:\\Program Files\\FuzeVPN\\fuzevpn-service.exe\" --fuzevpn-vpn-service";
   fixture_mutex_sddl = L"O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)";
+  fixture_mutex_names.clear(); fixture_namespace_bound = true;
+  fixture_marker_sddl = fixture_mutex_sddl; fixture_marker_busy = false;
 }
 }
 namespace fuzevpn_ipc_lease_test {
 class ExclusiveRuntimeLock { public: bool AcquireMachineRuntime() { return fixture_runtime_free; } };
+inline bool BindMachineRuntimeNamespace() {
+  if (!fixture_namespace_bound) SetLastError(ERROR_ACCESS_DENIED);
+  return fixture_namespace_bound;
+}
 }
 namespace fuzevpn_handoff_lease_test { using namespace fuzevpn_handoff; }
 #define fuzevpn_handoff fuzevpn_handoff_lease_test
@@ -366,6 +382,21 @@ bool TestPortableServiceLease() {
     }
     if (!check(fixture_starts == 0 && fixture_record, "service migration is never overwritten")) return false;
   }
+  // A stale record whose service already runs again (restarted, reinstalled
+  // or migrated) has nothing left to restore: it never blocks portable mode.
+  for (const bool file_changed : {false, true}) {
+    ResetLease();
+    if (!orphan(true)) return false;
+    if (file_changed) fixture_file_changed = true;
+    else fixture_config += L" changed";
+    fixture_requested = false; fixture_state = SERVICE_RUNNING;
+    { InstalledServiceLease next(LeaseValidate, &fixture_journal);
+      if (!check(next.Acquire(helper, FixtureHandle(46), &error) && fixture_starts == 0,
+          "running migrated service clears a stale record without restarting")) return false;
+    }
+    if (!check(fixture_starts == 1 && !fixture_record,
+        "only the new handoff of the migrated service restarts it once")) return false;
+  }
   ResetLease();
   if (!orphan(true)) return false;
   fixture_record->phase = fuzevpn_handoff::LeasePhase::restoring;
@@ -404,6 +435,69 @@ bool TestPortableServiceLease() {
     fixture_journal_error = ERROR_SUCCESS;
   }
   if (!check(fixture_starts == 1 && !fixture_record, "failed pre-Resume registration still restores after engine exit")) return false;
-  std::cout << "Portable durable lease: normal paths, crash stages, live/unknown identities, migration and restart replay passed\n";
+  // L-Mutex: the reservation cannot be pre-created by another account.
+  ResetLease();
+  { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
+    if (!check(lease.Acquire(helper, FixtureHandle(46), &error) && fixture_mutex_names.size() == 2 &&
+        fixture_mutex_names[0] == L"FuzeVPNPrivilegedRuntimeV2\\PortableHandoff" &&
+        fixture_mutex_names[1] == L"Global\\FuzeVPN-Service-PortableHandoff-v1",
+        "authoritative reservation is private; the public name is only a marker")) return false;
+  }
+  ResetLease(); fixture_namespace_bound = false;
+  { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
+    if (!check(!lease.Acquire(helper, FixtureHandle(46), &error) && error == ERROR_ACCESS_DENIED &&
+        fixture_controls == 0 && fixture_mutex_names.empty(),
+        "without the private namespace there is no reservation and no public-name fallback")) return false;
+  }
+  ResetLease(); fixture_mutex_busy = true;
+  { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
+    if (!check(!lease.Acquire(helper, FixtureHandle(46), &error) && fixture_mutex_names.size() == 1,
+        "a busy reservation never touches the public marker")) return false;
+  }
+  for (const auto* sddl : {L"O:BUG:BUD:P(A;;GA;;;BU)", L"O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;BU)",
+      L"O:BAG:BAD:(A;;GA;;;SY)(A;;GA;;;BA)"}) {
+    ResetLease(); fixture_marker_sddl = sddl; fixture_marker_busy = true;
+    { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
+      if (!check(lease.Acquire(helper, FixtureHandle(46), &error) && fixture_controls == 1,
+          "a public name squatted by another account no longer blocks the hand-off")) return false;
+    }
+  }
+  ResetLease(); fixture_marker_busy = true;
+  { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
+    if (!check(!lease.Acquire(helper, FixtureHandle(46), &error) && error == ERROR_BUSY && fixture_controls == 0,
+        "an older FuzeVPN holder of the public name still excludes a new hand-off")) return false;
+  }
+  // L-LeaseRestore: a service restarted during the portable session.
+  ResetLease();
+  { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
+    if (!lease.Acquire(helper, FixtureHandle(46), &error) || !lease.TrackEngine(FixtureHandle(47), &error))
+      return false;
+    fixture_state = SERVICE_RUNNING;  // restarted by the user or SCM; the yielded process exited
+    const ULONGLONG started = fixture_now;
+    if (!check(lease.Restore(&error) && fixture_starts == 0 && !fixture_record && fixture_now - started < 1000,
+        "an already restarted service counts as restored, immediately")) return false;
+  }
+  if (!check(fixture_starts == 0, "destruction never restarts an already running service")) return false;
+  ResetLease();
+  { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
+    if (!lease.Acquire(helper, FixtureHandle(46), &error) || !lease.TrackEngine(FixtureHandle(47), &error))
+      return false;
+    fixture_state = SERVICE_RUNNING; fixture_config += L" changed";
+    const ULONGLONG started = fixture_now;
+    if (!check(lease.Restore(&error) && fixture_starts == 0 && !fixture_record &&
+        fixture_now - started < 1000,
+        "a restarted service with another configuration is restored, record cleared, no loop")) return false;
+  }
+  if (!check(fixture_starts == 0, "a migrated running service is never restarted")) return false;
+  ResetLease();
+  { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
+    if (!lease.Acquire(helper, FixtureHandle(46), &error) || !lease.TrackEngine(FixtureHandle(47), &error))
+      return false;
+    fixture_state = SERVICE_STOP_PENDING;  // never settles
+    if (!check(!lease.Restore(&error) && error == ERROR_TIMEOUT && fixture_starts == 0 && fixture_record,
+        "a service that never settles ends a bounded wait and keeps the recovery record")) return false;
+  }
+  if (!check(fixture_starts == 0, "a timed-out restoration is not retried by destruction")) return false;
+  std::cout <<"Portable durable lease: normal paths, crash stages, live/unknown identities, migration and restart replay passed\n";
   return true;
 }

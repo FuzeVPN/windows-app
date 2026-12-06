@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+// The journal owner hook exactly as openvpn_core_module.cpp defines it, plus a
+// call counter. It must precede every OpenVPN 3 overlay header.
+#include "openvpn_dco_reclaim.h"
+namespace journal_hook { inline unsigned calls = 0; }
+#define FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE(pid, created) \
+  (++::journal_hook::calls, ::fuzevpn::OpenVpnJournalOwnerGone(pid, created))
 #include "openvpn_ip_validation.h"
 #include "openvpn_driver_version.h"
 #include "openvpn_diagnostic_state.h"
@@ -7,6 +13,7 @@
 #include "openvpn_address_configuration_test.h"
 #include "openvpn_cleanup_diagnostic_test.h"
 #include "openvpn_network_contract_test.h"
+#include "openvpn_connect_sequence_test.h"
 #include <openvpn/win/bounded_process.hpp>
 #include <openvpn/win/command_context.hpp>
 #include <openvpn/win/nrpt_session.hpp>
@@ -50,6 +57,19 @@ void DriverVersions() {
       !fuzevpn::OpenVpnDriverVersionCompatible(installed, bundled), "unknown major ABI not silently accepted");
   for (const auto* bad : {L"2.8.6", L"2.8.6.0.1", L"-2.8.6.0", L"2.65536.0.0", L"2.8..0"})
     Check(!fuzevpn::ParseOpenVpnDriverVersion(bad, &installed), "malformed driver version rejected");
+  // The shipped 2.8.15 package replaces the vulnerable 2.8.7 and 2.8.13 drivers.
+  Check(fuzevpn::ParseOpenVpnDriverVersion(L"2.8.15.0", &bundled), "shipped driver version parsed");
+  Check(fuzevpn::ParseOpenVpnDriverVersion(L"2.8.15.0", &installed) &&
+      fuzevpn::OpenVpnDriverVersionCompatible(installed, bundled), "shipped driver is reused");
+  for (const auto* vulnerable : {L"2.8.7.0", L"2.8.13.0", L"2.8.14.65535"})
+    Check(fuzevpn::ParseOpenVpnDriverVersion(vulnerable, &installed) &&
+        !fuzevpn::OpenVpnDriverVersionCompatible(installed, bundled), "older installed driver is upgraded");
+  // Even a stale bundled INF must not make a driver with a local-crash CVE acceptable.
+  Check(fuzevpn::ParseOpenVpnDriverVersion(L"2.8.13.0", &bundled), "stale bundled version parsed");
+  Check(fuzevpn::ParseOpenVpnDriverVersion(L"2.8.13.0", &installed) &&
+      !fuzevpn::OpenVpnDriverVersionCompatible(installed, bundled), "CVE-2026-115402 driver never reused");
+  Check(fuzevpn::ParseOpenVpnDriverVersion(L"2.8.14.0", &installed) &&
+      fuzevpn::OpenVpnDriverVersionCompatible(installed, bundled), "first fixed driver accepted over stale INF");
 }
 void SanitizedDiagnostics() {
   fuzevpn::OpenVpnDiagnosticState state;
@@ -181,6 +201,156 @@ void NetworkJournalNames() {
                              L"X|4|0006000000000000|1.0.0.0|24|192.168.1.1",
                              L"R|4|0006000000000000|1.0.0.0|24|192.168.1.1|extra"})
     Check(!ParseJournalRouteName(bad, &parsed), "malformed journal route rejected");
+}
+// A process this test cannot open by PID, like a protected or foreign process
+// that reused a journal owner's PID: a suspended copy of this executable
+// whose process object has an empty DACL. SeDebugPrivilege (enabled for
+// LocalSystem, for example) would bypass that DACL, so it is disabled in this
+// test process first. The creation handle keeps full access; a kill-on-close
+// job ends the child even if the test exits early.
+struct InaccessibleProcess {
+  DWORD pid = 0;
+  std::uint64_t created = 0;
+  HANDLE process = nullptr, job = nullptr;
+
+  explicit InaccessibleProcess(const std::wstring& executable) {
+    HANDLE token = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+      TOKEN_PRIVILEGES privileges{};
+      privileges.PrivilegeCount = 1;
+      privileges.Privileges[0].Attributes = 0;  // disabled
+      if (LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &privileges.Privileges[0].Luid))
+        AdjustTokenPrivileges(token, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+      CloseHandle(token);
+    }
+    job = CreateJobObjectW(nullptr, nullptr);
+    Check(job != nullptr, "fixture job created");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    Check(SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) != FALSE,
+        "fixture job kills its process on close");
+    alignas(ACL) unsigned char acl_storage[sizeof(ACL)]{};
+    auto* empty_dacl = reinterpret_cast<ACL*>(acl_storage);
+    SECURITY_DESCRIPTOR descriptor{};
+    Check(InitializeAcl(empty_dacl, sizeof(acl_storage), ACL_REVISION) &&
+        InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) &&
+        SetSecurityDescriptorDacl(&descriptor, TRUE, empty_dacl, FALSE),
+        "empty process DACL built");
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), &descriptor, FALSE};
+    std::wstring command = L"\"" + executable + L"\" --fixture-hang";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION created_process{};
+    Check(CreateProcessW(executable.c_str(), command.data(), &attributes, nullptr, FALSE,
+        CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &startup, &created_process) != FALSE,
+        "suspended fixture process created");
+    CloseHandle(created_process.hThread);
+    process = created_process.hProcess;
+    pid = created_process.dwProcessId;
+    if (!AssignProcessToJobObject(job, process)) {
+      Terminate();
+      Check(false, "fixture process placed in its job");
+    }
+    FILETIME creation{}, exit_time{}, kernel{}, user{};
+    if (GetProcessTimes(process, &creation, &exit_time, &kernel, &user))
+      created = (std::uint64_t(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
+  }
+  void Terminate() {
+    if (process) {
+      TerminateProcess(process, 0);
+      WaitForSingleObject(process, 5000);
+      CloseHandle(process);
+      process = nullptr;
+    }
+  }
+  ~InaccessibleProcess() {
+    Terminate();
+    if (job) CloseHandle(job);
+  }
+  InaccessibleProcess(const InaccessibleProcess&) = delete;
+  InaccessibleProcess& operator=(const InaccessibleProcess&) = delete;
+};
+
+// A DCO adapter left by a crashed runtime is reclaimed only when every journal
+// claim on it comes from an owner proven gone. Read-only: live processes are
+// probed, nothing is written to the registry or the network.
+void DcoAdapterReclaim(const std::wstring& executable) {
+  using namespace openvpn::Win;
+  const std::uint64_t adapter = 0x0006000000000011ULL, other = 0x0006000000000022ULL;
+  const auto entry = [](DWORD pid, std::uint64_t created, std::optional<std::uint64_t> luid) {
+    JournalEntry result;
+    result.owner = {pid, created};
+    result.name = JournalOwnerName(result.owner);
+    result.adapter = luid;
+    return result;
+  };
+  const std::vector<JournalEntry> journal{entry(11, 110, adapter), entry(12, 120, other),
+      entry(13, 130, std::nullopt), entry(14, 140, adapter)};
+  const auto owners = [](const std::vector<JournalEntry>& claims) {
+    std::vector<DWORD> pids;
+    for (const auto& claim : claims) pids.push_back(claim.owner.pid);
+    return pids;
+  };
+  std::vector<DWORD> asked;
+  const auto all_gone = [&](const JournalOwner& owner) { asked.push_back(owner.pid); return true; };
+  Check(owners(ReclaimableAdapterClaims(journal, adapter, all_gone)) == std::vector<DWORD>{11, 14} &&
+      asked == std::vector<DWORD>{11, 14},
+      "only the claims on this adapter are judged and reclaimed when all their owners are gone");
+  Check(ReclaimableAdapterClaims(journal, adapter,
+      [](const JournalOwner& owner) { return owner.pid != 14; }).empty(),
+      "one live or unprovable claim keeps the whole adapter (fail closed)");
+  Check(ReclaimableAdapterClaims(journal, 0x0006000000000033ULL, all_gone).empty(),
+      "an adapter nobody journaled is never reclaimed");
+
+  // The hook replaces the handle-only probe for both recovery paths.
+  const auto self = CurrentJournalOwner();
+  journal_hook::calls = 0;
+  Check(!JournalOwnerGone(self) && journal_hook::calls == 0, "the current runtime is never gone");
+  Check(JournalOwnerGone({self.pid, self.created + 1}) && journal_hook::calls == 1,
+      "a PID reused by an accessible process is gone, through the runtime hook");
+  std::vector<std::pair<DWORD, std::uint64_t>> processes;
+  Check(fuzevpn::SnapshotProcessCreationTimes(&processes), "process list readable without handles");
+  DWORD absent = 0;
+  for (DWORD candidate = 0x7ffffff0; candidate > 0x7fff0000 && !absent; candidate -= 4) {
+    bool listed = false;
+    for (const auto& process : processes) listed |= process.first == candidate;
+    if (!listed) absent = candidate;
+  }
+  Check(absent && JournalOwnerGone({absent, 1}), "an owner PID that no longer exists is gone");
+
+  // Regression (audit 1.3.1): the owner PID was reused by a process this
+  // runtime cannot open. The handle-only probe cannot tell, so the orphaned
+  // adapter was never reclaimed; the creation time in the process list can.
+  // The inaccessible process is made here, deterministically, elevated or
+  // not: a suspended copy of this test whose process object has an empty
+  // DACL. Only the creation handle can reach it (it never runs, and the job
+  // kills it even if this test dies).
+  InaccessibleProcess child(executable);
+  const DWORD inaccessible = child.pid;
+  const std::uint64_t inaccessible_created = child.created;
+  Check(inaccessible != 0 && inaccessible_created > 1, "inaccessible fixture process created");
+  SetLastError(ERROR_SUCCESS);
+  const HANDLE direct = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, inaccessible);
+  const DWORD direct_error = GetLastError();
+  if (direct) CloseHandle(direct);
+  Check(!direct && direct_error == ERROR_ACCESS_DENIED,
+      "the fixture process cannot be opened by PID (empty DACL, SeDebugPrivilege disabled)");
+  const JournalOwner reused{inaccessible, inaccessible_created - 1};
+  const JournalOwner matching{inaccessible, inaccessible_created};
+  Check(ProbeJournalOwner(reused) == NrptProcessState::unavailable,
+      "the handle-only probe cannot judge an inaccessible owner");
+  Check(JournalOwnerGone(reused), "a PID reused by an inaccessible process is gone");
+  Check(!JournalOwnerGone(matching), "an inaccessible owner with the recorded creation time is live");
+  Check(owners(ReclaimableAdapterClaims({entry(reused.pid, reused.created, adapter)}, adapter,
+      [](const JournalOwner& owner) { return JournalOwnerGone(owner); })) ==
+      std::vector<DWORD>{inaccessible},
+      "the orphaned adapter of a reused inaccessible PID is reclaimed");
+  Check(ReclaimableAdapterClaims({entry(reused.pid, reused.created, adapter),
+      entry(matching.pid, matching.created, adapter)}, adapter,
+      [](const JournalOwner& owner) { return JournalOwnerGone(owner); }).empty(),
+      "a live inaccessible owner still keeps the adapter");
+  child.Terminate();
+  Check(JournalOwnerGone(matching), "the same owner is gone once its process has exited");
 }
 void NetworkPostconditions() {
   using namespace openvpn::Win;
@@ -392,13 +562,14 @@ int wmain(int argc, wchar_t** argv) try {
   OpenVpnAddressConfigurationTests();
   OpenVpnCleanupDiagnosticTests();
   OpenVpnNetworkContractTests();
+  OpenVpnConnectSequenceTests();
   WorkerExceptions();
   OpenVpnDcoAdapterReuseTests();
   std::wstring executable(32768, L'\0');
   const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
   Check(length && length < executable.size(), "test executable path available");
   executable.resize(length);
-  AddressValidation(); DriverVersions(); SanitizedDiagnostics(); NrptRecovery(); NetworkJournalNames(); NetworkPostconditions(); AdapterDnsCommands(); CommandDiagnostics(); CleanupRetries(); OwnedRoutes(); ActionFailures(); ChildProcesses(executable);
+  AddressValidation(); DriverVersions(); SanitizedDiagnostics(); NrptRecovery(); NetworkJournalNames(); DcoAdapterReclaim(executable); NetworkPostconditions(); AdapterDnsCommands(); CommandDiagnostics(); CleanupRetries(); OwnedRoutes(); ActionFailures(); ChildProcesses(executable);
   std::cout << "OpenVPN safety tests passed (no VPN, service, registry writes or network).\n";
   return EXIT_SUCCESS;
 } catch (const std::exception& failure) {

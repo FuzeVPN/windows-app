@@ -68,9 +68,21 @@ void main() {
       final select = find.byKey(const ValueKey('location-select-country-DE'));
       final open = find.byKey(const ValueKey('location-open-country-DE'));
       expect(tester.getCenter(open).dx, lessThan(tester.getCenter(select).dx));
+      // The icon mirrors itself (matchTextDirection). Swapping it by hand
+      // as well would point it the wrong way again.
+      final chevron = find.descendant(
+        of: open,
+        matching: find.byIcon(Icons.chevron_right),
+      );
+      expect(chevron, findsOneWidget);
+      expect(Icons.chevron_right.matchTextDirection, isTrue);
       expect(
         find.descendant(of: open, matching: find.byIcon(Icons.chevron_left)),
-        findsOneWidget,
+        findsNothing,
+      );
+      expect(
+        Directionality.of(tester.element(chevron)),
+        TextDirection.rtl,
       );
       await tester.tap(open);
       await tester.pumpAndSettle();

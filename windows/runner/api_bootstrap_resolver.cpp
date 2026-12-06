@@ -58,16 +58,27 @@ std::vector<Server> Servers() {
   }
   if (status != NO_ERROR) return {};
   std::vector<Server> servers;
+  const auto* const adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
   const auto preferred_luid = NetworkProtectionBootstrapTunnelLuid();
-  // WireGuard /0 also installs its own service-SID firewall. The main runtime
-  // must use tunnel DNS while that firewall exists, even with the same EXE.
-  for (bool preferred : {true, false}) {
-  for (auto* adapter = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
-       adapter && servers.size() < 8; adapter = adapter->Next) {
+  // While the protected tunnel adapter is up, its DNS servers are the only
+  // ones queried. A slow or silent tunnel resolver must not send the lookup
+  // in clear through another adapter's DNS: resolution fails closed instead.
+  // (WireGuard /0 also installs its own service-SID firewall, so the main
+  // runtime must use tunnel DNS while that firewall exists, even with the same
+  // EXE.) Only when no such adapter is up, before a tunnel exists or after it
+  // is gone, are the other adapters' configured DNS servers used.
+  bool tunnel_up = false;
+  for (auto* adapter = adapters; adapter && preferred_luid != 0; adapter = adapter->Next) {
+    if (adapter->Luid.Value == preferred_luid && adapter->OperStatus == IfOperStatusUp &&
+        adapter->IfType != IF_TYPE_SOFTWARE_LOOPBACK) {
+      tunnel_up = true;
+      break;
+    }
+  }
+  for (auto* adapter = adapters; adapter && servers.size() < 8; adapter = adapter->Next) {
     if (adapter->OperStatus != IfOperStatusUp ||
         adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
-    if ((preferred_luid != 0 && adapter->Luid.Value == preferred_luid) != preferred)
-      continue;
+    if (tunnel_up && adapter->Luid.Value != preferred_luid) continue;
     for (auto* dns = adapter->FirstDnsServerAddress; dns && servers.size() < 8;
          dns = dns->Next) {
       const auto* source = dns->Address.lpSockaddr;
@@ -105,7 +116,6 @@ std::vector<Server> Servers() {
       }
       if (!duplicate) servers.push_back(server);
     }
-  }
   }
   return servers;
 }

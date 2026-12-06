@@ -35,7 +35,8 @@ bool ProcessesStopped(const std::wstring& directory, DWORD* error) {
   }
   do {
     const auto name = fuzevpn_maintenance_policy::Fold(process.szExeFile);
-    if (name == L"fuzevpn-service.exe") return Reject(ERROR_BUSY, error);
+    // fuzevpn-tunnel.exe is the WireGuard tunnel service image.
+    if (name == L"fuzevpn-service.exe" || name == L"fuzevpn-tunnel.exe") return Reject(ERROR_BUSY, error);
     if (name != L"openvpn.exe" && name != L"wireguard.exe") continue;
     Handle runtime{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process.th32ProcessID)};
     if (!runtime.value) {

@@ -46,7 +46,8 @@ if (-not $OnlyAdditionalFiles) {
   $executables += @(
     (Join-Path $ReleaseDirectory 'fuzevpn_windows.exe'),
     (Join-Path $ReleaseDirectory 'fuzevpn-service.exe'),
-    (Join-Path $ReleaseDirectory 'fuzevpn-update.exe')
+    (Join-Path $ReleaseDirectory 'fuzevpn-update.exe'),
+    (Join-Path $ReleaseDirectory 'fuzevpn-tunnel.exe')
   )
 }
 $executables += $AdditionalFiles
