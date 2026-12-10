@@ -258,6 +258,14 @@ void HandleOpenVpnPrivilegedCall(
     OpenVpnActivationInput input;
     const bool connected =
         args && Activation(*args, &input) && OpenVpnCoreConnect(input);
+    // M9: without IPv6 in the tunnel, included IPv6 ranges get no route; the
+    // service policy blocks them off-tunnel. Reported, not a failure.
+    const std::vector<std::string> full = input.ipv6_enabled
+        ? std::vector<std::string>{"0.0.0.0/0", "::/0"}
+        : std::vector<std::string>{"0.0.0.0/0"};
+    const auto unrouted = connected
+        ? fuzevpn::SplitTunnelUnroutedPrefixes(full, input.protection.split)
+        : std::vector<fuzevpn::IpPrefix>{};
     WipeActivation(&input);
     if (!connected) {
       const std::string code = OpenVpnCoreFailureCode();
@@ -266,7 +274,18 @@ void HandleOpenVpnPrivilegedCall(
       else result->Error(code, "OpenVPN operation failed.");
       return;
     }
-    result->Success();
+    if (unrouted.empty()) {
+      result->Success();
+    } else {
+      flutter::EncodableList ranges;
+      for (const auto& prefix : unrouted)
+        ranges.emplace_back(fuzevpn::FormatIpPrefix(prefix));
+      result->Success(flutter::EncodableValue(flutter::EncodableMap{
+          {flutter::EncodableValue("code"),
+           flutter::EncodableValue(std::string(fuzevpn::kSplitTunnelUnroutedRangesCode))},
+          {flutter::EncodableValue("splitTunnelUnroutedRanges"),
+           flutter::EncodableValue(std::move(ranges))}}));
+    }
     return;
 #else
     result->Error("openvpn_signer_unavailable",
@@ -284,6 +303,11 @@ void RegisterOpenVpnChannel(flutter::FlutterEngine* engine) {
   channel->SetMethodCallHandler([](const auto& call, auto result) {
     if (call.method_name() == "trafficStatistics") {
       fuzevpn_runtime_absent::RoutePassiveReadOrNull("openvpn", call, std::move(result));
+      return;
+    }
+    if (call.method_name() == "cancelConnect") {
+      // L-Cancel: answered out of band, never queued behind the connect.
+      RequestPrivilegedConnectCancellation(std::move(result));
       return;
     }
     if (call.method_name() == "isConnected" ||

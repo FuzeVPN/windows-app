@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/diagnostics_bridge.dart';
@@ -98,9 +99,8 @@ void main() {
   );
 
   test('every numeric field the native reader keeps survives in Dart', () {
-    final reader = File(
-      'windows/runner/diagnostics_local.cpp',
-    ).readAsStringSync();
+    final reader = File('windows/runner/diagnostics_local.cpp')
+        .readAsStringSync();
     final start = reader.indexOf('Is(key, {"peer_ready"');
     expect(start, isNot(-1));
     final keys = RegExp(r'"([a-z0-9_]+)"')
@@ -262,7 +262,7 @@ void main() {
       });
       final snapshot = await DiagnosticsBridge().collectSnapshot();
       expect(polls, 3);
-      expect((snapshot['checks'] as List).single['result'], 'passed');
+      expect(((snapshot['checks'] as List).single as Map)['result'], 'passed');
       expect((snapshot['runtime'] as Map)['collection_pending'], isNull);
     },
   );
@@ -292,7 +292,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     await pending;
-    expect((result!['checks'] as List).single['result'], 'unknown');
+    expect(((result!['checks'] as List).single as Map)['result'], 'unknown');
     expect((result!['runtime'] as Map)['collection_pending'], isTrue);
   });
 }

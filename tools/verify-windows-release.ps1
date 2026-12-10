@@ -69,7 +69,7 @@ foreach ($directory in @($taskStaging,$taskSource)) {
  $embeddedInventory=[FuzeVpnPortableResource]::Read((Join-Path $directory 'fuzevpn-runtime.exe'),301)
  Require ([Convert]::ToBase64String($embeddedInventory) -ceq [Convert]::ToBase64String($expectedInventory)) 'The signed complete portable inventory does not describe the final frontend and AOT payload.'
  Require ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $directory 'portable-runtime.manifest'))) -ceq [Convert]::ToBase64String($expectedManifest)) 'The standalone runtime manifest does not describe the final payload.'
- foreach ($name in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe')) {
+ foreach ($name in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe')) {
   $file=Join-Path $directory $name
   $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($file)
   Require ($info.ProductName -ceq 'FuzeVPN' -and $info.OriginalFilename -ieq $name -and ('{0}.{1}.{2}.{3}' -f $info.FileMajorPart,$info.FileMinorPart,$info.FileBuildPart,$info.FilePrivatePart) -ceq "$Version.0") 'The FuzeVPN executable resources differ from the release contract.'

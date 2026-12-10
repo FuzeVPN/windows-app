@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/controller_source.dart';
+
 void main() {
-  String source(String relativePath) => File(
-    '${Directory.current.path}${Platform.pathSeparator}$relativePath',
-  ).readAsStringSync();
+  String source(String relativePath) =>
+      File('${Directory.current.path}${Platform.pathSeparator}$relativePath')
+          .readAsStringSync();
 
   test('the VPN service exposes only a local authenticated pipe', () {
     final broker = source('windows/runner/privileged_broker.cpp');
@@ -144,7 +146,7 @@ void main() {
   test('la recréation WireGuard est une seule opération native sérialisée', () {
     final wireGuard = source('windows/runner/wireguard_tunnel.cpp');
     final bridge = source('lib/core/wireguard_bridge.dart');
-    final controller = source('lib/app_controller.dart');
+    final controller = controllerLibrarySource();
 
     expect(wireGuard, contains('bool RecreateIdentityForAccount('));
     expect(wireGuard, contains('if (!ResetIdentity(failure, false))'));
@@ -229,7 +231,7 @@ void main() {
     );
     expect(
       broker,
-      contains('IsExpectedProcessImage(parent, kUiExecutableName)'),
+      contains('IsDevelopmentBrokerImage(parent, kUiExecutableName)'),
     );
     expect(broker, contains('IsUnsignedDevelopmentPair()'));
     expect(
@@ -267,6 +269,185 @@ void main() {
     },
   );
 
+  // The behaviours below are executed by the native broker_service and
+  // native_security tests; these checks only keep the wiring in place.
+  test('every service pipe listen is armed early and never spins', () {
+    final broker = source('windows/runner/privileged_broker.cpp');
+    final listener = source('windows/runner/broker_pipe_listener.h');
+    final endpoint = source('windows/runner/service_pipe_endpoint.h');
+
+    expect(listener, contains('ERROR_NO_DATA'));
+    expect(listener, contains('Api::Disconnect(pipe_)'));
+    expect(listener, contains('kListenRetryMaximumMs'));
+    expect(endpoint, contains('if (!arm(pipe_,'));
+    expect(
+      endpoint.indexOf('if (!arm(pipe_,'),
+      lessThan(endpoint.indexOf('Store<Api>::Publish(record_, &error)')),
+    );
+    expect(broker, isNot(contains('WaitForPipeClient')));
+    final serviceLoop = broker.substring(
+      broker.indexOf('int RunVpnServiceLoop()'),
+    );
+    expect(serviceLoop.indexOf('request_workers.Arm(created)'), isNot(-1));
+    expect(
+      serviceLoop.indexOf('request_workers.Arm(created)'),
+      lessThan(serviceLoop.indexOf('SetVpnServiceStatus(SERVICE_RUNNING)')),
+    );
+    expect(broker, contains('kServerRequestReadTimeoutMs'));
+  });
+
+  // Executed by broker_service (TestConcurrentInstancesRealPipe) and
+  // native_security (TestConcurrentServiceInstances).
+  test('the service serves several request instances concurrently', () {
+    final broker = source('windows/runner/privileged_broker.cpp');
+    final server = source('windows/runner/broker_pipe_server.h');
+    final endpoint = source('windows/runner/service_pipe_endpoint.h');
+
+    expect(server, contains('kServiceRequestPipeInstances = 4'));
+    expect(server, contains('kMaxConnectionsPerAccount = 2'));
+    expect(endpoint, contains('first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0'));
+    final serviceLoop = broker.substring(
+      broker.indexOf('int RunVpnServiceLoop()'),
+      broker.indexOf('void WINAPI VpnServiceMain('),
+    );
+    expect(serviceLoop, contains('fuzevpn_ipc::kServiceRequestPipeInstances'));
+    expect(serviceLoop, contains('ServeServiceClient(pipe, stop, &gate)'));
+    // The control thread never serves a client; runtime decisions share the
+    // requests' gate.
+    expect(serviceLoop, isNot(contains('ReadFrameOverlapped')));
+    expect(serviceLoop, contains('ProcessOwnerLogoffs(wireguard_status'));
+    final client = broker.substring(
+      broker.indexOf('void ServeServiceClient('),
+      broker.indexOf('int RunVpnServiceLoop()'),
+    );
+    // The account lease is charged before the caller authentication, so an
+    // over-quota connection never reaches the signature check.
+    final lease = client.indexOf('AccountConnectionQuota::Lease');
+    final authentication = client.indexOf('service_client_token(pipe)');
+    final read = client.indexOf('ReadFrameOverlapped');
+    final gate = client.indexOf('LockGateForClient(gate, pipe, stop, &lock)');
+    final dispatch = client.indexOf('Dispatch(request');
+    final write = client.indexOf('WriteFrameOverlapped');
+    expect(lease, greaterThan(-1));
+    expect(authentication, greaterThan(lease));
+    expect(read, greaterThan(authentication));
+    expect(gate, greaterThan(read));
+    expect(dispatch, greaterThan(gate));
+    expect(write, greaterThan(dispatch));
+    expect(client, contains('TokenUserSidString(user_token) == lease.account()'));
+    expect(client, contains('PipeClientAwaitingResponse(pipe)'));
+    // A worker queued behind a long dispatch notices an abandoned client.
+    expect(broker, contains('std::timed_mutex mutex;'));
+    expect(broker, contains('lock->try_lock_for(kGateClientPollInterval)'));
+    expect(broker, contains('available == 0;'));
+  });
+
+  // Executed by native_security_production, the same suite compiled with
+  // FUZEVPN_ALLOW_PORTABLE_DEV=0 in every build.
+  test('production-policy builds contain no development broker', () {
+    final broker = source('windows/runner/privileged_broker.cpp');
+    final policy = source('windows/runner/broker_development_policy.h');
+    final cmake = source('windows/runner/CMakeLists.txt');
+
+    expect(policy, contains('#define FUZEVPN_DEVELOPMENT_BROKER 0'));
+    expect(policy, isNot(contains('CanSkipProtectedInstallation')));
+    expect(
+      broker,
+      contains('constexpr bool IsUnsignedDevelopmentPair() { return false; }'),
+    );
+    final switchDeclaration = broker.indexOf(
+      'constexpr wchar_t kBrokerSwitch[]',
+    );
+    expect(
+      broker.lastIndexOf('#if FUZEVPN_DEVELOPMENT_BROKER', switchDeclaration),
+      greaterThan(-1),
+    );
+    final launch = broker.indexOf('HANDLE LaunchBroker(');
+    expect(
+      broker.substring(launch - 40, launch),
+      contains('#if FUZEVPN_DEVELOPMENT_BROKER'),
+    );
+    expect(
+      'kBrokerSwitch'.allMatches(broker).length,
+      equals(3),
+      reason: 'declaration, launch and command line, all development-only',
+    );
+    expect(
+      broker,
+      contains(
+        'if (!portable && !fuzevpn_broker::kDevelopmentBrokerCompiled) '
+        'return EXIT_FAILURE;',
+      ),
+    );
+    expect(cmake, contains('FUZEVPN_ALLOW_PORTABLE_DEV=0)'));
+    expect(
+      cmake,
+      contains(
+        'fuzevpn_add_native_test(native_security_production '
+        'fuzevpn_native_security_production_test)',
+      ),
+    );
+  });
+
+  test('a shared PC is released at logoff or by an administrator only', () {
+    final broker = source('windows/runner/privileged_broker.cpp');
+    final ownership = source('windows/runner/runtime_ownership.h');
+    final main = source('windows/runner/main.cpp');
+
+    expect(broker, contains('SERVICE_ACCEPT_SESSIONCHANGE'));
+    expect(broker, contains('WTS_SESSION_LOGOFF'));
+    expect(broker, contains('service_logoff_queue.Shutdown()'));
+    // Fast Startup and hibernation never deliver SERVICE_CONTROL_SHUTDOWN.
+    expect(broker, contains('SERVICE_ACCEPT_POWEREVENT'));
+    expect(broker, contains('service_logoff_queue.Suspend()'));
+    expect(broker, contains('GetSystemMetrics(SM_SHUTTINGDOWN)'));
+    // Only the explicit recovery request stops another account's runtime.
+    expect(
+      broker,
+      contains('caller_is_administrator && IsAdministratorReleaseMethod(name)'),
+    );
+    expect(broker, contains('IsElevatedAdministratorToken(user_token)'));
+    expect(broker, contains('"broker.releaseRuntime"'));
+    expect(ownership, contains('administrator_release'));
+    expect(main, contains('RunElevatedRuntimeReleaseIfRequested()'));
+  });
+
+  test('the service gates connect requests and the UI resists injection', () {
+    final broker = source('windows/runner/privileged_broker.cpp');
+    final authorization = source('windows/runner/server_authorization.h');
+    final main = source('windows/runner/main.cpp');
+
+    expect(
+      broker,
+      contains('AuthorizeConnectServer(name, arguments, &sanitized_arguments)'),
+    );
+    expect(broker, contains('"server_authorization"'));
+    expect(authorization, contains('BCRYPT_ECDSA_P256_ALGORITHM'));
+    expect(authorization, contains('kRequireApiAttestation'));
+    expect(main, contains('ProcessExtensionPointDisablePolicy'));
+    expect(main, contains('ProcessImageLoadPolicy'));
+    expect(main, contains(';;;OW)'));
+    expect(main, isNot(contains('ProcessDynamicCodePolicy')));
+    expect(main, isNot(contains('ProcessSignaturePolicy')));
+    expect(main, isNot(contains('PROCESS_VM_WRITE |')));
+  });
+
+  test(
+    'the service upgrades an outdated ovpn-dco driver in the background',
+    () {
+      final broker = source('windows/runner/privileged_broker.cpp');
+
+      expect(broker, contains('UpgradeInstalledDcoDriverIfOutdated(&error)'));
+      final serviceLoop = broker.substring(
+        broker.indexOf('int RunVpnServiceLoop()'),
+      );
+      expect(
+        serviceLoop.indexOf('SetVpnServiceStatus(SERVICE_RUNNING)'),
+        lessThan(serviceLoop.indexOf('dco_upgrade.Start()')),
+      );
+    },
+  );
+
   test('a service configuration mismatch is diagnosed by the parent', () {
     final broker = source('windows/runner/privileged_broker.cpp');
     expect(broker, contains('SetLastError(ERROR_BAD_CONFIGURATION)'));
@@ -279,14 +460,19 @@ void main() {
 
   test('WireGuard keeps its pinned runtime and per-candidate wiring', () {
     final tunnel = source('windows/runner/wireguard_tunnel.cpp');
+    // The tunnel-service process (fuzevpn-tunnel.exe) loads tunnel.dll.
+    final host = source('windows/runner/wireguard_tunnel_host.h');
 
     // tunnel.dll stays pinned in the tunnel-service process and never maps
     // its Go runtime elsewhere: keys come from the OpenSSL implementation.
-    expect(tunnel, contains('GET_MODULE_HANDLE_EX_FLAG_PIN'));
+    expect(host, contains('GET_MODULE_HANDLE_EX_FLAG_PIN'));
     expect(tunnel, contains('fuzevpn::GenerateWireGuardKeypair('));
     expect(tunnel, isNot(contains('WireGuardGenerateKeypair')));
-    expect(tunnel, isNot(contains('FreeLibrary(module_)')));
-    expect(tunnel, isNot(contains('FreeLibrary(loaded)')));
+    for (final file in [tunnel, host]) {
+      expect(file, isNot(contains('FreeLibrary(module_)')));
+      expect(file, isNot(contains('FreeLibrary(loaded)')));
+      expect(file, isNot(contains('FreeLibrary(runtime_module)')));
+    }
     // The last or only candidate gets the long handshake window.
     expect(
       tunnel,

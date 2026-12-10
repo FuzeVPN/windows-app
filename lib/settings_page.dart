@@ -99,9 +99,8 @@ class _SettingsPageState extends State<_SettingsPage> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                AppLocalizations.of(
-                                  context,
-                                ).strings.languageName(value),
+                                AppLocalizations.of(context).strings
+                                    .languageName(value),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 textDirection: value == AppLanguage.system
@@ -175,7 +174,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                 title: Text(context.tr('Kill switch')),
                 subtitle: Text(
                   context.tr(
-                    'Bloque le trafic qui tenterait de sortir en dehors du tunnel VPN.',
+                    'Connecté, votre trafic reste toujours dans le tunnel. Le kill switch bloque aussi Internet pendant la connexion, la reconnexion, après une coupure, un plantage ou un redémarrage. Sans lui, rien n’est bloqué hors connexion.',
                   ),
                 ),
                 value: controller.killSwitchEnabled,
@@ -189,7 +188,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                 title: Text(context.tr('Protection DNS')),
                 subtitle: Text(
                   context.tr(
-                    'Bloque le DNS hors du tunnel sur les ports 53 et 853. Pour couvrir aussi le DNS via HTTPS, activez le kill switch.',
+                    'Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.',
                   ),
                 ),
                 value: controller.dnsProtectionEnabled,
@@ -203,13 +202,43 @@ class _SettingsPageState extends State<_SettingsPage> {
                 title: Text(context.tr('Protection WebRTC')),
                 subtitle: Text(
                   context.tr(
-                    'Bloque l’UDP hors du tunnel VPN. Pour couvrir aussi WebRTC via TCP/TLS, activez le kill switch.',
+                    'Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.',
                   ),
                 ),
                 value: controller.webRtcProtectionEnabled,
                 onChanged: controller.canChangeNetworkProtection
                     ? controller.setWebRtcProtection
                     : null,
+              ),
+              const Divider(height: 1),
+              // The guarantees above stop where split tunneling sends
+              // traffic outside the VPN (exclusions, or everything not
+              // listed in inclusion mode), WebRTC included.
+              Padding(
+                key: const ValueKey('settings-split-tunnel-exception'),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                child: Text(
+                  context.tr(
+                    'Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.',
+                  ),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              // Connected, everything outside the tunnel is blocked, the
+              // local network included, unless split tunneling exempts it.
+              Padding(
+                key: const ValueKey('settings-local-network-note'),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                child: Text(
+                  context.tr(
+                    'Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».',
+                  ),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
               if (!controller.canChangeNetworkProtection)
                 Padding(
@@ -237,6 +266,9 @@ class _SettingsPageState extends State<_SettingsPage> {
           _SplitTunnelPanel(controller: controller),
         ];
 
+        final amneziaWgUnavailable =
+            controller.protocolPreference == VpnProtocolPreference.amneziaWg &&
+            !controller.amneziaWgAvailable;
         final connection = <Widget>[
           _SettingsPanel(
             icon: Icons.sync_outlined,
@@ -308,14 +340,32 @@ class _SettingsPageState extends State<_SettingsPage> {
                     value: VpnProtocolPreference.openVpn,
                     label: Text('OpenVPN'),
                   ),
+                  if (controller.amneziaWgAvailable)
+                    const ButtonSegment(
+                      value: VpnProtocolPreference.amneziaWg,
+                      label: Text('AmneziaWG'),
+                    ),
                 ],
-                selected: {controller.protocolPreference},
+                selected: {
+                  if (!amneziaWgUnavailable) controller.protocolPreference,
+                },
                 onSelectionChanged:
                     controller.requiresExplicitDisconnect ||
                         controller.isConnectionBusy
                     ? null
                     : (value) => controller.setProtocolPreference(value.first),
               ),
+              if (amneziaWgUnavailable) ...[
+                const SizedBox(height: 16),
+                Text(
+                  context.tr(
+                    'Aucun emplacement compatible n’est disponible pour ce protocole.',
+                  ),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
               if (controller.protocolPreference ==
                   VpnProtocolPreference.automatic) ...[
                 const SizedBox(height: 16),
@@ -420,9 +470,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                                               ? Theme.of(context)
                                                     .colorScheme
                                                     .onSecondaryContainer
-                                              : Theme.of(
-                                                  context,
-                                                ).colorScheme.primary,
+                                              : Theme.of(context)
+                                                    .colorScheme
+                                                    .primary,
                                         ),
                                         label: SizedBox(
                                           width: 116,
@@ -431,9 +481,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                                         showCheckmark: false,
                                         side: BorderSide(
                                           color: _category == category
-                                              ? Theme.of(
-                                                  context,
-                                                ).colorScheme.outlineVariant
+                                              ? Theme.of(context)
+                                                    .colorScheme
+                                                    .outlineVariant
                                               : Colors.transparent,
                                         ),
                                         shape: RoundedRectangleBorder(
@@ -446,9 +496,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                                           vertical: 10,
                                         ),
                                         backgroundColor: Colors.transparent,
-                                        selectedColor: Theme.of(
-                                          context,
-                                        ).colorScheme.surface,
+                                        selectedColor: Theme.of(context)
+                                            .colorScheme
+                                            .surface,
                                         selected: _category == category,
                                         onSelected: (selected) {
                                           if (selected) {
@@ -512,9 +562,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                                 categoryIcon(category),
                                 size: 18,
                                 color: _category == category
-                                    ? Theme.of(
-                                        context,
-                                      ).colorScheme.onSecondaryContainer
+                                    ? Theme.of(context)
+                                          .colorScheme
+                                          .onSecondaryContainer
                                     : Theme.of(context).colorScheme.primary,
                               ),
                               label: Text(categoryLabel(category)),
@@ -564,9 +614,8 @@ class _SettingsPanel extends StatelessWidget {
         minVerticalPadding: 10,
         iconColor: Theme.of(context).colorScheme.onSurfaceVariant,
         titleTextStyle: Theme.of(context).textTheme.titleSmall,
-        subtitleTextStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+        subtitleTextStyle: Theme.of(context).textTheme.bodyMedium
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -670,6 +719,7 @@ class _SettingsSegmentedControl<T> extends StatelessWidget {
       painter.dispose();
       final vertical = constraints.maxWidth < segmentWidth * segments.length;
       return SegmentedButton<T>(
+        emptySelectionAllowed: selected.isEmpty,
         showSelectedIcon: showSelectedIcon,
         direction: vertical ? Axis.vertical : Axis.horizontal,
         expandedInsets: vertical ? null : EdgeInsets.zero,
@@ -709,9 +759,8 @@ class _AdBlockerSwitchState extends State<_AdBlockerSwitch> {
     final settings = controller.dnsFilter;
     final busy = controller.isLoadingDnsFilter || controller.isSavingDnsFilter;
     final error = controller.dnsFilterErrorMessage;
-    final muted = Theme.of(context).textTheme.bodyMedium?.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    );
+    final muted = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -794,7 +843,7 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
     setState(() => _rangeError = error);
     if (next == null) return;
     _rangeController.clear();
-    _controller.setSplitTunnel(next);
+    unawaited(_controller.setSplitTunnel(next));
   }
 
   @override
@@ -853,7 +902,7 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                   context.tr(
                     exclude
                         ? 'Tout passe par le VPN, sauf les adresses de la liste.'
-                        : 'Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle.',
+                        : 'Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.',
                   ),
                   style: muted,
                 ),
@@ -883,9 +932,7 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
               padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
               child: Text(
                 context.tr(
-                  exclude
-                      ? 'Aucune adresse exclue pour l’instant.'
-                      : 'Ajoutez au moins une adresse : sinon, tout le trafic passe par le VPN.',
+                  exclude ? 'Aucune adresse exclue pour l’instant.' : 'Ajoutez au moins une adresse : sinon, tout le trafic passe par le VPN.',
                 ),
                 style: muted,
               ),

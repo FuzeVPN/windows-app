@@ -170,7 +170,11 @@ class DiagnosticSupport {
       final key = entry.key;
       // A local-only reference takes its reportable category: the backend
       // rejects a whole report for one value outside its vocabulary.
-      final value = openVpnClientCertificateTraceCodes.contains(entry.value)
+      // The service's tunnel_active refusal is reported as the existing
+      // login_requires_disconnect category (see [diagnosticCode]).
+      final value =
+          openVpnClientCertificateTraceCodes.contains(entry.value) ||
+              entry.value == 'tunnel_active'
           ? diagnosticCode(entry.value as String)
           : entry.value;
       if (const {'timestamp', 'area', 'event'}.contains(key)) continue;
@@ -372,6 +376,7 @@ class DiagnosticSupport {
     _keys(raw, {
       'installation_mode',
       'service_executable_present',
+      'tunnel_executable_present',
       'runtime_executable_present',
       'binary_version',
       'win32_error',
@@ -385,6 +390,7 @@ class DiagnosticSupport {
         }),
       ..._boolFields(raw, {
         'service_executable_present',
+        'tunnel_executable_present',
         'runtime_executable_present',
       }),
       ..._intFields(raw, {'win32_error'}),

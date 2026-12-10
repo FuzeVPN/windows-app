@@ -11,7 +11,7 @@
 namespace fuzevpn_ipc {
 
 // Validate the small application protocol before invoking Flutter's general
-// codec. This reader allocates nothing, never recurses for requests, and rejects
+// codec. This reader allocates nothing, uses only fixed schemas for requests, and rejects
 // a length before any buffer or collection can be allocated from that length.
 class ProtocolReader final {
  public:
@@ -63,7 +63,7 @@ class ProtocolReader final {
   }
   bool End() const { return position_ == size_; }
 
-  enum class FieldKind { text, boolean, text_list };
+  enum class FieldKind { text, boolean, text_list, integer, amneziawg_parameters };
   struct Field {
     const char* name;
     FieldKind kind;
@@ -91,6 +91,20 @@ class ProtocolReader final {
         if (!Boolean()) return false;
       } else if (field.kind == FieldKind::text) {
         if (!String(field.limit)) return false;
+      } else if (field.kind == FieldKind::integer) {
+        if (!Byte(&type) || (type != 3 && type != 4) || !Skip(type == 3 ? 4 : 8))
+          return false;
+      } else if (field.kind == FieldKind::amneziawg_parameters) {
+        constexpr Field parameters[]{
+            {"S1", FieldKind::integer, true, 0}, {"S2", FieldKind::integer, true, 0},
+            {"S3", FieldKind::integer, true, 0}, {"S4", FieldKind::integer, true, 0},
+            {"H1", FieldKind::text, true, 10}, {"H2", FieldKind::text, true, 10},
+            {"H3", FieldKind::text, true, 10}, {"H4", FieldKind::text, true, 10},
+            {"HeaderProtectionKey", FieldKind::text, true, 44},
+            {"RandomTrailers", FieldKind::boolean, true, 0},
+            {"DisableCookies", FieldKind::boolean, true, 0},
+        };
+        if (!Arguments(parameters, std::size(parameters))) return false;
       } else {
         size_t count = 0;
         if (!Byte(&type) || type != 12 || !Length(&count) || count > field.items)
@@ -159,6 +173,28 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelLan", Kind::boolean, false, 0},
   };
   constexpr Field account[] = {{"accountId", Kind::text, true, 128}};
+  constexpr Field optional_account[] = {{"accountId", Kind::text, false, 128}};
+  constexpr Field amneziawg_protection[] = {
+      {"killSwitch", Kind::boolean, false, 0},
+      {"dnsProtection", Kind::boolean, false, 0},
+      {"webRtcProtection", Kind::boolean, false, 0},
+  };
+  constexpr Field amneziawg[] = {
+      {"accountId", Kind::text, true, 128},
+      {"deviceId", Kind::text, true, 128},
+      // An IPv4 host, then for a dual-stack profile its IPv6 host ("/128").
+      {"addresses", Kind::text_list, true, 43, 2},
+      {"serverPublicKey", Kind::text, true, 44},
+      {"endpoint", Kind::text, true, 21},
+      {"dns", Kind::text_list, true, 15, 16},
+      {"allowedIps", Kind::text_list, true, 9, 2},
+      {"mtu", Kind::integer, true, 0},
+      {"persistentKeepaliveSeconds", Kind::integer, true, 0},
+      {"parameters", Kind::amneziawg_parameters, true, 0},
+      {"killSwitch", Kind::boolean, false, 0},
+      {"dnsProtection", Kind::boolean, false, 0},
+      {"webRtcProtection", Kind::boolean, false, 0},
+  };
   constexpr Field identity[] = {
       {"accountId", Kind::text, true, 128},
       {"deviceId", Kind::text, true, 128},
@@ -178,6 +214,10 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      // Optional API attestation of the configuration (server_authorization.h).
+      {"serverAuthorizationKeyId", Kind::text, false, 64},
+      {"serverAuthorizationExpires", Kind::text, false, 20},
+      {"serverAuthorizationSignature", Kind::text, false, 128},
   };
   constexpr Field openvpn[] = {
       {"certificatePem", Kind::text, true, 128 * 1024},
@@ -199,11 +239,24 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      {"serverAuthorizationKeyId", Kind::text, false, 64},
+      {"serverAuthorizationExpires", Kind::text, false, 20},
+      {"serverAuthorizationSignature", Kind::text, false, 128},
   };
   bool valid = false;
   if (method == "wireguard.prepareConnection" || method == "openvpn.prepareConnection") {
     valid = reader.Arguments(protection, std::size(protection));
+  } else if (method == "wireguard.prepareAmneziaWgConnection") {
+    valid = reader.Arguments(amneziawg_protection, std::size(amneziawg_protection));
+  } else if (method == "wireguard.connectAmneziaWg") {
+    valid = reader.Arguments(amneziawg, std::size(amneziawg));
+  } else if (method == "wireguard.resetAmneziaWgIdentity") {
+    auto without_arguments = reader;
+    valid = without_arguments.Null();
+    if (valid) reader = without_arguments;
+    else valid = reader.Arguments(optional_account, std::size(optional_account));
   } else if (method == "wireguard.getOrCreatePublicKey" ||
+             method == "wireguard.getOrCreateAmneziaWgPublicKey" ||
              method == "wireguard.prepareIdentityForAccount" ||
              method == "wireguard.recreateIdentityForAccount") {
     valid = reader.Arguments(account, std::size(account));
@@ -214,7 +267,12 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
   } else if (method == "openvpn.importAndConnect") {
     valid = reader.Arguments(openvpn, std::size(openvpn));
   } else if (method == "broker.shutdown" || method == "diagnostics.collectSnapshot" ||
+             // Stop-only: disconnects both protocols and releases ownership.
+             method == "broker.releaseRuntime" ||
+             // Out-of-band channel only; a no-op on the request pipe.
+             method == "broker.cancelConnect" ||
              method == "wireguard.isConnected" || method == "openvpn.isConnected" ||
+             method == "wireguard.activeProtocol" ||
              method == "wireguard.isNetworkProtectionActive" ||
              method == "openvpn.isNetworkProtectionActive" ||
              method == "wireguard.networkProtectionStatus" ||

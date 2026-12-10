@@ -4,19 +4,31 @@
 
 #include <windows.h>
 
-namespace fuzevpn_broker {
+// FUZEVPN_ALLOW_PORTABLE_DEV is the CMake option that separates development
+// test builds (tools/build-windows-multiarch.ps1 -DevTest: ON) from the
+// production policy of released builds (OFF, the default). Development-only
+// code is enclosed in `#if FUZEVPN_DEVELOPMENT_BROKER`, so a production-policy
+// binary does not contain it at all (audit 1.3.1, section 5): no unsigned
+// elevated broker, no `--fuzevpn-privileged-broker` command line.
 #if defined(FUZEVPN_ALLOW_PORTABLE_DEV) && FUZEVPN_ALLOW_PORTABLE_DEV
-inline constexpr bool kAllowPortableDevelopment = true;
+#define FUZEVPN_DEVELOPMENT_BROKER 1
 #else
-inline constexpr bool kAllowPortableDevelopment = false;
+#define FUZEVPN_DEVELOPMENT_BROKER 0
 #endif
 
-// This opt-in only removes the protected-installation prerequisite for local
-// unsigned test builds. It does not make a signed, invalidly signed or mixed
-// pair eligible for the development broker, and never changes IPC identity.
-template <bool AllowPortable = kAllowPortableDevelopment>
-constexpr bool CanSkipProtectedInstallation(LONG ui_trust, LONG service_trust) {
-  return AllowPortable && ui_trust == TRUST_E_NOSIGNATURE &&
+namespace fuzevpn_broker {
+inline constexpr bool kAllowPortableDevelopment = FUZEVPN_DEVELOPMENT_BROKER != 0;
+// Whether the unsigned elevated development broker is compiled in.
+inline constexpr bool kDevelopmentBrokerCompiled = FUZEVPN_DEVELOPMENT_BROKER != 0;
+
+// The pair (UI, service) that the development broker accepts: both files
+// carry no signature at all. A signed, invalidly signed, mixed or unreadable
+// pair never qualifies, and a protected installation is still required
+// (LaunchBroker validates it before elevating). Pure so that native tests
+// execute both policies; production-policy builds have no caller.
+template <bool AllowDevelopment = kDevelopmentBrokerCompiled>
+constexpr bool IsDevelopmentBrokerPair(LONG ui_trust, LONG service_trust) {
+  return AllowDevelopment && ui_trust == TRUST_E_NOSIGNATURE &&
       service_trust == TRUST_E_NOSIGNATURE;
 }
 }  // namespace fuzevpn_broker

@@ -618,12 +618,66 @@ void main() {
       await tester.tap(find.text('Installer maintenant'));
       await tester.pumpAndSettle();
       expect(find.text('Installer la mise à jour ?'), findsOneWidget);
+      // The installation releases the kill switch: said before accepting.
+      expect(
+        find.byKey(const ValueKey('update-kill-switch-notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Le kill switch sera aussi levé avant l’installation : jusqu’à votre prochaine connexion VPN, votre trafic passera sans protection VPN.',
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Plus tard'));
       await tester.pumpAndSettle();
       expect(f.bridge.installs, 0);
       expect(f.wg.connected, isTrue);
     },
   );
+
+  for (final (trustStatus, revocation) in [
+    // CERT_E_REVOCATION_FAILURE, as the signed HRESULT native code sends.
+    (-2146762482, true),
+    (0x800B010E, true),
+    // TRUST_E_BAD_DIGEST: a real signature failure keeps its message.
+    (-2146869232, false),
+  ]) {
+    testWidgets('an unverifiable revocation status has its own message '
+        '(trust status $trustStatus)', (tester) async {
+      final f = Fixture();
+      addTearDown(f.dispose);
+      f.bridge.prepareFailure = PlatformException(
+        code: 'update_signature_invalid',
+        details: {'stage': 'package_signature', 'trust_status': trustStatus},
+      );
+      await f.updates.checkForUpdates();
+      await f.updates.prepareUpdate();
+      await tester.pumpWidget(
+        localizedHost(
+          SingleChildScrollView(
+            child: WindowsUpdatePanel(
+              controller: f.updates,
+              onInstall: f.app.installPreparedUpdate,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      const revocationMessage =
+          'L’état de révocation du certificat de la mise à jour n’a pas pu être vérifié (hors ligne ?). Réessayez une fois connecté.';
+      expect(
+        find.text(revocationMessage),
+        revocation ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text(
+          'La signature de cette mise à jour n’a pas pu être vérifiée.',
+        ),
+        revocation ? findsNothing : findsOneWidget,
+      );
+    });
+  }
 
   testWidgets('update controls remain reachable without signing in', (
     tester,
@@ -659,6 +713,7 @@ void main() {
       'Version disponible : {version}',
       'Installer la mise à jour ?',
       'Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.',
+      'Le kill switch sera aussi levé avant l’installation : jusqu’à votre prochaine connexion VPN, votre trafic passera sans protection VPN.',
       'Version portable : pour mettre à jour, fermez FuzeVPN et remplacez son dossier par celui de la nouvelle archive portable.',
       'Le type d’installation ne peut pas être vérifié. Le téléchargement et l’installation des mises à jour sont désactivés.',
       'L’arrêt du VPN n’a pas pu être confirmé. La mise à jour est interrompue.',

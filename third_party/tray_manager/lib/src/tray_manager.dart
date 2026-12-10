@@ -150,6 +150,17 @@ class TrayManager {
     await _channel.invokeMethod('setIcon', arguments);
   }
 
+  /// FuzeVPN (Windows): draws a state badge over the icon given to
+  /// [setIcon]: 'none', 'protected', 'pending', 'blocked' or 'alert'. The
+  /// plugin keeps the badge across icon restorations (Explorer restart,
+  /// resume, a retried first display). After [destroy], the badge is only
+  /// recorded until the next [setIcon].
+  Future<void> setIconBadge(String badge) async {
+    await _channel.invokeMethod('setIconBadge', <String, dynamic>{
+      'badge': badge,
+    });
+  }
+
   /// Sets the icon position of the tray icon.
   ///
   /// @platforms macos

@@ -192,7 +192,11 @@ void main() {
         );
         expect(controller.requiresExplicitDisconnect, isTrue);
         if (!appliedKillSwitch) {
-          expect(controller.errorMessage, contains('partielles'));
+          // A tunnel-phase policy without the kill switch blocks everything
+          // outside the tunnel until the service releases it, a few seconds
+          // later: neither "partial" nor a kill switch claim.
+          expect(controller.errorMessage, contains('Sans kill switch'));
+          expect(controller.errorMessage, isNot(contains('partielles')));
           expect(
             controller.errorMessage,
             isNot(contains('kill switch bloque')),

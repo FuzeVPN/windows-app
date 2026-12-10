@@ -24,9 +24,15 @@ inline bool ParseOpenVpnDriverVersion(std::wstring_view text, std::uint64_t* ver
   *version = result;
   return true;
 }
+// ovpn-dco-win before 2.8.14 lets any local user bug-check the host
+// (CVE-2026-115402); before 2.8.13 it can deadlock it (CVE-2026-105390).
+// Such a bound driver is never reused, even if a stale bundled INF were older.
+inline constexpr std::uint64_t kMinimumSafeOpenVpnDriverVersion =
+    (std::uint64_t{2} << 48) | (std::uint64_t{8} << 32) | (std::uint64_t{14} << 16);
 inline bool OpenVpnDriverVersionCompatible(std::uint64_t installed, std::uint64_t bundled) {
   // Newer versions are never downgraded. A changed major ABI must be reviewed.
-  return bundled && installed >= bundled && (installed >> 48) == (bundled >> 48);
+  return bundled && installed >= bundled && installed >= kMinimumSafeOpenVpnDriverVersion &&
+      (installed >> 48) == (bundled >> 48);
 }
 }
 #endif

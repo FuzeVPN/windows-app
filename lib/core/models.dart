@@ -2,6 +2,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'amneziawg_models.dart';
+
 export 'subscription_models.dart';
 
 enum VpnStatus {
@@ -14,7 +16,20 @@ enum VpnStatus {
   error,
 }
 
-enum VpnProtocol { wireGuard, openVpn }
+enum VpnProtocol {
+  wireGuard,
+  openVpn,
+  amneziaWg;
+
+  // AmneziaWG shares WireGuard's broker and WFP ownership channel.
+  VpnProtocol get nativeOwner => this == amneziaWg ? wireGuard : this;
+
+  String get diagnosticArea => switch (this) {
+    wireGuard => 'wireguard',
+    openVpn => 'openvpn',
+    amneziaWg => 'amneziawg',
+  };
+}
 
 /// Applied native policy, independently of the preferences in this window.
 /// A WFP session can exist solely for IPv6/DNS/UDP protection and therefore
@@ -84,7 +99,7 @@ extension IpFamilyApiValue on IpFamily {
 
 /// User preference. `automatic` is resolved locally to a concrete protocol
 /// before any API or native tunnel call is made.
-enum VpnProtocolPreference { automatic, wireGuard, openVpn }
+enum VpnProtocolPreference { automatic, wireGuard, openVpn, amneziaWg }
 
 enum LocationMigrationStatus { draining, activating, ready, blocked }
 
@@ -247,6 +262,7 @@ class Location {
     required this.displayName,
     this.supportedProtocols = const {VpnProtocol.wireGuard},
     this.supportedIpFamilies = const {IpFamily.ipv4},
+    this.amneziaWgDualStack = false,
     this.p2pAllowed = false,
   });
   final String id;
@@ -256,6 +272,10 @@ class Location {
   final Set<VpnProtocol> supportedProtocols;
   final Set<IpFamily> supportedIpFamilies;
 
+  /// AmneziaWG announces its own families: its profiles here can also carry
+  /// IPv6, whatever [supportedIpFamilies] says for the historical protocols.
+  final bool amneziaWgDualStack;
+
   /// The owner allows P2P (torrent) traffic on this node. The API sends
   /// `p2p_allowed`; absent or anything but `true` means blocked.
   final bool p2pAllowed;
@@ -263,11 +283,20 @@ class Location {
   bool get supportsIpv6 => supportedIpFamilies.contains(IpFamily.ipv6);
 
   factory Location.fromJson(Map<String, dynamic> json) {
-    final protocols = (json['supported_protocols'] as List? ?? const [])
+    final advertised = json['supported_protocols'] as List? ?? const [];
+    final protocols = advertised
         .whereType<String>()
         .map(vpnProtocolFromApi)
         .whereType<VpnProtocol>()
         .toSet();
+    // AmneziaWG is offered only with capabilities this engine can use. Its
+    // own families apply: the root `supported_ip_families` keeps describing
+    // the historical protocols.
+    final capabilities = json['protocol_capabilities'];
+    final amneziaWg =
+        advertised.contains('amneziawg') &&
+        amneziaWgCapabilitiesCompatible(capabilities);
+    if (amneziaWg) protocols.add(VpnProtocol.amneziaWg);
     final families = (json['supported_ip_families'] as List? ?? const [])
         .whereType<String>()
         .map(ipFamilyFromApi)
@@ -282,6 +311,8 @@ class Location {
           ? const {VpnProtocol.wireGuard}
           : protocols,
       supportedIpFamilies: families.isEmpty ? const {IpFamily.ipv4} : families,
+      amneziaWgDualStack:
+          amneziaWg && amneziaWgCapabilitiesDualStack(capabilities),
       p2pAllowed: json['p2p_allowed'] == true,
     );
   }
@@ -385,6 +416,57 @@ _TunnelIpConfiguration _parseTunnelIpConfiguration(
   );
 }
 
+/// Optional API attestation of a configuration (docs/server-authorization.md,
+/// audit M4). Dart never trusts or interprets it: it is forwarded unchanged to
+/// the service, which verifies it against its pinned keys. A missing or
+/// malformed attestation is not forwarded; when the service requires one, it
+/// then refuses the connection (fail-closed).
+class ServerAuthorization {
+  const ServerAuthorization({
+    required this.keyId,
+    required this.expires,
+    required this.signature,
+  });
+
+  final String keyId;
+  final String expires;
+  final String signature;
+
+  /// Arguments of `wireguard.connect` / `openvpn.importAndConnect`, within
+  /// the service protocol's bounds (64 / 20 / 128 characters).
+  Map<String, Object> get channelArguments => {
+    'serverAuthorizationKeyId': keyId,
+    'serverAuthorizationExpires': expires,
+    'serverAuthorizationSignature': signature,
+  };
+
+  static final _keyId = RegExp(r'^[\x21-\x2b\x2d-\x7e]{1,64}$');
+  static final _expires = RegExp(r'^[0-9]{1,20}$');
+  static final _signature = RegExp(r'^[A-Za-z0-9+/=]{1,128}$');
+
+  static ServerAuthorization? fromJson(Map<String, dynamic> json) {
+    final keyId = json['server_authorization_key_id'];
+    final rawExpires = json['server_authorization_expires'];
+    final signature = json['server_authorization_signature'];
+    final expires = rawExpires is int && rawExpires >= 0
+        ? rawExpires.toString()
+        : rawExpires;
+    if (keyId is! String ||
+        expires is! String ||
+        signature is! String ||
+        !_keyId.hasMatch(keyId) ||
+        !_expires.hasMatch(expires) ||
+        !_signature.hasMatch(signature)) {
+      return null;
+    }
+    return ServerAuthorization(
+      keyId: keyId,
+      expires: expires,
+      signature: signature,
+    );
+  }
+}
+
 class DeviceConfiguration {
   const DeviceConfiguration({
     required this.deviceId,
@@ -395,6 +477,7 @@ class DeviceConfiguration {
     required this.allowedIps,
     this.addresses = const [],
     this.ipFamilies = const [IpFamily.ipv4],
+    this.serverAuthorization,
   });
   final String deviceId;
   final String address;
@@ -404,6 +487,7 @@ class DeviceConfiguration {
   final List<String> allowedIps;
   final List<String> addresses;
   final List<IpFamily> ipFamilies;
+  final ServerAuthorization? serverAuthorization;
 
   List<String> get effectiveAddresses =>
       addresses.isEmpty ? List.unmodifiable([address]) : addresses;
@@ -431,6 +515,19 @@ class DeviceConfiguration {
       address: address,
       historicalAllowedIps: historicalAllowedIps,
     );
+    // WireGuard is a full tunnel, whatever the response form (the historical
+    // one included): exactly what the native service accepts, so that an
+    // AllowedIPs list leaving destinations outside the tunnel is refused
+    // here, at parsing, rather than at connection.
+    final allowed = tunnel.allowedIps;
+    final fullTunnel =
+        (allowed.length == 1 && allowed[0] == '0.0.0.0/0') ||
+        (allowed.length == 2 &&
+            allowed[0] == '0.0.0.0/0' &&
+            allowed[1] == '::/0');
+    if (!fullTunnel) {
+      throw const FormatException('Configuration réseau invalide.');
+    }
     return DeviceConfiguration(
       deviceId: json['device_id'] as String,
       address: address,
@@ -440,6 +537,7 @@ class DeviceConfiguration {
       allowedIps: tunnel.allowedIps,
       addresses: tunnel.addresses,
       ipFamilies: tunnel.ipFamilies,
+      serverAuthorization: ServerAuthorization.fromJson(json),
     );
   }
 }
@@ -455,6 +553,7 @@ class VpnDevice {
     required this.name,
     required this.location,
     required this.createdAt,
+    this.hasWireGuardProfile,
   });
 
   final String deviceId;
@@ -464,10 +563,12 @@ class VpnDevice {
   /// location. The device list must remain usable when that metadata is null.
   final Location? location;
   final DateTime? createdAt;
+  final bool? hasWireGuardProfile;
 
   factory VpnDevice.fromJson(Map<String, dynamic> json) {
     final createdAtValue = json['created_at'];
     final locationValue = json['location'];
+    final profiles = json['profiles'];
     return VpnDevice(
       deviceId: json['device_id'] as String,
       name: json['name'] as String? ?? 'Appareil sans nom',
@@ -476,6 +577,11 @@ class VpnDevice {
           : null,
       createdAt: createdAtValue is String
           ? DateTime.tryParse(createdAtValue)?.toLocal()
+          : null,
+      hasWireGuardProfile: profiles is List
+          ? profiles.any(
+              (profile) => profile is Map && profile['protocol'] == 'wireguard',
+            )
           : null,
     );
   }
@@ -571,6 +677,7 @@ class OpenVpnActivation {
     this.addresses = const [],
     this.allowedIps = const [],
     this.ipFamilies = const [IpFamily.ipv4],
+    this.serverAuthorization,
   });
 
   final String deviceId;
@@ -588,6 +695,7 @@ class OpenVpnActivation {
   final List<String> addresses;
   final List<String> allowedIps;
   final List<IpFamily> ipFamilies;
+  final ServerAuthorization? serverAuthorization;
 
   List<String> get effectiveAddresses =>
       addresses.isEmpty ? List.unmodifiable([address]) : addresses;
@@ -720,6 +828,7 @@ class OpenVpnActivation {
       addresses: tunnel.addresses,
       allowedIps: tunnel.allowedIps,
       ipFamilies: tunnel.ipFamilies,
+      serverAuthorization: ServerAuthorization.fromJson(json),
     );
   }
 }
@@ -855,9 +964,8 @@ class RenewableSession {
           (tokens != null || pending?.upgrade == true) &&
           (pending == null ||
               (_isSessionToken(pending.token) &&
-                  RegExp(
-                    r'^[A-Za-z0-9_-]{43}$',
-                  ).hasMatch(pending.requestId)))) {
+                  RegExp(r'^[A-Za-z0-9_-]{43}$')
+                      .hasMatch(pending.requestId)))) {
         return RenewableSession(tokens: tokens, pending: pending);
       }
     } catch (_) {

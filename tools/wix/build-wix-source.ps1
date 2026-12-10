@@ -1,8 +1,19 @@
 # SPDX-License-Identifier: MPL-2.0
 param([ValidateSet('Packages','Native','Cli','Bal','Util')][string]$Phase = 'Packages')
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $taskRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $sourceRoot = Join-Path $taskRoot '.toolchain/wix-source'
+# The rendered upstream version file is part of the corresponding sources, so
+# this also works from the extracted archive alone. Inside the FuzeVPN checkout
+# it must equal the WiX pin.
+$versionInfo = Join-Path $sourceRoot 'build/SomeVerInfo.props'
+if (-not (Test-Path -LiteralPath $versionInfo -PathType Leaf)) { throw "Rendered WiX version file missing: $versionInfo" }
+$wixVersion = ([xml](Get-Content -LiteralPath $versionInfo -Raw)).SelectSingleNode('/Project/PropertyGroup/PackageVersion').InnerText
+if ($wixVersion -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid WiX source version: $wixVersion" }
+$pinsPath = Join-Path $taskRoot 'tools/dependency-pins.json'
+if ((Test-Path -LiteralPath $pinsPath -PathType Leaf) -and [string](Get-Content -LiteralPath $pinsPath -Raw | ConvertFrom-Json).wix.version -ne $wixVersion) { throw "WiX sources $wixVersion do not match the pinned WiX version." }
+$dutilDependency = "<dependencies><group targetFramework=`"native`"><dependency id=`"WixToolset.DUtil`" version=`"[$wixVersion]`" /></group></dependencies>"
 $launcher = Join-Path $PSScriptRoot 'invoke-wix-build.ps1'
 $artifacts = Join-Path $sourceRoot 'build/artifacts'
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
@@ -16,12 +27,12 @@ function Invoke-WixProject([string]$Project, [string]$Target = 'Build', [switch]
 # Only locally compiled x64 assets enter these private packages. This does not
 # download or repackage the official WiX binary distributions.
 function New-NativePackage([string]$Id, [hashtable]$Files, [string]$Dependencies = '') {
-  $packagePath = Join-Path $artifacts "$Id.7.0.0.nupkg"
+  $packagePath = Join-Path $artifacts "$Id.$wixVersion.nupkg"
   $stream = [IO.File]::Open($packagePath, [IO.FileMode]::Create)
   $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
   try {
     $metadata = @"
-<?xml version="1.0"?><package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd"><metadata><id>$Id</id><version>7.0.0</version><authors>FuzeVPN local source build</authors><description>Private x64 build from WiX source v7.0.0.</description><license type="file">LICENSE.TXT</license>$Dependencies</metadata></package>
+<?xml version="1.0"?><package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd"><metadata><id>$Id</id><version>$wixVersion</version><authors>FuzeVPN local source build</authors><description>Private x64 build from WiX source v$wixVersion.</description><license type="file">LICENSE.TXT</license>$Dependencies</metadata></package>
 "@
     $writer = [IO.StreamWriter]::new($zip.CreateEntry("$Id.nuspec").Open())
     try { $writer.Write($metadata) } finally { $writer.Dispose() }
@@ -61,7 +72,7 @@ switch ($Phase) {
       'build/native/include/BootstrapperEngineTypes.h' = Join-Path $sourceRoot 'src/api/burn/inc/BootstrapperEngineTypes.h'
     }
     Get-ChildItem (Join-Path $sourceRoot 'src/api/burn/balutil/inc') -File | ForEach-Object { $files["build/native/include/$($_.Name)"] = $_.FullName }
-    New-NativePackage 'WixToolset.BootstrapperApplicationApi' $files '<dependencies><group targetFramework="native"><dependency id="WixToolset.DUtil" version="[7.0.0]" /></group></dependencies>'
+    New-NativePackage 'WixToolset.BootstrapperApplicationApi' $files $dutilDependency
     foreach ($name in @('wixstdba','wixprqba','wixiuiba')) { Invoke-WixProject "src/ext/Bal/$name/$name.vcxproj" -Native }
   }
   'Cli' {
@@ -88,7 +99,7 @@ switch ($Phase) {
       'build/native/include/BootstrapperExtensionEngineTypes.h' = Join-Path $sourceRoot 'src/api/burn/inc/BootstrapperExtensionEngineTypes.h'
     }
     Get-ChildItem (Join-Path $sourceRoot 'src/api/burn/bextutil/inc') -File | ForEach-Object { $files["build/native/include/$($_.Name)"] = $_.FullName }
-    New-NativePackage 'WixToolset.BootstrapperExtensionApi' $files '<dependencies><group targetFramework="native"><dependency id="WixToolset.DUtil" version="[7.0.0]" /></group></dependencies>'
+    New-NativePackage 'WixToolset.BootstrapperExtensionApi' $files $dutilDependency
     Invoke-WixProject 'src/ext/Util/be/utilbe.vcxproj' -Native
     $wix = Join-Path $sourceRoot 'build/wix/Release/publish/wix/wix.dll'
     $utilOutput = Join-Path $sourceRoot 'build/Util.wixext/Release'

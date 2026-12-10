@@ -378,12 +378,9 @@ class _LocationsPageState extends State<_LocationsPage> {
                       TextButton.icon(
                         key: const ValueKey('location-back-countries'),
                         onPressed: () => _navigate(),
-                        icon: Icon(
-                          Directionality.of(context) == TextDirection.rtl
-                              ? Icons.arrow_forward
-                              : Icons.arrow_back,
-                          size: 18,
-                        ),
+                        // Icons.arrow_back mirrors itself in RTL
+                        // (matchTextDirection): never swap it by hand.
+                        icon: const Icon(Icons.arrow_back, size: 18),
                         label: Text(context.tr('Tous les pays')),
                       ),
                       if (city != null)
@@ -639,12 +636,8 @@ class _LocationGroupRow extends StatelessWidget {
                     key: expansionKey,
                     tooltip: openTooltip,
                     onPressed: onOpen,
-                    icon: Icon(
-                      Directionality.of(context) == TextDirection.rtl
-                          ? Icons.chevron_left
-                          : Icons.chevron_right,
-                      size: 20,
-                    ),
+                    // Mirrored in RTL by matchTextDirection.
+                    icon: const Icon(Icons.chevron_right, size: 20),
                   ),
                 )
               else
@@ -667,12 +660,8 @@ class _LocationGroupRow extends StatelessWidget {
                             child: Text(openLabel, textAlign: TextAlign.center),
                           ),
                           const SizedBox(width: 4),
-                          Icon(
-                            Directionality.of(context) == TextDirection.rtl
-                                ? Icons.chevron_left
-                                : Icons.chevron_right,
-                            size: 20,
-                          ),
+                          // Mirrored in RTL by matchTextDirection.
+                          const Icon(Icons.chevron_right, size: 20),
                         ],
                       ),
                     ),

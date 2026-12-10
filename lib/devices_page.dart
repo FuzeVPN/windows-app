@@ -26,11 +26,10 @@ class DevicesPage extends StatelessWidget {
           ? _NoticeCard(
               icon: Icons.lock_outline,
               title: 'Connectez-vous pour gérer vos appareils',
-              message:
-                  'Vous pourrez voir les appareils associés à votre compte et retirer un accès perdu.',
+              message: 'Vous pourrez voir les appareils associés à votre compte et retirer un accès perdu.',
               actionLabel: 'Se connecter',
               onAction: () {
-                _showSignInDialog(context, controller);
+                unawaited(_showSignInDialog(context, controller));
               },
             )
           : controller.isLoadingDevices
@@ -44,9 +43,7 @@ class DevicesPage extends StatelessWidget {
           ? _NoticeCard(
               icon: Icons.cloud_off_outlined,
               title: 'Service indisponible',
-              message:
-                  controller.deviceErrorMessage ??
-                  'La liste de vos appareils ne peut pas être chargée pour le moment.',
+              message: controller.deviceErrorMessage ?? 'La liste de vos appareils ne peut pas être chargée pour le moment.',
               actionLabel: 'Réessayer',
               onAction: controller.refreshDevices,
             )
@@ -214,6 +211,7 @@ class _DeviceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final isCurrentDevice = controller.isCurrentDevice(device);
     final isRevoking = controller.revokingDeviceId == device.deviceId;
+    final isRevokingProfile = controller.isRevokingAmneziaWgProfile;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final identity = Row(
@@ -251,9 +249,8 @@ class _DeviceRow extends StatelessWidget {
                       .tr('Ajouté le {date}')
                       .replaceAll(
                         '{date}',
-                        MaterialLocalizations.of(
-                          context,
-                        ).formatMediumDate(device.createdAt!.toLocal()),
+                        MaterialLocalizations.of(context)
+                            .formatMediumDate(device.createdAt!.toLocal()),
                       ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
@@ -280,14 +277,16 @@ class _DeviceRow extends StatelessWidget {
         ),
       ),
     );
+    final removalStyle = TextButton.styleFrom(
+      foregroundColor: scheme.error,
+      minimumSize: const Size(44, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    );
+    final canRemove = controller.revokingDeviceId == null && !isRevokingProfile;
     final action = TextButton.icon(
       key: ValueKey('device-remove-${device.deviceId}'),
-      style: TextButton.styleFrom(
-        foregroundColor: scheme.error,
-        minimumSize: const Size(44, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      ),
-      onPressed: controller.revokingDeviceId == null
+      style: removalStyle,
+      onPressed: canRemove
           ? () => _confirmRevocation(context, controller, device)
           : null,
       icon: isRevoking
@@ -299,6 +298,28 @@ class _DeviceRow extends StatelessWidget {
           : const Icon(Icons.delete_outline, size: 18),
       label: Text(context.tr(isRevoking ? 'Retrait…' : 'Retirer l’appareil')),
     );
+    final profileAction =
+        isCurrentDevice && controller.currentDeviceHasAmneziaWgProfile
+        ? TextButton.icon(
+            key: const ValueKey('device-remove-amneziawg-profile'),
+            style: removalStyle,
+            onPressed: canRemove && !controller.isConnectionBusy
+                ? () => _confirmAmneziaWgRevocation(context, controller, device)
+                : null,
+            icon: isRevokingProfile
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.delete_outline, size: 18),
+            label: Text(
+              context.tr(
+                isRevokingProfile ? 'Retrait…' : 'Retirer le profil AmneziaWG',
+              ),
+            ),
+          )
+        : null;
     return Container(
       key: ValueKey('device-row-${device.deviceId}'),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -329,7 +350,11 @@ class _DeviceRow extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 12,
                   runSpacing: 4,
-                  children: [if (isCurrentDevice) badge, action],
+                  children: [
+                    if (isCurrentDevice) badge,
+                    ?profileAction,
+                    action,
+                  ],
                 ),
               ],
             );
@@ -351,7 +376,12 @@ class _DeviceRow extends StatelessWidget {
                 constraints: BoxConstraints(
                   maxWidth: constraints.maxWidth * .3,
                 ),
-                child: action,
+                child: profileAction == null
+                    ? action
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [profileAction, action],
+                      ),
               ),
             ],
           );
@@ -372,41 +402,18 @@ Future<void> _confirmRevocation(
   VpnDevice device,
 ) async {
   final isCurrentDevice = controller.isCurrentDevice(device);
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      scrollable: true,
-      title: Text(context.tr('Retirer cet appareil ?')),
-      content: Text(
-        isCurrentDevice
-            ? context.tr(
-                'Cet appareil est utilisé ici. FuzeVPN va se déconnecter et supprimer son identité VPN locale. Vous devrez le reconnecter pour l’ajouter de nouveau.',
+  final confirmed = await _confirmVpnRemoval(
+    context,
+    title: context.tr('Retirer cet appareil ?'),
+    message: isCurrentDevice
+        ? context.tr(
+            'Cet appareil est utilisé ici. FuzeVPN va se déconnecter et supprimer son identité VPN locale. Vous devrez le reconnecter pour l’ajouter de nouveau.',
+          )
+        : context
+              .tr(
+                'L’accès VPN de « {device} » sera retiré. La révocation peut prendre quelques instants à être appliquée par le serveur VPN.',
               )
-            : context
-                  .tr(
-                    'L’accès VPN de « {device} » sera retiré. La révocation peut prendre quelques instants à être appliquée par le serveur VPN.',
-                  )
-                  .replaceAll(
-                    '{device}',
-                    _localizedDeviceName(context, device),
-                  ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text(context.tr('Annuler')),
-        ),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-            foregroundColor: Theme.of(context).colorScheme.onError,
-          ),
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          icon: const Icon(Icons.delete_outline),
-          label: Text(context.tr('Retirer')),
-        ),
-      ],
-    ),
+              .replaceAll('{device}', _localizedDeviceName(context, device)),
   );
   if (confirmed != true || !context.mounted) return;
 
@@ -422,7 +429,66 @@ Future<void> _confirmRevocation(
     DeviceRevocationResult.failed =>
       controller.deviceErrorMessage ?? 'Cet appareil n’a pas pu être retiré.',
   };
-  ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(context.tr(message))));
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(context.tr(message))));
 }
+
+Future<void> _confirmAmneziaWgRevocation(
+  BuildContext context,
+  AppController controller,
+  VpnDevice device,
+) async {
+  final confirmed = await _confirmVpnRemoval(
+    context,
+    title: context.tr('Retirer le profil AmneziaWG'),
+    message: context.tr(
+      'Le retrait coupe toute connexion AmneziaWG de cet appareil.',
+    ),
+  );
+  if (confirmed != true ||
+      !context.mounted ||
+      !controller.isCurrentDevice(device)) {
+    return;
+  }
+
+  final result = await controller.revokeCurrentAmneziaWgProfile();
+  if (!context.mounted) return;
+  final message = switch (result) {
+    DeviceRevocationResult.revoked => 'Profil AmneziaWG retiré.',
+    DeviceRevocationResult.revokedWithLocalCleanupWarning =>
+      controller.deviceErrorMessage ?? 'Profil AmneziaWG retiré.',
+    DeviceRevocationResult.failed =>
+      controller.deviceErrorMessage ??
+          'Impossible de retirer le profil AmneziaWG.',
+  };
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(context.tr(message))));
+}
+
+Future<bool?> _confirmVpnRemoval(
+  BuildContext context, {
+  required String title,
+  required String message,
+}) => showDialog<bool>(
+  context: context,
+  builder: (dialogContext) => AlertDialog(
+    scrollable: true,
+    title: Text(title),
+    content: Text(message),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(dialogContext).pop(false),
+        child: Text(context.tr('Annuler')),
+      ),
+      FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: Theme.of(context).colorScheme.error,
+          foregroundColor: Theme.of(context).colorScheme.onError,
+        ),
+        onPressed: () => Navigator.of(dialogContext).pop(true),
+        icon: const Icon(Icons.delete_outline),
+        label: Text(context.tr('Retirer')),
+      ),
+    ],
+  ),
+);

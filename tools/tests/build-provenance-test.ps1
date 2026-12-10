@@ -35,13 +35,44 @@ Reject {Get-FuzeCompiledBuildPolicy $localized} 'A locale-specific duplicate mus
 $build=Join-Path $OutputDirectory 'receipt-fixture'
 $release=Join-Path $build 'runner/Release'
 [void][IO.Directory]::CreateDirectory($release)
-$names=@('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe')
+$names=@('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe')
 foreach($name in $names){Copy-Item -LiteralPath $fixtures['x64-prod'] -Destination (Join-Path $release $name)}
 $asset=Join-Path $release 'app.so'
 [IO.File]::WriteAllText($asset,'synthetic AOT data; never executable')
+# The pinned prebuilt WireGuard DLLs, as copied by CMake (never loaded here).
+$wireGuardSource=Join-Path $projectRoot 'third_party/wireguard/1.1'
+$tunnel=Join-Path $release 'tunnel.dll'
+$driver=Join-Path $release 'wireguard.dll'
+Copy-Item -LiteralPath (Join-Path $wireGuardSource 'amd64/wireguard.dll') -Destination $driver
 $cache=Join-Path $build 'CMakeCache.txt'
 [IO.File]::WriteAllText($cache,"FUZEVPN_ALLOW_PORTABLE_DEV:BOOL=OFF`nCMAKE_GENERATOR_PLATFORM:INTERNAL=x64`n")
 $receiptPath=Join-Path $build 'build-provenance.json'
+Reject {New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache} 'A release without the pinned tunnel.dll must not receive a build receipt.'
+Copy-Item -LiteralPath (Join-Path $wireGuardSource 'arm64/tunnel.dll') -Destination $tunnel
+Reject {New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache} 'An ARM64 tunnel.dll must not be attested for an x64 build.'
+Copy-Item -LiteralPath (Join-Path $wireGuardSource 'amd64/tunnel.dll') -Destination $tunnel -Force
+$tunnelBytes=[IO.File]::ReadAllBytes($tunnel);$tunnelBytes[4096]=$tunnelBytes[4096] -bxor 1;[IO.File]::WriteAllBytes($tunnel,$tunnelBytes)
+Reject {New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache} 'A tunnel.dll that differs from its provenance must not be attested or signed.'
+Copy-Item -LiteralPath (Join-Path $wireGuardSource 'amd64/tunnel.dll') -Destination $driver -Force
+Copy-Item -LiteralPath (Join-Path $wireGuardSource 'amd64/tunnel.dll') -Destination $tunnel -Force
+Reject {New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache} 'An unsigned wireguard.dll must not be attested.'
+Copy-Item -LiteralPath (Join-Path $wireGuardSource 'amd64/wireguard.dll') -Destination $driver -Force
+Check (-not (Test-Path -LiteralPath $receiptPath)) 'A refused WireGuard runtime must leave no build receipt.'
+Reject {New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache} 'A release without the AmneziaWG helper must not receive a build receipt.'
+Copy-Item -LiteralPath $fixtures['x64-prod'] -Destination (Join-Path $release 'fuzevpn-amneziawg.exe')
+$wintunSource=Join-Path $projectRoot '.toolchain/wintun-0.14.1'
+$wintun=Join-Path $release 'wintun.dll'
+$licenses=Join-Path $release 'licenses'
+[void][IO.Directory]::CreateDirectory($licenses)
+Copy-Item -LiteralPath (Join-Path $wintunSource 'LICENSE.txt') -Destination (Join-Path $licenses 'Wintun-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $wintunSource 'README.md') -Destination (Join-Path $licenses 'Wintun-README.md')
+[IO.File]::WriteAllText((Join-Path $licenses 'AmneziaWG-NOTICES.txt'), 'synthetic notices, real Wintun license files')
+Copy-Item -LiteralPath (Join-Path $wintunSource 'bin/arm64/wintun.dll') -Destination $wintun
+Reject {New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache} 'An ARM64 Wintun DLL must not be attested for x64.'
+Copy-Item -LiteralPath (Join-Path $wintunSource 'bin/amd64/wintun.dll') -Destination $wintun -Force
+$wintunBytes=[IO.File]::ReadAllBytes($wintun);$wintunBytes[4096]=$wintunBytes[4096] -bxor 1;[IO.File]::WriteAllBytes($wintun,$wintunBytes)
+Reject {New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache} 'Unexpected Wintun DLL bytes must not be attested.'
+Copy-Item -LiteralPath (Join-Path $wintunSource 'bin/amd64/wintun.dll') -Destination $wintun -Force
 Reject {Assert-FuzeBuildReceipt -ReleaseDirectory $release -ReceiptPath $receiptPath} 'A missing successful build receipt must fail.'
 [void](New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache)
 [void](Assert-FuzeBuildReceipt -ReleaseDirectory $release -ReceiptPath $receiptPath)

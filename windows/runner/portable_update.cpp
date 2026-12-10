@@ -534,10 +534,15 @@ bool ValidateBundle(const std::filesystem::path& root, const fuzevpn_update::Ver
         return Fail(failure, "update_package_architecture_mismatch", "portable_bundle");
       std::vector<BYTE> subject;
       LONG status = ERROR_SUCCESS;
-      if (!fuzevpn_update::TrustedPublisher(*file, &subject, &status))
+      const bool product = name == "fuzevpn_windows.exe" || name == "fuzevpn-service.exe" ||
+          name == "fuzevpn-runtime.exe" || name == "fuzevpn-update.exe" ||
+          name == "fuzevpn-tunnel.exe";
+      // The FuzeVPN executables (whose embedded resources bind every other
+      // byte of the bundle) need a definitive revocation answer: offline, the
+      // update is refused with CERT_E_REVOCATION_FAILURE and retried later.
+      if (!fuzevpn_update::TrustedPublisher(*file, &subject, &status, true, product))
         return Fail(failure, "update_signature_invalid", "portable_bundle", 0, status);
-      if (name == "fuzevpn_windows.exe" || name == "fuzevpn-service.exe" ||
-          name == "fuzevpn-runtime.exe" || name == "fuzevpn-update.exe") {
+      if (product) {
         fuzevpn_update::Version version;
         if (!fuzevpn_update::SamePublisher(subject, publisher))
           return Fail(failure, "update_publisher_mismatch", "portable_bundle");
@@ -559,7 +564,7 @@ bool ValidateBundle(const std::filesystem::path& root, const fuzevpn_update::Ver
     pins.push_back(std::move(file));
   }
   for (const char* required : {"fuzevpn_windows.exe", "fuzevpn-service.exe", "fuzevpn-runtime.exe",
-      "fuzevpn-update.exe", "flutter_windows.dll", "data/app.so", "data/icudtl.dat",
+      "fuzevpn-update.exe", "fuzevpn-tunnel.exe", "flutter_windows.dll", "data/app.so", "data/icudtl.dat",
       "data/flutter_assets/assetmanifest.bin", "portable-runtime.manifest", "fuzevpn_tray.ico"})
     if (!names.count(required)) return Fail(failure, "update_portable_manifest_invalid", "portable_manifest");
   fuzevpn_portable::Manifest manifest;

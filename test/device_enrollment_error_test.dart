@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
+
 import 'native_protection_status_fixture.dart';
 
 import 'package:flutter/services.dart';
@@ -9,6 +11,7 @@ import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/diagnostics_controller.dart';
 import 'package:fuzevpn_windows/core/diagnostics_models.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
 import 'package:fuzevpn_windows/core/openvpn_bridge.dart';
 import 'package:fuzevpn_windows/core/secure_store.dart';
 import 'package:fuzevpn_windows/core/wireguard_bridge.dart';
@@ -61,7 +64,7 @@ void main() {
   var traceMarks = 0;
   String markTrace() {
     final marker = 'trace_mark_${traceMarks++}';
-    DiagnosticLog.record(area: 'trace_test', event: marker);
+    unawaited(DiagnosticLog.record(area: 'trace_test', event: marker));
     return marker;
   }
 
@@ -86,8 +89,7 @@ void main() {
 
     final unsafeResponse = ApiException.fromResponse(
       statusCode: 500,
-      body:
-          '{"error":"server_error","detail":"access-token-example key-example 198.51.100.7"}',
+      body: '{"error":"server_error","detail":"access-token-example key-example 198.51.100.7"}',
     );
     expect(unsafeResponse.toString(), isNot(contains('access-token-example')));
     expect(unsafeResponse.toString(), isNot(contains('key-example')));
@@ -111,73 +113,82 @@ void main() {
     expect(wireguard.resetCalls, 0);
   });
 
-  test('renvoie l’e-mail de confirmation et annonce le délai du serveur', () async {
-    final api = FakeApiClient()
-      ..registerResults = const [
-        ApiException(statusCode: 403, errorCode: 'email_verification_required'),
-      ];
-    final controller = controllerFor(
-      api,
-      FakeSecureStore(),
-      FakeWireGuardBridge(),
-    );
-    await controller.toggleConnection();
+  test(
+    'renvoie l’e-mail de confirmation et annonce le délai du serveur',
+    () async {
+      final api = FakeApiClient()
+        ..registerResults = const [
+          ApiException(
+            statusCode: 403,
+            errorCode: 'email_verification_required',
+          ),
+        ];
+      final controller = controllerFor(
+        api,
+        FakeSecureStore(),
+        FakeWireGuardBridge(),
+      );
+      await controller.toggleConnection();
 
-    await controller.resendVerificationEmail();
-    expect(api.resendCalls, 1);
-    expect(controller.isResendingVerificationEmail, isFalse);
-    expect(
-      controller.verificationEmailNotice,
-      'E-mail envoyé. Ouvrez le lien qu’il contient, puis réessayez de vous connecter.',
-    );
-    expect(controller.verificationEmailRetryAfterSeconds, isNull);
+      await controller.resendVerificationEmail();
+      expect(api.resendCalls, 1);
+      expect(controller.isResendingVerificationEmail, isFalse);
+      expect(
+        controller.verificationEmailNotice,
+        'E-mail envoyé. Ouvrez le lien qu’il contient, puis réessayez de vous connecter.',
+      );
+      expect(controller.verificationEmailRetryAfterSeconds, isNull);
 
-    api.resendFailure = const ApiException(
-      statusCode: 429,
-      errorCode: 'verification_email_cooldown',
-      retryAfterSeconds: 42,
-    );
-    await controller.resendVerificationEmail();
-    expect(
-      controller.verificationEmailNotice,
-      'Un e-mail vient d’être envoyé. Vous pourrez en demander un autre dans {seconds} s.',
-    );
-    expect(controller.verificationEmailRetryAfterSeconds, 42);
-
-    // A generic rate limit may last an hour: no countdown is promised.
-    for (final failure in const [
-      ApiException(
+      api.resendFailure = const ApiException(
         statusCode: 429,
-        errorCode: 'rate_limited',
-        retryAfterSeconds: 3000,
-      ),
-      ApiException(statusCode: 503, errorCode: 'email_delivery_unavailable'),
-    ]) {
-      api.resendFailure = failure;
+        errorCode: 'verification_email_cooldown',
+        retryAfterSeconds: 42,
+      );
       await controller.resendVerificationEmail();
       expect(
         controller.verificationEmailNotice,
-        'L’e-mail n’a pas pu être envoyé. Réessayez plus tard.',
+        'Un e-mail vient d’être envoyé. Vous pourrez en demander un autre dans {seconds} s.',
       );
-      expect(controller.verificationEmailRetryAfterSeconds, isNull);
-    }
-    expect(api.resendCalls, 4);
+      expect(controller.verificationEmailRetryAfterSeconds, 42);
 
-    // A new refusal starts from a clean card.
-    api
-      ..registerResults = const [
-        ApiException(statusCode: 403, errorCode: 'email_verification_required'),
-      ]
-      ..registerCalls = 0;
-    expect(controller.canRetryConnection, isTrue);
-    await controller.retryConnection();
-    expect(api.registerCalls, 1);
-    expect(
-      controller.deviceEnrollmentIssue?.kind,
-      DeviceEnrollmentIssueKind.emailVerificationRequired,
-    );
-    expect(controller.verificationEmailNotice, isNull);
-  });
+      // A generic rate limit may last an hour: no countdown is promised.
+      for (final failure in const [
+        ApiException(
+          statusCode: 429,
+          errorCode: 'rate_limited',
+          retryAfterSeconds: 3000,
+        ),
+        ApiException(statusCode: 503, errorCode: 'email_delivery_unavailable'),
+      ]) {
+        api.resendFailure = failure;
+        await controller.resendVerificationEmail();
+        expect(
+          controller.verificationEmailNotice,
+          'L’e-mail n’a pas pu être envoyé. Réessayez plus tard.',
+        );
+        expect(controller.verificationEmailRetryAfterSeconds, isNull);
+      }
+      expect(api.resendCalls, 4);
+
+      // A new refusal starts from a clean card.
+      api
+        ..registerResults = const [
+          ApiException(
+            statusCode: 403,
+            errorCode: 'email_verification_required',
+          ),
+        ]
+        ..registerCalls = 0;
+      expect(controller.canRetryConnection, isTrue);
+      await controller.retryConnection();
+      expect(api.registerCalls, 1);
+      expect(
+        controller.deviceEnrollmentIssue?.kind,
+        DeviceEnrollmentIssueKind.emailVerificationRequired,
+      );
+      expect(controller.verificationEmailNotice, isNull);
+    },
+  );
 
   test('une clé WireGuard locale illisible propose une nouvelle identité '
       'qui remplace cet appareil', () async {
@@ -312,6 +323,30 @@ void main() {
     expect(api.registerCalls, 2);
     expect(controller.vpnStatus, VpnStatus.connected);
     expect(controller.deviceEnrollmentIssue, isNull);
+  });
+
+  test('annule la connexion si la demande Windows interrompt la recréation',
+      () async {
+    final api = FakeApiClient()
+      ..registerResults = const [
+        ApiException(statusCode: 409, errorCode: 'device_identity_revoked'),
+        fakeConfiguration,
+      ];
+    final wireguard = FakeWireGuardBridge()
+      ..recreateFailure = PlatformException(code: connectionCancelledCode);
+    final controller =
+        controllerFor(api, FakeSecureStore(), wireguard, FakeOpenVpnBridge())
+          ..killSwitchEnabled = false;
+    addTearDown(controller.dispose);
+
+    await controller.toggleConnection();
+
+    expect(wireguard.recreateCalls, 1);
+    expect(wireguard.connectCalls, 0);
+    expect(api.registerCalls, 1);
+    expect(controller.vpnStatus, VpnStatus.disconnected);
+    expect(controller.deviceEnrollmentIssue, isNull);
+    expect(controller.errorMessage, isNull);
   });
 
   test('utilise le nom d’appareil dynamique lors de l’inscription', () async {
@@ -904,6 +939,7 @@ void main() {
       final openVpn = FakeOpenVpnBridge();
       final store = FakeSecureStore();
       final controller = openVpnControllerFor(api, openVpn, store: store);
+      addTearDown(controller.dispose);
       await controller.toggleConnection();
       expect(controller.vpnStatus, VpnStatus.blocked);
 
@@ -925,9 +961,11 @@ void main() {
       expect(openVpn.protectionActive, isTrue);
       expect(openVpn.disconnectCalls, 0);
       expect(api.createOpenVpnCalls, 6);
-      // Nothing re-arms this connection after the migration: the plain
-      // kill-switch notice replaces the exit's "in progress" text.
-      expect(controller.errorMessage, killSwitchFailureMessage);
+      // The retry waits for the migration, which is followed again and
+      // reconnects once the server confirms it: the notice says so, over
+      // the retained kill switch.
+      expect(controller.errorMessage, 'Changement de serveur en cours…');
+      expect(controller.isLocationMigrationActive, isTrue);
     },
   );
 
@@ -958,7 +996,9 @@ void main() {
       expect(api.createOpenVpnCalls, 12);
       expect(controller.vpnStatus, VpnStatus.error);
       expect(controller.requiresExplicitDisconnect, isTrue);
-      expect(controller.errorMessage, contains('protections partielles'));
+      // The fixture reports a tunnel-phase policy: without the kill switch it
+      // blocks for the few seconds the service takes to release it.
+      expect(controller.errorMessage, contains('Sans kill switch'));
       expect(readsAtLastRequest, isNot(-1));
       expect(openVpn.statusReads - readsAtLastRequest, 1);
       expect(openVpn.disconnectCalls, 0);
@@ -972,13 +1012,14 @@ void main() {
       }
     }
 
-    List<String> traceSince(String marker, String event) => traceAfter(marker)
-        .where(
-          (line) =>
-              line.contains('area=openvpn event=$event ') ||
-              line.endsWith('area=openvpn event=$event'),
-        )
-        .toList();
+    List<String> traceSince(String marker, String event) =>
+        traceAfter(marker)
+            .where(
+              (line) =>
+                  line.contains('area=openvpn event=$event ') ||
+                  line.endsWith('area=openvpn event=$event'),
+            )
+            .toList();
 
     testWidgets('aboutit à la cinquième tentative dans le budget', (
       tester,
@@ -1784,6 +1825,14 @@ class FakeSecureStore extends SecureStore {
 
 class FakeWireGuardBridge extends WireGuardBridge
     with NativeProtectionStatusFixture {
+  @override
+  Future<bool> isAmneziaWgAvailable() async => false;
+
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   int resetCalls = 0;
   int recreateCalls = 0;
   int prepareCalls = 0;
@@ -1821,9 +1870,13 @@ class FakeWireGuardBridge extends WireGuardBridge
     protectionActive = false;
   }
 
+  PlatformException? recreateFailure;
+
   @override
   Future<void> recreateIdentityForAccount(String accountId) async {
     recreateCalls += 1;
+    final failure = recreateFailure;
+    if (failure != null) throw failure;
     identityAvailable = true;
     connected = false;
   }
@@ -1869,6 +1922,11 @@ class FakeWireGuardBridge extends WireGuardBridge
 
 class FakeOpenVpnBridge extends OpenVpnBridge
     with NativeProtectionStatusFixture {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   int deleteProfileCalls = 0;
   int importCalls = 0;
   int disconnectCalls = 0;

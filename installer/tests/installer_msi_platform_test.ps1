@@ -17,6 +17,8 @@ $previousTmp = $env:TMP
 $installer = $null
 $session = $null
 $sourceHash = (Get-FileHash -LiteralPath $MsiPath -Algorithm SHA256).Hash
+$summary = (Get-MsiInspection $MsiPath).SummaryTemplate
+$architecture = if ($summary.StartsWith('Arm64;')) { 'ARM64' } else { 'x64' }
 $fixtureProductCode = [Guid]::NewGuid().ToString('B').ToUpperInvariant()
 $fixturePath = Assert-ProjectPath (Join-Path $temporary ('initializer-fixture-' + $fixtureProductCode.Trim('{}') + '.msi')) $projectRoot
 try {
@@ -55,8 +57,16 @@ try {
   $locales = Get-Content -LiteralPath (Join-Path $projectRoot 'installer/l10n/locales.json') -Raw -Encoding UTF8 | ConvertFrom-Json
   foreach ($locale in $locales) {
     $catalog = Get-Content -LiteralPath (Join-Path $projectRoot ("installer/l10n/catalogs/" + $locale.code + '.json')) -Raw -Encoding UTF8 | ConvertFrom-Json
-    $session.Property('FUZEVPN_LANGUAGE') = [string]$locale.lcids[0]
+    # Burn passes a LANGID; locales without one (Malagasy) are selected by code.
+    $supplied = if (@($locale.lcids).Count -gt 0) { [string]$locale.lcids[0] } else { [string]$locale.code }
+    $session.Property('FUZEVPN_LANGUAGE') = $supplied
     if ($session.DoAction('InitializeLocalization') -ne 1) { throw "MSI localization failed: $($locale.code)" }
+    # The execute sequence evaluates the persisted value again.
+    if ($session.Property('FUZEVPN_LANGUAGE') -cne $locale.code -or
+        $session.DoAction('InitializeLocalization') -ne 1 -or
+        $session.Property('FUZEVPN_LANGUAGE') -cne $locale.code) {
+      throw "MSI language not preserved between evaluations: $($locale.code)"
+    }
     foreach ($mapping in @(
       @('FUZEVPN_DOWNGRADE', 'msi.Downgrade'),
       @('FUZEVPN_WINDOWS_X64', 'msi.WindowsX64'),
@@ -64,7 +74,8 @@ try {
       @('FUZEVPN_SERVICE_NAME', 'msi.ServiceDisplayName'),
       @('FUZEVPN_SERVICE_DESCRIPTION', 'msi.ServiceDescription')
     )) {
-      if ($session.Property($mapping[0]) -cne $catalog.($mapping[1])) {
+      $expected = $catalog.($mapping[1]).Replace('{Architecture}', $architecture)
+      if ($session.Property($mapping[0]) -cne $expected) {
         throw "MSI localization mismatch: $($locale.code)/$($mapping[0])"
       }
     }

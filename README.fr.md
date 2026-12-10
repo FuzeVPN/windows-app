@@ -24,22 +24,32 @@ ZIP portables. Choisissez l'architecture de votre installation Windows.
 Conservez le dossier portable complet, notamment ses notices, licences et
 pilotes. Vérifiez les téléchargements avec les empreintes fournies.
 
-La version 1.0.8 ajoute la connexion au compte depuis le navigateur et des icônes
-Windows centrées, sans contour ajouté. La version 1.0.7 ajoute le diagnostic complet,
-la récupération de la chaîne de confiance Windows et une meilleure gestion de
-l’abonnement et des erreurs locales.
-La version 1.0.6 constitue le premier état public des sources. Ses paquets signés
-sont publiés sans modification. Les sources correspondantes des composants
-tiers et leurs licences restent incluses ou accompagnent les paquets. Les
-paquets ARM64 ont été compilés et leurs architectures et signatures vérifiées ;
-cet état des sources ne revendique pas une validation sur un appareil ARM64 physique.
+La branche prise en charge est 1.3.x (voir [SECURITY.md](SECURITY.md)). Elle
+ajoute aux fonctions ci-dessus le tunnel fractionné par adresses IP, le
+bloqueur de publicités DNS du compte, le volume de trafic pendant la
+connexion, les filtres d’emplacements, la connexion au compte depuis le
+navigateur et le diagnostic complet. Les sources postérieures à 1.3.1
+contiennent aussi les corrections de l’audit de sécurité de 1.3.1 : kill
+switch étendu au trafic transféré (WSL2, Hyper-V, partage de connexion),
+confinement au tunnel sans kill switch, contrôle des serveurs par le service
+Windows, libération sur poste partagé et dépendances mises à jour. Voir
+[l’état des corrections](docs/audit-1.3.1-remediation.md).
+
+La version 1.0.6 constitue le premier état public des sources ; ses paquets
+signés sont publiés sans modification. Toutes les versions publiées n’ont pas
+de tag de sources : [LICENSING.md](LICENSING.md) en donne la liste. Les sources
+correspondantes des composants tiers et leurs licences sont incluses dans
+chaque paquet ou l’accompagnent. Les paquets ARM64 sont compilés et leurs
+architectures et signatures vérifiées ; la CI exécute les tests natifs
+sur une machine ARM64, mais aucune version ne revendique une validation sur un
+appareil ARM64 physique.
 
 ## Développer
 
-Les versions du SDK sont fixées à Flutter 3.44.9 et Dart 3.12.2. Sur un poste Windows x64,
+Les versions du SDK sont fixées à Flutter 3.47.9 et Dart 3.13.7. Sur un poste Windows x64,
 installez Git et Visual Studio 2026 avec les outils C++ et un SDK Windows.
 Ajoutez les outils C++ ARM64 pour cette architecture. Les installateurs WiX
-nécessitent également .NET 9.
+nécessitent également .NET 10.
 Les scripts compilent les paquets ARM64 depuis ce poste x64.
 
 ```powershell
@@ -58,12 +68,15 @@ architectures, la réutilisation hors ligne, les tests et les règles des paquet
 | Guide | Contenu |
 | --- | --- |
 | [Architecture](docs/architecture.md) | Flutter, processus natifs, stockage et protections réseau |
+| [Protection réseau](docs/network-protection-recovery.md) | Kill switch, trafic transféré, tunnel fractionné, postes partagés et récupération |
+| [Autorisation des serveurs](docs/server-authorization.md) | Contrôles du service Windows et contrat de configuration signée pour le backend |
 | [Développement](docs/development.md) | Prérequis, préparation, compilations et tests |
 | [Distribution](docs/distribution.md) | Paquets installés et portables, signatures et mises à jour |
 | [Versions signées](docs/releasing.md) | Procédure complète de compilation, signature et vérification x64/ARM64 |
 | [Diagnostics](docs/diagnostics.md) | Journaux locaux, consentement et signalements sûrs |
 | [Localisation](docs/localization.md) | Catalogues, génération et contrôles des traductions |
-| [Licences](LICENSING.md) | Périmètre MPL-2.0, licences tierces et marques |
+| [Licences](LICENSING.md) | Périmètre MPL-2.0, licences tierces, tags de sources et marques |
+| [Corrections de l’audit 1.3.1](docs/audit-1.3.1-remediation.md) | État de chaque constat de l’audit de sécurité de 1.3.1 |
 
 Consultez [CONTRIBUTING.md](CONTRIBUTING.md) avant de contribuer et
 [SECURITY.md](SECURITY.md) pour signaler une vulnérabilité en privé.

@@ -500,6 +500,7 @@ std::string FileStore::PurgeExpired(int64_t now) {
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
+#include "runtime_namespace.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -557,16 +558,19 @@ std::string ChannelError(const std::string& error) {
   if (error.rfind("diagnostic_", 0) == 0) return "diagnostics_" + error.substr(11);
   return error;
 }
-// Serializes independent GUI instances belonging to the same Windows account.
+// Serializes independent GUI instances belonging to the same Windows account,
+// across sessions. The mutex lives in that account's private namespace: a
+// Global\ name could be pre-created or held by another account to deny it.
 // This mutex grants no elevated capability and lives only during an operation.
 class QueueLock final {
  public:
   ~QueueLock() { if (owned_) ReleaseMutex(handle_); if (handle_) CloseHandle(handle_); }
   bool Acquire() {
     const auto user = fuzevpn_diagnostics::UserSid(); if (user.empty()) return false;
+    if (!fuzevpn_ipc::BindCurrentUserNamespace()) return false;
     LPWSTR sid = nullptr;
     if (!ConvertSidToStringSidW(const_cast<BYTE*>(user.data()), &sid)) return false;
-    const std::wstring name = L"Global\\FuzeVPN-DiagnosticsStore-v1-" + std::wstring(sid);
+    const std::wstring name = std::wstring(fuzevpn_ipc::kUserNamespace) + L"\\DiagnosticsStore-v1";
     const std::wstring acl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")(A;;GA;;;SY)";
     LocalFree(sid);
     PSECURITY_DESCRIPTOR descriptor = nullptr;

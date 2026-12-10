@@ -9,12 +9,14 @@
 #include "openvpn_diagnostic_state.h"
 #include "vpn_reconnect_binding.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -34,14 +36,34 @@
                                  : ::fuzevpn_diagnostics::DnsConfigurationMode::nrpt) \
                    : ::fuzevpn_diagnostics::DnsConfigurationMode::adapter); \
   } catch (...) {} } while (false)
+// Journal owners (ReclaimOrphanedDcoAdapter, RecoverOrphanedRoutes) are judged
+// like NRPT owners: a PID reused by a process this runtime cannot open is
+// identified from the creation time in the kernel's process list. Defined in
+// openvpn_dco_reclaim.h, included below once Core has set the header order.
+namespace fuzevpn {
+inline bool OpenVpnJournalOwnerGone(unsigned long pid, std::uint64_t created) noexcept;
+}
+#define FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE(pid, created) \
+  ::fuzevpn::OpenVpnJournalOwnerGone(pid, created)
+// MSVC back-end warnings C4701/C4702 come from upstream inline code
+// (winproxy.hpp at /Od, addrpair.hpp at /O2); they stay enabled for FuzeVPN
+// code below. windows/runner/CMakeLists.txt detects these three adjacent lines.
+#pragma warning(push)
+#pragma warning(disable : 4701 4702)
 #include <client/ovpncli.cpp>
 #undef FUZEVPN_OPENVPN_DCO_DIAGNOSTIC
 #undef FUZEVPN_OPENVPN_CONFIGURATION_DIAGNOSTIC
+#undef FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE
 #include <openvpn/win/command_context.hpp>
 #include <openvpn/win/nrpt_session.hpp>
 #include <openvpn/win/fuze_network_journal.hpp>
+#pragma warning(pop)
+#include "connect_cancellation.h"
+#include "openvpn_connect_sequence.h"
 #include "openvpn_ip_validation.h"
 #include "openvpn_attempt_failure.h"
+#include "openvpn_nrpt_owner.h"
+#include "openvpn_dco_reclaim.h"
 #include "diagnostics_network.h"
 #include "split_tunnel_domains.h"
 
@@ -168,7 +190,18 @@ void WriteCleanupDiagnostic(const openvpn::Win::CommandControl& commands,
 }
 
 void Erase(std::string* value) {
-  if (value && !value->empty()) { SecureZeroMemory(value->data(), value->size()); value->clear(); }
+  if (!value) return;
+  // Wipe the whole allocation, including bytes left past size() by an earlier
+  // shrink: resize() to the existing capacity never reallocates.
+  value->resize(value->capacity());
+  if (!value->empty()) SecureZeroMemory(value->data(), value->size());
+  value->clear();
+}
+
+void EraseAll(std::vector<std::string>* values) {
+  if (!values) return;
+  for (auto& value : *values) Erase(&value);
+  values->clear();
 }
 
 bool Identifier(const std::string& value) {
@@ -288,12 +321,30 @@ bool ParseArmoredBlocks(const std::string& value, const std::string& label,
                         size_t max_size, bool allow_multiple,
                         std::vector<std::string>* blocks) {
   if (!blocks) return false;
-  blocks->clear();
+  EraseAll(blocks);
 
+  // Private and tls-crypt-v2 keys pass through here: every intermediate copy
+  // is wiped on every return path, and the per-block buffers are reserved up
+  // front so that growing them never frees an unwiped partial copy.
   std::string normalized;
+  std::vector<std::string> lines;
+  std::string payload;
+  std::string canonical;
+  struct Wipe {
+    std::string* normalized; std::vector<std::string>* lines;
+    std::string* payload; std::string* canonical;
+    std::vector<std::string>* blocks; bool keep_blocks;
+    ~Wipe() {
+      Erase(normalized); EraseAll(lines); Erase(payload); Erase(canonical);
+      if (!keep_blocks) EraseAll(blocks);
+    }
+  } wipe{&normalized, &lines, &payload, &canonical, blocks, false};
   if (!NormalizeLineEndings(value, max_size, &normalized)) return false;
 
-  std::vector<std::string> lines;
+  // Short lines live inside the string object itself; a reallocation of this
+  // vector would free such copies without wiping them.
+  lines.reserve(static_cast<size_t>(
+      std::count(normalized.begin(), normalized.end(), '\n')) + 2);
   size_t start = 0;
   while (true) {
     const size_t newline = normalized.find('\n', start);
@@ -315,8 +366,11 @@ bool ParseArmoredBlocks(const std::string& value, const std::string& label,
   while (index < lines.size() && !lines[index].empty()) {
     if (lines[index++] != begin) return false;
 
-    std::string payload;
-    std::string canonical = begin + "\n";
+    Erase(&payload);
+    Erase(&canonical);
+    payload.reserve(normalized.size());
+    canonical.reserve(normalized.size() + 2 * end.size());
+    canonical.append(begin).push_back('\n');
     size_t payload_lines = 0;
     while (index < lines.size() && lines[index] != end) {
       const std::string& line = lines[index++];
@@ -327,8 +381,8 @@ bool ParseArmoredBlocks(const std::string& value, const std::string& label,
           return false;
         }
       }
-      payload += line;
-      canonical += line + "\n";
+      payload.append(line);
+      canonical.append(line).push_back('\n');
       ++payload_lines;
     }
     if (payload_lines == 0 || index >= lines.size() ||
@@ -336,13 +390,14 @@ bool ParseArmoredBlocks(const std::string& value, const std::string& label,
       return false;
     }
 
-    canonical += end + "\n";
+    canonical.append(end).push_back('\n');
     blocks->push_back(std::move(canonical));
     while (index < lines.size() && lines[index].empty()) ++index;
     if (!allow_multiple && index < lines.size()) return false;
   }
 
-  return !blocks->empty() && (allow_multiple || blocks->size() == 1);
+  wipe.keep_blocks = !blocks->empty() && (allow_multiple || blocks->size() == 1);
+  return wipe.keep_blocks;
 }
 
 bool CanonicalizeCertificates(const std::string& value, bool allow_multiple,
@@ -385,7 +440,9 @@ bool NormalizeTlsCryptV2Key(const std::string& value,
                           false, &blocks)) {
     return false;
   }
+  Erase(normalized);
   *normalized = std::move(blocks.front());
+  EraseAll(&blocks);
   return true;
 }
 
@@ -409,13 +466,16 @@ bool CanonicalizePrivateKey(std::string* key) {
     if (output) BIO_free(output);
     if (private_key) EVP_PKEY_free(private_key);
     if (input) BIO_free(input);
+    EraseAll(&blocks);
     return false;
   }
   Erase(key);
   key->assign(data, static_cast<size_t>(size));
+  // OpenSSL clears the memory BIO and the EC key when they are freed.
   BIO_free(output);
   EVP_PKEY_free(private_key);
   BIO_free(input);
+  EraseAll(&blocks);
   return true;
 }
 
@@ -466,6 +526,22 @@ bool GetCsr(const std::string& account, const std::string& device, bool renew, s
   return CreateIdentity(account, device, renew, csr);
 }
 
+// The Machine of fuzevpn::RunOpenVpnConnect (openvpn_connect_sequence.h): the
+// only calls of this module into the network protection, the DCO driver and
+// the engine's lifetime during a connection attempt or an explicit
+// disconnect. Each member is a single call, defined below in the attempt's
+// execution order; openvpn_safety checks from this source text that nothing
+// else in this file makes those calls.
+struct CoreProtectionMachine {
+  const NetworkProtectionOptions* protection = nullptr;
+  bool PrepareProtection();
+  bool PromoteProtection(std::uint64_t interface_luid);
+  bool ReleaseProtection();
+  bool EnsureDriver();
+  bool DriverRestartRequired();
+  bool StopEngine();
+};
+
 class EngineInterfaceReceiver {
  public:
   virtual void SetEngineInterface(std::uint32_t index) = 0;
@@ -515,14 +591,12 @@ class Client final : public openvpn::ClientAPI::OpenVPNClient,
     if (event.name == "CONNECTED") {
       split_domains_.tunnel_luid = interface_luid_;
       // Every (re)connection re-attaches the domain resolver to the adapter.
-      protection_ready = interface_luid_ != 0 &&
-          PromoteNetworkProtection(NetworkProtectionOwner::open_vpn,
-                                   interface_luid_, protection_) &&
-          fuzevpn::AttachSplitTunnelDomains(split_domains_);
-      if (!protection_ready) {
-        SetFailure("network_protection_failed");
-        stop();
-      }
+      protection_ready = fuzevpn::AcceptOpenVpnConnected(interface_luid_,
+          [this](std::uint64_t luid) {
+            return CoreProtectionMachine{&protection_}.PromoteProtection(luid) &&
+                fuzevpn::AttachSplitTunnelDomains(split_domains_);
+          },
+          [](const char* code) { SetFailure(code); }, [this] { stop(); });
       commands->connection_deadline = 0;
     } else if (event.name == "RECONNECTING") {
       // Before the adapter is reopened: inclusion routes on it would make the
@@ -564,7 +638,16 @@ class Client final : public openvpn::ClientAPI::OpenVPNClient,
     connection_.Complete();
     condition_.notify_all();
   }
-  bool Wait() { std::unique_lock<std::mutex> lock(mutex_); return condition_.wait_for(lock, std::chrono::seconds(25), [this] { return connection_.connected || connection_.terminal || worker_completion_.failed(); }) && connection_.connected && !worker_completion_.failed(); }
+  // Waits up to 25 s for the connection. A user cancellation (L-Cancel,
+  // connect_cancellation.h) ends the wait early: *cancelled is then true and
+  // the caller stops the attempt like a timeout, keeping the prepared policy.
+  bool Wait(bool* cancelled) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return fuzevpn::WaitForOpenVpnAttempt(lock, condition_, std::chrono::seconds(25),
+        [this] { return connection_.connected || connection_.terminal || worker_completion_.failed(); },
+        [this] { return connection_.connected && !worker_completion_.failed(); },
+        [] { return fuzevpn_cancel::ConnectCancellationRequested(); }, cancelled);
+  }
   bool connected() const { std::lock_guard<std::mutex> lock(mutex_); return connection_.connected && !worker_completion_.failed(); }
   bool WorkerFailed() const noexcept { return worker_completion_.failed(); }
   template <typename Work>
@@ -572,6 +655,13 @@ class Client final : public openvpn::ClientAPI::OpenVPNClient,
     worker_completion_.Run(mutex_, condition_, std::forward<Work>(work),
         [this](const openvpn::ClientAPI::Status& status) { Complete(status); });
   }
+#ifdef FUZEVPN_OPENVPN_CORE_TEST_RUN_LOOP
+  // Native test seam, defined only by windows/tests/openvpn_core_connect_test.cpp
+  // before it includes this file: hides OpenVPNClient::connect(), the OpenVPN 3
+  // run loop the worker calls, behind that test's scripted double. Product
+  // targets compile this file directly and never define the macro.
+  openvpn::ClientAPI::Status connect();
+#endif
   void RequestStop() { commands->cancelled.store(true); stop(); }
   bool WaitForCompletion(std::chrono::seconds maximum) {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -690,9 +780,87 @@ bool OpenVpnCoreAvailable() {
   // deferred to OpenVpnCoreConnect, which runs only in the elevated broker.
   return BundledOpenVpnDcoDriverAvailable();
 }
+namespace {
+// The domain resolver's session for this activation. Client::event attaches
+// it once the adapter is promoted.
+fuzevpn::SplitTunnelDomainSession SplitDomainSession(const OpenVpnActivationInput& a) {
+  fuzevpn::SplitTunnelDomainSession session;
+  session.owner = NetworkProtectionOwner::open_vpn;
+  session.policy = a.protection.split;
+  session.vpn_dns = a.dns;
+  session.endpoints = {a.endpoint};
+  session.tunnel_ipv6 = a.ipv6_enabled;
+  return session;
+}
+
+// ConnectLocked's Core for fuzevpn::RunOpenVpnConnect
+// (openvpn_connect_sequence.h), which owns the fail-closed order: profile and
+// identity checks, prepared protection, driver, stop of the previous session,
+// transport, then commit. This class only builds the profile and runs the
+// OpenVPN 3 client; every protection, driver and engine-lifetime step is a
+// CoreProtectionMachine call made by the shared binding. The member functions
+// below (and the machine's) are defined in execution order. Every copy of key
+// material it holds is wiped when it is destroyed, whatever the outcome.
+class CoreConnectAttempt final {
+ public:
+  explicit CoreConnectAttempt(const OpenVpnActivationInput& activation) : a_(activation) {
+    ++diagnostic_generation;
+  }
+  ~CoreConnectAttempt() {
+    erase_remote_material();
+    Erase(&profile_);
+  }
+  CoreConnectAttempt(const CoreConnectAttempt&) = delete;
+  CoreConnectAttempt& operator=(const CoreConnectAttempt&) = delete;
+
+  void Fail(const char* code) { SetFailure(code); }
+  bool PrepareProfile();
+  void EraseRemoteMaterial() { erase_remote_material(); }
+  void BuildProfile();
+  bool StartAttempt();
+  bool WaitConnected(bool* cancelled) {
+    const bool connected = client->Wait(cancelled);
+    engine_connect_ms_ = GetTickCount64() - engine_started_;
+    return connected;
+  }
+  bool WorkerFailed() { return client->WorkerFailed(); }
+  std::string AttemptFailure(bool worker_exception);
+  bool CommitIdentity() { return !pending_identity_ || PendingToActive(identity_); }
+  void RecordIdentityFailure() {
+    WriteConnectionDiagnostic(client->diagnostics.Snapshot(),
+        *client->commands, "openvpn_local_identity_failed", engine_connect_ms_, false);
+  }
+  void Commit();
+
+ private:
+  void erase_remote_material() {
+    Erase(&certificate_);
+    Erase(&ca_certificates_);
+    Erase(&tls_crypt_v2_);
+  }
+
+  const OpenVpnActivationInput& a_;
+  openvpn::Win::ActivationNetworkContract network_contract_;
+  std::string split_directives_;
+  std::string certificate_, ca_certificates_, tls_crypt_v2_, profile_;
+  Identity identity_;  // its destructor wipes the private key
+  bool pending_identity_ = false;
+  std::string user_;
+  std::uint64_t engine_started_ = 0, engine_connect_ms_ = 0;
+};
+}  // namespace
+
 static bool ConnectLocked(const OpenVpnActivationInput& a) {
-  ++diagnostic_generation;
-  SetFailure("openvpn_connection_failed");
+  CoreConnectAttempt attempt(a);
+  CoreProtectionMachine machine{&a.protection};
+  return fuzevpn::RunOpenVpnConnect(attempt, machine);
+}
+
+namespace {
+// Validation, key material and local identity. Records its own failure code.
+// Reads the protected store; nothing on the machine changes.
+bool CoreConnectAttempt::PrepareProfile() {
+  const auto& a = a_;
   std::string vpn_address, vpn_netmask;
   if (!IPv4(a.endpoint) || !IPv4Cidr(a.address, &vpn_address, &vpn_netmask) ||
       !Name(a.server_name) || !a.remote_cert_tls_server || a.ciphers.empty() ||
@@ -716,9 +884,8 @@ static bool ConnectLocked(const OpenVpnActivationInput& a) {
   }
   for (const auto& cipher : a.ciphers) if (!Cipher(cipher)) { SetFailure("openvpn_profile_rejected"); return false; }
   for (const auto& dns : a.dns) if (!IPv4(dns)) { SetFailure("openvpn_profile_rejected"); return false; }
-  openvpn::Win::ActivationNetworkContract network_contract;
   if (!openvpn::Win::BuildActivationNetworkContract(a.addresses, a.dns,
-                                                   a.ipv6_enabled, &network_contract)) {
+                                                   a.ipv6_enabled, &network_contract_)) {
     SetFailure("openvpn_profile_rejected");
     return false;
   }
@@ -726,60 +893,68 @@ static bool ConnectLocked(const OpenVpnActivationInput& a) {
   // tunnel routes extend (exclusion) or replace (inclusion) the full-tunnel
   // routes the activation contract later requires on the adapter.
   const auto& split = a.protection.split;
-  const bool split_active = split.active();
-  const bool split_include = split.mode == fuzevpn::SplitTunnelMode::include;
-  std::string split_directives;
-  if (split_active) {
+  if (split.active()) {
     std::vector<std::string> split_routes;
-    split_directives = fuzevpn::OpenVpnSplitTunnelDirectives(
+    split_directives_ = fuzevpn::OpenVpnSplitTunnelDirectives(
         split, fuzevpn::SplitTunnelHostPrefixes(a.dns),
         fuzevpn::SplitTunnelHostPrefixes({a.endpoint}), a.ipv6_enabled, &split_routes);
-    if (!openvpn::Win::SetActivationContractRoutes(split_routes, !split_include,
-                                                   &network_contract)) {
+    if (!openvpn::Win::SetActivationContractRoutes(
+            split_routes, split.mode != fuzevpn::SplitTunnelMode::include, &network_contract_)) {
       SetFailure("openvpn_profile_rejected");
       return false;
     }
   }
-  std::string certificate, ca_certificates, tls_crypt_v2;
-  const auto erase_remote_material = [&]() {
-    Erase(&certificate);
-    Erase(&ca_certificates);
-    Erase(&tls_crypt_v2);
-  };
-  if (!CanonicalizeCertificates(a.certificate_pem, false, &certificate) ||
-      !CanonicalizeCertificates(a.ca_certificate_pem, true, &ca_certificates) ||
-      !NormalizeTlsCryptV2Key(a.tls_crypt_v2_client_key, &tls_crypt_v2)) {
+  if (!CanonicalizeCertificates(a.certificate_pem, false, &certificate_) ||
+      !CanonicalizeCertificates(a.ca_certificate_pem, true, &ca_certificates_) ||
+      !NormalizeTlsCryptV2Key(a.tls_crypt_v2_client_key, &tls_crypt_v2_)) {
     erase_remote_material();
     SetFailure("openvpn_profile_rejected");
     return false;
   }
-  Identity identity;
-  bool pending_identity = false;
-  const std::string user = ProtectedStoreUserId();
+  user_ = ProtectedStoreUserId();
   std::string current_account;
-  if (user.empty() || !ReadMatchingIdentity(certificate, &identity, &pending_identity) ||
+  if (user_.empty() || !ReadMatchingIdentity(certificate_, &identity_, &pending_identity_) ||
       !ReadProtectedValue("wireguard_account_id", &current_account) ||
-      current_account != identity.account) {
+      current_account != identity_.account) {
     erase_remote_material();
     SetFailure("openvpn_local_identity_failed");
     return false;
   }
+  return true;
+}
+
+// BEGIN CoreProtectionMachine: one call per member, nothing else.
+bool CoreProtectionMachine::PrepareProtection() {
   // Flutter normally arms this policy before its first control-plane request.
-  // Repeat the operation inside the privileged engine so reconnects and older
-  // callers cannot reach driver setup, tunnel teardown, or transport startup
-  // without a matching prepared policy. Later failures deliberately retain it
-  // until an explicit disconnect.
-  if (!PrepareNetworkProtection(NetworkProtectionOwner::open_vpn,
-                                a.protection)) {
-    erase_remote_material();
-    SetFailure("network_protection_failed");
+  // The engine repeats it (see RunOpenVpnConnectAttempt); failure keeps
+  // whatever policy is already in place.
+  if (!protection || !PrepareNetworkProtection(NetworkProtectionOwner::open_vpn, *protection))
     return false;
-  }
-  if (!EnsureBundledOpenVpnDcoDriver()) {
-    erase_remote_material();
-    SetFailure(OpenVpnDcoDriverRestartRequired() ? "openvpn_driver_restart_required" : "openvpn_adapter_failed");
-    return false;
-  }
+  return true;
+}
+bool CoreProtectionMachine::EnsureDriver() { return EnsureBundledOpenVpnDcoDriver(); }
+bool CoreProtectionMachine::DriverRestartRequired() { return OpenVpnDcoDriverRestartRequired(); }
+bool CoreProtectionMachine::StopEngine() { return Stop(); }
+// Client::event, once CONNECTED reports the engine's adapter.
+bool CoreProtectionMachine::PromoteProtection(std::uint64_t interface_luid) {
+  return protection &&
+      PromoteNetworkProtection(NetworkProtectionOwner::open_vpn, interface_luid, *protection);
+}
+// OpenVpnCoreDisconnect only, after a complete stop.
+bool CoreProtectionMachine::ReleaseProtection() {
+  // Best effort, as for WireGuard: never keeps the tunnel or its policy up.
+  fuzevpn::StopSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
+  return DisableNetworkProtection(NetworkProtectionOwner::open_vpn);
+}
+// END CoreProtectionMachine
+
+// Builds the profile text; the remote material is wiped once it is inlined.
+// The shared binding then stops the previous session completely.
+void CoreConnectAttempt::BuildProfile() {
+  const auto& a = a_;
+  const auto& split = a.protection.split;
+  const bool split_active = split.active();
+  const bool split_include = split.mode == fuzevpn::SplitTunnelMode::include;
   // The inline <tls-crypt-v2> block below is the complete client directive.
   // A bare `tls-crypt-v2` line has no key argument and can make OpenVPN Core
   // reject this generated profile before it opens its UDP socket.
@@ -790,10 +965,16 @@ static bool ConnectLocked(const OpenVpnActivationInput& a) {
   if (!split_include) {
     profile += "redirect-gateway def1";
     if (a.ipv6_enabled) profile += " ipv6";
-    // OpenVPN's own block-local WFP lives in a separate sublayer, where its
-    // block would override the split exceptions. While split tunneling is
-    // active, the service policy alone is the kill switch.
-    if (a.protection.kill_switch && !split_active) profile += " block-local";
+    // block-local confines IPv4 to the tunnel while it is configured, with or
+    // without the kill switch: a hostile LAN announcing an on-link subnet or
+    // DHCP option 121 routes more specific than def1's /1 routes cannot pull
+    // traffic out of the tunnel (TunnelVision). Its WFP filters live in the
+    // engine's dynamic session and vanish with the tunnel, so a disabled kill
+    // switch still leaves the network open once disconnected.
+    // OpenVPN's block lives in a separate sublayer, where it would override
+    // the split exceptions. While split tunneling is active, the service
+    // policy alone confines the tunnel and keeps excluded LAN ranges usable.
+    if (!split_active) profile += " block-local";
     profile += "\n";
   }
   if (a.protection.dns_protection)
@@ -805,77 +986,78 @@ static bool ConnectLocked(const OpenVpnActivationInput& a) {
     profile += split_active ? "pull-filter ignore \"block-ipv6\"\n" : "block-ipv6\n";
     profile += "pull-filter ignore \"route-ipv6\"\npull-filter ignore \"ifconfig-ipv6\"\n";
   }
-  profile += split_directives;
+  profile += split_directives_;
   for (const auto& dns : a.dns) profile += "dhcp-option DNS " + dns + "\n";
   profile += "data-ciphers ";
   for (size_t i=0;i<a.ciphers.size();++i) { if (i) profile += ':'; profile += a.ciphers[i]; }
-  profile += "\n<ca>\n" + ca_certificates + "</ca>\n<cert>\n" + certificate +
-      "</cert>\n<key>\n" + identity.key + "</key>\n<tls-crypt-v2>\n" + tls_crypt_v2 +
-      "</tls-crypt-v2>\n";
+  // Append the key material without temporaries and after a single up-front
+  // reservation: neither a concatenation temporary nor a growing reallocation
+  // may free an unwiped copy of the private or tls-crypt-v2 key.
+  const std::string_view inline_material[] = {
+      "\n<ca>\n", ca_certificates_, "</ca>\n<cert>\n", certificate_,
+      "</cert>\n<key>\n", identity_.key, "</key>\n<tls-crypt-v2>\n", tls_crypt_v2_,
+      "</tls-crypt-v2>\n"};
+  size_t profile_size = profile.size();
+  for (const auto part : inline_material) profile_size += part.size();
+  profile.reserve(profile_size);
+  for (const auto part : inline_material) profile.append(part);
+  profile_ = std::move(profile);  // the buffer moves: no second copy of the keys
+  // identity_.key is still needed by PendingToActive; its destructor wipes it.
   erase_remote_material();
-  if (!Stop()) { Erase(&profile); return false; }
-  diagnostic_user = user;
+}
+
+bool CoreConnectAttempt::StartAttempt() {
+  diagnostic_user = user_;
   retained_diagnostic = {};
   diagnostic_tick = 0;
-  client = std::make_unique<Client>(a.protection);
-  {
-    fuzevpn::SplitTunnelDomainSession split_domains;
-    split_domains.owner = NetworkProtectionOwner::open_vpn;
-    split_domains.policy = a.protection.split;
-    split_domains.vpn_dns = a.dns;
-    split_domains.endpoints = {a.endpoint};
-    split_domains.tunnel_ipv6 = a.ipv6_enabled;
-    client->SetSplitDomains(std::move(split_domains));
-  }
-  openvpn::ClientAPI::Config config; config.content = std::move(profile); config.protoVersionOverride = 4; config.compressionMode = "no"; config.dco = true;
-  const auto eval = client->eval_config(config); if (eval.error || !eval.autologin) { Erase(&config.content); client.reset(); SetFailure("openvpn_profile_rejected"); return false; }
+  client = std::make_unique<Client>(a_.protection);
+  client->SetSplitDomains(SplitDomainSession(a_));
+  openvpn::ClientAPI::Config config; config.content = std::move(profile_); config.protoVersionOverride = 4; config.compressionMode = "no"; config.dco = true;
+  Erase(&profile_);  // moved-from: wipes whatever allocation it may still own
+  const auto eval = client->eval_config(config);
+  // eval_config keeps its own parsed options; connect() never reads Config.
+  // Wipe this inline copy of the keys now instead of for the tunnel lifetime.
+  Erase(&config.content);
+  if (eval.error || !eval.autologin) { client.reset(); return false; }
   Client* const connecting_client = client.get();
-  connecting_client->commands->activation_network = std::move(network_contract);
+  connecting_client->commands->activation_network = std::move(network_contract_);
   connecting_client->commands->connection_deadline = GetTickCount64() + 25000;
   // Engine timing includes transport, tunnel setup and WFP promotion, but not
   // API enrollment, bundled-driver validation or the previous tunnel's stop.
-  const auto engine_started = GetTickCount64();
-  thread = std::thread([connecting_client, config = std::move(config)]() mutable {
+  engine_started_ = GetTickCount64();
+  thread = std::thread([connecting_client]() {
     fuzevpn::ScopedOpenVpnDiagnosticState diagnostic_scope(&connecting_client->diagnostics);
     fuzevpn_diagnostics::ScopedNetworkExpectationCapture network_scope(&connecting_client->network_configuration);
     openvpn::Win::ScopedCommandControl command_scope(connecting_client->commands.get());
     connecting_client->RunWorker([&] { return connecting_client->connect(); });
-    Erase(&config.content);
   });
-  const bool engine_connected = client->Wait();
-  const auto engine_connect_ms = GetTickCount64() - engine_started;
-  if (!engine_connected) {
-    const bool worker_exception = client->WorkerFailed();
-    if (worker_exception) SetFailure("openvpn_connection_failed");
-    const std::string progress = OpenVpnCoreFailureCode();
-    const auto first_action = client->commands->first_failed_action.load();
-    const bool command_failed = client->commands->command_failed.load();
-    const unsigned postcondition_failures = client->commands->postcondition_failures.load();
-    WriteConnectionDiagnostic(client->diagnostics.Snapshot(),
-        *client->commands, progress, engine_connect_ms, false, worker_exception);
-    if (!Stop()) return false;
-    const char* classified = worker_exception ? nullptr : fuzevpn::ClassifyOpenVpnAttemptFailure(
-        progress, first_action, command_failed, postcondition_failures);
-    SetFailure(classified ? classified : progress.c_str());
-    return false;
-  }
-  if (pending_identity && !PendingToActive(identity)) {
-    WriteConnectionDiagnostic(client->diagnostics.Snapshot(),
-        *client->commands, "openvpn_local_identity_failed", engine_connect_ms, false);
-    if (!Stop()) return false;
-    SetFailure("openvpn_local_identity_failed");
-    return false;
-  }
-  reconnect_cache.reset();
-  reconnect_cache.emplace();
-  reconnect_cache->activation = a;
-  reconnect_cache->binding = {user, identity.account, identity.csr, identity.device};
-  WriteConnectionDiagnostic(client->diagnostics.Snapshot(),
-      *client->commands, "none", engine_connect_ms, true);
-  client->diagnostic_connected_at = GetTickCount64();
-  retained_diagnostic.cleanup_state = "not_requested";
   return true;
 }
+
+std::string CoreConnectAttempt::AttemptFailure(bool worker_exception) {
+  const std::string progress = OpenVpnCoreFailureCode();
+  const auto first_action = client->commands->first_failed_action.load();
+  const bool command_failed = client->commands->command_failed.load();
+  const unsigned postcondition_failures = client->commands->postcondition_failures.load();
+  WriteConnectionDiagnostic(client->diagnostics.Snapshot(),
+      *client->commands, progress, engine_connect_ms_, false, worker_exception);
+  const char* classified = worker_exception ? nullptr : fuzevpn::ClassifyOpenVpnAttemptFailure(
+      progress, first_action, command_failed, postcondition_failures);
+  return classified ? std::string(classified) : progress;
+}
+
+void CoreConnectAttempt::Commit() {
+  reconnect_cache.reset();
+  reconnect_cache.emplace();
+  reconnect_cache->activation = a_;
+  reconnect_cache->binding = {user_, identity_.account, identity_.csr, identity_.device};
+  WriteConnectionDiagnostic(client->diagnostics.Snapshot(),
+      *client->commands, "none", engine_connect_ms_, true);
+  client->diagnostic_connected_at = GetTickCount64();
+  retained_diagnostic.cleanup_state = "not_requested";
+}
+}  // namespace
+
 bool OpenVpnCoreConnect(const OpenVpnActivationInput& activation) {
   std::lock_guard<std::mutex> lock(core_mutex);
   return ConnectLocked(activation);
@@ -973,23 +1155,49 @@ bool OpenVpnCoreSuspendForMigration() { std::lock_guard<std::mutex> lock(core_mu
 bool OpenVpnCoreDisconnect() {
   std::lock_guard<std::mutex> lock(core_mutex);
   reconnect_cache.reset();
-  if (!Stop()) return false;
-  // Best effort, as for WireGuard: never keeps the tunnel or its policy up.
-  fuzevpn::StopSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
-  if (!DisableNetworkProtection(NetworkProtectionOwner::open_vpn)) {
-    SetFailure("network_protection_failed");
-    return false;
-  }
-  return true;
+  CoreProtectionMachine machine;
+  return fuzevpn::RunOpenVpnMachineDisconnect(machine, [](const char* code) { SetFailure(code); });
 }
 bool OpenVpnCoreDeleteIdentity() { std::lock_guard<std::mutex> lock(core_mutex); reconnect_cache.reset(); if (!Stop()) return false; const bool active = DeleteIdentity(false); const bool pending = DeleteIdentity(true); return active && pending; }
+
+namespace {
+// openvpn::Win::RecoverOrphanedRoutes with one NRPT owner probe (and so one
+// process-list snapshot) for the whole journal: a journal owner whose PID was
+// reused by a process this runtime cannot open is identified from the kernel
+// process list (no handle needed) instead of keeping its routes until Windows
+// restarts. A matching or unprovable owner keeps its routes (fail closed).
+// ReclaimOrphanedDcoAdapter uses the same probe through
+// FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE.
+void RecoverOrphanedJournalRoutes(fuzevpn::NrptOwnerProber& owner_probe) noexcept {
+  try {
+    std::vector<openvpn::Win::JournalEntry> entries;
+    if (!openvpn::Win::ReadNetworkJournal(&entries)) return;
+    const auto self = openvpn::Win::CurrentJournalOwner();
+    for (auto& entry : entries) {
+      if (entry.owner == self) continue;
+      if (owner_probe(entry.owner.pid, entry.owner.created) != fuzevpn::NrptOwnerState::orphaned)
+        continue;
+      if (!openvpn::Win::RemoveJournalRoutes(entry)) continue;
+      // An adapter that is gone or already clean leaves nothing to reclaim.
+      NET_IFINDEX index = 0;
+      NET_LUID luid{};
+      if (entry.adapter) luid.Value = *entry.adapter;
+      if (!entry.adapter || ConvertInterfaceLuidToIndex(&luid, &index) != NO_ERROR ||
+          openvpn::Win::DcoAdapterNetworkStateReusable(index))
+        openvpn::Win::DeleteJournalOwner(entry);
+    }
+  } catch (...) {
+  }
+}
+}  // namespace
 
 bool OpenVpnCoreRecoverNetworkState() {
   std::lock_guard<std::mutex> lock(core_mutex);
   if (client || thread.joinable() || pending_cleanup) return false;
+  fuzevpn::NrptOwnerProber nrpt_owner;
   // Routes a runtime that ended abnormally left behind, such as split-tunnel
   // exclusions on the physical interface. Best effort: never blocks startup.
-  openvpn::Win::RecoverOrphanedRoutes();
+  RecoverOrphanedJournalRoutes(nrpt_owner);
   bool success = true, changed = false;
   for (const wchar_t* path : {openvpn::Win::Reg::gpol_nrpt_subkey,
                               openvpn::Win::Reg::local_nrpt_subkey}) {
@@ -1007,16 +1215,18 @@ bool OpenVpnCoreRecoverNetworkState() {
       if (status != ERROR_SUCCESS) { success = false; break; }
       names.emplace_back(name, length);
     }
+    // The rule name records its owner's PID and creation time. A PID reused by
+    // a process this runtime cannot open is identified from the kernel process
+    // list (no handle needed), so its stale rule is still removed.
     success = openvpn::Win::RecoverNrptSessions(names,
-      [](const openvpn::Win::NrptSession& session) {
+      [&nrpt_owner](const openvpn::Win::NrptSession& session) {
         using State = openvpn::Win::NrptProcessState;
-        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, session.pid);
-        if (!process) return GetLastError() == ERROR_INVALID_PARAMETER ? State::orphaned : State::unavailable;
-        const auto created = openvpn::Win::ProcessCreationValue(process);
-        const auto exited = WaitForSingleObject(process, 0);
-        CloseHandle(process);
-        if (!created || exited == WAIT_FAILED) return State::unavailable;
-        return exited == WAIT_OBJECT_0 || created != session.created ? State::orphaned : State::matching_live;
+        switch (nrpt_owner(session.pid, session.created)) {
+          case fuzevpn::NrptOwnerState::matching_live: return State::matching_live;
+          case fuzevpn::NrptOwnerState::orphaned: return State::orphaned;
+          case fuzevpn::NrptOwnerState::unavailable: break;
+        }
+        return State::unavailable;
       }, [&](const std::wstring& name) {
         const auto status = RegDeleteTreeW(key, name.c_str());
         if (status == ERROR_SUCCESS) changed = true;

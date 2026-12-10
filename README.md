@@ -22,20 +22,29 @@ for signed packages. Each release provides x64 and ARM64 installers (`.exe` and
 installation. Keep the portable folder intact, including its notices, licences
 and driver files. Verify downloads against the checksums provided with the release.
 
-Version 1.0.8 adds browser account sign-in and centred Windows icons without an
-added outline. Version 1.0.7 adds complete diagnostics, Windows trust-chain recovery
-and clearer subscription and local error handling. Version 1.0.6 is the initial public
-source snapshot. Its original signed packages are
-published unchanged. Their corresponding third-party sources and licences
-remain included or are provided as companion release assets. ARM64 packages
-have been compiled and checked for architecture and signatures; this snapshot
-does not claim validation on a physical ARM64 device.
+The supported release line is 1.3.x (see [SECURITY.md](SECURITY.md)). It adds
+IP-based split tunnelling, the account's DNS ad blocker, traffic volume while
+connected, location filters, browser account sign-in and complete diagnostics
+to the features above. The source tree after 1.3.1 also contains the
+remediation of the 1.3.1 security review: kill-switch coverage of forwarded
+traffic (WSL2, Hyper-V, connection sharing), tunnel confinement without the
+kill switch, server checks in the Windows service, shared-PC release and
+updated dependencies. See
+[the remediation status](docs/audit-1.3.1-remediation.md).
+
+Version 1.0.6 was the initial public source snapshot; its original signed
+packages are published unchanged. Not every published version has a source
+tag; [LICENSING.md](LICENSING.md) lists them. Third-party corresponding
+sources and licences are included in each package or provided as companion
+release assets. ARM64 packages are compiled and checked for architecture and
+signatures; CI runs the native tests on an ARM64 runner, but no release
+claims validation on a physical ARM64 device.
 
 ## Development
 
-Flutter 3.44.9 and Dart 3.12.2 are the pinned SDK versions. On an x64 Windows build host, install
+Flutter 3.47.9 and Dart 3.13.7 are the pinned SDK versions. On an x64 Windows build host, install
 Git and Visual Studio 2026 with C++ tools and a Windows SDK. Add the ARM64 C++
-tools for ARM64 builds. WiX installer builds additionally require .NET 9.
+tools for ARM64 builds. WiX installer builds additionally require .NET 10.
 The build scripts cross-compile ARM64 packages from the x64 host.
 
 ```powershell
@@ -53,12 +62,15 @@ test commands, and [distribution](docs/distribution.md) for package policies.
 | Guide | Contents |
 | --- | --- |
 | [Architecture](docs/architecture.md) | Flutter, native processes, storage and network protection |
+| [Network protection](docs/network-protection-recovery.md) (French) | Kill switch, forwarded traffic, split tunnelling, shared PCs and recovery |
+| [Server authorization](docs/server-authorization.md) (French) | Checks made by the Windows service and the signed-configuration contract for the backend |
 | [Development](docs/development.md) | Prerequisites, bootstrap, builds and tests |
 | [Distribution](docs/distribution.md) | Installed and portable packages, signatures and updates |
 | [Signed releases](docs/releasing.md) | Complete x64/ARM64 production build, signing and package verification |
 | [Diagnostics](docs/diagnostics.md) | Local traces, consent and safe bug reports |
 | [Localization](docs/localization.md) | Catalogs, generation and translation checks |
-| [Licensing](LICENSING.md) | MPL-2.0 scope, third-party licences and trademarks |
+| [Licensing](LICENSING.md) | MPL-2.0 scope, third-party licences, source tags and trademarks |
+| [1.3.1 audit remediation](docs/audit-1.3.1-remediation.md) (French) | Status of every finding of the 1.3.1 security review |
 
 Contributions are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).

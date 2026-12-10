@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+
 import 'diagnostics_support.dart';
 
 /// Local complete-report trace references. These do not expand the version-1
@@ -247,6 +248,9 @@ String diagnosticCode(String value) {
     'network_unreachable' => 'network_error',
     'api_resolver_invalid_response' => 'native_operation_failed',
     'openvpn_client_certificate_rejected' => 'certificate_invalid',
+    // The service refused an identity change (sign-in, account change)
+    // under a live tunnel or protection: the user must disconnect first.
+    'tunnel_active' => 'login_requires_disconnect',
     _ => value,
   };
   return diagnosticCodes.contains(canonical) ? canonical : 'unknown_error';
@@ -580,9 +584,8 @@ String newDiagnosticId() {
 
 bool isDiagnosticId(Object? value) =>
     value is String &&
-    RegExp(
-      r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-    ).hasMatch(value) &&
+    RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        .hasMatch(value) &&
     value != '00000000-0000-0000-0000-000000000000';
 
 class DiagnosticReceipt {
@@ -1034,9 +1037,8 @@ DateTime _date(Object? value) {
       ).hasMatch(value)) {
     _invalid();
   }
-  final fields = RegExp(
-    r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})',
-  ).firstMatch(value)!;
+  final fields = RegExp(r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})')
+      .firstMatch(value)!;
   final numbers = List.generate(6, (i) => int.parse(fields.group(i + 1)!));
   final calendar = DateTime.utc(numbers[0], numbers[1], numbers[2]);
   if (numbers[1] < 1 ||
@@ -1111,8 +1113,8 @@ Map<String, Object?> _jsonCopy(Map<String, Object?> value) =>
 List<Object?> _jsonCopyList(List<Map<String, Object?>> value) =>
     (jsonDecode(jsonEncode(value)) as List).cast<Object?>();
 Object? _freeze(Object? value) => switch (value) {
-  Map value => _freezeMap(Map<String, Object?>.from(value)),
-  List value => List<Object?>.unmodifiable(value.map(_freeze)),
+  final Map value => _freezeMap(Map<String, Object?>.from(value)),
+  final List value => List<Object?>.unmodifiable(value.map(_freeze)),
   _ => value,
 };
 Map<String, Object?> _freezeMap(Map<String, Object?> value) =>

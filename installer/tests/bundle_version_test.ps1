@@ -8,16 +8,16 @@ function Block([string]$Key, [byte[]]$Data, [bool]$Text, [byte[][]]$Children = @
   $stream = [IO.MemoryStream]::new()
   $writer = [IO.BinaryWriter]::new($stream)
   try {
-    $writer.Write([ushort]0)
-    $writer.Write([ushort]($Data.Length / $(if ($Text) { 2 } else { 1 })))
-    $writer.Write([ushort][int]$Text)
+    $writer.Write([uint16]0)
+    $writer.Write([uint16]($Data.Length / $(if ($Text) { 2 } else { 1 })))
+    $writer.Write([uint16][int]$Text)
     $writer.Write([Text.Encoding]::Unicode.GetBytes($Key + [char]0))
     while ($stream.Position % 4) { $writer.Write([byte]0) }
     $writer.Write($Data)
     while ($stream.Position % 4) { $writer.Write([byte]0) }
     foreach ($child in $Children) { $writer.Write($child); while ($stream.Position % 4) { $writer.Write([byte]0) } }
     $size = $stream.Length
-    $stream.Position = 0; $writer.Write([ushort]$size)
+    $stream.Position = 0; $writer.Write([uint16]$size)
     return ,$stream.ToArray()
   } finally { $writer.Dispose(); $stream.Dispose() }
 }

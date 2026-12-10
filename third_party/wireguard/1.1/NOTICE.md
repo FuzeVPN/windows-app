@@ -16,8 +16,15 @@ Source commit: f0605c3e3dcc5ff801e19158fd6255378b99e17c
 Source archive: wireguard-windows-1.1.1-source.zip
 Distribution path: licenses/wireguard-windows-1.1.1-source.zip
 Build target: embeddable-dll-service/build.bat (unmodified)
-Go compiler: 1.27.1, SHA-256 a3911b5e0e1b1053f25ed0675f4c1c6aad1e2bfcf253df2b9be4caabd2edd95d
+Go compiler: 1.27.4, SHA-256 178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e
 LLVM-MinGW compiler: 20260311 UCRT x86_64, SHA-256 dd4c67d98959479c7be2fb6709ba074475991590848cb9d0eb2620be06b182e1
+Toolchain note: the v1.1.1 build script pins Go 1.27.1. FuzeVPN prepares the
+same `.deps` layout from the official go1.27.4.windows-amd64.zip (digest from
+https://go.dev/dl/?mode=json&include=all) and the script's LLVM-MinGW archive,
+then runs the unmodified embeddable-dll-service/build.bat. The same procedure
+with Go 1.27.1 reproduced the previous tunnel.dll files byte-for-byte, and two
+clean Go 1.27.4 builds produced identical files. Module dependencies are
+unchanged and verified through go.sum.
 Architectures: amd64 (PE 0x8664), arm64 (PE 0xAA64)
 Exported service entry point: WireGuardTunnelService
 

@@ -119,6 +119,19 @@ void main() {
       expect(controller.activeProtocol, VpnProtocol.wireGuard);
       clock.advance(const Duration(seconds: 11));
 
+      // A hint is no evidence against a tunnel the runtime reports up: a
+      // healthy tunnel is never torn down and rebuilt for it.
+      for (var event = 0; event < 3; event++) {
+        await window.emit(WindowsConnectivityEvent.networkAvailable);
+      }
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(wireGuard.connectCalls, 0);
+      expect(controller.vpnStatus, VpnStatus.connected);
+
+      // The runtime reports the tunnel down before the health monitor has
+      // confirmed it: the hints then reconnect it, once.
+      wireGuard.connected = false;
       await window.emit(WindowsConnectivityEvent.networkAvailable);
       await window.emit(WindowsConnectivityEvent.networkAvailable);
       await window.emit(WindowsConnectivityEvent.networkAvailable);
@@ -207,6 +220,8 @@ void main() {
     await controller.initialize();
     clock.advance(const Duration(seconds: 11));
 
+    // Only a tunnel the runtime reports down is reconnected on a hint.
+    wireGuard.connected = false;
     await window.emit(WindowsConnectivityEvent.networkAvailable);
     await tester.pump(const Duration(seconds: 3));
     await pumpNativeRecovery(tester);
@@ -1551,6 +1566,14 @@ class _RecoveryApi extends ApiClient {
 
 class _RecoveryWireGuard extends WireGuardBridge
     with NativeProtectionStatusFixture {
+  @override
+  Future<bool> isAmneziaWgAvailable() async => false;
+
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   _RecoveryWireGuard({this.trace});
 
   final List<String>? trace;
@@ -1620,6 +1643,11 @@ class _RecoveryWireGuard extends WireGuardBridge
 
 class _RecoveryOpenVpn extends OpenVpnBridge
     with NativeProtectionStatusFixture {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   _RecoveryOpenVpn({this.trace});
 
   final List<String>? trace;

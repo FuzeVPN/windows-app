@@ -6,6 +6,82 @@ import 'package:flutter/services.dart';
 
 enum WindowsConnectivityEvent { networkAvailable, systemResumed }
 
+/// Outcome of [RuntimeReleaseBridge.releaseRuntimeAsAdministrator].
+enum RuntimeReleaseStatus {
+  /// The service disconnected both protocols and released the other
+  /// account's runtime and persistent kill switch.
+  released,
+
+  /// The administrator prompt (UAC) was declined.
+  cancelled,
+
+  /// The credentials given are not those of an elevated administrator.
+  refused,
+
+  /// Not available here (portable copy).
+  unsupported,
+
+  /// The service is unreachable or untrusted, or another release runs.
+  failed,
+}
+
+/// Lets an administrator release a VPN runtime (and its persistent kill
+/// switch) that another Windows account left engaged on this PC. The
+/// service shows a UAC prompt parented to the FuzeVPN window and relaunches
+/// the signed interface elevated; only this explicit action releases
+/// another account's runtime.
+class RuntimeReleaseBridge {
+  const RuntimeReleaseBridge();
+
+  // The window channel owns the UAC prompt's parent window; the WireGuard
+  // channel is the service contract's other route, used by an interface
+  // whose window channel does not route the call.
+  static const _windowChannel = MethodChannel('fuzevpn/window');
+  static const _wireGuardChannel = MethodChannel(
+    'com.fuzevpn/windows_wireguard',
+  );
+
+  Future<({RuntimeReleaseStatus status, int? windowsError})>
+  releaseRuntimeAsAdministrator() async {
+    if (!Platform.isWindows) {
+      return (status: RuntimeReleaseStatus.unsupported, windowsError: null);
+    }
+    try {
+      Object? result;
+      try {
+        result = await _windowChannel.invokeMethod<Object?>(
+          'releaseRuntimeAsAdministrator',
+        );
+      } on MissingPluginException {
+        // Never answered by the window channel: nothing was started there.
+        result = await _wireGuardChannel.invokeMethod<Object?>(
+          'releaseRuntimeAsAdministrator',
+        );
+      }
+      final map = result is Map ? result : const {};
+      final error = map['win32_error'];
+      final status = switch (map['status']) {
+        'released' => RuntimeReleaseStatus.released,
+        'cancelled' => RuntimeReleaseStatus.cancelled,
+        'refused' => RuntimeReleaseStatus.refused,
+        'unsupported' => RuntimeReleaseStatus.unsupported,
+        _ => RuntimeReleaseStatus.failed,
+      };
+      return (status: status, windowsError: error is int ? error : null);
+    } on MissingPluginException {
+      // An interface without the native route: nothing was released.
+      return (status: RuntimeReleaseStatus.unsupported, windowsError: null);
+    } on PlatformException catch (error) {
+      final details = error.details;
+      final code = details is Map ? details['win32_error'] : null;
+      return (
+        status: RuntimeReleaseStatus.failed,
+        windowsError: code is int ? code : null,
+      );
+    }
+  }
+}
+
 class WindowBridge {
   const WindowBridge();
 
@@ -85,10 +161,13 @@ class WindowBridge {
   static Future<void> Function(WindowsConnectivityEvent event)?
   _connectivityHandler;
   static Future<void> Function()? _closeRequestHandler;
+  static Future<void> Function()? _sessionEndingHandler;
 
   static void _syncNativeEventHandler() {
     _channel.setMethodCallHandler(
-      _connectivityHandler == null && _closeRequestHandler == null
+      _connectivityHandler == null &&
+              _closeRequestHandler == null &&
+              _sessionEndingHandler == null
           ? null
           : _handleNativeEvent,
     );
@@ -110,6 +189,48 @@ class WindowBridge {
         // The confirmation may stay open for a long time: the native call
         // never waits for it, and a failure there never reaches Windows.
         unawaited(Future<void>.sync(handler).catchError((Object _) {}));
+      case 'sessionEnding':
+        // Answered once the handler has decided: it calls
+        // [beginSessionEndCleanup] first when a cleanup must run, and
+        // Windows then waits for [endSessionEndCleanup] within a deadline.
+        final handler = _sessionEndingHandler;
+        if (handler == null) return;
+        try {
+          await handler();
+        } catch (_) {
+          // The session ends anyway; the answer only ends the native wait.
+        }
+    }
+  }
+
+  /// Registers what runs when Windows ends the session (sign-out, restart,
+  /// shutdown). [handler] must return quickly: it starts its cleanup and
+  /// announces it with [beginSessionEndCleanup] before returning.
+  void setSessionEndingHandler(Future<void> Function()? handler) {
+    if (!Platform.isWindows) return;
+    _sessionEndingHandler = handler;
+    _syncNativeEventHandler();
+  }
+
+  /// Windows keeps the session open, showing [reason], until
+  /// [endSessionEndCleanup] or a native deadline.
+  Future<void> beginSessionEndCleanup(String reason) async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('beginSessionEndCleanup', {
+        'reason': reason,
+      });
+    } on PlatformException {
+      // Without a block reason the cleanup still runs, best effort.
+    }
+  }
+
+  Future<void> endSessionEndCleanup() async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('endSessionEndCleanup');
+    } on PlatformException {
+      // The native deadline ends the wait.
     }
   }
 

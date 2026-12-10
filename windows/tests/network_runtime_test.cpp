@@ -165,8 +165,10 @@ void NetworkProtectionPolicy() {
   Check(prepared.permit_engine && prepared.permit_ui &&
             !prepared.permit_system_dns && !prepared.permit_tunnel,
         "prepared policy never permits the shared system DNS proxy");
-  Check(prepared.block_ipv4 && prepared.block_ipv6,
-        "prepared policy blocks IPv4 and IPv6");
+  Check(prepared.block_ipv4 && prepared.block_ipv6 && prepared.block_forwarding,
+        "prepared policy blocks IPv4, IPv6 and forwarded traffic");
+  Check(prepared.persistent_baseline && prepared.boot_time_blocks,
+        "the kill switch baseline persists and covers the boot");
 
   const auto tunnel =
       fuzevpn::BuildNetworkProtectionFilterPlan(false, options);
@@ -178,10 +180,19 @@ void NetworkProtectionPolicy() {
   selective.kill_switch = false;
   const auto selective_tunnel =
       fuzevpn::BuildNetworkProtectionFilterPlan(false, selective);
-  Check(!selective_tunnel.permit_system_dns &&
-            !selective_tunnel.block_ipv4 && selective_tunnel.block_dns &&
-            selective_tunnel.block_udp && selective_tunnel.block_ipv6,
-        "kill switch off keeps final DNS WebRTC and IPv6 protections");
+  // TunnelVision: a tunnel confines IPv4, IPv6 and forwarded traffic whatever
+  // the kill switch; without it nothing persists or survives the runtime.
+  Check(!selective_tunnel.permit_system_dns && selective_tunnel.permit_tunnel &&
+            selective_tunnel.block_ipv4 && selective_tunnel.block_ipv6 &&
+            selective_tunnel.block_forwarding,
+        "kill switch off still confines the tunnel phase");
+  Check(!selective_tunnel.persistent_baseline && !selective_tunnel.boot_time_blocks,
+        "kill switch off persists nothing");
+  const auto selective_prepared =
+      fuzevpn::BuildNetworkProtectionFilterPlan(true, selective);
+  Check(!selective_prepared.block_ipv4 && !selective_prepared.block_forwarding &&
+            !selective_prepared.persistent_baseline,
+        "kill switch off guards no connection attempt");
 
   fuzevpn::NetworkProtectionLifecycle selective_lifecycle;
   selective_lifecycle.ActivateTunnel(NetworkProtectionOwner::open_vpn, selective);

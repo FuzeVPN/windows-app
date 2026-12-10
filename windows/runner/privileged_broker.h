@@ -63,6 +63,29 @@ bool InitializePrivilegedCallDispatcher(HWND window);
 void ProcessPrivilegedCallCompletions();
 // Must run on the platform thread, before the Flutter engine is destroyed.
 void ShutdownPrivilegedCallDispatcher();
+
+// Platform thread. Asks the installed service, out of band (never queued
+// behind the request in flight), to interrupt the connect being dispatched
+// for this Windows account. Succeeds with {"cancelled": bool}; false when
+// nothing was in flight or no cancellation channel exists (portable mode, an
+// older service). The cancelled connect then fails like a timeout and keeps
+// its fail-closed policy until the Disconnect the UI sends next.
+void RequestPrivilegedConnectCancellation(
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+
+// Platform thread. Shared-PC recovery: relaunches this signed UI elevated
+// (UAC prompt) with --fuzevpn-release-runtime, which asks the service to
+// disconnect and release a runtime that another Windows account owns. The
+// service grants it only to an elevated BUILTIN\Administrators token.
+// Succeeds with {"status": "released" | "cancelled" | "refused" |
+// "unsupported" | "failed", "win32_error": int}.
+void RequestElevatedRuntimeRelease(
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+
+// Called first by the UI entry point: runs the elevated release helper
+// without any window or Flutter engine and returns its exit code (0 released,
+// 5 refused or not elevated, 50 portable, other Windows errors otherwise).
+std::optional<int> RunElevatedRuntimeReleaseIfRequested();
 #endif
 
 // Best-effort lifecycle cleanup used after both tunnel engines are stopped.

@@ -91,12 +91,16 @@ public static class FuzeBundleVersionResource {
             }
             int found = -1;
             for (int i = 0; i <= image.Length - original.Length; i++) {
-                if (image[i] != original[0] || !image.AsSpan(i, original.Length).SequenceEqual(original)) continue;
+                // Plain loop: Add-Type under Windows PowerShell 5.1 compiles
+                // against .NET Framework, which has no Span extensions.
+                int matched = 0;
+                while (matched < original.Length && image[i + matched] == original[matched]) matched++;
+                if (matched != original.Length) continue;
                 if (found >= 0) throw new InvalidDataException("Ambiguous version resource location.");
                 found = i;
             }
             if (found < 0) throw new InvalidDataException("Version resource not found in bundle bytes.");
-            file.Position = found; file.Write(normalized); file.Flush(true);
+            file.Position = found; file.Write(normalized, 0, normalized.Length); file.Flush(true);
         }
         return changes;
     }

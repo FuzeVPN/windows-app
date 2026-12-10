@@ -27,12 +27,15 @@ inline bool FuzeExecutable(std::wstring_view value) {
   const auto separator = path.find_last_of(L"\\/");
   const std::wstring_view name(path.data() + (separator == std::wstring::npos ? 0 : separator + 1),
       path.size() - (separator == std::wstring::npos ? 0 : separator + 1));
-  return name == L"fuzevpn-service.exe" || name == L"fuzevpn_windows.exe";
+  // Both tunnel helpers own their protocol's transport sockets.
+  return name == L"fuzevpn-service.exe" || name == L"fuzevpn_windows.exe" ||
+      name == L"fuzevpn-tunnel.exe" || name == L"fuzevpn-amneziawg.exe";
 }
 inline bool VpnAdapter(std::wstring_view alias, std::wstring_view description) {
+  const std::wstring name = Fold(alias);
   const std::wstring detail = Fold(description);
   // Exact alias keeps unrelated interfaces such as FuzeVPN-Lab out of scope.
-  return Fold(alias) == L"fuzevpn" || detail.find(L"ovpn-dco") != std::wstring::npos ||
+  return name == L"fuzevpn" || name == L"fuzeawg" || detail.find(L"ovpn-dco") != std::wstring::npos ||
       detail.find(L"openvpn data channel offload") != std::wstring::npos ||
       detail.find(L"openvpn dco") != std::wstring::npos;
 }

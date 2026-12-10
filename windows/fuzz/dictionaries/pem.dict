@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MPL-2.0
+# PEM armor of the OpenVPN client certificate, CA bundle, private key and
+# tls-crypt-v2 client key.
+kw0="-----BEGIN CERTIFICATE-----"
+kw1="-----END CERTIFICATE-----"
+kw2="-----BEGIN PRIVATE KEY-----"
+kw3="-----END PRIVATE KEY-----"
+kw4="-----BEGIN OpenVPN tls-crypt-v2 client key-----"
+kw5="-----END OpenVPN tls-crypt-v2 client key-----"
+kw6="-----BEGIN "
+kw7="-----END "
+kw8="-----"
+kw9="\x0d\x0a"
+kw10="\x0a\x0a"
+kw11="\x0d"
+kw12="\x00"
+kw13="="
+kw14="=="
+kw15="==="
+kw16="+/"
+kw17="MIIB"
+kw18="AAAA"
+kw19="\x0aMIIC"

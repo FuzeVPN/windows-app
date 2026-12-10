@@ -20,6 +20,8 @@ Map<String, Object?> nativeEvidence() => {
   'environment': {
     'installation_mode': 'installed',
     'binary_version': '1.0.7.1',
+    'service_executable_present': true,
+    'tunnel_executable_present': false,
   },
   'service': {
     'name': 'FuzeVPNService',
@@ -206,6 +208,11 @@ void main() {
       final support = supportOf(controller.preparedDiagnosticReport!);
       expect((support['service'] as Map)['win32_exit_code'], 50);
       expect((support['environment'] as Map)['installation_mode'], 'installed');
+      // W-CET: a missing WireGuard tunnel host is visible in the evidence.
+      expect(
+        (support['environment'] as Map)['tunnel_executable_present'],
+        isFalse,
+      );
       final collection = support['collection'] as Map;
       expect((collection['native'] as Map)['status'], 'rejected');
       expect((collection['native_log'] as Map)['status'], 'rejected');
@@ -226,110 +233,109 @@ void main() {
     },
   );
 
-  test(
-    'one action sends checks, app stages, native Windows50 and SCM state together',
-    () async {
-      final bridge = _Bridge(), delivery = _Delivery();
-      final controller = app(bridge, delivery: delivery, signedIn: true);
-      await DiagnosticLog.record(
-        area: 'startup',
-        event: 'begin',
-        stage: 'initialize',
-      );
-      await controller.runCompleteDiagnostic();
-      expect(delivery.sent, hasLength(1));
-      final report = delivery.sent.single;
-      expect(report.json['app_version'], '1.3.1');
-      expect((report.json['checks'] as List).single['result'], 'passed');
-      final support = supportOf(report);
-      expect((support['service'] as Map)['state'], 'stopped');
-      expect((support['service'] as Map)['win32_exit_code'], 50);
-      expect((support['service'] as Map)['service_exit_code'], 123);
-      expect(
-        (support['service'] as Map)['service_binary_matches_application'],
-        false,
-      );
-      final timeline = support['timeline'] as List;
-      expect(
-        timeline.any(
-          (e) => e['source'] == 'application' && e['stage'] == 'initialize',
-        ),
-        true,
-      );
-      expect(
-        timeline.any((e) => e['source'] == 'native' && e['code'] == 50),
-        true,
-      );
-      expect(jsonDecode(controller.diagnosticLocalExport), report.json);
-      expect(
-        controller.diagnosticMessage,
-        'Diagnostic complet transmis à l’assistance.',
-      );
-      expect(bridge.nativeCalls, 1);
-      // Automatic consent already sent this report: no explicit send remains.
-      expect(controller.hasUnsentCompleteDiagnostic, isFalse);
-      await controller.sendCompleteDiagnostic();
-      expect(delivery.sent, hasLength(1));
-    },
-  );
+  test('one action sends checks, app stages, native Windows50 and SCM state together', () async {
+    final bridge = _Bridge(), delivery = _Delivery();
+    final controller = app(bridge, delivery: delivery, signedIn: true);
+    await DiagnosticLog.record(
+      area: 'startup',
+      event: 'begin',
+      stage: 'initialize',
+    );
+    await controller.runCompleteDiagnostic();
+    // Even with automatic consent, the complete report (tagged "manual")
+    // waits for the user's explicit send.
+    expect(delivery.sent, isEmpty);
+    expect(controller.diagnosticMessage, _localOnlyMessage);
+    expect(controller.hasUnsentCompleteDiagnostic, isTrue);
+    await controller.sendCompleteDiagnostic();
+    expect(delivery.sent, hasLength(1));
+    final report = delivery.sent.single;
+    expect(report.manual, isTrue);
+    expect(report.json['app_version'], '1.4.2');
+    expect(((report.json['checks'] as List).single as Map)['result'], 'passed');
+    final support = supportOf(report);
+    expect((support['service'] as Map)['state'], 'stopped');
+    expect((support['service'] as Map)['win32_exit_code'], 50);
+    expect((support['service'] as Map)['service_exit_code'], 123);
+    expect(
+      (support['service'] as Map)['service_binary_matches_application'],
+      false,
+    );
+    final timeline = (support['timeline'] as List)
+        .cast<Map<Object?, Object?>>();
+    expect(
+      timeline.any(
+        (e) => e['source'] == 'application' && e['stage'] == 'initialize',
+      ),
+      true,
+    );
+    expect(
+      timeline.any((e) => e['source'] == 'native' && e['code'] == 50),
+      true,
+    );
+    expect(jsonDecode(controller.diagnosticLocalExport), report.json);
+    expect(
+      controller.diagnosticMessage,
+      'Diagnostic complet transmis à l’assistance.',
+    );
+    expect(bridge.nativeCalls, 1);
+    // Sent once: no explicit send remains.
+    expect(controller.hasUnsentCompleteDiagnostic, isFalse);
+    await controller.sendCompleteDiagnostic();
+    expect(delivery.sent, hasLength(1));
+  });
 
-  test(
-    'without automatic consent the complete diagnostic stays local until one explicit send',
-    () async {
-      final delivery = _Delivery(consent: false);
-      final controller = app(_Bridge(), delivery: delivery, signedIn: true);
-      await controller.runCompleteDiagnostic();
-      final first = controller.preparedDiagnosticReport!;
-      expect(delivery.sent, isEmpty);
-      expect(controller.diagnostics.pendingReports, isEmpty);
-      expect(controller.diagnosticMessage, _localOnlyMessage);
-      expect(controller.hasUnsentCompleteDiagnostic, isTrue);
-      expect(controller.canSendCompleteDiagnostic, isTrue);
-      expect(jsonDecode(controller.diagnosticLocalExport), first.json);
+  test('without automatic consent the complete diagnostic stays local until one explicit send', () async {
+    final delivery = _Delivery(consent: false);
+    final controller = app(_Bridge(), delivery: delivery, signedIn: true);
+    await controller.runCompleteDiagnostic();
+    final first = controller.preparedDiagnosticReport!;
+    expect(delivery.sent, isEmpty);
+    expect(controller.diagnostics.pendingReports, isEmpty);
+    expect(controller.diagnosticMessage, _localOnlyMessage);
+    expect(controller.hasUnsentCompleteDiagnostic, isTrue);
+    expect(controller.canSendCompleteDiagnostic, isTrue);
+    expect(jsonDecode(controller.diagnosticLocalExport), first.json);
 
-      await controller.sendCompleteDiagnostic();
-      expect(delivery.sent.single.reportId, first.reportId);
-      expect(delivery.sent.single.json, first.json);
-      expect(
-        controller.diagnosticMessage,
-        'Diagnostic complet transmis à l’assistance.',
-      );
-      expect(controller.diagnosticSendRunning, isFalse);
-      expect(controller.hasUnsentCompleteDiagnostic, isFalse);
-      await controller.sendCompleteDiagnostic();
-      expect(delivery.sent, hasLength(1));
+    await controller.sendCompleteDiagnostic();
+    expect(delivery.sent.single.reportId, first.reportId);
+    expect(delivery.sent.single.json, first.json);
+    expect(
+      controller.diagnosticMessage,
+      'Diagnostic complet transmis à l’assistance.',
+    );
+    expect(controller.diagnosticSendRunning, isFalse);
+    expect(controller.hasUnsentCompleteDiagnostic, isFalse);
+    await controller.sendCompleteDiagnostic();
+    expect(delivery.sent, hasLength(1));
 
-      await controller.runCompleteDiagnostic();
-      final second = controller.preparedDiagnosticReport!;
-      expect(second.reportId, isNot(first.reportId));
-      expect(delivery.sent, hasLength(1));
-      expect(controller.diagnosticMessage, _localOnlyMessage);
-      expect(controller.hasUnsentCompleteDiagnostic, isTrue);
-      await controller.sendCompleteDiagnostic();
-      expect(delivery.sent.map((report) => report.reportId), [
-        first.reportId,
-        second.reportId,
-      ]);
-    },
-  );
+    await controller.runCompleteDiagnostic();
+    final second = controller.preparedDiagnosticReport!;
+    expect(second.reportId, isNot(first.reportId));
+    expect(delivery.sent, hasLength(1));
+    expect(controller.diagnosticMessage, _localOnlyMessage);
+    expect(controller.hasUnsentCompleteDiagnostic, isTrue);
+    await controller.sendCompleteDiagnostic();
+    expect(delivery.sent.map((report) => report.reportId), [
+      first.reportId,
+      second.reportId,
+    ]);
+  });
 
-  test(
-    'an explicit send keeps the delivery outcome messages and is not offered again',
-    () async {
-      final delivery = _Delivery(consent: false)..receive = false;
-      final controller = app(_Bridge(), delivery: delivery, signedIn: true);
-      await controller.runCompleteDiagnostic();
-      await controller.sendCompleteDiagnostic();
-      expect(delivery.sent, hasLength(1));
-      expect(
-        controller.diagnosticMessage,
-        'Le diagnostic complet n’a pas pu être transmis. Consultez le code d’erreur.',
-      );
-      expect(controller.hasUnsentCompleteDiagnostic, isFalse);
-      await controller.sendCompleteDiagnostic();
-      expect(delivery.sent, hasLength(1));
-    },
-  );
+  test('an explicit send keeps the delivery outcome messages and is not offered again', () async {
+    final delivery = _Delivery(consent: false)..receive = false;
+    final controller = app(_Bridge(), delivery: delivery, signedIn: true);
+    await controller.runCompleteDiagnostic();
+    await controller.sendCompleteDiagnostic();
+    expect(delivery.sent, hasLength(1));
+    expect(
+      controller.diagnosticMessage,
+      'Le diagnostic complet n’a pas pu être transmis. Consultez le code d’erreur.',
+    );
+    expect(controller.hasUnsentCompleteDiagnostic, isFalse);
+    await controller.sendCompleteDiagnostic();
+    expect(delivery.sent, hasLength(1));
+  });
 
   test(
     'signed-out collection and account changes never offer an explicit send',
@@ -362,23 +368,22 @@ void main() {
     },
   );
 
-  test(
-    'broker-independent collection remains available during a stuck VPN operation',
-    () async {
-      final bridge = _Bridge(), delivery = _Delivery();
-      final controller = _BusyController(bridge, delivery)
-        ..profile = fixtures.account
-        ..vpnStatus = VpnStatus.connecting;
-      addTearDown(controller.dispose);
-      expect(controller.canRunDiagnostic, false);
-      expect(controller.canRunCompleteDiagnostic, true);
-      await controller.runCompleteDiagnostic();
-      final support = supportOf(delivery.sent.single);
-      expect((support['collection'] as Map)['report'], 'busy');
-      expect((support['service'] as Map)['win32_exit_code'], 50);
-      expect(controller.vpnStatus, VpnStatus.connecting);
-    },
-  );
+  test('broker-independent collection remains available during a stuck VPN operation', () async {
+    final bridge = _Bridge(), delivery = _Delivery();
+    final controller = _BusyController(bridge, delivery)
+      ..profile = fixtures.account
+      ..vpnStatus = VpnStatus.connecting;
+    addTearDown(controller.dispose);
+    expect(controller.canRunDiagnostic, false);
+    expect(controller.canRunCompleteDiagnostic, true);
+    await controller.runCompleteDiagnostic();
+    // Kept on this device until the explicit send.
+    expect(delivery.sent, isEmpty);
+    final support = supportOf(controller.preparedDiagnosticReport!);
+    expect((support['collection'] as Map)['report'], 'busy');
+    expect((support['service'] as Map)['win32_exit_code'], 50);
+    expect(controller.vpnStatus, VpnStatus.connecting);
+  });
 
   test(
     'native collection failure preserves checks and app chronology explicitly',
@@ -411,88 +416,83 @@ void main() {
       bridge.gate!.complete();
       await first;
       expect(bridge.nativeCalls, 1);
+      // Nothing leaves without the explicit send, which sends one report.
+      expect(delivery.sent, isEmpty);
+      await controller.sendCompleteDiagnostic();
+      await controller.sendCompleteDiagnostic();
       expect(delivery.sent, hasLength(1));
     },
   );
 
-  test(
-    'complete report validator rejects secret fields and unknown native values after serialization',
-    () async {
-      final controller = app(_Bridge());
-      await controller.runCompleteDiagnostic();
-      final report = controller.preparedDiagnosticReport!;
-      final support = supportOf(report);
-      for (final mutation in <Map<String, Object?>>[
-        {...support, 'collected_at': '2026-10-32T20:12:11.932Z'},
-        {...support, 'path': r'C:\Users\private\secret'},
-        {
-          ...support,
-          'service': {...support['service'] as Map, 'bin_path': 'private'},
-        },
-        {
-          ...support,
-          'collection': {
-            ...support['collection'] as Map,
-            'application_log': {
-              'status': 'ok',
-              'truncated': false,
-              'discarded_lines': 0,
-              'events': ['private-token'],
-            },
+  test('complete report validator rejects secret fields and unknown native values after serialization', () async {
+    final controller = app(_Bridge());
+    await controller.runCompleteDiagnostic();
+    final report = controller.preparedDiagnosticReport!;
+    final support = supportOf(report);
+    for (final mutation in <Map<String, Object?>>[
+      {...support, 'collected_at': '2026-10-32T20:12:11.932Z'},
+      {...support, 'path': r'C:\Users\private\secret'},
+      {
+        ...support,
+        'service': {...support['service'] as Map, 'bin_path': 'private'},
+      },
+      {
+        ...support,
+        'collection': {
+          ...support['collection'] as Map,
+          'application_log': {
+            'status': 'ok',
+            'truncated': false,
+            'discarded_lines': 0,
+            'events': ['private-token'],
           },
         },
-        {
-          ...support,
-          'timeline': [
-            {
-              'source': 'native',
-              'timestamp': '2026-10-05T20:12:11.932Z',
-              'area': 'broker',
-              'event': 'connection_failed',
-              'code': 'private-token',
-            },
-          ],
-        },
-      ]) {
-        expect(
-          () => DiagnosticSupport.validate(mutation),
-          throwsFormatException,
-        );
-        expect(
-          () => FrozenDiagnosticReport.create(
-            appVersion: '1.0.7',
-            createdAt: DateTime.utc(2026, 10, 5),
-            manual: true,
-            full: true,
-            state: 'disconnected',
-            fragments: {
-              'windows': {'support': mutation},
-            },
-          ),
-          throwsFormatException,
-        );
-      }
-    },
-  );
+      },
+      {
+        ...support,
+        'timeline': [
+          {
+            'source': 'native',
+            'timestamp': '2026-10-05T20:12:11.932Z',
+            'area': 'broker',
+            'event': 'connection_failed',
+            'code': 'private-token',
+          },
+        ],
+      },
+    ]) {
+      expect(() => DiagnosticSupport.validate(mutation), throwsFormatException);
+      expect(
+        () => FrozenDiagnosticReport.create(
+          appVersion: '1.0.7',
+          createdAt: DateTime.utc(2026, 10, 5),
+          manual: true,
+          full: true,
+          state: 'disconnected',
+          fragments: {
+            'windows': {'support': mutation},
+          },
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 
-  test(
-    'bridge polls pending observations without invoking VPN or maintenance channels',
-    () async {
-      const channel = MethodChannel('com.fuzevpn/windows_diagnostics');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      var calls = 0;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'collectLocalDiagnostics');
-        expect(call.arguments, isNull);
-        return ++calls == 1
-            ? {'schema_version': 1, 'collection_pending': true}
-            : nativeEvidence();
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      final result = await DiagnosticsBridge().collectLocalDiagnostics();
-      expect(calls, 2);
-      expect((result['service'] as Map)['win32_exit_code'], 50);
-    },
-  );
+  test('bridge polls pending observations without invoking VPN or maintenance channels', () async {
+    const channel = MethodChannel('com.fuzevpn/windows_diagnostics');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'collectLocalDiagnostics');
+      expect(call.arguments, isNull);
+      return ++calls == 1
+          ? {'schema_version': 1, 'collection_pending': true}
+          : nativeEvidence();
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final result = await DiagnosticsBridge().collectLocalDiagnostics();
+    expect(calls, 2);
+    expect((result['service'] as Map)['win32_exit_code'], 50);
+  });
 }

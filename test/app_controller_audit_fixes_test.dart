@@ -400,7 +400,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
             calls.add(call);
-            final key = call.arguments['key'] as String;
+            final key = (call.arguments as Map)['key'] as String;
             if (call.method == 'read') {
               if (key == 'security_settings' && failSecurityRead) {
                 throw PlatformException(code: 'storage_corrupt');
@@ -409,7 +409,7 @@ void main() {
             }
             if (call.method == 'write') {
               if (failWrite) throw PlatformException(code: 'storage_io_error');
-              disk[key] = call.arguments['value'] as String;
+              disk[key] = (call.arguments as Map)['value'] as String;
             }
             if (call.method == 'delete') {
               if (failDelete) {
@@ -432,7 +432,10 @@ void main() {
         expect((await store.locationMigration())?.migrationId, 'legacy-1');
         await store.saveLocationMigration(_marker);
         expect(calls.where((call) => call.method == 'write').length, 1);
-        expect(jsonDecode(disk['location_migration_state']!)['version'], 1);
+        expect(
+          (jsonDecode(disk['location_migration_state']!) as Map)['version'],
+          1,
+        );
         expect((await store.locationMigration())?.migrationId, 'migration-1');
       },
     );
@@ -480,7 +483,7 @@ void main() {
         );
         expect(calls.any((call) => call.method == 'write'), isFalse);
         expect(
-          calls.any((call) => call.arguments['key'] == 'kill_switch'),
+          calls.any((call) => (call.arguments as Map)['key'] == 'kill_switch'),
           isFalse,
         );
       },

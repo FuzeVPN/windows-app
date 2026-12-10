@@ -176,6 +176,29 @@ void WireGuardRoutes() {
   Check(Contains(dual, "2001:db8::/32"), "IPv6 inclusion routed when the tunnel carries IPv6");
 }
 
+// An inclusion range of a family the tunnel does not carry is reported under a
+// stable code: the service policy blocks it outside the tunnel (never in clear).
+void UnroutedInclusions() {
+  Check(std::string(fuzevpn::kSplitTunnelUnroutedRangesCode) == "split_tunnel_ranges_unrouted",
+        "unrouted-range code is a stable public identifier");
+  SplitTunnelPolicy include;
+  fuzevpn::DecodeSplitTunnelPolicy("include", {"198.51.100.0/24", "2001:db8::/32"}, false, &include);
+  const auto ipv4_only = fuzevpn::SplitTunnelUnroutedPrefixes({"0.0.0.0/0"}, include);
+  Check(ipv4_only.size() == 1 && fuzevpn::SameIpPrefix(ipv4_only.front(), P("2001:db8::/32")),
+        "IPv6 inclusion on an IPv4-only tunnel is reported as unrouted");
+  Check(fuzevpn::SplitTunnelUnroutedPrefixes({"0.0.0.0/0", "::/0"}, include).empty(),
+        "nothing is unrouted when the tunnel carries both families");
+  const auto ipv6_only = fuzevpn::SplitTunnelUnroutedPrefixes({"::/0"}, include);
+  Check(ipv6_only.size() == 1 && fuzevpn::SameIpPrefix(ipv6_only.front(), P("198.51.100.0/24")),
+        "IPv4 inclusion on an IPv6-only tunnel is reported as unrouted");
+  SplitTunnelPolicy exclude;
+  fuzevpn::DecodeSplitTunnelPolicy("exclude", {"2001:db8::/32"}, false, &exclude);
+  Check(fuzevpn::SplitTunnelUnroutedPrefixes({"0.0.0.0/0"}, exclude).empty(),
+        "exclusions never report an unrouted range");
+  Check(fuzevpn::SplitTunnelUnroutedPrefixes({"0.0.0.0/0"}, SplitTunnelPolicy{}).empty(),
+        "an inactive policy reports nothing");
+}
+
 void OpenVpnDirectives() {
   const auto dns = fuzevpn::SplitTunnelHostPrefixes({"10.64.0.1"});
   const auto endpoint = fuzevpn::SplitTunnelHostPrefixes({"198.51.100.7"});
@@ -215,6 +238,7 @@ int main() {
   Policy();
   Subtraction();
   WireGuardRoutes();
+  UnroutedInclusions();
   OpenVpnDirectives();
   std::cout << "Split-tunnel policy tests passed (no route, adapter or WFP changes)\n";
   return EXIT_SUCCESS;

@@ -8,7 +8,10 @@
 #include <wintrust.h>
 #include <softpub.h>
 #include "../distribution_mode.h"
+#include "../portable_runtime_client.h"
 #include "../service_pipe_endpoint.h"
+// Before the observation macros below: the instance workers use the real APIs.
+#include "../broker_pipe_server.h"
 
 namespace fuzevpn_distribution {
 Mode test_distribution_mode = Mode::installed;
@@ -40,6 +43,17 @@ ULONGLONG transport_ticks = 0;
 ULONGLONG transport_cancel_at = 0;
 bool transport_cancelled = false;
 bool test_diagnostic_changes_error = false;
+bool decline_portable_elevation = false;
+HANDLE ObserveLaunchPortableRuntime(HANDLE cancelled,
+                                   std::filesystem::path* engine_path,
+                                   DWORD* elevation_error) {
+  if (!decline_portable_elevation)
+    return LaunchPortableRuntime(cancelled, engine_path, elevation_error);
+  *elevation_error = ERROR_CANCELLED;
+  // Simulate overlapping bootstrap I/O cleanup changing the thread error.
+  SetLastError(ERROR_OPERATION_ABORTED);
+  return nullptr;
+}
 bool inspect_presence_wait_failure = false;
 HANDLE presence_process_handle = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(109));
 HANDLE WINAPI ObserveOpenProcess(DWORD access, BOOL inherit, DWORD process) {
@@ -140,6 +154,40 @@ BOOL WINAPI ObserveShellExecute(SHELLEXECUTEINFOW* execution) {
 BOOL WINAPI ObserveOpenProcessToken(HANDLE process, DWORD access, PHANDLE token) {
   if (!inspect_privilege_adjustments) return OpenProcessToken(process, access, token);
   if (deny_inspection_token) {
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+  }
+  if (access != (TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES)) return FALSE;
+  *token = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(104));
+  return TRUE;
+}
+// The inspection privilege lives on a per-thread copy of the process token.
+bool inspected_impersonating = false;
+bool inspected_reverted = false;
+bool inspected_thread_already_impersonating = false;
+BOOL WINAPI ObserveImpersonateSelf(SECURITY_IMPERSONATION_LEVEL level) {
+  if (!inspect_privilege_adjustments) return ImpersonateSelf(level);
+  inspected_impersonating = level == SecurityImpersonation;
+  return inspected_impersonating ? TRUE : FALSE;
+}
+BOOL WINAPI ObserveRevertToSelf() {
+  if (!inspect_privilege_adjustments) return RevertToSelf();
+  inspected_reverted = inspected_impersonating;
+  inspected_impersonating = false;
+  return TRUE;
+}
+BOOL WINAPI ObserveOpenThreadToken(HANDLE thread, DWORD access, BOOL as_self, PHANDLE token) {
+  if (!inspect_privilege_adjustments) return OpenThreadToken(thread, access, as_self, token);
+  if (access == TOKEN_QUERY) {
+    // Probe for an existing impersonation.
+    if (!inspected_thread_already_impersonating) {
+      SetLastError(ERROR_NO_TOKEN);
+      return FALSE;
+    }
+    *token = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(105));
+    return TRUE;
+  }
+  if (deny_inspection_token || !inspected_impersonating) {
     SetLastError(ERROR_ACCESS_DENIED);
     return FALSE;
   }
@@ -274,6 +322,7 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #define QueryServiceConfigW ObserveQueryServiceConfig
 #define StartServiceW ObserveStartService
 #define ShellExecuteExW ObserveShellExecute
+#define LaunchPortableRuntime ObserveLaunchPortableRuntime
 #define OpenMutexW ObserveOpenMutex
 #define SetServiceStatus ObserveSetServiceStatus
 #define CloseServiceHandle ObserveCloseService
@@ -281,6 +330,9 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #define SetSecurityInfo ObserveSetSecurityInfo
 #define OpenProcessToken ObserveOpenProcessToken
 #define AdjustTokenPrivileges ObserveAdjustTokenPrivileges
+#define OpenThreadToken ObserveOpenThreadToken
+#define ImpersonateSelf ObserveImpersonateSelf
+#define RevertToSelf ObserveRevertToSelf
 #define CloseHandle ObserveCloseHandle
 #define OpenProcess ObserveOpenProcess
 #define ProtectedStoreUserId TestProtectedStoreUserId
@@ -297,6 +349,7 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #undef QueryServiceConfigW
 #undef StartServiceW
 #undef ShellExecuteExW
+#undef LaunchPortableRuntime
 #undef OpenMutexW
 #undef SetServiceStatus
 #undef CloseServiceHandle
@@ -304,6 +357,9 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #undef SetSecurityInfo
 #undef OpenProcessToken
 #undef AdjustTokenPrivileges
+#undef OpenThreadToken
+#undef ImpersonateSelf
+#undef RevertToSelf
 #undef CloseHandle
 #undef OpenProcess
 #undef ProtectedStoreUserId
@@ -315,6 +371,7 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #undef WinVerifyTrust
 #undef ReadServicePipeName
 
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include "../wireguard_endpoint.h"
@@ -327,6 +384,7 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #include "../split_tunnel_arguments.h"
 
 bool IsWireGuardTunnelConnected() { return false; }
+bool IsAmneziaWgTunnelRunning() { return false; }
 bool IsOpenVpnTunnelConnected() { return false; }
 std::string test_runtime_user = "S-1-5-21-1-2-3-1001";
 std::optional<bool> test_wireguard_stopped = true;
@@ -357,6 +415,20 @@ bool IsNetworkProtectionStateKnown() { return test_protection_known; }
 // The broker boundary test must never read or write the machine policy store.
 bool SetNetworkProtectionUser(const std::string&) { return true; }
 bool RestoreNetworkProtection(std::string* user) { user->clear(); return true; }
+// Audit M6: a restored block of an attempt that never reached its tunnel.
+bool test_unowned_protection = false;
+bool IsRetainedNetworkProtectionUnowned() {
+  return test_unowned_protection && (test_wireguard_protection || test_openvpn_protection);
+}
+// W-EnginePermit: endpoints the broker declared for the engine's transport.
+std::vector<std::pair<NetworkProtectionOwner, std::vector<std::string>>> test_declared_endpoints;
+bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
+                                             const std::vector<std::string>& endpoints) {
+  test_declared_endpoints.emplace_back(owner, endpoints);
+  return true;
+}
+unsigned test_endpoint_withdrawals = 0;
+void WithdrawNetworkProtectionEngineEndpoints() { ++test_endpoint_withdrawals; }
 bool PrepareNetworkProtectionForInternalStop() { return true; }
 ScopedNetworkProtectionRetention::ScopedNetworkProtectionRetention() = default;
 ScopedNetworkProtectionRetention::~ScopedNetworkProtectionRetention() = default;
@@ -379,6 +451,10 @@ void ShutdownRuntimeSnapshots() {}
 bool SetAuthenticatedBrokerUiPath(std::wstring) { return true; }
 void ClearAuthenticatedBrokerUiPath() {}
 void RemoveWireGuardTunnelService() {}
+// Runs inside the synthetic WireGuard handler, while the broker dispatches.
+std::function<void(const std::string&)> test_wireguard_hook;
+// Arguments of the last synthetic WireGuard connect, as the engine sees them.
+std::optional<flutter::EncodableValue> test_wireguard_connect_arguments;
 // The split-tunnel domain resolver changes NRPT and routes; this IPC
 // executable only checks that the broker asks for its recovery at start.
 int split_domain_recoveries = 0;
@@ -391,6 +467,9 @@ bool RecoverSplitTunnelDomainState() {
 void HandleWireGuardPrivilegedCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     flutter::MethodResult<flutter::EncodableValue>* result) {
+  if (test_wireguard_hook) test_wireguard_hook(call.method_name());
+  if (call.method_name() == "connect" && call.arguments() != nullptr)
+    test_wireguard_connect_arguments = *call.arguments();
   if (call.method_name() == "networkProtectionStatus") {
     result->Success(flutter::EncodableValue(flutter::EncodableMap{
         {flutter::EncodableValue("active"), flutter::EncodableValue(test_wireguard_protection)},
@@ -400,7 +479,11 @@ void HandleWireGuardPrivilegedCall(
     return;
   }
   ++test_native_mutations;
-  if (call.method_name() == "prepareConnection") test_wireguard_protection = true;
+  if (call.method_name() == "prepareConnection") {
+    // A new attempt replaces any restored block with its own policy.
+    test_wireguard_protection = true;
+    test_unowned_protection = false;
+  }
   if (call.method_name() == "disconnect") test_wireguard_protection = false;
   result->Success(flutter::EncodableValue(false));
 }
@@ -558,22 +641,38 @@ void TestExclusiveRuntime() {
 }
 
 void TestPortableDevelopmentPolicy() {
-  using fuzevpn_broker::CanSkipProtectedInstallation;
-  Check(!CanSkipProtectedInstallation<false>(TRUST_E_NOSIGNATURE, TRUST_E_NOSIGNATURE),
-        "default production build still requires a protected installation for unsigned files");
-  Check(CanSkipProtectedInstallation<true>(TRUST_E_NOSIGNATURE, TRUST_E_NOSIGNATURE),
-        "explicit portable test build admits only a paired unsigned bundle");
+  using fuzevpn_broker::IsDevelopmentBrokerPair;
+  Check(!IsDevelopmentBrokerPair<false>(TRUST_E_NOSIGNATURE, TRUST_E_NOSIGNATURE),
+        "the production policy never admits an unsigned pair to the elevated broker");
+  Check(IsDevelopmentBrokerPair<true>(TRUST_E_NOSIGNATURE, TRUST_E_NOSIGNATURE),
+        "a development test build admits only a paired unsigned bundle");
   for (const LONG other : {static_cast<LONG>(ERROR_SUCCESS), TRUST_E_BAD_DIGEST,
                           CERT_E_UNTRUSTEDROOT, CERT_E_EXPIRED,
                           static_cast<LONG>(ERROR_ACCESS_DENIED)}) {
-    Check(!CanSkipProtectedInstallation<true>(other, TRUST_E_NOSIGNATURE) &&
-          !CanSkipProtectedInstallation<true>(TRUST_E_NOSIGNATURE, other) &&
-          !CanSkipProtectedInstallation<true>(other, other),
-          "signed, mixed, invalid or unreadable bundles never use the portable exception");
+    Check(!IsDevelopmentBrokerPair<true>(other, TRUST_E_NOSIGNATURE) &&
+          !IsDevelopmentBrokerPair<true>(TRUST_E_NOSIGNATURE, other) &&
+          !IsDevelopmentBrokerPair<true>(other, other),
+          "signed, mixed, invalid or unreadable bundles never use the development broker");
   }
-  Check(CanSkipProtectedInstallation(TRUST_E_NOSIGNATURE, TRUST_E_NOSIGNATURE) ==
-        fuzevpn_broker::kAllowPortableDevelopment,
+  static_assert(fuzevpn_broker::kDevelopmentBrokerCompiled ==
+                    (FUZEVPN_ALLOW_PORTABLE_DEV != 0),
+                "the development broker follows the explicit compile-time option");
+  static_assert(fuzevpn_broker::kAllowPortableDevelopment ==
+                    fuzevpn_broker::kDevelopmentBrokerCompiled,
+                "one option governs every development exception");
+  Check(IsDevelopmentBrokerPair(TRUST_E_NOSIGNATURE, TRUST_E_NOSIGNATURE) ==
+        fuzevpn_broker::kDevelopmentBrokerCompiled,
         "actual broker policy follows the explicit compile-time option");
+#if !FUZEVPN_DEVELOPMENT_BROKER
+  // Production policy (audit 1.3.1, section 5): the development broker is
+  // compiled out. Its pair check is a constant, and a non-portable broker
+  // request ends before any privilege, lock or network state is touched.
+  static_assert(!IsUnsignedDevelopmentPair(), "no unsigned pair in a production binary");
+  const bool managed_before = CanManageNetworkProtection();
+  Check(RunBroker(GetCurrentProcessId(), false) == EXIT_FAILURE &&
+        CanManageNetworkProtection() == managed_before,
+        "a production binary refuses the development broker before doing anything");
+#endif
 }
 
 void TestServiceRepair() {
@@ -808,6 +907,7 @@ void TestProtocolValidation() {
   };
   for (const char* method : {"wireguard.disconnect", "openvpn.disconnect",
        "wireguard.suspendForMigration", "openvpn.suspendForMigration",
+       "wireguard.activeProtocol",
        "wireguard.networkProtectionStatus", "openvpn.networkProtectionStatus",
        "wireguard.resolveApiAddresses", "wireguard.reconnect", "openvpn.reconnect",
        "wireguard.trafficStatistics", "openvpn.trafficStatistics"}) {
@@ -853,6 +953,59 @@ void TestProtocolValidation() {
   });
   const auto valid = EncodedCall("wireguard.prepareConnection", &protection);
   Check(accepted(valid), "valid typed options accepted before decoding");
+  const flutter::EncodableValue empty_map(flutter::EncodableMap{});
+  Check(accepted(EncodedCall("wireguard.resetAmneziaWgIdentity", &empty_map)) &&
+        accepted(EncodedCall("wireguard.resetAmneziaWgIdentity")) &&
+        accepted(EncodedCall("wireguard.prepareAmneziaWgConnection", &protection)),
+        "AmneziaWG profile reset permits no account, and preparation uses typed options");
+  auto awg_parameters = flutter::EncodableMap{
+      {flutter::EncodableValue("HeaderProtectionKey"), flutter::EncodableValue("fixture")},
+      {flutter::EncodableValue("RandomTrailers"), flutter::EncodableValue(true)},
+      {flutter::EncodableValue("DisableCookies"), flutter::EncodableValue(false)}};
+  for (int32_t index = 1; index <= 4; ++index) {
+    awg_parameters.emplace(flutter::EncodableValue("S" + std::to_string(index)),
+                           flutter::EncodableValue(int32_t{16}));
+    awg_parameters.emplace(flutter::EncodableValue("H" + std::to_string(index)),
+                           flutter::EncodableValue(std::to_string(index)));
+  }
+  using Value = flutter::EncodableValue;
+  auto awg = flutter::EncodableMap{
+      {Value("accountId"), Value("account-a")}, {Value("deviceId"), Value("device-a")},
+      {Value("addresses"), Value(flutter::EncodableList{Value("10.240.0.2/32")})},
+      {Value("dns"), Value(flutter::EncodableList{Value("10.240.0.1")})},
+      {Value("allowedIps"), Value(flutter::EncodableList{Value("0.0.0.0/0")})},
+      {Value("serverPublicKey"), Value("fixture")}, {Value("endpoint"), Value("192.0.2.10:51821")},
+      {Value("mtu"), Value(int32_t{1280})}, {Value("persistentKeepaliveSeconds"), Value(int32_t{25})},
+      {Value("parameters"), Value(awg_parameters)},
+  };
+  const Value valid_awg(awg);
+  Check(accepted(EncodedCall("wireguard.connectAmneziaWg", &valid_awg)),
+        "the broker admits the typed AmneziaWG profile shape");
+  {
+    // A dual-stack profile adds one IPv6 host and the IPv6 default route.
+    auto dual = awg;
+    dual[Value("addresses")] = Value(flutter::EncodableList{
+        Value("10.240.0.2/32"), Value("fd0d:295d:995b:1234:ffff:ffff:ffff:ffff/128")});
+    dual[Value("allowedIps")] = Value(flutter::EncodableList{Value("0.0.0.0/0"), Value("::/0")});
+    const Value dual_awg(dual);
+    auto crowded = dual;
+    crowded[Value("addresses")] = Value(flutter::EncodableList{
+        Value("10.240.0.2/32"), Value("fd0d::2/128"), Value("fd0d::3/128")});
+    const Value crowded_awg(crowded);
+    auto routed = dual;
+    routed[Value("allowedIps")] = Value(flutter::EncodableList{
+        Value("0.0.0.0/0"), Value("::/0"), Value("fc00::/7")});
+    const Value routed_awg(routed);
+    Check(accepted(EncodedCall("wireguard.connectAmneziaWg", &dual_awg)) &&
+          !accepted(EncodedCall("wireguard.connectAmneziaWg", &crowded_awg)) &&
+          !accepted(EncodedCall("wireguard.connectAmneziaWg", &routed_awg)),
+          "the broker admits at most one IPv6 host and route beside the IPv4 ones");
+  }
+  awg_parameters.emplace(Value("Jc"), Value(int32_t{1}));
+  awg[Value("parameters")] = Value(awg_parameters);
+  const Value invalid_awg(awg);
+  Check(!accepted(EncodedCall("wireguard.connectAmneziaWg", &invalid_awg)),
+        "the broker refuses extra AmneziaWG engine options");
   bool all_truncations_rejected = true;
   for (size_t length = 0; length < valid.size(); ++length)
     all_truncations_rejected &= !fuzevpn_ipc::ValidateMethodRequest(valid.data(), length);
@@ -1036,24 +1189,68 @@ void TestScopedInspectionPrivilege() {
     inspected_privilege_enabled = false;
     inspected_privilege_restored = false;
     inspected_privilege_handle_closed = false;
+    inspected_reverted = false;
     {
       ScopedProcessInspectionPrivilege inspection;
-      Check(inspected_privilege_enabled && !inspected_privilege_restored,
-            "inspection privilege is enabled only inside its scope");
+      Check(inspected_privilege_enabled && !inspected_privilege_restored &&
+            inspected_impersonating,
+            "inspection privilege is enabled only inside its scope, on a thread token");
     }
-    Check(inspected_privilege_restored && inspected_privilege_handle_closed,
-          "inspection restores original privilege and closes token");
+    Check(inspected_privilege_restored && inspected_privilege_handle_closed &&
+          inspected_reverted && !inspected_impersonating,
+          "inspection restores original privilege, closes token and reverts the thread");
   }
   deny_inspection_token = true;
   inspected_privilege_enabled = false;
   inspected_privilege_restored = false;
   inspected_privilege_handle_closed = false;
+  inspected_reverted = false;
   { ScopedProcessInspectionPrivilege inspection; }
   Check(!inspected_privilege_enabled && !inspected_privilege_restored &&
-        !inspected_privilege_handle_closed,
-        "failed token acquisition makes no privilege change");
+        !inspected_privilege_handle_closed && inspected_reverted && !inspected_impersonating,
+        "failed token acquisition makes no privilege change and still reverts");
   deny_inspection_token = false;
+  // A thread that already impersonates keeps that identity untouched.
+  inspected_thread_already_impersonating = true;
+  inspected_privilege_enabled = false;
+  inspected_reverted = false;
+  { ScopedProcessInspectionPrivilege inspection; }
+  Check(!inspected_privilege_enabled && !inspected_reverted && !inspected_impersonating,
+        "an existing impersonation is neither replaced nor reverted");
+  inspected_thread_already_impersonating = false;
   inspect_privilege_adjustments = false;
+
+  // Real tokens: the privilege never reaches the process token that every
+  // other thread (engine code included) runs with.
+  const auto process_privileges = [] {
+    std::vector<BYTE> bytes;
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return bytes;
+    DWORD size = 0;
+    GetTokenInformation(token, TokenPrivileges, nullptr, 0, &size);
+    bytes.resize(size);
+    if (size == 0 || !GetTokenInformation(token, TokenPrivileges, bytes.data(), size, &size))
+      bytes.clear();
+    CloseHandle(token);
+    return bytes;
+  };
+  const auto has_thread_token = [] {
+    HANDLE token = nullptr;
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) return false;
+    CloseHandle(token);
+    return true;
+  };
+  const auto before = process_privileges();
+  bool inside_thread_token = false;
+  std::vector<BYTE> inside;
+  {
+    ScopedProcessInspectionPrivilege inspection;
+    inside_thread_token = has_thread_token();
+    inside = process_privileges();
+  }
+  Check(!before.empty() && before == inside && inside_thread_token && !has_thread_token() &&
+        process_privileges() == before,
+        "the real inspection privilege is confined to a temporary thread token");
 }
 
 void TestIoAndAuthentication() {
@@ -1196,8 +1393,18 @@ void TestBrokerFailureDetails() {
         ExchangeFailure::kResponseUnavailable, &response, closed_pipe);
     CheckBrokerFailureDetails(reply, "broker_unavailable", "broker_response", closed_pipe);
   }
-  ReplyState timeout;
+  ReplyState refused_elevation;
   std::vector<uint8_t> response;
+  CompletePrivilegedCall(std::make_unique<RecordingResult>(&refused_elevation), false,
+      ExchangeFailure::kElevationCancelled, &response, ERROR_CANCELLED);
+  CheckBrokerFailureDetails(refused_elevation, "connection_cancelled",
+                            "broker_connection", ERROR_CANCELLED);
+  ReplyState cancelled_transport;
+  CompletePrivilegedCall(std::make_unique<RecordingResult>(&cancelled_transport), false,
+      ExchangeFailure::kBrokerUnavailable, &response, ERROR_CANCELLED);
+  CheckBrokerFailureDetails(cancelled_transport, "broker_unavailable",
+                            "broker_connection", ERROR_CANCELLED);
+  ReplyState timeout;
   CompletePrivilegedCall(std::make_unique<RecordingResult>(&timeout), false,
       ExchangeFailure::kResponseUnavailable, &response, ERROR_TIMEOUT);
   CheckBrokerFailureDetails(timeout, "broker_response_timeout", "broker_response", ERROR_TIMEOUT);
@@ -1233,6 +1440,15 @@ void TestBrokerFailureCapture() {
         failure == ExchangeFailure::kRequestWriteFailed &&
         windows_error == ERROR_SUCCESS && transport_open_attempts == 1,
         "local request rejection clears stale Windows state and never opens a pipe");
+
+  fuzevpn_distribution::test_distribution_mode = fuzevpn_distribution::Mode::portable;
+  decline_portable_elevation = true;
+  flutter::MethodCall<flutter::EncodableValue> prepare("wireguard.prepareConnection", nullptr);
+  Check(!Exchange(prepare, true, &response, true, &failure, &windows_error) &&
+        failure == ExchangeFailure::kElevationCancelled &&
+        windows_error == ERROR_CANCELLED && GetLastError() == ERROR_INVALID_DATA,
+        "an explicitly dismissed elevation survives bootstrap and diagnostic cleanup");
+  decline_portable_elevation = false;
   test_diagnostic_changes_error = false;
   inspect_pipe_connections = false;
   client_cancel_event = old_cancel;
@@ -1256,7 +1472,8 @@ void TestPassiveBrokerTransport() {
   };
   const auto connect = [](bool diagnostic = false) {
     bool installation = true;
-    HANDLE pipe = ConnectToBroker(false, true, &installation, diagnostic);
+    DWORD elevation_error = ERROR_SUCCESS;
+    HANDLE pipe = ConnectToBroker(false, true, &installation, &elevation_error, diagnostic);
     const auto error = GetLastError();
     Check(!installation, "passive pipe connection never requests installation");
     SetLastError(error);
@@ -1288,12 +1505,17 @@ void TestPassiveBrokerTransport() {
       transport_open_attempts == 0 && transport_trust_queries == 0 && transport_ticks == 0,
       "unknown SCM status remains explicit and cannot launch an installed or portable fallback");
   reset(); scm_scenario = ScmScenario::absent;
+  // The unsigned-development detection (signature queries) exists only in
+  // development test builds; a production-policy binary never performs it.
+  const bool development_detection = fuzevpn_broker::kDevelopmentBrokerCompiled;
   Check(connect() == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND &&
-      transport_open_attempts == 0 && transport_trust_queries > 0 && transport_ticks == 0,
+      transport_open_attempts == 0 &&
+      (transport_trust_queries > 0) == development_detection && transport_ticks == 0,
       "confirmed absent service never connects to a stale endpoint or static fallback");
   reset(); transport_open_error = ERROR_INVALID_PARAMETER;
   Check(connect() == INVALID_HANDLE_VALUE && GetLastError() == ERROR_INVALID_PARAMETER &&
-      transport_open_attempts == 1 && transport_trust_queries > 0 && scm_manager_queries == 1,
+      transport_open_attempts == 1 &&
+      (transport_trust_queries > 0) == development_detection && scm_manager_queries == 1,
       "nonretryable pipe error is preserved across unsigned-development detection");
   inspect_pipe_connections = false;
   client_cancel_event = old_cancel;
@@ -1324,7 +1546,8 @@ void TestStoppedServiceStartsWithoutElevation() {
   bool installation = false;
   const auto connect = [&installation] {
     installation = false;
-    return ConnectToBroker(true, true, &installation);
+    DWORD elevation_error = ERROR_SUCCESS;
+    return ConnectToBroker(true, true, &installation, &elevation_error);
   };
 
   reset(ScmScenario::stopped);
@@ -1645,6 +1868,745 @@ void TestOpenVpnExceptionDispatch() {
   runtime_ownership.ReleaseIfIdle(true);
   test_runtime_user = "S-1-5-21-1-2-3-1001";
 }
+ReplyState DispatchAs(const std::string& method, const flutter::EncodableValue* arguments,
+                      bool administrator, std::vector<uint8_t>* raw = nullptr) {
+  bool shutdown = false;
+  const auto response = Dispatch(EncodedCall(method, arguments), &shutdown,
+                                 nullptr, nullptr, false, administrator);
+  if (raw != nullptr) *raw = response;
+  ReplyState state;
+  RecordingResult result(&state);
+  Check(fuzevpn_ipc::ValidateResponseEnvelope(response.data(), response.size()) &&
+        flutter::StandardMethodCodec::GetInstance().DecodeAndProcessResponseEnvelope(
+            response.data(), response.size(), &result),
+        "dispatcher response remains a valid bounded envelope");
+  return state;
+}
+
+void ResetSyntheticRuntime() {
+  runtime_ownership = fuzevpn::RuntimeOwnership{};
+  test_wireguard_stopped = true;
+  test_openvpn_stopped = true;
+  test_wireguard_protection = test_openvpn_protection = false;
+  test_protection_known = true;
+  test_native_mutations = 0;
+  test_wireguard_hook = nullptr;
+}
+
+std::string DetailText(const ReplyState& reply, const char* key) {
+  const auto* map = reply.value ? std::get_if<flutter::EncodableMap>(&*reply.value) : nullptr;
+  if (map == nullptr) return {};
+  const auto found = map->find(flutter::EncodableValue(key));
+  const auto* text = found == map->end() ? nullptr : std::get_if<std::string>(&found->second);
+  return text == nullptr ? std::string() : *text;
+}
+
+bool ReplyFlag(const ReplyState& reply, const char* key) {
+  const auto* map = reply.value ? std::get_if<flutter::EncodableMap>(&*reply.value) : nullptr;
+  if (map == nullptr) return false;
+  const auto found = map->find(flutter::EncodableValue(key));
+  const auto* flag = found == map->end() ? nullptr : std::get_if<bool>(&found->second);
+  return flag != nullptr && *flag;
+}
+
+// Audit section 6: caller authorization executed, not searched in the source.
+void TestCallerAuthorization() {
+  const std::wstring expected = L"C:\\Program Files\\FuzeVPN\\fuzevpn_windows.exe";
+  unsigned trust_queries = 0;
+  const auto trusted = [&](const std::wstring&) { ++trust_queries; return true; };
+  const auto untrusted = [&](const std::wstring&) { ++trust_queries; return false; };
+  Check(IsAuthorizedUiImage(L"c:\\program files\\fuzevpn\\FUZEVPN_WINDOWS.EXE", expected, trusted) &&
+        trust_queries == 1,
+        "the signed sibling UI is admitted whatever the path case");
+  trust_queries = 0;
+  for (const wchar_t* forged : {
+           L"C:\\Users\\Public\\fuzevpn_windows.exe",
+           L"C:\\Program Files\\FuzeVPN\\fuzevpn_windows.exe.evil",
+           L"C:\\Program Files\\FuzeVPN\\fuzevpn-service.exe",
+           L"C:\\Program Files\\FuzeVPN\\sub\\fuzevpn_windows.exe",
+           L"\\\\?\\C:\\Program Files\\FuzeVPN\\fuzevpn_windows.exe", L""}) {
+    Check(!IsAuthorizedUiImage(forged, expected, trusted),
+          "a copy, a lookalike or another FuzeVPN binary is never an authorized caller");
+  }
+  Check(trust_queries == 0, "a mismatched path is refused before any signature query");
+  // Exactly the literal's characters (path, NUL, 'x'): the former explicit
+  // length 49 read past the end of the 47-element literal (AddressSanitizer).
+  static constexpr wchar_t kEmbeddedNul[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn_windows.exe\0x";
+  Check(!IsAuthorizedUiImage(std::wstring(kEmbeddedNul, std::size(kEmbeddedNul) - 1),
+                             expected, trusted),
+        "an embedded NUL cannot truncate the compared image path");
+  Check(!IsAuthorizedUiImage(expected, expected, untrusted) && trust_queries == 1,
+        "the exact sibling path is refused when its signature does not verify");
+  Check(!IsAuthorizedUiImage(expected, L"", trusted), "an unknown installation admits nobody");
+
+  // A real pipe whose client is this unsigned test executable.
+  PipePair pipes(30);
+  Check(ServiceClientToken(pipes.server) == nullptr,
+        "the service refuses a pipe client that is not the signed sibling UI");
+
+  // Administrator decision from real tokens only.
+  HANDLE process_token = nullptr;
+  Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE |
+                         TOKEN_ASSIGN_PRIMARY, &process_token) != FALSE, "open own token");
+  HANDLE impersonation = nullptr;
+  if (process_token != nullptr) {
+    DuplicateTokenEx(process_token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                     SecurityImpersonation, TokenImpersonation, &impersonation);
+  }
+  TOKEN_ELEVATION elevation{};
+  DWORD returned = 0;
+  BYTE administrators[SECURITY_MAX_SID_SIZE]{};
+  DWORD sid_size = sizeof(administrators);
+  BOOL member = FALSE;
+  Check(CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators, &sid_size) != FALSE,
+        "build the Administrators SID");
+  const bool expected_admin = impersonation != nullptr &&
+      GetTokenInformation(impersonation, TokenElevation, &elevation, sizeof(elevation), &returned) &&
+      elevation.TokenIsElevated != 0 &&
+      CheckTokenMembership(impersonation, administrators, &member) && member;
+  Check(impersonation != nullptr && IsElevatedAdministratorToken(impersonation) == expected_admin,
+        "the administrator decision follows the caller token's elevation and group");
+  Check(!IsElevatedAdministratorToken(nullptr), "no token is never an administrator");
+  // Same account with BUILTIN\Administrators disabled (as in a filtered UAC
+  // token): never an administrator, even when the test runs elevated.
+  HANDLE restricted = nullptr;
+  SID_AND_ATTRIBUTES disabled{administrators, 0};
+  if (process_token != nullptr &&
+      CreateRestrictedToken(process_token, 0, 1, &disabled, 0, nullptr, 0, nullptr, &restricted)) {
+    HANDLE restricted_impersonation = nullptr;
+    DuplicateTokenEx(restricted, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                     SecurityImpersonation, TokenImpersonation, &restricted_impersonation);
+    Check(restricted_impersonation != nullptr &&
+          !IsElevatedAdministratorToken(restricted_impersonation),
+          "a token whose Administrators SID is deny-only cannot release another account's runtime");
+    if (restricted_impersonation != nullptr) CloseHandle(restricted_impersonation);
+    CloseHandle(restricted);
+  } else {
+    Check(false, "create a restricted token for the negative administrator check");
+  }
+  const std::string own_sid = TokenUserSidString(impersonation);
+  Check(own_sid.rfind("S-1-", 0) == 0, "caller identity is the token's SID string");
+  if (impersonation != nullptr) CloseHandle(impersonation);
+  if (process_token != nullptr) CloseHandle(process_token);
+}
+
+// Audit M6: only an elevated administrator may stop another account's
+// runtime, and only through the explicit broker.releaseRuntime request.
+void TestAdministratorRelease() {
+  using Ownership = fuzevpn::RuntimeOwnership;
+  using Authorization = Ownership::Authorization;
+  Ownership owner;
+  Check(owner.AuthorizeMutation("account-a", true) == Authorization::allowed &&
+        owner.AuthorizeRelease("account-b", false, true) == Authorization::another_user &&
+        owner.AuthorizeRelease("account-b", true, true) == Authorization::administrator_release &&
+        owner.AuthorizeMutation("account-b", true) == Authorization::another_user &&
+        owner.owner() == "account-a",
+        "an administrator release never transfers ownership; a standard account is refused");
+  Check(owner.AuthorizeRelease("account-a", false, std::nullopt) == Authorization::allowed,
+        "the owner keeps its ordinary release");
+  Check(owner.AuthorizeRelease("", true, true) == Authorization::state_unavailable,
+        "an unidentified caller is refused even with an administrator token");
+
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  ResetSyntheticRuntime();
+  const flutter::EncodableValue options(flutter::EncodableMap{});
+  test_runtime_user = "account-a";
+  Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success" &&
+        test_wireguard_protection, "owner arms the synthetic persistent policy");
+  test_runtime_user = "account-b";
+  unsigned mutations = test_native_mutations;
+  Check(DispatchAs("wireguard.disconnect", nullptr, false).code == "runtime_owned_by_another_user" &&
+        DispatchAs("broker.releaseRuntime", nullptr, false).code == "runtime_owned_by_another_user" &&
+        test_native_mutations == mutations && test_wireguard_protection,
+        "a standard account still cannot stop another account's runtime");
+  Check(DispatchAs("wireguard.prepareConnection", &options, true).code ==
+            "runtime_owned_by_another_user" &&
+        DispatchAs("wireguard.reconnect", nullptr, true).code == "runtime_owned_by_another_user" &&
+        test_native_mutations == mutations,
+        "an administrator cannot connect over another account's runtime, only stop it");
+  Check(DispatchAs("broker.releaseRuntime", nullptr, true).code == "success" &&
+        !test_wireguard_protection && !runtime_ownership.HasOwner(),
+        "an elevated administrator stops both protocols and releases the owner");
+  Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success" &&
+        runtime_ownership.owner() == "account-b",
+        "the released runtime can be reserved by the next account");
+  test_runtime_user = "account-a";
+  mutations = test_native_mutations;
+  Check(DispatchAs("wireguard.disconnect", nullptr, true).code == "runtime_owned_by_another_user" &&
+        DispatchAs("openvpn.disconnect", nullptr, true).code == "runtime_owned_by_another_user" &&
+        runtime_ownership.owner() == "account-b" && test_native_mutations == mutations &&
+        test_wireguard_protection,
+        "an elevated UI's ordinary Disconnect never stops another account's runtime");
+  Check(DispatchAs("broker.releaseRuntime", nullptr, true).code == "success" &&
+        !runtime_ownership.HasOwner(),
+        "only the explicit administrator release does");
+  test_runtime_user = "account-b";
+  Check(DispatchAs("broker.releaseRuntime", nullptr, false).code == "success" &&
+        !runtime_ownership.HasOwner(),
+        "an explicit release of an idle runtime borrows and returns it");
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  test_runtime_user = "S-1-5-21-1-2-3-1001";
+}
+
+// Audit M6 (remedy 3): a block restored from a connection attempt that never
+// reached its tunnel has no owner. Any account may stop or replace it; a
+// borrowed request leaves it unowned; a live tunnel is never adopted.
+void TestUnownedRetainedBlock() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  const flutter::EncodableValue options(flutter::EncodableMap{});
+  const auto restore_unowned = [] {
+    ResetSyntheticRuntime();
+    test_wireguard_protection = true;
+    test_unowned_protection = true;
+  };
+  restore_unowned();
+  test_runtime_user = "account-b";
+  Check(!runtime_ownership.HasOwner() &&
+        DispatchAs("wireguard.disconnect", nullptr, false).code == "success" &&
+        !test_wireguard_protection && !runtime_ownership.HasOwner(),
+        "any standard account may Disconnect a restored block nobody owns");
+  restore_unowned();
+  const flutter::EncodableValue account(flutter::EncodableMap{
+      {flutter::EncodableValue("accountId"), flutter::EncodableValue("web-account-b")},
+  });
+  Check(DispatchAs("wireguard.getOrCreatePublicKey", &account, false).code == "success" &&
+        !runtime_ownership.HasOwner() && test_wireguard_protection,
+        "a borrowed request leaves the restored block unowned");
+  test_runtime_user = "account-a";
+  Check(DispatchAs("broker.releaseRuntime", nullptr, false).code == "success" &&
+        !test_wireguard_protection && !runtime_ownership.HasOwner(),
+        "the account that armed it may release it without elevation, like any other");
+  restore_unowned();
+  test_runtime_user = "account-b";
+  Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success" &&
+        runtime_ownership.owner() == "account-b" && !test_unowned_protection,
+        "a new attempt replaces the restored block and owns its policy while it runs");
+  test_runtime_user = "account-a";
+  Check(DispatchAs("wireguard.disconnect", nullptr, false).code == "runtime_owned_by_another_user" &&
+        test_wireguard_protection, "that live attempt is then protected from other accounts");
+  // Not adoptable: an orphaned policy that is not such a block, or a tunnel
+  // still running beside it.
+  ResetSyntheticRuntime();
+  test_wireguard_protection = true;
+  Check(DispatchAs("wireguard.disconnect", nullptr, false).code == "runtime_status_unavailable" &&
+        test_wireguard_protection, "an owned policy whose owner is unknown is never adopted");
+  restore_unowned();
+  test_wireguard_stopped = false;
+  Check(DispatchAs("wireguard.disconnect", nullptr, false).code == "runtime_status_unavailable" &&
+        test_wireguard_protection, "a running tunnel is never adopted, even beside an unowned block");
+  test_wireguard_stopped = std::nullopt;
+  Check(DispatchAs("wireguard.disconnect", nullptr, false).code == "runtime_status_unavailable",
+        "an unknown tunnel state is never adopted");
+  test_unowned_protection = false;
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  test_runtime_user = "S-1-5-21-1-2-3-1001";
+}
+
+// Audit M6: the owner's last logoff, or another account's logon while the
+// owner has no session, releases its runtime; a restart, Fast Startup or
+// sleep, a remaining session or an unknown presence never does.
+void TestOwnerLogoffRelease() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  const auto previous_query = owner_presence_query;
+  static fuzevpn_session::OwnerPresence presence = fuzevpn_session::OwnerPresence::absent;
+  static std::vector<DWORD> excluded;
+  static unsigned queries = 0;
+  owner_presence_query = [](const std::string& owner, const std::vector<DWORD>& logged_off) {
+    ++queries;
+    excluded = logged_off;
+    return owner == "account-a" ? presence : fuzevpn_session::OwnerPresence::absent;
+  };
+  const flutter::EncodableValue options(flutter::EncodableMap{});
+  const auto prepare = [&] {
+    ResetSyntheticRuntime();
+    service_logoff_queue.Clear();
+    queries = 0;
+    test_runtime_user = "account-a";
+    DispatchAs("wireguard.prepareConnection", &options, false);
+  };
+  const auto previous_shutting_down = system_shutting_down;
+  static bool shutting_down = false;
+  system_shutting_down = [] { return shutting_down; };
+  const auto now = [] { return fuzevpn_session::UnbiasedMilliseconds(); };
+  const ULONGLONG overdue = now() - fuzevpn_session::kOwnerLogoffGraceMs - 1;
+
+  prepare();
+  service_logoff_queue.Logoff(7, now());
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner(),
+        "nothing is released before the logoff grace has elapsed");
+  prepare();
+  presence = fuzevpn_session::OwnerPresence::absent;
+  service_logoff_queue.Logoff(7, overdue);
+  Check(ProcessOwnerLogoffs(nullptr, nullptr) && queries == 1 &&
+        excluded == std::vector<DWORD>{7} && !runtime_ownership.HasOwner() &&
+        !test_wireguard_protection,
+        "the owner's last logoff stops the runtime and removes its persistent policy");
+  prepare();
+  presence = fuzevpn_session::OwnerPresence::present;
+  service_logoff_queue.Logoff(8, overdue);
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && runtime_ownership.HasOwner() &&
+        test_wireguard_protection,
+        "another session of the owner keeps its runtime");
+  prepare();
+  presence = fuzevpn_session::OwnerPresence::unknown;
+  service_logoff_queue.Logoff(9, overdue);
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && runtime_ownership.HasOwner() &&
+        test_wireguard_protection &&
+        service_logoff_queue.NextTimeout(now()) != INFINITE,
+        "an unknown presence keeps protection and schedules another check");
+  prepare();
+  presence = fuzevpn_session::OwnerPresence::absent;
+  service_logoff_queue.Logoff(10, overdue);
+  service_logoff_queue.Shutdown();
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner(),
+        "a logoff that is part of a shutdown keeps the policy for the next boot");
+  prepare();
+  service_logoff_queue.Logoff(11, overdue);
+  service_logoff_queue.Logon(11, now());
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner(),
+        "a logon in that session replaces the pending release by a later check");
+  prepare();
+  presence = fuzevpn_session::OwnerPresence::present;
+  service_logoff_queue.Logoff(11, overdue);
+  service_logoff_queue.Logon(11, now() - fuzevpn_session::kLogonCheckDelayMs - 1);
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 1 && excluded.empty() &&
+        runtime_ownership.HasOwner() && test_wireguard_protection,
+        "the owner logging on again keeps its runtime");
+  prepare();
+  presence = fuzevpn_session::OwnerPresence::absent;
+  service_logoff_queue.Logon(16, now() - fuzevpn_session::kLogonCheckDelayMs - 1);
+  Check(ProcessOwnerLogoffs(nullptr, nullptr) && queries == 1 && !runtime_ownership.HasOwner() &&
+        !test_wireguard_protection,
+        "another account logging on while the restored owner has no session releases it");
+  prepare();
+  service_logoff_queue.Logoff(13, overdue);
+  service_logoff_queue.Suspend();
+  service_logoff_queue.Logoff(14, overdue);
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner() &&
+        service_logoff_queue.NextTimeout(now()) == INFINITE,
+        "a suspend (Fast Startup, hibernation) cancels and refuses pending releases");
+  service_logoff_queue.Resume();
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner() &&
+        test_wireguard_protection,
+        "a resume never restores the releases cancelled by the suspend");
+  service_logoff_queue.Logoff(15, overdue);
+  Check(ProcessOwnerLogoffs(nullptr, nullptr) && !runtime_ownership.HasOwner(),
+        "logoffs after the resume are handled again");
+  prepare();
+  {
+    // Queued before an hour of sleep the resume notification did not cancel.
+    const ULONGLONG biased = GetTickCount64();
+    service_logoff_queue.Logoff(17, overdue,
+        biased - fuzevpn_session::kOwnerLogoffGraceMs - 1 - 3600000);
+    Check(!service_logoff_queue.TakeDue(now(), nullptr, biased) &&
+          service_logoff_queue.NextTimeout(now()) == INFINITE,
+          "a grace that spans a sleep is dropped, never decided");
+  }
+  service_logoff_queue.Logoff(17, overdue);
+  shutting_down = true;
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner() &&
+        service_logoff_queue.NextTimeout(now()) != INFINITE,
+        "a shutdown that began during the grace keeps the policy");
+  shutting_down = false;
+  prepare();
+  test_wireguard_stopped = std::nullopt;
+  service_logoff_queue.Logoff(12, overdue);
+  Check(ProcessOwnerLogoffs(nullptr, nullptr) && runtime_ownership.HasOwner() &&
+        service_logoff_queue.NextTimeout(now()) != INFINITE,
+        "an unconfirmed stop keeps ownership and retries later");
+  owner_presence_query = previous_query;
+  system_shutting_down = previous_shutting_down;
+  service_logoff_queue.Clear();
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  test_runtime_user = "S-1-5-21-1-2-3-1001";
+}
+
+flutter::EncodableValue WireGuardConnectArguments(const flutter::EncodableList& allowed,
+                                                  const flutter::EncodableList& dns,
+                                                  const std::string& endpoint) {
+  return flutter::EncodableValue(flutter::EncodableMap{
+      {flutter::EncodableValue("address"), flutter::EncodableValue("10.10.0.2/32")},
+      {flutter::EncodableValue("serverPublicKey"),
+       flutter::EncodableValue(std::string(43, 'A') + "=")},
+      {flutter::EncodableValue("endpoint"), flutter::EncodableValue(endpoint)},
+      {flutter::EncodableValue("dns"), flutter::EncodableValue(dns)},
+      {flutter::EncodableValue("allowedIps"), flutter::EncodableValue(allowed)},
+  });
+}
+
+// Audit M4 and L-Cancel at the dispatcher boundary.
+void TestServerAuthorizationAndCancellation() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  ResetSyntheticRuntime();
+  test_runtime_user = "account-a";
+  const flutter::EncodableList full{flutter::EncodableValue("0.0.0.0/0")};
+  const flutter::EncodableList resolver{flutter::EncodableValue("10.10.0.1")};
+  struct Hostile { flutter::EncodableValue arguments; const char* reason; };
+  const Hostile hostile[] = {
+      {WireGuardConnectArguments({flutter::EncodableValue("203.0.113.0/24")}, resolver,
+                                 "198.51.100.10:51820"), "partial_tunnel"},
+      {WireGuardConnectArguments(full, {flutter::EncodableValue("2001:db8::53")},
+                                 "198.51.100.10:51820"), "dns_outside_tunnel"},
+      {WireGuardConnectArguments(full, {flutter::EncodableValue("169.254.1.1")},
+                                 "198.51.100.10:51820"), "hostile_dns"},
+      {WireGuardConnectArguments(full, resolver, "127.0.0.1:51820"), "hostile_endpoint"},
+      {WireGuardConnectArguments(full, resolver, "10.10.0.2:51820"), "hostile_endpoint"},
+  };
+  test_declared_endpoints.clear();
+  for (const auto& item : hostile) {
+    const unsigned before = test_native_mutations;
+    std::vector<uint8_t> raw;
+    const auto reply = DispatchAs("wireguard.connect", &item.arguments, false, &raw);
+    Check(reply.code == "invalid_configuration" &&
+          DetailText(reply, "stage") == "server_authorization" &&
+          DetailText(reply, "reason") == item.reason && test_native_mutations == before,
+          "the service refuses a hostile server configuration before the engine runs");
+    Check(std::string(raw.begin(), raw.end()).find("198.51.100") == std::string::npos,
+          "a refusal never echoes the requested configuration");
+    Check(!runtime_ownership.HasOwner(), "a refused first request returns its idle reservation");
+  }
+
+  // A legitimate request reaches the engine, and only its owner (or an
+  // administrator) may cancel it while it is being dispatched.
+  const auto legitimate = WireGuardConnectArguments(full, resolver, "198.51.100.10:51820");
+  bool cancellation_checked = false;
+  test_endpoint_withdrawals = 0;
+  test_wireguard_hook = [&](const std::string& method) {
+    if (method != "connect") return;
+    cancellation_checked = true;
+    Check(test_declared_endpoints.size() == 1 && test_endpoint_withdrawals == 0,
+          "the endpoint stays declared while the engine runs the request (W-EnginePermit)");
+    Check(fuzevpn_cancel::ConnectCancellation::Instance().InFlight() &&
+          !fuzevpn_cancel::ConnectCancellationRequested(),
+          "a dispatched connect is cancellable and not cancelled yet");
+    Check(RequestConnectCancellation("account-b", false) == CancellationAnswer::another_user &&
+          !fuzevpn_cancel::ConnectCancellationRequested(),
+          "another standard account cannot cancel the owner's connect");
+    Check(RequestConnectCancellation("", true) == CancellationAnswer::another_user,
+          "an unidentified caller cannot cancel");
+    Check(RequestConnectCancellation("account-a", false) == CancellationAnswer::cancelled &&
+          fuzevpn_cancel::ConnectCancellationRequested() &&
+          !fuzevpn_cancel::WaitUnlessConnectCancelled(5000),
+          "the owner's cancellation interrupts an engine wait at once");
+  };
+  const unsigned before = test_native_mutations;
+  const ULONGLONG started = GetTickCount64();
+  Check(DispatchAs("wireguard.connect", &legitimate, false).code == "success" &&
+        test_native_mutations == before + 1 && cancellation_checked &&
+        GetTickCount64() - started < 4000,
+        "a legitimate configuration reaches the engine");
+  Check(test_declared_endpoints.size() == 1 &&
+        test_declared_endpoints[0].first == NetworkProtectionOwner::wire_guard &&
+        test_declared_endpoints[0].second == std::vector<std::string>{"198.51.100.10:51820"},
+        "only an authorized connect declares its endpoint, before the engine arms its policy (W-EnginePermit)");
+  Check(test_endpoint_withdrawals == 1, "the declaration is withdrawn once its request is over");
+  {
+    const flutter::EncodableValue openvpn(flutter::EncodableMap{
+        {flutter::EncodableValue("endpoint"), flutter::EncodableValue("198.51.100.11")}});
+    test_declared_endpoints.clear();
+    test_endpoint_withdrawals = 0;
+    Check(DeclareConnectEndpoint("openvpn.importAndConnect", &openvpn) &&
+              !DeclareConnectEndpoint("wireguard.reconnect", &openvpn) &&
+              !DeclareConnectEndpoint("wireguard.prepareConnection", &openvpn),
+          "only connect requests declare an endpoint");
+    Check(test_declared_endpoints.size() == 1 &&
+          test_declared_endpoints[0].first == NetworkProtectionOwner::open_vpn &&
+          test_declared_endpoints[0].second == std::vector<std::string>{"198.51.100.11:1194"} &&
+          test_endpoint_withdrawals == 0,
+          "the OpenVPN endpoint is declared with the generated profile's port; other requests declare nothing");
+    const flutter::EncodableValue no_endpoint(flutter::EncodableMap{});
+    Check(DeclareConnectEndpoint("wireguard.connect", &no_endpoint) && test_declared_endpoints.size() == 1 &&
+              test_endpoint_withdrawals == 1,
+          "a connect request without an endpoint leaves nothing declared");
+    test_endpoint_withdrawals = 0;
+    {
+      const ScopedConnectEndpoint refused(false, "openvpn.importAndConnect", &openvpn);
+    }
+    Check(test_declared_endpoints.size() == 1 && test_endpoint_withdrawals == 0,
+          "a refused request declares and withdraws nothing");
+  }
+  Check(!fuzevpn_cancel::ConnectCancellation::Instance().InFlight() &&
+        !fuzevpn_cancel::ConnectCancellationRequested() &&
+        RequestConnectCancellation("account-a", false) == CancellationAnswer::idle,
+        "the token is disarmed after the request: a late cancel affects nothing");
+  test_wireguard_hook = nullptr;
+  const auto idle = DispatchAs("broker.cancelConnect", nullptr, false);
+  // A dual-family resolver list on an IPv4-only tunnel is accepted, but the
+  // engine only receives the resolver the tunnel carries.
+  test_wireguard_connect_arguments.reset();
+  const auto mixed = WireGuardConnectArguments(full,
+      {flutter::EncodableValue("10.10.0.1"), flutter::EncodableValue("2001:db8::53")},
+      "198.51.100.10:51820");
+  const auto* engine_map = [&]() -> const flutter::EncodableMap* {
+    if (DispatchAs("wireguard.connect", &mixed, false).code != "success" ||
+        !test_wireguard_connect_arguments.has_value()) return nullptr;
+    return std::get_if<flutter::EncodableMap>(&*test_wireguard_connect_arguments);
+  }();
+  const auto engine_dns = engine_map == nullptr ? std::vector<std::string>() :
+      MapTextList(*engine_map, "dns");
+  Check(engine_map != nullptr && engine_dns == std::vector<std::string>{"10.10.0.1"} &&
+        MapText(*engine_map, "endpoint") != nullptr,
+        "an out-of-family resolver is never handed to the engine");
+  Check(idle.code == "success" && !ReplyFlag(idle, "cancelled"),
+        "the request pipe answers a cancellation as having nothing in flight");
+  DispatchAs("wireguard.disconnect", nullptr, false);
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  test_runtime_user = "S-1-5-21-1-2-3-1001";
+}
+
+// L-PipeSingleThread: the service's request instances run the production
+// per-client path (ServeServiceClient) concurrently. Only the caller
+// authentication is replaced, because this test executable is not the signed
+// UI: it returns this process's own token, so the account checks still run.
+HANDLE OwnImpersonationToken(HANDLE) {
+  HANDLE process_token = nullptr;
+  HANDLE impersonation = nullptr;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token)) {
+    DuplicateTokenEx(process_token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                     SecurityImpersonation, TokenImpersonation, &impersonation);
+    CloseHandle(process_token);
+  }
+  return impersonation;
+}
+
+// Counts the (normally expensive, WinVerifyTrust-based) caller authentications.
+std::atomic<int> test_service_authentications{0};
+HANDLE CountingImpersonationToken(HANDLE pipe) {
+  ++test_service_authentications;
+  return OwnImpersonationToken(pipe);
+}
+// An account that differs from the authenticated token's.
+std::string MismatchedServiceAccount(HANDLE) { return "S-1-5-21-0-0-0-4242"; }
+
+HANDLE OpenTestServiceInstance(const std::wstring& name) {
+  const ULONGLONG deadline = GetTickCount64() + 2000;
+  for (;;) {
+    HANDLE client = CreateFileW(name.c_str(), fuzevpn_ipc::kPipeClientAccess, 0, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+        nullptr);
+    if (client != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY ||
+        GetTickCount64() >= deadline) return client;
+    Sleep(10);
+  }
+}
+
+// One complete UI exchange: request frame, response frame, acknowledgement.
+bool ExchangeWithTestService(HANDLE client, const std::string& method,
+                             std::vector<uint8_t>* response) {
+  const ULONGLONG deadline = GetTickCount64() + 3000;
+  return WriteFrameOverlapped(client, nullptr, EncodedCall(method), deadline) &&
+         ReadFrameOverlapped(client, nullptr, response, deadline) &&
+         WriteExactOverlapped(client, nullptr, &kResponseAckMagic, sizeof(kResponseAckMagic),
+                              deadline);
+}
+
+void TestConcurrentServiceInstances() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  ResetSyntheticRuntime();
+  const bool previous_inspection = inspect_pipe_connections;
+  inspect_pipe_connections = false;
+  const std::wstring name = L"\\\\.\\pipe\\FuzeAuditConcurrentService-" +
+      std::to_wstring(GetCurrentProcessId());
+  constexpr DWORD kInstances = 3;
+  std::vector<HANDLE> instances;
+  for (DWORD index = 0; index < kInstances; ++index) {
+    instances.push_back(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX |
+        FILE_FLAG_OVERLAPPED | (index == 0 ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        kInstances, 64 * 1024, 64 * 1024, 0, nullptr));
+    Check(instances.back() != INVALID_HANDLE_VALUE, "create a test request instance");
+  }
+  ServiceRequestGate gate;
+  gate.wireguard_status = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  gate.openvpn_status = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  gate.yielded = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  service_client_token = CountingImpersonationToken;
+  HANDLE own_token = OwnImpersonationToken(nullptr);
+  const std::string account = TokenUserSidString(own_token);
+  if (own_token != nullptr) CloseHandle(own_token);
+  Check(!account.empty(), "the test account is identified");
+  auto dispatched = [&gate] {
+    std::lock_guard<std::timed_mutex> lock(gate.mutex);
+    return test_native_mutations;
+  };
+  {
+    fuzevpn_ipc::PipeInstanceWorkers<> workers;
+    bool armed = true;
+    for (const HANDLE instance : instances) armed &= workers.Arm(instance);
+    Check(armed && workers.Start([&gate](HANDLE pipe, HANDLE stop) {
+            ServeServiceClient(pipe, stop, &gate);
+          }), "arm and serve every request instance");
+
+    // An admitted client that connects and stays silent holds one instance...
+    HANDLE silent = OpenTestServiceInstance(name);
+    Check(silent != INVALID_HANDLE_VALUE, "a silent client connects");
+    Sleep(100);
+    // ...while another client is served at once on another instance.
+    const ULONGLONG started = GetTickCount64();
+    HANDLE active = OpenTestServiceInstance(name);
+    std::vector<uint8_t> response;
+    ReplyState reply;
+    RecordingResult result(&reply);
+    Check(active != INVALID_HANDLE_VALUE &&
+          ExchangeWithTestService(active, "wireguard.isConnected", &response) &&
+          flutter::StandardMethodCodec::GetInstance().DecodeAndProcessResponseEnvelope(
+              response.data(), response.size(), &result) && reply.code == "success",
+          "another client is served while a silent client holds its instance");
+    Check(GetTickCount64() - started < 2000 && dispatched() == 1,
+          "the silent client delays nobody (its own deadline is 5 s)");
+    if (active != INVALID_HANDLE_VALUE) CloseHandle(active);
+
+    // One account holds at most two instances: a third connection of the
+    // same account is dropped before any read or dispatch.
+    const int authentications_before_second = test_service_authentications.load();
+    HANDLE second_silent = OpenTestServiceInstance(name);
+    Check(second_silent != INVALID_HANDLE_VALUE, "the account's second client connects");
+    // The lease is charged before the authentication: wait for both.
+    for (int waited = 0; waited < 100 && (service_connection_quota.Held(account) < 2 ||
+         test_service_authentications.load() == authentications_before_second); ++waited)
+      Sleep(10);
+    Check(service_connection_quota.Held(account) == 2,
+          "both silent clients hold an instance of this account");
+    const int authentications_before_over_quota = test_service_authentications.load();
+    HANDLE over_quota = OpenTestServiceInstance(name);
+    const ULONGLONG refused_at = GetTickCount64();
+    std::vector<uint8_t> refused;
+    Check(over_quota != INVALID_HANDLE_VALUE &&
+          !ExchangeWithTestService(over_quota, "wireguard.isConnected", &refused) &&
+          GetTickCount64() - refused_at < 2000 && dispatched() == 1,
+          "an account already holding two instances cannot take the last one");
+    Check(test_service_authentications.load() == authentications_before_over_quota,
+          "an over-quota connection is dropped before the caller authentication runs");
+    if (over_quota != INVALID_HANDLE_VALUE) CloseHandle(over_quota);
+    if (second_silent != INVALID_HANDLE_VALUE) CloseHandle(second_silent);
+    for (int waited = 0; waited < 100 && service_connection_quota.Held(account) > 1; ++waited)
+      Sleep(10);
+
+    // The authenticated caller must be the account its lease was charged to.
+    service_client_account = MismatchedServiceAccount;
+    HANDLE mismatched = OpenTestServiceInstance(name);
+    std::vector<uint8_t> mismatched_response;
+    Check(mismatched != INVALID_HANDLE_VALUE &&
+          !ExchangeWithTestService(mismatched, "wireguard.isConnected", &mismatched_response) &&
+          dispatched() == 1,
+          "a caller whose authenticated account differs from its leased account is dropped");
+    if (mismatched != INVALID_HANDLE_VALUE) CloseHandle(mismatched);
+    service_client_account = ServiceClientAccount;
+    for (int waited = 0; waited < 100 &&
+         service_connection_quota.Held(MismatchedServiceAccount(nullptr)) != 0; ++waited)
+      Sleep(10);
+    Check(service_connection_quota.Held(MismatchedServiceAccount(nullptr)) == 0,
+          "the mismatched connection's lease is returned");
+
+    // Bytes after the request frame are a protocol violation: the request is
+    // refused (PeekNamedPipe alone would also succeed for a client that sent
+    // them and then closed).
+    {
+      HANDLE trailing = OpenTestServiceInstance(name);
+      const auto call = EncodedCall("wireguard.isConnected");
+      const FrameHeader header{kFrameMagic, kFrameVersion, static_cast<uint32_t>(call.size())};
+      std::vector<uint8_t> frame(reinterpret_cast<const uint8_t*>(&header),
+                                 reinterpret_cast<const uint8_t*>(&header) + sizeof(header));
+      frame.insert(frame.end(), call.begin(), call.end());
+      frame.push_back(0x5A);  // One trailing byte, written atomically with the frame.
+      std::vector<uint8_t> trailing_response;
+      Check(trailing != INVALID_HANDLE_VALUE &&
+            WriteExactOverlapped(trailing, nullptr, frame.data(),
+                                 static_cast<DWORD>(frame.size()), GetTickCount64() + 2000) &&
+            !ReadFrameOverlapped(trailing, nullptr, &trailing_response, GetTickCount64() + 2000) &&
+            dispatched() == 1,
+            "a request followed by trailing bytes is not dispatched");
+      if (trailing != INVALID_HANDLE_VALUE) CloseHandle(trailing);
+    }
+
+    // A request whose client gave up while it waited behind another dispatch
+    // is never executed, and its worker returns the instance and the account
+    // lease while that other dispatch is still running.
+    {
+      std::unique_lock<std::timed_mutex> busy(gate.mutex);
+      for (int waited = 0; waited < 100 && service_connection_quota.Held(account) > 1; ++waited)
+        Sleep(10);
+      HANDLE abandoned = OpenTestServiceInstance(name);
+      Check(abandoned != INVALID_HANDLE_VALUE &&
+            WriteFrameOverlapped(abandoned, nullptr, EncodedCall("wireguard.isConnected"),
+                                 GetTickCount64() + 2000),
+            "a client queues a request behind a running dispatch");
+      Sleep(200);
+      Check(service_connection_quota.Held(account) == 2,
+            "the queued request holds its account lease while it waits");
+      if (abandoned != INVALID_HANDLE_VALUE) CloseHandle(abandoned);
+      for (int waited = 0; waited < 100 && service_connection_quota.Held(account) > 1; ++waited)
+        Sleep(10);
+      Check(service_connection_quota.Held(account) == 1,
+            "a client that gave up behind a long dispatch returns its lease at once");
+      // The account can be served again as soon as that dispatch ends.
+      HANDLE next = OpenTestServiceInstance(name);
+      Check(next != INVALID_HANDLE_VALUE &&
+            WriteFrameOverlapped(next, nullptr, EncodedCall("wireguard.isConnected"),
+                                 GetTickCount64() + 2000),
+            "the account's next request is admitted while the dispatch still runs");
+      Sleep(100);
+      busy.unlock();
+      std::vector<uint8_t> next_response;
+      Check(next != INVALID_HANDLE_VALUE &&
+            ReadFrameOverlapped(next, nullptr, &next_response, GetTickCount64() + 3000) &&
+            WriteExactOverlapped(next, nullptr, &kResponseAckMagic, sizeof(kResponseAckMagic),
+                                 GetTickCount64() + 2000),
+            "the account's next request is served once the gate is free");
+      if (next != INVALID_HANDLE_VALUE) CloseHandle(next);
+    }
+    Sleep(200);
+    Check(dispatched() == 2, "the abandoned request is not dispatched; the next one is");
+
+    // Once the service stops accepting (stop or idle yield), nothing runs.
+    { std::lock_guard<std::timed_mutex> lock(gate.mutex); gate.accepting = false; }
+    HANDLE late = OpenTestServiceInstance(name);
+    std::vector<uint8_t> late_response;
+    Check(late != INVALID_HANDLE_VALUE &&
+          !ExchangeWithTestService(late, "wireguard.isConnected", &late_response) &&
+          dispatched() == 2, "no request is dispatched after the gate closed");
+    if (late != INVALID_HANDLE_VALUE) CloseHandle(late);
+
+    // Stopping cancels the silent client's pending read at once.
+    const ULONGLONG stopping = GetTickCount64();
+    workers.Detach();
+    Check(GetTickCount64() - stopping < 2000, "stopping does not wait for a silent client");
+    if (silent != INVALID_HANDLE_VALUE) CloseHandle(silent);
+  }
+  Check(service_connection_quota.Held(account) == 0, "every instance lease is returned");
+  service_client_token = ServiceClientToken;
+  for (const HANDLE instance : instances) {
+    if (instance != INVALID_HANDLE_VALUE) CloseHandle(instance);
+  }
+  CloseHandle(gate.wireguard_status);
+  CloseHandle(gate.openvpn_status);
+  CloseHandle(gate.yielded);
+  inspect_pipe_connections = previous_inspection;
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+}
+
+// Pure building blocks of the request instances.
+void TestRequestInstanceQuota() {
+  fuzevpn_ipc::AccountConnectionQuota quota(2);
+  Check(!quota.Acquire(""), "an unidentified caller never holds an instance");
+  Check(quota.Acquire("a") && quota.Acquire("a") && !quota.Acquire("a") && quota.Acquire("b"),
+        "each account holds at most its limit, independently of others");
+  quota.Release("a");
+  Check(quota.Held("a") == 1 && quota.Acquire("a"), "a released instance can be taken again");
+  {
+    const fuzevpn_ipc::AccountConnectionQuota::Lease lease(&quota, "b");
+    Check(static_cast<bool>(lease) && quota.Held("b") == 2, "a lease holds one instance");
+    const fuzevpn_ipc::AccountConnectionQuota::Lease refused(&quota, "b");
+    Check(!refused && quota.Held("b") == 2, "a refused lease holds nothing");
+  }
+  Check(quota.Held("b") == 1, "a lease returns its instance");
+}
+
 LRESULT CALLBACK TestWindowProc(HWND window, UINT message, WPARAM wparam,
                                 LPARAM lparam) {
   if (message == kPrivilegedCallCompletedMessage) {
@@ -1773,9 +2735,16 @@ int main() {
   TestProtocolValidation();
   TestRuntimeOwnership();
   TestOpenVpnExceptionDispatch();
+  TestCallerAuthorization();
+  TestAdministratorRelease();
+  TestUnownedRetainedBlock();
+  TestOwnerLogoffRelease();
+  TestServerAuthorizationAndCancellation();
   TestServerInspectionRights();
   TestScopedInspectionPrivilege();
   TestIoAndAuthentication();
+  TestRequestInstanceQuota();
+  TestConcurrentServiceInstances();
   TestPlatformDelivery();
   std::cout << (failures == 0 ? "PASS" : "FAIL")
             << ": native security IPC, ACL, cancellation and platform delivery\n";

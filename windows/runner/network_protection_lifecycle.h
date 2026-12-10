@@ -14,31 +14,54 @@ inline bool SameNetworkProtectionOptions(
   return left.kill_switch == right.kill_switch &&
          left.dns_protection == right.dns_protection &&
          left.web_rtc_protection == right.web_rtc_protection &&
+         left.amneziawg == right.amneziawg &&
+         left.amneziawg_ipv6 == right.amneziawg_ipv6 &&
          fuzevpn::SameSplitTunnelPolicy(left.split, right.split);
 }
 
+// Where each part of the policy lives:
+// - kill switch on: every block (and its bootstrap-DNS/DHCP/NDP permits) is
+//   persistent and survives the runtime, reboots and crashes; only the UI,
+//   VPN transport (declared endpoints), tunnel-interface, internal host
+//   service and split-tunnel exceptions are dynamic;
+// - kill switch off: nothing is persistent. The whole policy lives in the
+//   dynamic session, normally starts once a tunnel is promoted and disappears
+//   with that session (runtime exit or crash) or with the tunnel (Disconnect,
+//   the next connection attempt, or the tunnel interface removed or its link
+//   down: network_protection.cpp watches it). AmneziaWG starts this dynamic
+//   policy during preparation to contain IPv6 before setting up its routes.
+//   This policy never cuts the network after a reboot or runtime crash.
+// While a tunnel is up, IPv4, IPv6 and forwarded traffic are confined to the
+// tunnel whatever the kill switch (TunnelVision, DHCP option 121, on-link
+// routes, WSL2/Hyper-V/ICS forwarding); only split-tunnel exceptions the user
+// configured, the engine and DHCP/NDP leave outside it. This supersedes the
+// selective DNS/UDP blocks of the kill-switch-off mode, which were
+// persistent and outlived their tunnel exception.
 struct NetworkProtectionFilterPlan {
+  bool persistent_baseline;
   bool permit_engine;
   bool permit_ui;
   bool permit_system_dns;
   bool permit_tunnel;
   bool block_ipv4;
-  bool block_dns;
-  bool block_udp;
   bool block_ipv6;
+  bool block_forwarding;
+  bool boot_time_blocks;
 };
 
 inline NetworkProtectionFilterPlan BuildNetworkProtectionFilterPlan(
     bool prepared, const NetworkProtectionOptions& options) {
+  const bool confine = options.kill_switch || options.amneziawg || !prepared;
   return {
-      true,
+      options.kill_switch,
+      !options.amneziawg || prepared,
       prepared,
       false,
       !prepared,
-      options.kill_switch,
-      options.dns_protection && !options.kill_switch,
-      options.web_rtc_protection && !options.kill_switch,
+      confine,
       true,
+      confine,
+      options.kill_switch,
   };
 }
 
@@ -55,7 +78,7 @@ class NetworkProtectionLifecycle {
 
   bool CanPromote(NetworkProtectionOwner owner,
                   const NetworkProtectionOptions& options) const {
-    return !options.kill_switch ||
+    return (!options.kill_switch && !options.amneziawg) ||
            (phase_ != NetworkProtectionPhase::inactive && owner_ == owner &&
             SameNetworkProtectionOptions(options_, options));
   }
@@ -90,12 +113,13 @@ class NetworkProtectionLifecycle {
                 : NetworkProtectionStatus::Phase::prepared};
   }
 
+  // The options of the active phase, to rebuild it unchanged.
+  const NetworkProtectionOptions& options() const { return options_; }
+
   void Clear() {
     options_ = NetworkProtectionOptions{};
     phase_ = NetworkProtectionPhase::inactive;
   }
-
-  const NetworkProtectionOptions& options() const { return options_; }
 
  private:
   NetworkProtectionOwner owner_ = NetworkProtectionOwner::wire_guard;

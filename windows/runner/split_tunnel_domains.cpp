@@ -30,7 +30,13 @@
 
 // Crash recovery shares the OpenVPN runtime's volatile route journal and
 // process-identity probe: a later runtime removes the routes of a dead owner.
+// The journal judges that owner through the same hook as the OpenVPN engine
+// (openvpn_dco_reclaim.h), and refuses to compile without it.
+#include "openvpn_dco_reclaim.h"
+#define FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE(pid, created) \
+  ::fuzevpn::OpenVpnJournalOwnerGone(pid, created)
 #include <openvpn/win/fuze_network_journal.hpp>
+#undef FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE
 
 #include "network_protection.h"
 #include "split_tunnel_dns.h"

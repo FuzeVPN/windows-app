@@ -20,15 +20,80 @@ mode, callers and operation inputs. Runtime package signatures and architecture
 checks are part of production distribution policy.
 
 OpenVPN 3 Core is compiled into the GUI and broker. WireGuard's embeddable
-service and official WireGuardNT runtime are loaded as separate libraries.
+service and official WireGuardNT runtime are loaded as separate libraries;
+`tunnel.dll` runs only in `fuzevpn-tunnel.exe`, the image of the
+`WireGuardTunnel$FuzeVPN` service that the broker registers from its own
+directory, which keeps it loaded. Its Go runtime is not CET shadow-stack
+compatible, so that host is the one FuzeVPN executable linked without
+`/CETCOMPAT` besides the UI (the pinned Flutter engine is not CET-compatible
+either); the broker, `fuzevpn-service.exe`, is CET-compatible and never maps
+`tunnel.dll`.
 OpenVPN DCO driver files retain their vendor signatures. These boundaries are
 technical design choices; each component's licence still applies, as described
 in [LICENSING.md](../LICENSING.md).
 
 Account secrets and VPN identity material use the native protected-storage
-bridge. Preferences use application storage; they are not a substitute for
-protected secret storage. Diagnostic reports and local traces have separate
-bounded storage and consent rules.
+bridge (DPAPI for the current Windows account: other code running as the same
+account can read them). Preferences use application storage; they are not a
+substitute for protected secret storage. Diagnostic reports and local traces
+have separate bounded storage and consent rules.
+
+## Service boundary
+
+The installed service publishes a random pipe name in a protected HKLM key and
+authenticates both ends: the UI checks that the server is the service started
+by the Service Control Manager, and the service admits only the signed UI
+image installed beside it. The listener is armed before the name is published
+and before the service reports `SERVICE_RUNNING`; any `ConnectNamedPipe`
+failure disconnects the instance and backs off, so a client that closes early
+cannot make the service spin (`broker_pipe_listener.h`). After caller
+authentication a client has 5 s to send its request and 10 s to read the
+answer. A separate cancellation pipe, with the same access control and caller
+checks, lets the owner of an in-flight connection (or an elevated
+administrator) cancel it; both engines stop waiting and return
+`connection_cancelled` while the prepared protection stays in place.
+
+The UI image check alone cannot prove that the UI is not controlled by another
+program running as the same user. The service therefore checks every
+`wireguard.connect` and `openvpn.importAndConnect` itself: full tunnel only,
+resolvers carried by the tunnel, no local or link-local endpoint. Verification
+of a configuration signed by the API is implemented but stays disabled until
+the backend signs configurations. See
+[server authorization](server-authorization.md) for the checks and the backend
+contract. The UI process also restricts its process and main-thread DACLs and
+enables Windows mitigations; these are defence in depth only.
+
+On a shared PC the runtime and a persistent kill switch belong to the Windows
+account that armed them. The service releases them 30 s after that account's
+last session logs off (not on shutdown, restart, sleep or Fast Startup), and
+about 5 s after another account logs on while the owner has no session. An
+elevated administrator can release them explicitly from the UI; an ordinary
+Disconnect never stops another account's runtime. Details are in
+[network protection](network-protection-recovery.md).
+
+At service start the service upgrades an ovpn-dco driver older than the bundled
+one (same major version) without waiting for an OpenVPN connection; the MSI
+does the same during installation, and a full uninstall removes the FuzeVPN
+adapter and driver package when no other OpenVPN product uses it.
+
+## Updates and portable helper
+
+Update packages are accepted only with the expected SHA-256, version,
+architecture and distribution mode, and an Authenticode signature whose
+publisher identity matches the running FuzeVPN binaries: subject name, root
+public key (a machine root) and the Artifact Signing identity-validation EKU.
+Their revocation status must be known; offline, the update is postponed rather
+than installed. The integrated updater disconnects the VPN and lifts the kill
+switch before it starts the installer, and says so in its confirmation dialog.
+
+The elevated portable helper reads its manifest from its own in-memory image
+and checks that the file it pinned is the running image. Its locks live in a
+private object namespace reserved to administrators. Pinned portable folders
+can no longer be renamed or deleted, but other programs can again create,
+rename and hard-link files inside them. `C:\ProgramData\FuzeVPN` and
+`C:\ProgramData\FuzeVPN-Updates` are created by handle with a protected DACL;
+a folder pre-created by another account is renamed aside and recreated, never
+re-permissioned in place.
 
 ## Browser account sign-in
 
@@ -68,11 +133,19 @@ local trace references are carried in `windows.support.timeline`; the common
 schema-1 diagnostic error vocabulary is unchanged.
 
 Network protection is implemented with Windows networking facilities, including
-Windows Filtering Platform. Tunnel and protection state are observed separately.
+Windows Filtering Platform. While a tunnel is up, IPv4, IPv6 and traffic the
+host forwards for virtual machines, WSL2 or connection sharing leave only
+through it, kill switch or not; the kill switch decides what happens without a
+tunnel (while connecting, after a drop, a crash or a restart).
+Tunnel and protection state are observed separately.
 An unavailable native observation remains an unknown state; it is not evidence
 that a tunnel has stopped or that protections have been released.
 
 Most controller and widget tests use injected API, storage and bridge doubles.
-Native tests exercise parsers, policies, state machines and boundary checks.
+Native tests exercise parsers, policies, state machines and boundary checks;
+the WireGuard connection path, the service caller checks and the filtering
+policy run against in-memory doubles of the Service Control Manager, the
+filtering engine and IP Helper. The hand-written parsers are also fuzzed
+(`windows/fuzz/`).
 They are distinct from testing a signed package, Windows elevation, a driver or
 a real VPN connection on a target machine.

@@ -22,6 +22,7 @@ import 'package:fuzevpn_windows/core/wireguard_bridge.dart';
 import 'package:fuzevpn_windows/main.dart';
 
 import 'device_enrollment_error_test.dart' as enrollment;
+import 'support/controller_source.dart';
 
 const _location = Location(
   id: 'frankfurt-01',
@@ -535,6 +536,14 @@ mixin _NativeState {
 }
 
 class _CancelWireGuard extends WireGuardBridge with _NativeState {
+  @override
+  Future<bool> isAmneziaWgAvailable() async => false;
+
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   _CancelWireGuard(this.log);
 
   @override
@@ -588,6 +597,11 @@ class _CancelWireGuard extends WireGuardBridge with _NativeState {
 }
 
 class _CancelOpenVpn extends OpenVpnBridge with _NativeState {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   _CancelOpenVpn(this.log);
 
   @override
@@ -1502,8 +1516,9 @@ void main() {
       await _settle(tester, h.controller);
       expect(h.wireGuard.reconnectCalls, 15);
 
-      // So does a successful connection: every later event is followed by
-      // its check, well beyond five of them.
+      // So does a successful connection. A tunnel the runtime reports up is
+      // then left alone by every later event: a hint never rebuilds a
+      // healthy tunnel.
       h.wireGuard.failReconnect = false;
       await tester.pump(const Duration(seconds: 200));
       await _settle(tester, h.controller);
@@ -1511,6 +1526,17 @@ void main() {
       final connectedAfter = h.wireGuard.reconnectCalls;
       for (var event = 1; event <= 7; event++) {
         h.clock.advance(const Duration(seconds: 13));
+        await h.window.emit(WindowsConnectivityEvent.networkAvailable);
+        await tester.pump(const Duration(seconds: 3));
+        await _settle(tester, h.controller);
+        expect(h.wireGuard.reconnectCalls, connectedAfter);
+        expect(h.controller.vpnStatus, VpnStatus.connected);
+      }
+      // A tunnel the runtime reports down is still reconnected by each
+      // event, well beyond five of them: the success opened a new episode.
+      for (var event = 1; event <= 7; event++) {
+        h.clock.advance(const Duration(seconds: 13));
+        h.wireGuard.connected = false;
         await h.window.emit(WindowsConnectivityEvent.networkAvailable);
         await tester.pump(const Duration(seconds: 3));
         await _settle(tester, h.controller);
@@ -2319,7 +2345,7 @@ void main() {
       if (killSwitch) {
         test('le code de l’arrêt ne touche à aucun état de '
             'renouvellement', () {
-          final source = File('lib/app_controller.dart').readAsStringSync();
+          final source = controllerLibrarySource();
           String body(String signature, String next) {
             final from = source.indexOf(signature);
             final to = source.indexOf(next, from);

@@ -471,10 +471,55 @@ bool RunStoreWriteFailureCases() {
          StoreStage(failure, "secure_store_directory") && failure.win32_error != 0 &&
          store_temporary.empty() && store_replace_calls == 0;
 }
+// L-SecureStoreTemp: encrypted temporaries of an interrupted write are purged
+// at startup (abandoned only) and when their key is deleted. The deletion
+// spy records names; the real fixture files are removed afterwards.
+bool RunStorePurgeCases() {
+  ResetStoreWriteSpies();
+  const std::filesystem::path folder = std::filesystem::path(StoreFixtureRoot()) / L"FuzeVPN";
+  std::error_code error;
+  std::filesystem::remove(folder, error);  // a blocker file from the write cases
+  std::filesystem::create_directories(folder, error);
+  if (error) return false;
+  const std::wstring own = std::to_wstring(GetCurrentProcessId());
+  const std::wstring gone = L"4000000000";  // never a live PID
+  const std::wstring system = L"4";         // alive, inaccessible
+  const std::wstring dead_device = L"current_device_id.bin.tmp." + gone + L".1.2.3";
+  const std::wstring own_device = L"current_device_id.bin.tmp." + own + L".1.2.3";
+  const std::wstring system_device = L"current_device_id.bin.tmp." + system + L".1.2.3";
+  const std::wstring dead_token = L"access_token.bin.tmp." + gone + L".9.8.7";
+  const std::wstring malformed = L"current_device_id.bin.tmp." + gone + L".x.2.3";
+  const std::wstring foreign_key = L"Bad-Key.bin.tmp." + gone + L".1.2.3";
+  const std::vector<std::wstring> names{dead_device, own_device, system_device, dead_token,
+                                        malformed, foreign_key, L"unrelated.txt"};
+  for (const auto& name : names) {
+    std::ofstream file(folder / name, std::ios::binary | std::ios::trunc);
+    file << "ciphertext";
+    if (!file) return false;
+  }
+  const auto deleted = [](const std::wstring& name) {
+    for (const auto& path : store_deleted)
+      if (std::filesystem::path(path).filename() == name) return true;
+    return false;
+  };
+  ProtectedStoreFailure failure;
+  bool passed = DeleteProtectedValueDetailed("current_device_id", &failure) &&
+      deleted(L"current_device_id.bin") && deleted(dead_device) && deleted(system_device) &&
+      !deleted(own_device) && !deleted(dead_token) && !deleted(malformed) &&
+      !deleted(foreign_key) && !deleted(L"unrelated.txt") && store_deleted.size() == 3;
+  ResetStoreWriteSpies();
+  PurgeProtectedStoreTemporaries();
+  passed = passed && deleted(dead_device) && deleted(dead_token) && !deleted(own_device) &&
+      !deleted(system_device) && !deleted(malformed) && !deleted(foreign_key) &&
+      !deleted(L"unrelated.txt") && store_deleted.size() == 2;
+  for (const auto& name : names) std::filesystem::remove(folder / name, error);
+  ResetStoreWriteSpies();
+  return passed;
+}
 }  // namespace
 
 bool TestProtectedStoreWriteFailures() {
-  const bool passed = RunStoreWriteFailureCases();
+  const bool passed = RunStoreWriteFailureCases() && RunStorePurgeCases();
   ResetStoreWriteSpies();
   fail_store_impersonation = false;
   std::error_code error;
@@ -488,6 +533,8 @@ bool TestProtectedStoreWriteFailures() {
 bool TestProtectedStoreAllowedKeys() {
   return IsAllowedKey("access_token") && IsAllowedKey("renewable_session") &&
          IsAllowedKey("location_migration_state") &&
+         IsAllowedKey("pending_session_revocations") &&
+         !IsAllowedKey("pending_session_revocations_") &&
          !IsAllowedKey("refresh_token") && !IsAllowedKey("renewable_session_") &&
          !IsAllowedKey("wireguard_private_key") && !IsAllowedKey("");
 }

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <flutter/method_channel.h>
+#include <flutter/method_result_functions.h>
 #include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -30,6 +31,12 @@ namespace {
 
 constexpr UINT kConnectivityRestoredMessage = WM_APP + 41;
 constexpr UINT_PTR kMaintenanceTimer = 0x4655;
+// WM_ENDSESSION waits this long for Dart to say whether a cleanup runs, then
+// at most this long for that cleanup (an explicit VPN stop). Windows shows
+// the block reason meanwhile and lets the user end the session anyway.
+constexpr ULONGLONG kSessionEndAcknowledgeMs = 3000;
+constexpr ULONGLONG kSessionEndCleanupMs = 20000;
+constexpr size_t kMaximumShutdownReasonLength = 256;
 constexpr wchar_t kStartupRegistryPath[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kStartupValueName[] = L"FuzeVPN";
@@ -310,6 +317,13 @@ void FlutterWindow::RegisterWindowChannel() {
       result->Success();
       return;
     }
+    if (call.method_name() == "releaseRuntimeAsAdministrator") {
+      // Shared-PC recovery (audit M6): a UAC prompt parented to this window
+      // relaunches the signed UI elevated; only the service decides whether
+      // the other account's runtime is released. Answered asynchronously.
+      RequestElevatedRuntimeRelease(std::move(result));
+      return;
+    }
     if (call.method_name() == "quit") {
       result->Success();
       PostMessage(window, WM_APP + 98, 0, 0);
@@ -323,6 +337,30 @@ void FlutterWindow::RegisterWindowChannel() {
       }
       tray_available_ = *available;
       if (!tray_available_) ActivateFuzeVpnWindow(window);
+      result->Success();
+      return;
+    }
+    if (call.method_name() == "beginSessionEndCleanup") {
+      // Dart stops the VPN before the session ends; Windows shows why it
+      // waits. The reason is localized by Dart.
+      const auto* reason_value = StringArgument(call.arguments(), "reason");
+      auto reason =
+          reason_value == nullptr ? std::wstring() : Utf16FromUtf8(*reason_value);
+      if (reason.empty()) {
+        result->Error("invalid_argument");
+        return;
+      }
+      if (reason.size() > kMaximumShutdownReasonLength) {
+        reason.resize(kMaximumShutdownReasonLength);
+      }
+      session_cleanup_running_ = true;
+      ShutdownBlockReasonCreate(window, reason.c_str());
+      result->Success();
+      return;
+    }
+    if (call.method_name() == "endSessionEndCleanup") {
+      if (session_cleanup_running_) ShutdownBlockReasonDestroy(window);
+      session_cleanup_running_ = false;
       result->Success();
       return;
     }
@@ -361,6 +399,65 @@ void FlutterWindow::NotifyDart(const char* method) {
   }
   window_channel_->InvokeMethod(
       method, std::make_unique<flutter::EncodableValue>());
+}
+
+void FlutterWindow::BeginSessionEnd() {
+  if (session_ending_) return;
+  session_ending_ = true;
+  session_end_acknowledged_ = false;
+  if (window_channel_ == nullptr) {
+    session_end_acknowledged_ = true;
+    return;
+  }
+  // Dart answers once it has decided, and has called beginSessionEndCleanup
+  // first when a cleanup runs. Any answer, an error included, ends the wait.
+  auto acknowledge = [this](const flutter::EncodableValue*) {
+    session_end_acknowledged_ = true;
+  };
+  window_channel_->InvokeMethod(
+      "sessionEnding", std::make_unique<flutter::EncodableValue>(),
+      std::make_unique<flutter::MethodResultFunctions<flutter::EncodableValue>>(
+          acknowledge,
+          [this](const std::string&, const std::string&,
+                 const flutter::EncodableValue*) {
+            session_end_acknowledged_ = true;
+          },
+          [this]() { session_end_acknowledged_ = true; }));
+}
+
+void FlutterWindow::WaitForSessionEndCleanup() {
+  // The process may end as soon as WM_ENDSESSION returns: pump this thread's
+  // messages, which run Flutter's tasks and channel replies, until Dart's
+  // cleanup is over or its deadline passes.
+  waiting_for_session_end_ = true;
+  bool quit_posted = false;
+  int quit_code = 0;
+  const ULONGLONG started = GetTickCount64();
+  for (;;) {
+    const ULONGLONG elapsed = GetTickCount64() - started;
+    const bool awaiting_answer =
+        !session_end_acknowledged_ && elapsed < kSessionEndAcknowledgeMs;
+    const bool cleaning =
+        session_cleanup_running_ && elapsed < kSessionEndCleanupMs;
+    if (!awaiting_answer && !cleaning) break;
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);
+    MSG message;
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        quit_posted = true;
+        quit_code = static_cast<int>(message.wParam);
+        continue;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+  }
+  if (session_cleanup_running_ && GetHandle() != nullptr) {
+    ShutdownBlockReasonDestroy(GetHandle());
+  }
+  session_cleanup_running_ = false;
+  waiting_for_session_end_ = false;
+  if (quit_posted) PostQuitMessage(quit_code);
 }
 
 void FlutterWindow::OnDestroy() {
@@ -402,7 +499,25 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_APP + 98:
+      // Never destroyed from inside the session-end wait that pumps its
+      // messages; the session ends the process right after.
+      if (waiting_for_session_end_) return 0;
       DestroyWindow(hwnd);
+      return 0;
+    case WM_QUERYENDSESSION:
+      // Never vetoed, and nothing irreversible here: the session may still be
+      // cancelled (by the user or another application), and a portable copy
+      // must not lift its protection for a shutdown that does not happen.
+      // The clean shutdown starts only on WM_ENDSESSION(TRUE).
+      return TRUE;
+    case WM_ENDSESSION:
+      if (wparam == FALSE) {
+        // Another application cancelled the end of the session.
+        session_ending_ = false;
+        return 0;
+      }
+      BeginSessionEnd();
+      if (!waiting_for_session_end_) WaitForSessionEndCleanup();
       return 0;
     case WM_TIMER:
       if (wparam == kMaintenanceTimer) {

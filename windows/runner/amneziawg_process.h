@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: MPL-2.0
+#ifndef RUNNER_AMNEZIAWG_PROCESS_H_
+#define RUNNER_AMNEZIAWG_PROCESS_H_
+
+#include <windows.h>
+
+#include <charconv>
+#include <cstdint>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+
+#include "portable_engine_job.h"
+#include "wireguard_runtime_state.h"
+
+namespace fuzevpn_awg {
+
+inline constexpr wchar_t kExecutable[] = L"fuzevpn-amneziawg.exe";
+inline constexpr wchar_t kAdapter[] = L"FuzeAWG";
+inline constexpr char kEndpointPort[] = ":51821";
+
+inline bool ParseNumber(std::string_view text, std::uint64_t* value) {
+  if (text.empty()) return false;
+  const auto* end = text.data() + text.size();
+  const auto parsed = std::from_chars(text.data(), end, *value);
+  return parsed.ec == std::errc() && parsed.ptr == end;
+}
+
+struct State {
+  std::uint64_t luid = 0;
+  fuzevpn::WireGuardPeerStats initial_stats;
+  fuzevpn::WireGuardPeerStats stats;
+  std::uint64_t observed_at = 0;
+  bool probe = false;
+  bool failed = false;
+};
+
+inline bool ReadEngineRecord(std::string_view line, State* state) {
+  if (line.starts_with("READY ")) {
+    std::uint64_t luid = 0;
+    if (state->luid != 0 || !ParseNumber(line.substr(6), &luid) || luid == 0)
+      return false;
+    state->luid = luid;
+    return true;
+  }
+  if (line == "PROBE" && state->luid != 0) {
+    state->probe = true;
+    return true;
+  }
+  if (!line.starts_with("STATS ") || state->luid == 0) return false;
+  line.remove_prefix(6);
+  fuzevpn::WireGuardPeerStats stats;
+  for (auto* field : {&stats.handshake, &stats.rx}) {
+    const auto separator = line.find(' ');
+    if (separator == std::string_view::npos || !ParseNumber(line.substr(0, separator), field))
+      return false;
+    line.remove_prefix(separator + 1);
+  }
+  if (!ParseNumber(line, &stats.tx)) return false;
+  if (!state->observed_at) state->initial_stats = stats;
+  state->stats = stats;
+  state->observed_at = GetTickCount64();
+  return true;
+}
+
+class Handle final {
+ public:
+  explicit Handle(HANDLE value = nullptr) : value_(value) {}
+  ~Handle() { Reset(); }
+  Handle(const Handle&) = delete;
+  Handle& operator=(const Handle&) = delete;
+  HANDLE Get() const { return value_; }
+  HANDLE* Put() { return &value_; }
+  void Reset() {
+    if (value_ && value_ != INVALID_HANDLE_VALUE) CloseHandle(value_);
+    value_ = nullptr;
+  }
+
+ private:
+  HANDLE value_;
+};
+
+class ChildAttributes final {
+ public:
+  ~ChildAttributes() {
+    if (value) DeleteProcThreadAttributeList(value);
+    if (buffer_) HeapFree(GetProcessHeap(), 0, buffer_);
+  }
+  bool SetHandles(HANDLE (&handles)[3]) {
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    buffer_ = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(HeapAlloc(GetProcessHeap(), 0, size));
+    if (!buffer_ || !InitializeProcThreadAttributeList(buffer_, 1, 0, &size))
+      return false;
+    value = buffer_;
+    return UpdateProcThreadAttribute(value, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                    handles, sizeof(handles), nullptr, nullptr) != FALSE;
+  }
+  LPPROC_THREAD_ATTRIBUTE_LIST value = nullptr;
+
+ private:
+  LPPROC_THREAD_ATTRIBUTE_LIST buffer_ = nullptr;
+};
+
+// The broker owns the only write side of the control pipe and the only job
+// handle. A crash either closes stdin or ends the job, including on portable
+// installs. Only these explicitly listed handles cross the privilege boundary.
+class Process final {
+ public:
+  ~Process() {
+    if (!Stop() && reader_.joinable()) {
+      CancelSynchronousIo(reader_.native_handle());
+      reader_.join();
+    }
+  }
+
+  bool Start(const std::filesystem::path& executable, std::string_view configuration) {
+    if (process_.Get() || configuration.empty() || configuration.size() > 2048) return false;
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    Handle input;
+    Handle output;
+    Handle errors(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             &inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (errors.Get() == INVALID_HANDLE_VALUE ||
+        !CreatePipe(input.Put(), input_write_.Put(), &inherit, 4096) ||
+        !SetHandleInformation(input_write_.Get(), HANDLE_FLAG_INHERIT, 0) ||
+        !CreatePipe(output_read_.Put(), output.Put(), &inherit, 4096) ||
+        !SetHandleInformation(output_read_.Get(), HANDLE_FLAG_INHERIT, 0)) return false;
+
+    HANDLE handles[]{input.Get(), output.Get(), errors.Get()};
+    ChildAttributes attributes;
+    if (!attributes.SetHandles(handles) || !job_.Create(nullptr)) return false;
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = input.Get();
+    startup.StartupInfo.hStdOutput = output.Get();
+    startup.StartupInfo.hStdError = errors.Get();
+    startup.lpAttributeList = attributes.value;
+    PROCESS_INFORMATION process{};
+    std::wstring command = L"\"" + executable.wstring() + L"\" --fuzevpn-amneziawg-tunnel";
+    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+                        nullptr, executable.parent_path().c_str(), &startup.StartupInfo,
+                        &process)) return false;
+    *process_.Put() = process.hProcess;
+    Handle primary_thread(process.hThread);
+    input.Reset();
+    output.Reset();
+    if (!job_.AssignSuspended(process_.Get(), nullptr) ||
+        ResumeThread(primary_thread.Get()) == static_cast<DWORD>(-1)) return false;
+    reader_ = std::thread([this] { ReadOutput(); });
+    const auto prefix = "CONFIG " + std::to_string(configuration.size()) + "\n";
+    return Write(prefix) && Write(configuration);
+  }
+
+  bool Running() const {
+    return process_.Get() && WaitForSingleObject(process_.Get(), 0) == WAIT_TIMEOUT;
+  }
+
+  bool Stop() {
+    input_write_.Reset();
+    if (Running() && WaitForSingleObject(process_.Get(), 3000) == WAIT_TIMEOUT) {
+      TerminateProcess(process_.Get(), ERROR_TIMEOUT);
+      WaitForSingleObject(process_.Get(), 3000);
+    }
+    if (Running()) return false;
+    if (reader_.joinable()) reader_.join();
+    process_.Reset();
+    return true;
+  }
+
+  State Snapshot() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return state_;
+  }
+
+ private:
+  bool Write(std::string_view bytes) {
+    DWORD written = 0;
+    return WriteFile(input_write_.Get(), bytes.data(), static_cast<DWORD>(bytes.size()),
+                     &written, nullptr) && written == bytes.size();
+  }
+
+  void ReadOutput() noexcept {
+    char buffer[256];
+    char line[128];
+    size_t length = 0;
+    DWORD count = 0;
+    while (ReadFile(output_read_.Get(), buffer, sizeof(buffer), &count, nullptr) && count) {
+      for (DWORD i = 0; i < count; ++i) {
+        if (buffer[i] != '\n' && length < sizeof(line)) {
+          line[length++] = buffer[i];
+          continue;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (buffer[i] != '\n' || !ReadEngineRecord({line, length}, &state_)) {
+          state_.failed = true;
+          return;
+        }
+        length = 0;
+      }
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.failed = true;
+  }
+
+  fuzevpn_portable::EngineJob job_;
+  Handle process_, input_write_, output_read_;
+  std::thread reader_;
+  std::mutex mutex_;
+  State state_;
+};
+
+}  // namespace fuzevpn_awg
+#endif  // RUNNER_AMNEZIAWG_PROCESS_H_

@@ -1,10 +1,17 @@
 # SPDX-License-Identifier: MPL-2.0
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $taskRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $sourceRoot = Join-Path $taskRoot '.toolchain/wix-source'
 $distributionRoot = Join-Path $taskRoot 'third_party/wix'
 [void][IO.Directory]::CreateDirectory($distributionRoot)
-$archivePath = Join-Path $distributionRoot 'wix-source-7.0.0-fuze-x64.zip'
+$versionInfo = Join-Path $sourceRoot 'build/SomeVerInfo.props'
+if (-not (Test-Path -LiteralPath $versionInfo -PathType Leaf)) { throw "Rendered WiX version file missing: $versionInfo" }
+$wixVersion = ([xml](Get-Content -LiteralPath $versionInfo -Raw)).SelectSingleNode('/Project/PropertyGroup/PackageVersion').InnerText
+if ($wixVersion -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid WiX source version: $wixVersion" }
+$pinsPath = Join-Path $taskRoot 'tools/dependency-pins.json'
+if ((Test-Path -LiteralPath $pinsPath -PathType Leaf) -and [string](Get-Content -LiteralPath $pinsPath -Raw | ConvertFrom-Json).wix.version -ne $wixVersion) { throw "WiX sources $wixVersion do not match the pinned WiX version." }
+$archivePath = Join-Path $distributionRoot "wix-source-$wixVersion-fuze-x64.zip"
 $patchPath = Join-Path $distributionRoot 'wix-source-build.patch'
 & git -C $sourceRoot diff --binary --output=$patchPath
 if ($LASTEXITCODE -ne 0) { throw 'Could not export the exact source patch.' }
@@ -21,7 +28,9 @@ foreach ($relative in @(
   'tools/wix/build-wix-source.ps1',
   'tools/wix/invoke-wix-build.ps1',
   'tools/wix/archive-wix-source.ps1',
+  'tools/wix/render-wix-version.ps1',
   'docs/distribution.md',
+  'third_party/wix/WIX-SOURCE-BUILD.md',
   'third_party/wix/wix-source-build.patch',
   'third_party/wix/wix-build-artifacts.csv'
 )) {

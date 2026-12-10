@@ -16,11 +16,109 @@
 #include <map>
 #include <memory>
 #include <sstream>
+#include <vector>
 #include "tray_icon_state.h"
 
 #define WM_MYMESSAGE (WM_USER + 1)
+// FuzeVPN patch: the icon callback is a registered message, so that an
+// elevated UI can let it through without opening WM_USER + 1 on the Flutter
+// window. WM_MYMESSAGE remains the fallback, never opened.
+#define FUZEVPN_TRAY_CALLBACK_MESSAGE L"FuzeVPN.TrayManager.IconCallback"
 
 namespace {
+
+// Retries showing the icon after a failure (FuzeVPN patch).
+constexpr UINT_PTR kTrayRetryTimer = 0x46565452;  // "FVTR"
+
+// FuzeVPN patch: true when this process runs elevated (a user chose "Run as
+// administrator"; the manifest asks for asInvoker). Unknown counts as not
+// elevated, which leaves the message filters untouched.
+bool ProcessIsElevated() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+  TOKEN_ELEVATION elevation{};
+  DWORD size = 0;
+  const bool elevated =
+      GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation),
+                          &size) != FALSE &&
+      elevation.TokenIsElevated != 0;
+  CloseHandle(token);
+  return elevated;
+}
+
+// The icon with [badge] drawn over it, owned by the caller; a plain copy for
+// no badge. Null on failure.
+HICON ComposeBadgedIcon(HICON base, fuzevpn_tray::Badge badge) {
+  if (base == nullptr) return nullptr;
+  const UINT32 color = fuzevpn_tray::BadgeColor(badge);
+  if (color == 0) return CopyIcon(base);
+  ICONINFO info{};
+  if (!GetIconInfo(base, &info)) return nullptr;
+  HICON composed = nullptr;
+  BITMAP bitmap{};
+  if (info.hbmColor != nullptr &&
+      GetObject(info.hbmColor, sizeof(bitmap), &bitmap) == sizeof(bitmap) &&
+      bitmap.bmWidth >= 8 && bitmap.bmHeight >= 8 &&
+      bitmap.bmWidth <= 256 && bitmap.bmHeight <= 256) {
+    const int width = bitmap.bmWidth;
+    const int height = bitmap.bmHeight;
+    BITMAPINFO format{};
+    format.bmiHeader.biSize = sizeof(format.bmiHeader);
+    format.bmiHeader.biWidth = width;
+    format.bmiHeader.biHeight = -height;  // top-down
+    format.bmiHeader.biPlanes = 1;
+    format.bmiHeader.biBitCount = 32;
+    format.bmiHeader.biCompression = BI_RGB;
+    const size_t count = static_cast<size_t>(width) * height;
+    std::vector<UINT32> pixels(count);
+    HDC screen = GetDC(nullptr);
+    if (screen != nullptr) {
+      BITMAPINFO read_format = format;
+      bool read = GetDIBits(screen, info.hbmColor, 0, height, pixels.data(),
+                            &read_format, DIB_RGB_COLORS) == height;
+      bool has_alpha = false;
+      for (const UINT32 pixel : pixels) has_alpha |= (pixel >> 24) != 0;
+      if (read && !has_alpha && info.hbmMask != nullptr) {
+        // An icon without alpha: its mask says which pixels are transparent.
+        std::vector<UINT32> mask(count);
+        BITMAPINFO mask_format = format;
+        read = GetDIBits(screen, info.hbmMask, 0, height, mask.data(),
+                         &mask_format, DIB_RGB_COLORS) == height;
+        for (size_t i = 0; read && i < count; ++i) {
+          const UINT32 alpha = (mask[i] & 0x00FFFFFFu) != 0 ? 0u : 0xFFu;
+          pixels[i] = (pixels[i] & 0x00FFFFFFu) | (alpha << 24);
+        }
+      }
+      void* bits = nullptr;
+      HBITMAP color_bitmap =
+          read ? CreateDIBSection(screen, &format, DIB_RGB_COLORS, &bits,
+                                  nullptr, 0)
+               : nullptr;
+      ReleaseDC(nullptr, screen);
+      if (color_bitmap != nullptr && bits != nullptr) {
+        fuzevpn_tray::PaintBadge(pixels.data(), width, height, color);
+        memcpy(bits, pixels.data(), count * sizeof(UINT32));
+        // The alpha channel decides transparency; the mask stays empty.
+        std::vector<BYTE> empty_mask(
+            static_cast<size_t>((width + 15) / 16) * 2 * height, 0);
+        HBITMAP mask_bitmap =
+            CreateBitmap(width, height, 1, 1, empty_mask.data());
+        if (mask_bitmap != nullptr) {
+          ICONINFO badged{};
+          badged.fIcon = TRUE;
+          badged.hbmMask = mask_bitmap;
+          badged.hbmColor = color_bitmap;
+          composed = CreateIconIndirect(&badged);
+          DeleteObject(mask_bitmap);
+        }
+      }
+      if (color_bitmap != nullptr) DeleteObject(color_bitmap);
+    }
+  }
+  if (info.hbmColor != nullptr) DeleteObject(info.hbmColor);
+  if (info.hbmMask != nullptr) DeleteObject(info.hbmMask);
+  return composed;
+}
 
 const flutter::EncodableValue* ValueOrNull(const flutter::EncodableMap& map,
                                            const char* key) {
@@ -53,12 +151,33 @@ class TrayManagerPlugin : public flutter::Plugin {
   HMENU hMenu = CreatePopupMenu();
   bool tray_icon_setted = false;
   UINT windows_taskbar_created_message_id = 0;
+  // FuzeVPN: the icon loaded by setIcon, without badge (owned). nid.hIcon is
+  // the displayed copy with the current badge (owned). Both stay set while
+  // Windows refuses to display them, so that a retry, a resume or an
+  // Explorer restart can show them later.
+  HICON base_icon = nullptr;
+  fuzevpn_tray::Badge badge = fuzevpn_tray::Badge::none;
+  bool retry_pending = false;
+  HWND retry_window = nullptr;
+  unsigned retry_attempt = 0;
+  // Dart was told the icon is unavailable and has not been told otherwise.
+  bool reported_unavailable = false;
+  UINT tray_callback_message_id = WM_MYMESSAGE;
+  // FuzeVPN: elevated UI only, the window that TaskbarCreated and the icon
+  // callback were let through to.
+  bool process_elevated = false;
+  HWND message_filter_window = nullptr;
 
   // The ID of the WindowProc delegate registration.
   int window_proc_id = -1;
 
   void TrayManagerPlugin::_CreateMenu(HMENU menu, flutter::EncodableMap args);
-  bool TrayManagerPlugin::_ApplyIcon();
+  bool TrayManagerPlugin::_ApplyIcon(bool announce_success = false);
+  void TrayManagerPlugin::_ScheduleRetry();
+  void TrayManagerPlugin::_StopRetry();
+  void TrayManagerPlugin::SetIconBadge(
+      const flutter::MethodCall<flutter::EncodableValue>& method_call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
   // Called for top-level WindowProc delegation.
   std::optional<LRESULT> TrayManagerPlugin::HandleWindowProc(HWND hwnd,
@@ -123,11 +242,16 @@ TrayManagerPlugin::TrayManagerPlugin(flutter::PluginRegistrarWindows* registrar)
         return HandleWindowProc(hwnd, message, wparam, lparam);
       });
   windows_taskbar_created_message_id = RegisterWindowMessage(L"TaskbarCreated");
+  const UINT callback = RegisterWindowMessageW(FUZEVPN_TRAY_CALLBACK_MESSAGE);
+  if (callback != 0) tray_callback_message_id = callback;
+  process_elevated = ProcessIsElevated();
 }
 
 TrayManagerPlugin::~TrayManagerPlugin() {
+  _StopRetry();
   if (tray_icon_setted) Shell_NotifyIconW(NIM_DELETE, &nid);
   if (nid.hIcon != nullptr) DestroyIcon(nid.hIcon);
+  if (base_icon != nullptr) DestroyIcon(base_icon);
   if (hMenu != nullptr) DestroyMenu(hMenu);
   registrar->UnregisterTopLevelWindowProcDelegate(window_proc_id);
 }
@@ -187,7 +311,14 @@ std::optional<LRESULT> TrayManagerPlugin::HandleWindowProc(HWND hWnd,
                                                            WPARAM wParam,
                                                            LPARAM lParam) {
   std::optional<LRESULT> result;
+  if (message == WM_TIMER && wParam == kTrayRetryTimer) {
+    KillTimer(hWnd, kTrayRetryTimer);
+    retry_pending = false;
+    if (nid.hIcon != nullptr) _ApplyIcon();
+    return 0;
+  }
   if (message == WM_DESTROY) {
+    _StopRetry();
     if (tray_icon_setted) {
       Shell_NotifyIcon(NIM_DELETE, &nid);
       DestroyIcon(nid.hIcon);
@@ -201,7 +332,7 @@ std::optional<LRESULT> TrayManagerPlugin::HandleWindowProc(HWND hWnd,
 
     channel->InvokeMethod("onTrayMenuItemClick",
                           std::make_unique<flutter::EncodableValue>(eventData));
-  } else if (message == WM_MYMESSAGE) {
+  } else if (message == tray_callback_message_id) {
     switch (lParam) {
       case WM_LBUTTONUP:
         channel->InvokeMethod("onTrayIconMouseDown",
@@ -216,12 +347,12 @@ std::optional<LRESULT> TrayManagerPlugin::HandleWindowProc(HWND hWnd,
     };
   } else if (message == windows_taskbar_created_message_id) {
     if (windows_taskbar_created_message_id != 0 && nid.hIcon != nullptr) {
-      // restore the icon with the existing resource.
+      // Restore the icon with the existing resource, including one that was
+      // never displayed because its first addition failed. Dart refreshes
+      // the tooltip and menu on success; a failure is retried.
       tray_icon_setted = false;
-      if (_ApplyIcon()) {
-        channel->InvokeMethod("onTrayIconAvailable",
-                              std::make_unique<flutter::EncodableValue>());
-      }
+      retry_attempt = 0;
+      _ApplyIcon(true);
     }
   } else if (message == WM_POWERBROADCAST) {
     // Handle power management events (sleep/wake)
@@ -232,10 +363,8 @@ std::optional<LRESULT> TrayManagerPlugin::HandleWindowProc(HWND hWnd,
         if (nid.hIcon != nullptr) {
           // Explorer usually retains the icon across sleep. Try MODIFY first,
           // with ADD fallback only if Windows actually lost it.
-          if (_ApplyIcon()) {
-            channel->InvokeMethod("onTrayIconAvailable",
-                                  std::make_unique<flutter::EncodableValue>());
-          }
+          retry_attempt = 0;
+          _ApplyIcon(true);
         }
         break;
       default:
@@ -252,9 +381,16 @@ HWND TrayManagerPlugin::GetMainWindow() {
 void TrayManagerPlugin::Destroy(
     const flutter::MethodCall<flutter::EncodableValue>& method_call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  _StopRetry();
   Shell_NotifyIcon(NIM_DELETE, &nid);
-  DestroyIcon(nid.hIcon);
+  if (nid.hIcon != nullptr) DestroyIcon(nid.hIcon);
   nid.hIcon = nullptr;
+  // The base icon goes too: a later setIconBadge (a refresh racing with the
+  // removal) then only records the badge and never re-adds a destroyed icon.
+  // Only setIcon brings the icon back.
+  if (base_icon != nullptr) DestroyIcon(base_icon);
+  base_icon = nullptr;
+  reported_unavailable = false;
   tray_icon_setted = false;
 
   result->Success(flutter::EncodableValue(true));
@@ -280,29 +416,125 @@ void TrayManagerPlugin::SetIcon(
     result->Error("tray_icon_load_failed", "The tray icon could not be loaded.");
     return;
   }
-  const HICON previous = nid.hIcon;
-  nid.hIcon = replacement;
-  if (!_ApplyIcon()) {
-    nid.hIcon = previous;
+  const HICON displayed = ComposeBadgedIcon(replacement, badge);
+  if (displayed == nullptr) {
     DestroyIcon(replacement);
+    result->Error("tray_icon_load_failed", "The tray icon could not be loaded.");
+    return;
+  }
+  // The new icon is kept even when Windows refuses to display it now: a
+  // failed first addition (Explorer not ready at sign-in) is retried, and
+  // restored on TaskbarCreated, instead of leaving no icon to restore.
+  if (base_icon != nullptr) DestroyIcon(base_icon);
+  base_icon = replacement;
+  if (nid.hIcon != nullptr) DestroyIcon(nid.hIcon);
+  nid.hIcon = displayed;
+  if (!_ApplyIcon()) {
     result->Error("tray_icon_unavailable", "Windows could not display the tray icon.");
     return;
   }
-  if (previous != nullptr) DestroyIcon(previous);
 
   result->Success(flutter::EncodableValue(true));
 }
 
-bool TrayManagerPlugin::_ApplyIcon() {
-  const bool applied = fuzevpn_tray::ApplyIcon(
-      nid, niif, tray_icon_setted, GetMainWindow(), WM_MYMESSAGE);
-  if (!applied) {
-    // Also works before Dart subscribes or when Explorer recovery fails.
-    ShowWindow(GetMainWindow(), SW_SHOWNORMAL);
-    channel->InvokeMethod("onTrayIconUnavailable",
+void TrayManagerPlugin::SetIconBadge(
+    const flutter::MethodCall<flutter::EncodableValue>& method_call,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  const auto* args = std::get_if<flutter::EncodableMap>(method_call.arguments());
+  const auto* value =
+      args == nullptr ? nullptr
+                      : std::get_if<std::string>(ValueOrNull(*args, "badge"));
+  fuzevpn_tray::Badge requested = fuzevpn_tray::Badge::none;
+  if (value == nullptr ||
+      !fuzevpn_tray::ParseBadge(value->c_str(), &requested)) {
+    result->Error("invalid_argument", "Unknown tray badge.");
+    return;
+  }
+  if (requested == badge && nid.hIcon != nullptr) {
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  if (base_icon == nullptr) {
+    // Applied with the icon, once setIcon succeeds.
+    badge = requested;
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  const HICON displayed = ComposeBadgedIcon(base_icon, requested);
+  if (displayed == nullptr) {
+    result->Error("tray_icon_load_failed", "The tray badge could not be drawn.");
+    return;
+  }
+  badge = requested;
+  if (nid.hIcon != nullptr) DestroyIcon(nid.hIcon);
+  nid.hIcon = displayed;
+  if (!_ApplyIcon()) {
+    result->Error("tray_icon_unavailable", "Windows could not update the tray icon.");
+    return;
+  }
+  result->Success(flutter::EncodableValue(true));
+}
+
+// True while Windows displays the icon, even if this update must be retried.
+// Dart hears of a change of availability once, not of every failed attempt,
+// so a transient refusal no longer freezes an icon that stays displayed.
+bool TrayManagerPlugin::_ApplyIcon(bool announce_success) {
+  const HWND window = GetMainWindow();
+  // Before the icon exists, so that an elevated UI hears its clicks and
+  // restores it after an Explorer restart. Only these two registered
+  // messages are opened, on this window only; menu commands (WM_COMMAND) stay
+  // filtered. Retried on the next update while Windows refuses.
+  if (process_elevated && window != nullptr && window != message_filter_window) {
+    const bool restore = fuzevpn_tray::AllowRegisteredMessage(
+        window, windows_taskbar_created_message_id, process_elevated);
+    const bool clicks = fuzevpn_tray::AllowRegisteredMessage(
+        window, tray_callback_message_id, process_elevated);
+    if (restore && clicks) message_filter_window = window;
+  }
+  const auto update = fuzevpn_tray::UpdateIcon(
+      nid, niif, tray_icon_setted, window, tray_callback_message_id);
+  if (update == fuzevpn_tray::IconUpdate::applied) {
+    _StopRetry();
+  } else {
+    _ScheduleRetry();
+  }
+  if (update == fuzevpn_tray::IconUpdate::unavailable) {
+    if (!reported_unavailable) {
+      reported_unavailable = true;
+      // Also works before Dart subscribes or when Explorer recovery fails.
+      ShowWindow(GetMainWindow(), SW_SHOWNORMAL);
+      channel->InvokeMethod("onTrayIconUnavailable",
+                            std::make_unique<flutter::EncodableValue>());
+    }
+    return false;
+  }
+  if (reported_unavailable || announce_success) {
+    reported_unavailable = false;
+    channel->InvokeMethod("onTrayIconAvailable",
                           std::make_unique<flutter::EncodableValue>());
   }
-  return applied;
+  return true;
+}
+
+void TrayManagerPlugin::_ScheduleRetry() {
+  if (retry_pending || nid.hIcon == nullptr) return;
+  const HWND window = GetMainWindow();
+  if (window == nullptr) return;
+  if (SetTimer(window, kTrayRetryTimer,
+               fuzevpn_tray::RetryDelayMs(retry_attempt), nullptr) != 0) {
+    retry_pending = true;
+    retry_window = window;
+    if (retry_attempt < 16) ++retry_attempt;
+  }
+}
+
+void TrayManagerPlugin::_StopRetry() {
+  if (retry_pending && retry_window != nullptr) {
+    KillTimer(retry_window, kTrayRetryTimer);
+  }
+  retry_pending = false;
+  retry_window = nullptr;
+  retry_attempt = 0;
 }
 
 void TrayManagerPlugin::SetToolTip(
@@ -409,6 +641,8 @@ void TrayManagerPlugin::HandleMethodCall(
     Destroy(method_call, std::move(result));
   } else if (method_call.method_name().compare("setIcon") == 0) {
     SetIcon(method_call, std::move(result));
+  } else if (method_call.method_name().compare("setIconBadge") == 0) {
+    SetIconBadge(method_call, std::move(result));
   } else if (method_call.method_name().compare("setToolTip") == 0) {
     SetToolTip(method_call, std::move(result));
   } else if (method_call.method_name().compare("setContextMenu") == 0) {

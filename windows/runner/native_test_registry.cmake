@@ -17,13 +17,14 @@ function(fuzevpn_add_native_test name target)
   add_dependencies(fuzevpn_native_tests "${target}")
 endfunction()
 
+# Arguments after the script are passed to it unchanged.
 function(fuzevpn_add_native_script_test name script)
   if(NOT EXISTS "${script}")
     message(FATAL_ERROR "Native script test ${name} references missing file ${script}.")
   endif()
   find_program(FUZEVPN_TEST_POWERSHELL NAMES pwsh powershell REQUIRED)
   add_test(NAME "${name}" COMMAND "${FUZEVPN_TEST_POWERSHELL}"
-    -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${script}")
+    -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${script}" ${ARGN})
   set_tests_properties("${name}" PROPERTIES
     FUZEVPN_NATIVE_REGISTERED TRUE FUZEVPN_NATIVE_SCRIPT "${script}")
   set_property(TARGET fuzevpn_native_tests APPEND PROPERTY SOURCES "${script}")

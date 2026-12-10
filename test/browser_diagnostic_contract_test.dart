@@ -22,7 +22,7 @@ class _Bridge extends DiagnosticsBridge {
 
 class _Delivery extends DiagnosticsController {
   FrozenDiagnosticReport? sent;
-  // The complete report is sent by the diagnostic itself only with consent.
+  // Even with automatic consent, the complete report waits for Envoyer.
   @override
   bool get automaticConsent => true;
   @override
@@ -107,9 +107,13 @@ void main() {
         stage: 'request',
       );
       await controller.runCompleteDiagnostic();
+      expect(delivery.sent, isNull);
+      await controller.sendCompleteDiagnostic();
       final report = delivery.sent!;
+      expect(report.manual, isTrue);
       final support = (report.json['windows'] as Map)['support'] as Map;
-      final timeline = support['timeline'] as List;
+      final timeline = (support['timeline'] as List)
+          .cast<Map<Object?, Object?>>();
       for (final code in browserAuthTraceCodes) {
         expect(
           timeline.any(

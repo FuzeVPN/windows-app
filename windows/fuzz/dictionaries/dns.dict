@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+# DNS header flags, record types, compression pointers and labels.
+kw0="\x81\x80"
+kw1="\x83\x80"
+kw2="\x00\x01\x00\x01"
+kw3="\x00\x1C\x00\x01"
+kw4="\x00\x05\x00\x01"
+kw5="\xC0\x0C"
+kw6="\x03api\x07fuzevpn\x03com\x00"
+kw7="\x03vpn\x07example\x03net\x00"
+kw8="\x00\x00\x0E\x10"
+kw9="\x00\x04"
+kw10="\x00\x10"

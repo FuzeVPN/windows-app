@@ -37,9 +37,12 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output direct
 $WixPath = Assert-ProjectPath $WixPath $projectRoot
 $BalExtensionPath = Assert-ProjectPath $BalExtensionPath $projectRoot
 $UtilExtensionPath = Assert-ProjectPath $UtilExtensionPath $projectRoot
-if (-not $WixSourceArchive) { $WixSourceArchive = Join-Path $projectRoot 'third_party\wix\wix-source-7.0.0-fuze-x64.zip' }
+$wixPin = (Get-Content -LiteralPath (Join-Path $projectRoot 'tools/dependency-pins.json') -Raw | ConvertFrom-Json).wix
+if ([string]$wixPin.version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid pinned WiX version: $($wixPin.version)" }
+if (-not $WixSourceArchive) { $WixSourceArchive = Join-Path $projectRoot $wixPin.source_archive }
 $WixSourceArchive = Assert-ProjectPath $WixSourceArchive $projectRoot
 if (-not (Test-Path -LiteralPath $WixSourceArchive -PathType Leaf)) { throw 'Exact corresponding WiX sources are required for redistribution.' }
+if ([IO.Path]::GetFullPath($WixSourceArchive) -ieq [IO.Path]::GetFullPath((Join-Path $projectRoot $wixPin.source_archive)) -and (Get-FileHash -LiteralPath $WixSourceArchive -Algorithm SHA256).Hash -ne ([string]$wixPin.hash).ToUpperInvariant()) { throw 'The pinned WiX corresponding-source archive does not match its SHA-256 pin.' }
 foreach ($tool in @($WixPath, $BalExtensionPath, $UtilExtensionPath)) { if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "Self-built WiX tool missing: $tool" } }
 if (-not $CMakePath) {
   $cache = Join-Path $projectRoot "build\windows\$Architecture\CMakeCache.txt"
@@ -87,13 +90,13 @@ try {
   }
   Push-Location $projectRoot
   $wixVersion = if ([IO.Path]::GetExtension($WixPath) -ieq '.dll') { & $DotNetPath $WixPath --version } else { & $WixPath --version }
-  if ($LASTEXITCODE -ne 0 -or ($wixVersion -join '') -notmatch '^7\.0\.0(?:\D|$)') { throw "WiX v7.0.0 compiled from source is required; found $wixVersion" }
+  if ($LASTEXITCODE -ne 0 -or ($wixVersion -join '') -notmatch ('^' + [regex]::Escape([string]$wixPin.version) + '(?:\D|$)')) { throw "WiX v$($wixPin.version) compiled from source is required; found $wixVersion" }
   & (Join-Path $PSScriptRoot 'prepare-portable-runtime.ps1') -Architecture $Architecture -CheckBuildModeOnly -ReleaseDirectory $ReleaseDirectory -DevTest:$DevTest | Out-Null
   [void](Assert-ReleasePeArchitecture $ReleaseDirectory $projectRoot $Architecture)
   Assert-DcoPayload $ReleaseDirectory -Architecture $Architecture
   if (Test-Path -LiteralPath (Join-Path $ReleaseDirectory 'fuzevpn.portable')) { throw 'An installer cannot contain the portable archive marker.' }
-  foreach ($required in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','flutter_windows.dll','wireguard.dll','tunnel.dll',
-      'fuzevpn_tray.ico','THIRD_PARTY_NOTICES.md','licenses\OpenVPN3-corresponding-source.zip','licenses\OpenVPN3-MPL-2.0.txt',
+  foreach ($required in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe','wintun.dll','flutter_windows.dll','wireguard.dll','tunnel.dll',
+      'fuzevpn_tray.ico','THIRD_PARTY_NOTICES.md','licenses\OpenVPN3-corresponding-source.zip','licenses\OpenVPN3-MPL-2.0.txt','licenses\Flutter-BSD-3-Clause.txt',
       'data\icudtl.dat','data\flutter_assets\AssetManifest.bin','openvpn-dco\win10\ovpn-dco.cat','openvpn-dco\win10\ovpn-dco.sys','openvpn-dco\win10\ovpn-dco.inf',
       'openvpn-dco\win11\ovpn-dco.cat','openvpn-dco\win11\ovpn-dco.sys','openvpn-dco\win11\ovpn-dco.inf')) {
     if (-not (Test-Path -LiteralPath (Join-Path $ReleaseDirectory $required) -PathType Leaf)) { throw "Incomplete application release: $required" }
@@ -101,7 +104,7 @@ try {
   $gui = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $ReleaseDirectory 'fuzevpn_windows.exe'))
   $resourceVersion = '{0}.{1}.{2}.{3}' -f $gui.FileMajorPart,$gui.FileMinorPart,$gui.FileBuildPart,$gui.FilePrivatePart
   if ($resourceVersion -ne "$publicVersion.0") { throw "GUI resource version $resourceVersion must equal public version $publicVersion.0. Rebuild the release." }
-  foreach ($applicationFile in @('fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe')) {
+  foreach ($applicationFile in @('fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe')) {
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $ReleaseDirectory $applicationFile))
     if (('{0}.{1}.{2}.{3}' -f $info.FileMajorPart,$info.FileMinorPart,$info.FileBuildPart,$info.FilePrivatePart) -ne "$publicVersion.0" -or $info.OriginalFilename -ine $applicationFile) {
       throw "Application resource version/name mismatch: $applicationFile"
@@ -130,7 +133,7 @@ try {
   if (-not $DevTest) {
     Sign-Files -Application
     Sign-Files @($customAction)
-    foreach ($file in @('wireguard.dll','tunnel.dll','openvpn-dco\win10\ovpn-dco.cat','openvpn-dco\win11\ovpn-dco.cat')) {
+    foreach ($file in @('wireguard.dll','tunnel.dll','wintun.dll','openvpn-dco\win10\ovpn-dco.cat','openvpn-dco\win11\ovpn-dco.cat')) {
       [void](Assert-SignedFile (Join-Path $ReleaseDirectory $file))
     }
   } else {
@@ -146,14 +149,19 @@ try {
   $bundle = Join-Path $OutputDirectory "$stem.exe"
   $description = if ($DevTest) { "FuzeVPN $Architecture $suffix" } else { "FuzeVPN - Windows $Architecture" }
   $productIdentity = if ($Architecture -eq 'x64') { 'product:' + $publicVersion } else { 'product:arm64:' + $publicVersion }
+  # Burn detects an installed MSI by ProductCode. Each rebuilt DevTest is a
+  # new upgrade candidate, even when its public and PE versions are identical.
+  $productCode = if ($DevTest) { ([guid]::NewGuid()).ToString('B').ToUpperInvariant() } else { Get-StableGuid $productIdentity }
+  $allowSameVersionUpgrades = if ($DevTest) { 'yes' } else { 'no' }
   Invoke-Wix @('build', (Join-Path $projectRoot 'installer\Package.wxs'), $payload, '-arch', $Architecture,
     '-loc', (Join-Path $projectRoot 'installer\l10n\generated\msi.en.wxl'),
     '-d', "PublicVersion=$publicVersion", '-d', "ReleaseDir=$ReleaseDirectory", '-d', "CustomActionDll=$customAction",
     '-d', "InstallerDir=$(Join-Path $projectRoot 'installer')", '-d', "WixSourceArchive=$WixSourceArchive",
-    '-d', "ProductCode=$(Get-StableGuid $productIdentity)", '-d', "PackageDescription=$description",
+    '-d', "ProductCode=$productCode", '-d', "PackageDescription=$description",
+    '-d', "AllowSameVersionUpgrades=$allowSameVersionUpgrades",
     '-intermediateFolder', (Join-Path $OutputDirectory 'intermediate-msi'), '-o', $msi)
   $inspection = Get-MsiInspection $msi
-  Assert-MsiInspection $inspection $publicVersion ($inventory.Count + 2) $Architecture
+  Assert-MsiInspection $inspection $publicVersion ($inventory.Count + 2) $Architecture -DevTest:$DevTest
   $inspection | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'msi-tables.json') -Encoding UTF8
   if (-not $DevTest) { Sign-Files @($msi) }
   Invoke-Wix @('build', (Join-Path $projectRoot 'installer\Bundle.wxs'), (Join-Path $projectRoot 'installer\l10n\generated\LocalizationPayloads.wxs'), '-arch', $Architecture, '-ext', $BalExtensionPath, '-ext', $UtilExtensionPath,
@@ -173,7 +181,7 @@ try {
     Invoke-Wix @('burn', 'reattach', $bundle, '-engine', $engine, '-o', $attached)
     Move-Item -LiteralPath $attached -Destination $bundle -Force
     Sign-Files @($bundle)
-    foreach ($file in @($bundle,$msi,$customAction,(Join-Path $ReleaseDirectory 'fuzevpn_windows.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-service.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-update.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-runtime.exe'))) {
+    foreach ($file in @($bundle,$msi,$customAction,(Join-Path $ReleaseDirectory 'fuzevpn_windows.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-service.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-update.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-runtime.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-tunnel.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-amneziawg.exe'))) {
       [void](Assert-SignedFile $file @verification)
     }
   }
@@ -184,7 +192,7 @@ try {
   if ((Get-Item -LiteralPath $bundle).Length -gt 512MB) { throw 'The updater accepts bundles of at most 512 MiB.' }
   $after = @(Get-ReleaseInventory $ReleaseDirectory $projectRoot)
   if (($inventory | ConvertTo-Json -Compress) -cne ($after | ConvertTo-Json -Compress)) { throw 'Release changed while packaging; discard this output and rebuild.' }
-  $signatureFiles = @($bundle,$msi,$customAction) + @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe' | ForEach-Object { Join-Path $ReleaseDirectory $_ })
+  $signatureFiles = @($bundle,$msi,$customAction) + @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe' | ForEach-Object { Join-Path $ReleaseDirectory $_ })
   $signatures = @(Get-ReleaseSigningEvidence $policy $signatureFiles)
   $extraPeFiles = @($bundle,$customAction)
   if (-not $DevTest) { $extraPeFiles += $engine }
