@@ -382,6 +382,30 @@ void main() {
     expect(app.vpnStatus, isNot(VpnStatus.connected));
   });
 
+  test('a split tunnel that only lists a domain refuses AmneziaWG', () async {
+    final api = _AmneziaApi();
+    final bridge = _AmneziaWireGuard();
+    final store = _AmneziaStore()
+      ..splitTunnel = SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        excludedDomains: [SplitTunnelDomain.tryParse('example.com')!],
+      );
+    final app = await _initialize(api, bridge, store);
+    expect(app.splitTunnel.isActive, isTrue);
+    expect(app.splitTunnel.excludedRanges, isEmpty);
+
+    await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+    await app.quickConnect();
+
+    expect(
+      app.errorMessage,
+      'Désactivez le tunnel fractionné pour utiliser AmneziaWG.',
+    );
+    expect(api.createCalls, 0);
+    expect(bridge.amneziaConnects, 0);
+    expect(app.vpnStatus, isNot(VpnStatus.connected));
+  });
+
   test('Retry-After prevents a second AmneziaWG enrollment', () async {
     final api = _AmneziaApi()..rateLimited = true;
     final app = await _initialize(api, _AmneziaWireGuard(), _AmneziaStore());

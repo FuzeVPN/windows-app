@@ -169,6 +169,7 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"webRtcProtection", Kind::boolean, false, 0},
       {"splitTunnelMode", Kind::text, false, 16},
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
+      {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
   };
   constexpr Field account[] = {{"accountId", Kind::text, true, 128}};
@@ -211,6 +212,7 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"webRtcProtection", Kind::boolean, false, 0},
       {"splitTunnelMode", Kind::text, false, 16},
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
+      {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
       // Optional API attestation of the configuration (server_authorization.h).
       {"serverAuthorizationKeyId", Kind::text, false, 64},
@@ -235,6 +237,7 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"webRtcProtection", Kind::boolean, false, 0},
       {"splitTunnelMode", Kind::text, false, 16},
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
+      {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
       {"serverAuthorizationKeyId", Kind::text, false, 64},
       {"serverAuthorizationExpires", Kind::text, false, 20},

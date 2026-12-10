@@ -152,6 +152,16 @@ inline constexpr std::uint16_t kAmneziaWgTransportPort = 51821;
 bool RecordNetworkProtectionApiAddresses(const std::vector<std::string>& addresses,
                                          std::vector<std::string>* permitted = nullptr);
 
+// Host prefixes a split-tunnel domain resolved to, for `policy`. In exclusion
+// they are permitted outside the tunnel beside the excluded ranges; in
+// inclusion with the kill switch they are blocked outside it. They join the
+// active dynamic session at once and every later one built for the same
+// policy, so reconnects keep them; a different policy, an explicit clear or a
+// released protection drops them. False leaves the active filters unchanged.
+bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
+                                   const std::vector<fuzevpn::IpPrefix>& addresses);
+void ClearSplitTunnelDomainAddresses();
+
 // Persistent WFP objects survive UI/runtime exit; startup restores their intent
 // and verifies enforcement. Boot/BFE continuity requires supported-Windows VM
 // validation. Only explicit disconnect or authorized maintenance removes intent.

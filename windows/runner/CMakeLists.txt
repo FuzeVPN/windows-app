@@ -33,6 +33,7 @@ add_executable(${BINARY_NAME} WIN32
   "openvpn_tunnel.cpp"
   "privileged_broker.cpp"
   "privileged_runtime.cpp"
+  "split_tunnel_domains.cpp"
   "wireguard_tunnel.cpp"
   "utils.cpp"
   "update_channel.cpp"
@@ -79,6 +80,7 @@ add_executable(${FUZEVPN_SERVICE_TARGET} WIN32
   "openvpn_tunnel.cpp"
   "privileged_broker.cpp"
   "privileged_runtime.cpp"
+  "split_tunnel_domains.cpp"
   "wireguard_tunnel.cpp"
   "Runner.rc"
   "service.exe.manifest")
@@ -270,6 +272,12 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 set(FUZEVPN_OPENVPN3_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/openvpn3-core"
     CACHE PATH "Pinned OpenVPN 3 Core source directory")
 option(FUZEVPN_ENABLE_OPENVPN3 "Compile the reviewed OpenVPN 3 Core integration" ON)
+
+# The split-tunnel domain resolver journals its routes in the OpenVPN
+# runtime's volatile network journal (Windows-only FuzeVPN headers), so the
+# same recovery removes them after an abnormal exit.
+set_source_files_properties("split_tunnel_domains.cpp" PROPERTIES
+  INCLUDE_DIRECTORIES "${FUZEVPN_OPENVPN3_CORE_DIR}")
 
 # WireGuard key pairs are generated in-process with this pinned OpenSSL 3
 # (wireguard_keypair.h): the GUI, service and portable engine must never load
@@ -1103,6 +1111,17 @@ set_target_properties(fuzevpn_broker_service_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(broker_service fuzevpn_broker_service_test)
 set_tests_properties(broker_service PROPERTIES TIMEOUT 30)
+
+add_executable(fuzevpn_split_tunnel_dns_test EXCLUDE_FROM_ALL
+  "../tests/split_tunnel_dns_test.cpp")
+apply_standard_settings(fuzevpn_split_tunnel_dns_test)
+target_compile_features(fuzevpn_split_tunnel_dns_test PRIVATE cxx_std_17)
+target_compile_definitions(fuzevpn_split_tunnel_dns_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(fuzevpn_split_tunnel_dns_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(fuzevpn_split_tunnel_dns_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(split_tunnel_dns fuzevpn_split_tunnel_dns_test)
+set_tests_properties(split_tunnel_dns PROPERTIES TIMEOUT 10)
 
 add_executable(fuzevpn_portable_service_journal_test EXCLUDE_FROM_ALL
   "../tests/portable_service_journal_test.cpp" "update_security.cpp")

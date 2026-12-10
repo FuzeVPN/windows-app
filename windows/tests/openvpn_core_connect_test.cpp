@@ -216,6 +216,14 @@ bool DisableNetworkProtection(NetworkProtectionOwner owner) {
   fixture::tunnel_luid = 0;
   return true;
 }
+
+// --- Split-tunnel domain resolver double -----------------------------------
+// The resolver changes NRPT and routes; this executable never installs them.
+namespace fuzevpn {
+bool AttachSplitTunnelDomains(const SplitTunnelDomainSession&) { return true; }
+void DetachSplitTunnelDomains(NetworkProtectionOwner) {}
+bool StopSplitTunnelDomains(NetworkProtectionOwner) { return true; }
+}  // namespace fuzevpn
 bool IsTunnelNetworkProtectionActive(NetworkProtectionOwner owner) {
   std::lock_guard<std::mutex> lock(fixture::mutex);
   return owner == NetworkProtectionOwner::open_vpn && fixture::phase == fixture::Phase::tunnel;

@@ -11,6 +11,7 @@
 #include "vpn_reconnect_binding.h"
 #include "wireguard_runtime_state.h"
 #include "split_tunnel_arguments.h"
+#include "split_tunnel_domains.h"
 #include "traffic_statistics.h"
 #include "wireguard_endpoint.h"
 #include "wireguard_address_validation.h"
@@ -45,6 +46,7 @@
 
 #include <flutter/standard_method_codec.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -281,6 +283,60 @@ class TunnelRuntime {
     }
     FreeLibrary(driver);
     return valid;
+  }
+
+  // Domain-based inclusion: adds host prefixes to the expected peer's allowed
+  // IPs, keeping the configured ones. tunnel.dll creates the routes only for
+  // its own configuration; the split-tunnel resolver adds the matching routes.
+  static bool AdmitAllowedIps(const std::string& expected_key,
+                              const std::vector<fuzevpn::IpPrefix>& prefixes) {
+    if (prefixes.empty()) return true;
+    if (prefixes.size() > 1024) return false;
+    std::array<BYTE, 32> public_key{};
+    DWORD key_size = static_cast<DWORD>(public_key.size());
+    if (!CryptStringToBinaryA(expected_key.data(), static_cast<DWORD>(expected_key.size()),
+        CRYPT_STRING_BASE64, public_key.data(), &key_size, nullptr, nullptr) ||
+        key_size != public_key.size()) return false;
+    const auto directory = ExecutableDirectory();
+    if (!directory) return false;
+    HMODULE driver = LoadLibraryExW((*directory / L"wireguard.dll").c_str(), nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!driver) return false;
+    using OpenAdapter = void*(WINAPI*)(LPCWSTR);
+    using CloseAdapter = void(WINAPI*)(void*);
+    using SetConfiguration = BOOL(WINAPI*)(void*, const fuzevpn::wireguard_abi::Interface*, DWORD);
+    const auto open = reinterpret_cast<OpenAdapter>(GetProcAddress(driver, "WireGuardOpenAdapter"));
+    const auto close = reinterpret_cast<CloseAdapter>(GetProcAddress(driver, "WireGuardCloseAdapter"));
+    const auto set = reinterpret_cast<SetConfiguration>(
+        GetProcAddress(driver, "WireGuardSetConfiguration"));
+    bool admitted = false;
+    if (open && close && set) {
+      if (void* adapter = open(L"FuzeVPN")) {
+        using fuzevpn::wireguard_abi::AllowedIp;
+        using fuzevpn::wireguard_abi::Interface;
+        using fuzevpn::wireguard_abi::Peer;
+        std::vector<BYTE> buffer(sizeof(Interface) + sizeof(Peer) +
+                                 prefixes.size() * sizeof(AllowedIp));
+        auto* iface = reinterpret_cast<Interface*>(buffer.data());
+        auto* peer = reinterpret_cast<Peer*>(buffer.data() + sizeof(Interface));
+        auto* allowed = reinterpret_cast<AllowedIp*>(buffer.data() + sizeof(Interface) + sizeof(Peer));
+        iface->peers_count = 1;
+        peer->flags = fuzevpn::wireguard_abi::kPeerHasPublicKey |
+                      fuzevpn::wireguard_abi::kPeerUpdateOnly;
+        std::memcpy(peer->public_key, public_key.data(), public_key.size());
+        peer->allowed_ips_count = static_cast<DWORD>(prefixes.size());
+        for (std::size_t index = 0; index < prefixes.size(); ++index) {
+          const auto& prefix = prefixes[index];
+          std::memcpy(allowed[index].address, prefix.bytes.data(), prefix.ipv6 ? 16 : 4);
+          allowed[index].family = prefix.ipv6 ? AF_INET6 : AF_INET;
+          allowed[index].cidr = prefix.length;
+        }
+        admitted = set(adapter, iface, static_cast<DWORD>(buffer.size())) != FALSE;
+        close(adapter);
+      }
+    }
+    FreeLibrary(driver);
+    return admitted;
   }
 
  private:
@@ -670,6 +726,27 @@ std::vector<std::string> TunnelRoutes(const TunnelConfiguration& configuration) 
                                   configuration.protection.kill_switch,
                                   configuration.protection.split,
                                   configuration.dns, endpoint_host);
+}
+
+// The domain resolver's view of a promoted tunnel. `resolved` carries the
+// numeric endpoint actually used, which never enters the tunnel.
+fuzevpn::SplitTunnelDomainSession SplitDomainSession(const TunnelConfiguration& resolved,
+                                                     std::uint64_t interface_luid) {
+  fuzevpn::SplitTunnelDomainSession session;
+  session.owner = NetworkProtectionOwner::wire_guard;
+  session.policy = resolved.protection.split;
+  session.vpn_dns = resolved.dns;
+  fuzevpn::WireGuardEndpoint endpoint;
+  if (fuzevpn::ParseWireGuardEndpoint(resolved.endpoint, &endpoint) && endpoint.numeric)
+    session.endpoints.push_back(endpoint.host);
+  session.tunnel_ipv6 = std::any_of(resolved.addresses.begin(), resolved.addresses.end(),
+      [](const std::string& address) { return address.find(':') != std::string::npos; });
+  session.tunnel_luid = interface_luid;
+  session.admit_in_tunnel = [key = resolved.server_public_key](
+      const std::vector<fuzevpn::IpPrefix>& prefixes) {
+    return TunnelRuntime::AdmitAllowedIps(key, prefixes);
+  };
+  return session;
 }
 
 std::string ToWgQuickConfiguration(const TunnelConfiguration& configuration,
@@ -1298,6 +1375,9 @@ bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
 
   const std::uint64_t deadline = GetTickCount64() + 60000;
   if (!StopServiceForReuse(failure, deadline)) return false;
+  // AmneziaWG has no split tunnel and never attaches the domain resolver:
+  // whatever a previous WireGuard tunnel left is removed, not kept waiting.
+  (void)fuzevpn::StopSplitTunnelDomains(kWireGuardOwner);
   active_peer.StopResult(true);
   reconnect_cache.reset();
   RemoveRestrictedConfiguration();
@@ -1412,6 +1492,9 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
     return false;
   }
   amneziawg_cache.reset();
+  // The previous tunnel, if any, is about to stop: names resolved for it
+  // answer SERVFAIL until the new one is attached.
+  fuzevpn::DetachSplitTunnelDomains(NetworkProtectionOwner::wire_guard);
 
   // Arm a service-owned fail-closed policy before touching the existing
   // tunnel service or its configuration. Flutter normally prepares this phase
@@ -1569,7 +1652,8 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
           return finish(stopped && !cancelled ? Outcome::retry : Outcome::failed);
         }
         if (!PromoteNetworkProtection(NetworkProtectionOwner::wire_guard,
-                                      interface_luid, configuration.protection)) {
+                                      interface_luid, configuration.protection) ||
+            !fuzevpn::AttachSplitTunnelDomains(SplitDomainSession(resolved, interface_luid))) {
           TunnelFailure cleanup = TunnelFailure::kNone;
           stop(&cleanup);
           RemoveRestrictedConfiguration();
@@ -1618,6 +1702,9 @@ bool DisconnectTunnel(TunnelFailure* failure) {
   diagnostic_stop_failed = !stopped;
   active_peer.StopResult(stopped);
   if (stopped) {
+    // Best effort: a rule or route left behind is retried by the next stop
+    // and removed by the next runtime; it never keeps the tunnel up.
+    if (!fuzevpn::StopSplitTunnelDomains(NetworkProtectionOwner::wire_guard)) diagnostic_stop_failed = true;
     if (!DisableNetworkProtection(NetworkProtectionOwner::wire_guard)) {
       diagnostic_stop_failed = true;
       *failure = TunnelFailure::kNetworkProtectionFailure;
@@ -1636,6 +1723,7 @@ bool SuspendTunnelForMigration(TunnelFailure* failure) {
     *failure = TunnelFailure::kServiceFailure;
     return false;
   }
+  fuzevpn::DetachSplitTunnelDomains(NetworkProtectionOwner::wire_guard);
   const bool stopped = StopServiceForReuse(failure);
   diagnostic_stop_failed = !stopped;
   active_peer.StopResult(stopped);
@@ -1676,12 +1764,14 @@ bool ResetIdentity(TunnelFailure* failure,
     return false;
   }
   reconnect_cache.reset();
+  fuzevpn::DetachSplitTunnelDomains(NetworkProtectionOwner::wire_guard);
   const bool stopped = StopServiceForReuse(failure);
   active_peer.StopResult(stopped);
   if (!stopped) {
     return false;
   }
   if (release_network_protection) {
+    fuzevpn::StopSplitTunnelDomains(NetworkProtectionOwner::wire_guard);
     if (!DisableNetworkProtection(NetworkProtectionOwner::wire_guard)) {
       *failure = TunnelFailure::kNetworkProtectionFailure;
       return false;

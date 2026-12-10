@@ -180,6 +180,15 @@ HRESULT WINAPI IdentitySHGetKnownFolderPath(REFKNOWNFOLDERID, DWORD, HANDLE, PWS
   return E_ACCESSDENIED;
 }
 
+#include "../runner/split_tunnel_domains.h"
+// Identity paths never reach a promoted tunnel: the domain resolver, which
+// changes NRPT and routes, stays inert in this executable.
+namespace fuzevpn {
+bool AttachSplitTunnelDomains(const SplitTunnelDomainSession&) { return false; }
+void DetachSplitTunnelDomains(NetworkProtectionOwner) {}
+bool StopSplitTunnelDomains(NetworkProtectionOwner) { return true; }
+}  // namespace fuzevpn
+
 #define OpenSCManagerW IdentityOpenSCManagerW
 #define OpenServiceW IdentityOpenServiceW
 #define QueryServiceStatus IdentityQueryServiceStatus

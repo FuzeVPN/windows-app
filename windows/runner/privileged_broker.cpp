@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "privileged_broker.h"
+#include "split_tunnel_domains.h"
 #include "broker_io.h"
 #include "broker_security.h"
 #include "broker_protocol.h"
@@ -1812,6 +1813,8 @@ int RunVpnServiceLoop() {
     LocalFree(descriptor);
     return ERROR_BUSY;
   }
+  // Best effort: a stale split-domain rule only affects the listed names.
+  fuzevpn::RecoverSplitTunnelDomainState();
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
   if (!OpenVpnCoreRecoverNetworkState()) {
     CloseHandle(openvpn_status);
@@ -2199,6 +2202,7 @@ int RunBroker(DWORD parent_process_id, bool portable) {
     CloseHandle(parent);
     return EXIT_FAILURE;
   }
+  fuzevpn::RecoverSplitTunnelDomainState();
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
   if (!OpenVpnCoreRecoverNetworkState()) {
     CloseHandle(user_token);

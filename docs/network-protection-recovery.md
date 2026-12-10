@@ -469,12 +469,13 @@ politique en place.
 
 ## Tunnel fractionné
 
-Le tunnel fractionné agit par adresses IP, IPv4 ou IPv6. Il ne fonctionne ni
-par application, ce qui exigerait un pilote noyau signé par Microsoft, ni par
-nom de domaine. Il est désactivé par défaut. Chaque plage est revalidée à la
-frontière privilégiée (`split_tunnel_policy.h`) : 16 plages au plus, bits
-d’hôte nuls. Boucle locale, multidiffusion, plages réservées et route par
-défaut sont refusées.
+Le tunnel fractionné agit par adresses IP, IPv4 ou IPv6, et par nom de
+domaine (voir ci-dessous). Il ne fonctionne pas par application : cela
+exigerait un pilote noyau signé par Microsoft via le Partner Center, ce
+qu’Artifact Signing ne permet pas. Il est désactivé par défaut. Chaque plage
+est revalidée à la frontière privilégiée (`split_tunnel_policy.h`) : 16
+plages au plus, bits d’hôte nuls. Boucle locale, multidiffusion, plages
+réservées et route par défaut sont refusées.
 
 - **Exclusion** : tout passe par le VPN, sauf les plages listées.
   - WireGuard reçoit `AllowedIPs` = moitiés `/1` moins les plages exclues.
@@ -526,6 +527,64 @@ Tant que le tunnel fractionné est actif :
 - OpenVPN ne reçoit ni `block-local` ni `block-ipv6`, pour la même raison.
   La politique du service reste alors la seule protection.
 
+### Domaines
+
+Un domaine couvre aussi ses sous-domaines (`example.com` couvre
+`www.example.com`). 16 domaines au plus par mode, sous forme canonique : ASCII
+en minuscules, noms internationalisés en `xn--`, au moins deux étiquettes.
+Les noms à usage local (`localhost`, `.local`, `.invalid`, `.arpa`, `.onion`)
+sont refusés, dans l’interface comme à la frontière privilégiée.
+
+Aucun pilote n’est nécessaire ; tout se fait dans le runtime privilégié
+(`split_tunnel_domains.cpp`) :
+- Une règle NRPT volatile, `FuzeVPNSplitDomainV1-<pid>-<création>`, envoie
+  les requêtes du client DNS de Windows pour ces domaines vers un résolveur
+  du runtime sur `127.65.43.21:53` (UDP et TCP). Le port est lié en exclusif
+  avant l’écriture de la règle : un autre processus ne peut pas recevoir ces
+  noms. La règle rejoint les règles de stratégie de groupe si elles existent,
+  comme celles d’OpenVPN.
+- Le résolveur transmet la question aux serveurs DNS du VPN, par le tunnel,
+  avec un identifiant aléatoire. Seules les adresses (A, AAAA, indications
+  des enregistrements HTTPS/SVCB) du nom demandé ou de sa chaîne CNAME sont
+  retenues, 32 au plus par réponse et 1 024 par connexion.
+- Avant de rendre la réponse, il installe pour chaque adresse :
+  - **Exclusion** : un filtre WFP d’autorisation (poids 0xD) et une route
+    d’hôte par la passerelle physique, ou en lien direct si l’adresse est sur
+    le réseau local. Les serveurs DNS du VPN restent dans le tunnel.
+  - **Inclusion** : un blocage hors tunnel avec le kill switch (poids 0xE),
+    une route d’hôte sur l’adaptateur VPN et, pour WireGuard, l’adresse
+    ajoutée aux `AllowedIPs` du pair sans remplacer les autres. Le serveur VPN,
+    les adresses locales et link-local n’entrent jamais dans le tunnel. Sans
+    IPv6 dans le tunnel, aucune réponse AAAA n’est donnée pour ces noms.
+- Si une adresse incluse ne peut pas être installée, la réponse est un échec
+  (SERVFAIL) : l’application ne la reçoit pas. Une exclusion qui échoue
+  laisse seulement l’adresse dans le VPN.
+- Les adresses apprises restent jusqu’à la déconnexion explicite, y compris
+  pendant les reconnexions : une connexion ouverte d’après une réponse en
+  cache garde son chemin. Elles sont réappliquées au nouvel adaptateur, et
+  les routes d’exclusion suivent un changement de passerelle physique.
+- Déconnexion : règle, routes et filtres sont retirés et le cache DNS vidé.
+  Après un crash, le runtime suivant supprime la règle et les routes d’un
+  propriétaire disparu (journal volatile ci-dessous). Un redémarrage de
+  Windows efface la règle.
+
+Limites :
+- Le routage reste par adresse IP : un site hébergé sur la même adresse qu’un
+  domaine de la liste (même hébergeur ou CDN) suit la même règle.
+- Un navigateur réglé sur un DNS sécurisé personnalisé (DoH) ne passe pas par
+  le client DNS de Windows : la règle ne s’applique pas à lui.
+- Une connexion ouverte avant l’ajout du domaine garde son chemin jusqu’à sa
+  fermeture.
+- La résolution se fait par le DNS du VPN : un domaine exclu peut recevoir une
+  adresse de CDN proche du serveur VPN plutôt que de l’utilisateur.
+- Pendant une reconnexion, les noms de la liste reçoivent SERVFAIL. En
+  inclusion sans kill switch, une connexion existante vers une adresse
+  incluse peut sortir hors VPN jusqu’au retour du tunnel, comme pour les
+  plages.
+- À valider sur machine virtuelle : prise en compte d’un serveur NRPT de
+  boucle locale par le client DNS, comportement avec le kill switch,
+  reconnexions WireGuard et OpenVPN, changement de réseau.
+
 ### Routes et adaptateur OpenVPN
 
 Les routes qu’OpenVPN crée hors du tunnel (serveur, exclusions) et
@@ -548,6 +607,12 @@ redémarrage de Windows l’efface en même temps que cet état.
 Le trafic exclu sort avec l’adresse IP réelle.
 
 ## Validation
+
+Le test `split_tunnel_dns` couvre sans réseau la politique des domaines et
+l’analyse DNS du résolveur : formes canoniques et noms réservés, questions
+et réponses malformées, pointeurs de compression, chaînes CNAME,
+indications HTTPS et choix des adresses orientables. Les règles NRPT, routes
+et filtres réels du résolveur relèvent de la validation en machine virtuelle.
 
 Les tests `network_filters`, `native_security` et `runtime_network_recovery`
 utilisent des adaptateurs Windows simulés. Ils couvrent la persistance après
