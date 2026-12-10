@@ -397,7 +397,8 @@ try {
   $env:FLUTTER_STORAGE_BASE_URL = 'https://example.invalid'; $env:FLUTTER_PREBUILT_ENGINE_VERSION = '0' * 40; $env:FLUTTER_REALM = 'bringup'
   Initialize-FuzePinnedDartSdk -FlutterRoot $fakeFlutter -Pins $fakePins -Offline -DownloadSeeds @($treeSeed) 3>$null
   Check ([IO.File]::ReadAllText((Join-Path $fakeCache 'dart-sdk/bin/dart.exe')) -ceq 'verified dart' -and [IO.File]::ReadAllText($fakeStamp).Trim() -ceq $fakeEngine) 'An unverified Dart SDK must be replaced and stamped as the pinned engine before flutter.bat runs.'
-  Check (-not $env:FLUTTER_STORAGE_BASE_URL -and -not $env:FLUTTER_PREBUILT_ENGINE_VERSION -and -not $env:FLUTTER_REALM) 'Flutter engine and storage overrides must be cleared.'
+  # Absent, not merely empty: Flutter reads an empty storage host as a URL.
+  Check (-not (Test-Path -LiteralPath Env:FLUTTER_STORAGE_BASE_URL) -and -not (Test-Path -LiteralPath Env:FLUTTER_PREBUILT_ENGINE_VERSION) -and -not (Test-Path -LiteralPath Env:FLUTTER_REALM)) 'Flutter engine and storage overrides must be removed, not left empty.'
   # Same with a matching stamp: an existing SDK is never trusted on its stamp.
   [IO.File]::WriteAllText((Join-Path $fakeCache 'dart-sdk/bin/dart.exe'), 'tampered dart')
   Initialize-FuzePinnedDartSdk -FlutterRoot $fakeFlutter -Pins $fakePins -Offline 3>$null
@@ -418,7 +419,10 @@ try {
   $noFontsPins = $fakePins.PSObject.Copy(); $noFontsPins.flutter_host_artifacts = @($fakeDart, $fakeGradleArtifact, $fakeEngineArtifact)
   Reject { Sync-FuzeFlutterArtifacts -FlutterRoot $fakeFlutter -Pins $noFontsPins -Offline } 'Unpinned Material fonts must be refused.'
 } finally {
-  foreach ($override in $savedOverrides.Keys) { [Environment]::SetEnvironmentVariable($override, $savedOverrides[$override], 'Process') }
+  foreach ($override in $savedOverrides.Keys) {
+    if ($null -eq $savedOverrides[$override]) { Remove-Item -LiteralPath "Env:$override" -ErrorAction SilentlyContinue }
+    else { [Environment]::SetEnvironmentVariable($override, $savedOverrides[$override], 'Process') }
+  }
 }
 
 # vcpkg.exe: pinned by the release named by the pinned vcpkg commit, by hash

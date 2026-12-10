@@ -367,7 +367,10 @@ function Initialize-FuzePinnedDartSdk {
   # that would select another engine or storage host are cleared from this
   # process; callers restore them afterwards if they need to.
   if ($null -eq $Pins) { $Pins = Get-FuzeDependencyPins }
-  foreach ($name in @('FLUTTER_STORAGE_BASE_URL','FLUTTER_PREBUILT_ENGINE_VERSION','FLUTTER_REALM')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+  # Remove-Item, not SetEnvironmentVariable with $null: PowerShell passes
+  # $null to a .NET string as an empty string, and newer .NET runtimes then
+  # keep the variable, empty. Flutter reads an empty storage host as a URL.
+  foreach ($name in @('FLUTTER_STORAGE_BASE_URL','FLUTTER_PREBUILT_ENGINE_VERSION','FLUTTER_REALM')) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
   $cache = Join-Path $FlutterRoot 'bin/cache'
   $dart = @((Get-FuzeFlutterArtifactPins -FlutterRoot $FlutterRoot -Pins $Pins) | Where-Object { $_.destination -ceq 'dart-sdk' })
   Sync-FuzePinnedArtifactTrees -Artifacts $dart -Root $cache -TreeDigests $Pins.flutter_artifact_trees -Offline:$Offline -DownloadSeeds $DownloadSeeds

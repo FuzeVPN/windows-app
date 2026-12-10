@@ -142,6 +142,9 @@ try {
   }
   Write-Host "Pinned bootstrap complete for $($architectures -join ', '). No application, VPN or installer was executed."
 } finally {
-  foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
+  foreach ($name in $saved.Keys) {
+    if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+    else { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
+  }
   Pop-Location
 }
