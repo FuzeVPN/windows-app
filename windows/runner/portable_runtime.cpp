@@ -104,6 +104,8 @@ bool ValidManifest(const Manifest& manifest) {
       fuzevpn_architecture::kOpenCryptoDll,
       // The WireGuard tunnel service image (wireguard_tunnel_host.h).
       "fuzevpn-tunnel.exe",
+      "fuzevpn-amneziawg.exe", "wintun.dll", "licenses/amneziawg-notices.txt",
+      "licenses/wintun-license.txt", "licenses/wintun-readme.md",
       "tunnel.dll", "wireguard.dll", "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll",
       "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
       "vcruntime140.dll", "openvpn-dco/notice.md",

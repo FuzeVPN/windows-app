@@ -532,6 +532,23 @@ add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
 add_dependencies(${BINARY_NAME} flutter_assemble)
 add_dependencies(${FUZEVPN_SERVICE_TARGET} flutter_assemble)
 
+# Build the userspace tunnel for the target Windows architecture. The bootstrap
+# populates the locked Go module cache, so Visual Studio builds stay offline.
+get_property(FUZEVPN_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+set(FUZEVPN_AMNEZIAWG_BUNDLE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+if(FUZEVPN_MULTI_CONFIG)
+  string(APPEND FUZEVPN_AMNEZIAWG_BUNDLE_DIR "/$<CONFIG>")
+endif()
+add_custom_target(fuzevpn_amneziawg
+  COMMAND "${CMAKE_COMMAND}" -E env --unset=PSModulePath
+    "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -File
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/build-amneziawg.ps1"
+    -Architecture "${FUZEVPN_TARGET_ARCH}" -BundleDirectory "${FUZEVPN_AMNEZIAWG_BUNDLE_DIR}"
+  COMMENT "Building the pinned AmneziaWG userspace tunnel"
+  VERBATIM)
+add_dependencies(${BINARY_NAME} fuzevpn_amneziawg)
+add_dependencies(${FUZEVPN_SERVICE_TARGET} fuzevpn_amneziawg)
+
 # Isolated regression executables never start a VPN, install a service or
 # modify Windows filtering. Keep them out of the distributed application.
 include("${CMAKE_CURRENT_SOURCE_DIR}/native_test_registry.cmake")
@@ -730,7 +747,7 @@ target_include_directories(fuzevpn_wireguard_local_identity_test PRIVATE
   "${FUZEVPN_FLUTTER_WRAPPER_DIR}/include")
 target_link_libraries(fuzevpn_wireguard_local_identity_test PRIVATE
   crypt32 advapi32 shell32 ole32 ws2_32 iphlpapi wintrust fwpuclnt rpcrt4 bcrypt user32 version msi
-  fuzevpn_openssl_crypto)
+  fuzevpn_openssl_crypto fuzevpn_service_codec)
 set_target_properties(fuzevpn_wireguard_local_identity_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 add_dependencies(fuzevpn_wireguard_local_identity_test fuzevpn_native_tests_openssl_runtime)

@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Excepție: traficul pe care tunelul divizat îl trimite în afara VPN-ului folosește conexiunea dvs. obișnuită, fără aceste protecții, inclusiv WebRTC.",
   "La connexion VPN a été annulée.": "Conexiunea VPN a fost anulată.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "Conexiunea VPN a fost anulată. Kill switch-ul blochează în continuare traficul de rețea.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Serverul WireGuard nu a confirmat conexiunea securizată."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Serverul WireGuard nu a confirmat conexiunea securizată.",
+  "Retirer le profil AmneziaWG": "Eliminați profilul AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Eliminarea profilului întrerupe toate conexiunile AmneziaWG de pe acest dispozitiv.",
+  "Profil AmneziaWG retiré.": "Profilul AmneziaWG a fost eliminat.",
+  "Impossible de retirer le profil AmneziaWG.": "Profilul AmneziaWG nu a putut fi eliminat.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG nu este disponibil pe acest computer.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Dezactivați tunelul divizat pentru a utiliza AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Eliminați profilul AmneziaWG de pe acest dispozitiv înainte de a schimba serverul.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Eliminați profilul AmneziaWG existent de pe acest dispozitiv înainte de a-i reînnoi identitatea.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "Profilul AmneziaWG este în curs de activare. Încercați din nou peste câteva momente.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Conexiunea AmneziaWG a eșuat. Verificați rețeaua sau alegeți alt protocol.",
+  "Le profil AmneziaWG reçu est invalide.": "Profilul AmneziaWG primit nu este valid.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Selectați serverul utilizat de acest dispozitiv pentru a adăuga AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Eliminați profilul AmneziaWG al acestui dispozitiv înainte de a-l înregistra cu WireGuard."
 }

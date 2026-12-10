@@ -18,6 +18,8 @@ constexpr const char* kHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb
 const char* const kFiles[] = {
   "fuzevpn-service.exe", "lz4.dll", fuzevpn_architecture::kOpenSslDll,
   fuzevpn_architecture::kOpenCryptoDll, "fuzevpn-tunnel.exe",
+  "fuzevpn-amneziawg.exe", "wintun.dll", "licenses/AmneziaWG-NOTICES.txt",
+  "licenses/Wintun-LICENSE.txt", "licenses/Wintun-README.md",
   "tunnel.dll", "wireguard.dll", "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll",
   "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
   "vcruntime140.dll",

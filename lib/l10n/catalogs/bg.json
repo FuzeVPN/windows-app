@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Изключение: трафикът, който разделното тунелиране изпраща извън VPN, използва обичайната ви връзка без тези защити, включително WebRTC.",
   "La connexion VPN a été annulée.": "VPN връзката беше отменена.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN връзката беше отменена. Аварийното прекъсване продължава да блокира мрежовия трафик.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Сървърът на WireGuard не потвърди защитената връзка."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Сървърът на WireGuard не потвърди защитената връзка.",
+  "Retirer le profil AmneziaWG": "Премахване на профила на AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Премахването ще прекъсне всички връзки през AmneziaWG на това устройство.",
+  "Profil AmneziaWG retiré.": "Профилът на AmneziaWG е премахнат.",
+  "Impossible de retirer le profil AmneziaWG.": "Профилът на AmneziaWG не можа да бъде премахнат.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG не е наличен на този компютър.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Изключете разделното тунелиране, за да използвате AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Премахнете профила на AmneziaWG на това устройство, преди да смените сървъра.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Преди да подновите идентичността на това устройство, премахнете съществуващия профил на AmneziaWG.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "Профилът на AmneziaWG се активира. Опитайте отново след малко.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Свързването чрез AmneziaWG е неуспешно. Проверете мрежата или изберете друг протокол.",
+  "Le profil AmneziaWG reçu est invalide.": "Полученият профил на AmneziaWG е невалиден.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "За да добавите AmneziaWG, изберете текущия сървър на това устройство.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Премахнете профила на AmneziaWG на това устройство, преди да го регистрирате с WireGuard."
 }

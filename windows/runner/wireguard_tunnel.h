@@ -31,6 +31,7 @@ void HandleWireGuardPrivilegedCall(
 
 // Query-only SCM access is intentionally kept in the unelevated UI process.
 bool IsWireGuardTunnelConnected();
+bool IsAmneziaWgTunnelRunning();
 // Unlike isConnected, false includes transitional states; an SCM error remains
 // unknown. Used only to release ownership after confirmed native teardown.
 std::optional<bool> IsWireGuardTunnelStopped();

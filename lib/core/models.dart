@@ -2,6 +2,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'amneziawg_models.dart';
+
 export 'subscription_models.dart';
 
 enum VpnStatus {
@@ -14,7 +16,20 @@ enum VpnStatus {
   error,
 }
 
-enum VpnProtocol { wireGuard, openVpn }
+enum VpnProtocol {
+  wireGuard,
+  openVpn,
+  amneziaWg;
+
+  // AmneziaWG shares WireGuard's broker and WFP ownership channel.
+  VpnProtocol get nativeOwner => this == amneziaWg ? wireGuard : this;
+
+  String get diagnosticArea => switch (this) {
+    wireGuard => 'wireguard',
+    openVpn => 'openvpn',
+    amneziaWg => 'amneziawg',
+  };
+}
 
 /// Applied native policy, independently of the preferences in this window.
 /// A WFP session can exist solely for IPv6/DNS/UDP protection and therefore
@@ -84,7 +99,7 @@ extension IpFamilyApiValue on IpFamily {
 
 /// User preference. `automatic` is resolved locally to a concrete protocol
 /// before any API or native tunnel call is made.
-enum VpnProtocolPreference { automatic, wireGuard, openVpn }
+enum VpnProtocolPreference { automatic, wireGuard, openVpn, amneziaWg }
 
 enum LocationMigrationStatus { draining, activating, ready, blocked }
 
@@ -247,6 +262,7 @@ class Location {
     required this.displayName,
     this.supportedProtocols = const {VpnProtocol.wireGuard},
     this.supportedIpFamilies = const {IpFamily.ipv4},
+    this.amneziaWgDualStack = false,
     this.p2pAllowed = false,
   });
   final String id;
@@ -256,6 +272,10 @@ class Location {
   final Set<VpnProtocol> supportedProtocols;
   final Set<IpFamily> supportedIpFamilies;
 
+  /// AmneziaWG announces its own families: its profiles here can also carry
+  /// IPv6, whatever [supportedIpFamilies] says for the historical protocols.
+  final bool amneziaWgDualStack;
+
   /// The owner allows P2P (torrent) traffic on this node. The API sends
   /// `p2p_allowed`; absent or anything but `true` means blocked.
   final bool p2pAllowed;
@@ -263,11 +283,20 @@ class Location {
   bool get supportsIpv6 => supportedIpFamilies.contains(IpFamily.ipv6);
 
   factory Location.fromJson(Map<String, dynamic> json) {
-    final protocols = (json['supported_protocols'] as List? ?? const [])
+    final advertised = json['supported_protocols'] as List? ?? const [];
+    final protocols = advertised
         .whereType<String>()
         .map(vpnProtocolFromApi)
         .whereType<VpnProtocol>()
         .toSet();
+    // AmneziaWG is offered only with capabilities this engine can use. Its
+    // own families apply: the root `supported_ip_families` keeps describing
+    // the historical protocols.
+    final capabilities = json['protocol_capabilities'];
+    final amneziaWg =
+        advertised.contains('amneziawg') &&
+        amneziaWgCapabilitiesCompatible(capabilities);
+    if (amneziaWg) protocols.add(VpnProtocol.amneziaWg);
     final families = (json['supported_ip_families'] as List? ?? const [])
         .whereType<String>()
         .map(ipFamilyFromApi)
@@ -282,6 +311,8 @@ class Location {
           ? const {VpnProtocol.wireGuard}
           : protocols,
       supportedIpFamilies: families.isEmpty ? const {IpFamily.ipv4} : families,
+      amneziaWgDualStack:
+          amneziaWg && amneziaWgCapabilitiesDualStack(capabilities),
       p2pAllowed: json['p2p_allowed'] == true,
     );
   }
@@ -522,6 +553,7 @@ class VpnDevice {
     required this.name,
     required this.location,
     required this.createdAt,
+    this.hasWireGuardProfile,
   });
 
   final String deviceId;
@@ -531,10 +563,12 @@ class VpnDevice {
   /// location. The device list must remain usable when that metadata is null.
   final Location? location;
   final DateTime? createdAt;
+  final bool? hasWireGuardProfile;
 
   factory VpnDevice.fromJson(Map<String, dynamic> json) {
     final createdAtValue = json['created_at'];
     final locationValue = json['location'];
+    final profiles = json['profiles'];
     return VpnDevice(
       deviceId: json['device_id'] as String,
       name: json['name'] as String? ?? 'Appareil sans nom',
@@ -543,6 +577,11 @@ class VpnDevice {
           : null,
       createdAt: createdAtValue is String
           ? DateTime.tryParse(createdAtValue)?.toLocal()
+          : null,
+      hasWireGuardProfile: profiles is List
+          ? profiles.any(
+              (profile) => profile is Map && profile['protocol'] == 'wireguard',
+            )
           : null,
     );
   }
@@ -925,9 +964,8 @@ class RenewableSession {
           (tokens != null || pending?.upgrade == true) &&
           (pending == null ||
               (_isSessionToken(pending.token) &&
-                  RegExp(
-                    r'^[A-Za-z0-9_-]{43}$',
-                  ).hasMatch(pending.requestId)))) {
+                  RegExp(r'^[A-Za-z0-9_-]{43}$')
+                      .hasMatch(pending.requestId)))) {
         return RenewableSession(tokens: tokens, pending: pending);
       }
     } catch (_) {

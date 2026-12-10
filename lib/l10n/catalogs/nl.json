@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Uitzondering: verkeer dat split tunneling buiten de VPN stuurt, gebruikt je gewone verbinding zonder deze beveiligingen, WebRTC inbegrepen.",
   "La connexion VPN a été annulée.": "De VPN-verbinding is geannuleerd.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "De VPN-verbinding is geannuleerd. De kill switch blokkeert nog steeds netwerkverkeer.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "De WireGuard-server heeft de beveiligde verbinding niet bevestigd."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "De WireGuard-server heeft de beveiligde verbinding niet bevestigd.",
+  "Retirer le profil AmneziaWG": "AmneziaWG-profiel verwijderen",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Als je het profiel verwijdert, worden actieve AmneziaWG-verbindingen op dit apparaat verbroken.",
+  "Profil AmneziaWG retiré.": "AmneziaWG-profiel verwijderd.",
+  "Impossible de retirer le profil AmneziaWG.": "Het AmneziaWG-profiel kon niet worden verwijderd.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG is niet beschikbaar op deze computer.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Schakel split tunneling uit om AmneziaWG te gebruiken.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Verwijder het AmneziaWG-profiel van dit apparaat voordat je van server wisselt.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Verwijder het bestaande AmneziaWG-profiel van dit apparaat voordat je de identiteit ervan vernieuwt.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "Het AmneziaWG-profiel wordt geactiveerd. Probeer het zo opnieuw.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "De AmneziaWG-verbinding is mislukt. Controleer het netwerk of kies een ander protocol.",
+  "Le profil AmneziaWG reçu est invalide.": "Het ontvangen AmneziaWG-profiel is ongeldig.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Selecteer de huidige server van dit apparaat om AmneziaWG toe te voegen.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Verwijder het AmneziaWG-profiel van dit apparaat voordat je het bij WireGuard registreert."
 }

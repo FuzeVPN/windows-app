@@ -7,6 +7,7 @@ import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/openvpn_bridge.dart';
 import 'package:fuzevpn_windows/core/secure_store.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/wireguard_bridge.dart';
 
 import 'support/controller_source.dart';
@@ -81,6 +82,41 @@ void main() {
       'killSwitch': true,
       'dnsProtection': false,
       'webRtcProtection': true,
+    });
+  });
+
+  test('prépare AmneziaWG sans exception de tunnel fractionné', () async {
+    const channel = MethodChannel('com.fuzevpn/windows_wireguard');
+    MethodCall? received;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          received = call;
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    final bridge = WireGuardBridge()
+      ..configureNetworkProtection(
+        killSwitch: false,
+        dnsProtection: true,
+        webRtcProtection: false,
+      )
+      ..configureSplitTunnel(
+        SplitTunnelSettings.disabled.copyWith(
+          enabled: true,
+          allowLocalNetwork: true,
+        ),
+      );
+    await bridge.prepareAmneziaWgConnection();
+
+    expect(received?.method, 'prepareAmneziaWgConnection');
+    expect(received?.arguments, {
+      'killSwitch': false,
+      'dnsProtection': true,
+      'webRtcProtection': false,
     });
   });
 
@@ -345,12 +381,13 @@ void main() {
     expect(source, contains('FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6'));
     expect(source, contains('FWPM_CONDITION_IP_PROTOCOL'));
     expect(source, contains('IPPROTO_UDP'));
-    // A tunnel confines IPv4, IPv6 and forwarded traffic whatever the kill
-    // switch (TunnelVision); without the kill switch nothing persists, so
-    // DNS and UDP are never left cut after a reboot or a crash.
+    // Tunnel policies confine traffic even with the kill switch off.
+    // AmneziaWG starts confinement before bringing up its routes.
     expect(
       policy,
-      contains('const bool confine = options.kill_switch || !prepared;'),
+      contains(
+        'const bool confine = options.kill_switch || options.amneziawg || !prepared;',
+      ),
     );
     expect(policy, isNot(contains('block_dns')));
     expect(policy, isNot(contains('block_udp')));

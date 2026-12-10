@@ -146,6 +146,7 @@ function Read-FuzeBuildReceipt {
   [void](Assert-FuzeCompiledBuildPolicy -ReleaseDirectory $release -Architecture $Architecture -Development:$Development)
   # Unsigned tunnel.dll must stay the pinned build up to and after signing.
   Assert-WireGuardRuntimeFiles -ReleaseDirectory $release -ProjectRoot $script:projectRoot -Architecture $Architecture
+  Assert-AmneziaWGReleaseFiles -ReleaseDirectory $release -ProjectRoot $script:projectRoot -Architecture $Architecture
   return $receipt
 }
 
@@ -175,6 +176,7 @@ function New-FuzeBuildReceipt {
   [void](Assert-FuzeCompiledBuildPolicy -ReleaseDirectory $release -Architecture $Architecture -Development:$Development)
   # The prebuilt WireGuard DLLs copied by CMake must be the pinned ones.
   Assert-WireGuardRuntimeFiles -ReleaseDirectory $release -ProjectRoot $script:projectRoot -Architecture $Architecture
+  Assert-AmneziaWGReleaseFiles -ReleaseDirectory $release -ProjectRoot $script:projectRoot -Architecture $Architecture
   $inventory=@(Get-FuzeProvenanceInventory $release)
   $receipt=[ordered]@{schema=1;phase='compiled';architecture=$Architecture;portable_development=[bool]$Development;
     source_release=$release;source_cmake_cache=$cache;cmake_cache_sha256=(Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant();

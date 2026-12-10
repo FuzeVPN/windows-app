@@ -95,7 +95,7 @@ try {
   [void](Assert-ReleasePeArchitecture $ReleaseDirectory $projectRoot $Architecture)
   Assert-DcoPayload $ReleaseDirectory -Architecture $Architecture
   if (Test-Path -LiteralPath (Join-Path $ReleaseDirectory 'fuzevpn.portable')) { throw 'An installer cannot contain the portable archive marker.' }
-  foreach ($required in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','flutter_windows.dll','wireguard.dll','tunnel.dll',
+  foreach ($required in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe','wintun.dll','flutter_windows.dll','wireguard.dll','tunnel.dll',
       'fuzevpn_tray.ico','THIRD_PARTY_NOTICES.md','licenses\OpenVPN3-corresponding-source.zip','licenses\OpenVPN3-MPL-2.0.txt','licenses\Flutter-BSD-3-Clause.txt',
       'data\icudtl.dat','data\flutter_assets\AssetManifest.bin','openvpn-dco\win10\ovpn-dco.cat','openvpn-dco\win10\ovpn-dco.sys','openvpn-dco\win10\ovpn-dco.inf',
       'openvpn-dco\win11\ovpn-dco.cat','openvpn-dco\win11\ovpn-dco.sys','openvpn-dco\win11\ovpn-dco.inf')) {
@@ -133,7 +133,7 @@ try {
   if (-not $DevTest) {
     Sign-Files -Application
     Sign-Files @($customAction)
-    foreach ($file in @('wireguard.dll','tunnel.dll','openvpn-dco\win10\ovpn-dco.cat','openvpn-dco\win11\ovpn-dco.cat')) {
+    foreach ($file in @('wireguard.dll','tunnel.dll','wintun.dll','openvpn-dco\win10\ovpn-dco.cat','openvpn-dco\win11\ovpn-dco.cat')) {
       [void](Assert-SignedFile (Join-Path $ReleaseDirectory $file))
     }
   } else {
@@ -181,7 +181,7 @@ try {
     Invoke-Wix @('burn', 'reattach', $bundle, '-engine', $engine, '-o', $attached)
     Move-Item -LiteralPath $attached -Destination $bundle -Force
     Sign-Files @($bundle)
-    foreach ($file in @($bundle,$msi,$customAction,(Join-Path $ReleaseDirectory 'fuzevpn_windows.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-service.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-update.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-runtime.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-tunnel.exe'))) {
+    foreach ($file in @($bundle,$msi,$customAction,(Join-Path $ReleaseDirectory 'fuzevpn_windows.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-service.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-update.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-runtime.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-tunnel.exe'),(Join-Path $ReleaseDirectory 'fuzevpn-amneziawg.exe'))) {
       [void](Assert-SignedFile $file @verification)
     }
   }
@@ -192,7 +192,7 @@ try {
   if ((Get-Item -LiteralPath $bundle).Length -gt 512MB) { throw 'The updater accepts bundles of at most 512 MiB.' }
   $after = @(Get-ReleaseInventory $ReleaseDirectory $projectRoot)
   if (($inventory | ConvertTo-Json -Compress) -cne ($after | ConvertTo-Json -Compress)) { throw 'Release changed while packaging; discard this output and rebuild.' }
-  $signatureFiles = @($bundle,$msi,$customAction) + @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe' | ForEach-Object { Join-Path $ReleaseDirectory $_ })
+  $signatureFiles = @($bundle,$msi,$customAction) + @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe' | ForEach-Object { Join-Path $ReleaseDirectory $_ })
   $signatures = @(Get-ReleaseSigningEvidence $policy $signatureFiles)
   $extraPeFiles = @($bundle,$customAction)
   if (-not $DevTest) { $extraPeFiles += $engine }

@@ -842,6 +842,7 @@ struct PersistedRead {
   NetworkProtectionOwner owner = NetworkProtectionOwner::wire_guard;
   bool kill_switch = false;
   std::string user = "untouched";
+  bool amneziawg = false;
 };
 // The read as the unprivileged UI performs it when no runtime exists: this
 // process may not manage WFP. `seed` holds the caller's values before the
@@ -857,7 +858,7 @@ PersistedRead ReadPersistedAsUi(PersistedRead seed = {}) {
   last_open_dynamic = true;
   can_manage = false;
   SetLastError(ERROR_SUCCESS);
-  seed.state = ReadPersistedNetworkProtection(&seed.owner, &seed.kill_switch, &seed.user);
+  seed.state = ReadPersistedNetworkProtection(&seed.owner, &seed.kill_switch, &seed.user, &seed.amneziawg);
   const DWORD read_error = GetLastError();
   can_manage = true;
   Check(sessions.size() == sessions_before, "persisted read leaves no WFP session behind");
@@ -1448,6 +1449,135 @@ fuzevpn_network_persistence::Intent PersistedIntent() {
   fuzevpn_network_persistence::Intent intent;
   Check(fuzevpn_network_persistence::Decode(blob, &intent), "the persisted intent decodes");
   return intent;
+}
+
+void AmneziaWgTransport() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const wchar_t helper[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-amneziawg.exe";
+  const wchar_t wireguard[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-tunnel.exe";
+  const std::string user = "S-1-5-21-123-456-789-1001";
+  const std::vector<std::string> endpoint{"198.51.100.7:51821"};
+  const auto outgoing = To("198.51.100.7", 51821, IPPROTO_UDP);
+  const auto incoming = To("198.51.100.7", 51821, IPPROTO_UDP, true);
+  auto tunnel_ipv4 = To("198.51.100.1", 443);
+  auto tunnel_ipv6 = To("2001:db8::1", 443);
+  tunnel_ipv4.luid = tunnel_ipv6.luid = kTunnel;
+
+  for (const bool kill_switch : {false, true}) {
+    pending_transport = attempt_transport = established_transport = {};
+    NetworkProtectionOptions options;
+    options.kill_switch = kill_switch;
+    options.amneziawg = true;
+    Check(SetNetworkProtectionUser(user) &&
+          DeclareNetworkProtectionEngineEndpoints(owner, endpoint) &&
+          PrepareNetworkProtection(owner, options),
+          "AmneziaWG arms confinement before its own endpoint is available");
+    Check(IsAmneziaWgNetworkProtection() && !timer_armed &&
+          !Permitted(From(helper, outgoing)) && !Permitted(From(wireguard, outgoing)) &&
+          !Permitted(To("198.51.100.1", 443)) && !Permitted(To("2001:db8::1", 443)) &&
+          !PromoteNetworkProtection(owner, kTunnel, options, false),
+          "preparation has no wildcard or legacy WireGuard transport exceptions");
+    for (const auto& invalid : std::vector<std::vector<std::string>>{
+             {}, {"vpn.example.net:51821"}, {"[2001:db8::7]:51821"}, {"198.51.100.7:51820"},
+             {"198.51.100.7:51821", "198.51.100.8:51821"}}) {
+      Check(!DeclareNetworkProtectionEngineEndpoints(owner, invalid, true) &&
+            !ApplyNetworkProtectionEngineEndpoints(owner, invalid, true),
+            "AmneziaWG only accepts a single IPv4 endpoint on UDP 51821");
+    }
+    Check(DeclareNetworkProtectionEngineEndpoints(owner, endpoint, true) &&
+          PrepareNetworkProtection(owner, options),
+          "bind the helper transport in the prepared policy");
+    Check(Permitted(From(helper, outgoing)) && Permitted(From(helper, incoming)) &&
+          !Permitted(From(helper, To("198.51.100.8", 51821, IPPROTO_UDP))) &&
+          !Permitted(From(helper, To("198.51.100.7", 53, IPPROTO_UDP))) &&
+          !Permitted(From(helper, To("198.51.100.7", 51821))) &&
+          !Permitted(From(kEngine, outgoing)) && !Permitted(From(wireguard, outgoing)),
+          "only the helper may send or receive outer UDP at the pinned endpoint");
+    if (!kill_switch) {
+      fail_commit_after = 1;
+      Check(!PromoteNetworkProtection(owner, kTunnel, options, false) &&
+            IsAmneziaWgNetworkProtection() && !Permitted(tunnel_ipv4) &&
+            !Permitted(To("2001:db8::1", 443)),
+            "a failed promotion keeps dynamic confinement until the adapter stops");
+      fail_commit_after = -1;
+    }
+    Check(PromoteNetworkProtection(owner, kTunnel, options, false) &&
+          Permitted(tunnel_ipv4) && !Permitted(tunnel_ipv6) &&
+          !Permitted(Forwarded("fd00::2", "2001:db8::1", kVirtualSwitch, kTunnel)) &&
+          !Permitted(From(kEngine, To("192.0.2.53", 53, IPPROTO_UDP))) &&
+          !ConfirmAmneziaWgNetworkProtection(kTunnel + 1),
+          "provisional tunnel confines IPv4, blocks IPv6 and requires its own interface");
+    if (kill_switch) {
+      Check(!PersistedIntent().established && ReadPersistedAsUi().amneziawg,
+            "before peer qualification the retained AmneziaWG block has no durable owner");
+    }
+    Check(ConfirmAmneziaWgNetworkProtection(kTunnel) && IsAmneziaWgNetworkProtection(),
+          "confirm the verified tunnel on its own interface");
+    if (kill_switch) {
+      Check(PersistedIntent().established && PersistedIntent().amneziawg,
+            "after qualification the AmneziaWG owner is durable");
+      SimulateCrash();
+      std::string restored_user;
+      Check(RestoreNetworkProtection(&restored_user) && restored_user == user &&
+            IsAmneziaWgNetworkProtection() && !Permitted(From(helper, outgoing)) &&
+            !Permitted(tunnel_ipv4),
+            "restart restores the AmneziaWG kill switch without an old helper or adapter permit");
+    } else {
+      Check(ReadPersistedAsUi().state == PersistedNetworkProtection::absent && timer_armed,
+            "kill switch off leaves no durable intent and observes adapter shutdown");
+    }
+    Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(),
+          "explicit disconnect releases the AmneziaWG policy");
+  }
+  pending_transport = attempt_transport = established_transport = {};
+
+  // A dual-stack profile opens its own interface to IPv6, and nothing else:
+  // the transport, the engine and every other interface stay as for IPv4.
+  auto other_ipv6 = To("2001:db8::1", 443);
+  other_ipv6.luid = kTunnel + 1;
+  for (const bool kill_switch : {false, true}) {
+    NetworkProtectionOptions options;
+    options.kill_switch = kill_switch;
+    options.amneziawg = true;
+    options.amneziawg_ipv6 = true;
+    Check(SetNetworkProtectionUser(user) &&
+          DeclareNetworkProtectionEngineEndpoints(owner, endpoint, true) &&
+          PrepareNetworkProtection(owner, options) &&
+          !Permitted(tunnel_ipv4) && !Permitted(tunnel_ipv6) && !Permitted(other_ipv6),
+          "a dual-stack preparation still admits no tunnel traffic");
+    auto ipv4_profile = options;
+    ipv4_profile.amneziawg_ipv6 = false;
+    Check(!PromoteNetworkProtection(owner, kTunnel, ipv4_profile, false) &&
+          !Permitted(tunnel_ipv4) && !Permitted(tunnel_ipv6),
+          "a promotion must name the families its preparation armed");
+    Check(PromoteNetworkProtection(owner, kTunnel, options, false) &&
+          Permitted(tunnel_ipv4) && Permitted(tunnel_ipv6) &&
+          Permitted(Forwarded("fd00::2", "2001:db8::1", kVirtualSwitch, kTunnel)) &&
+          !Permitted(other_ipv6) && !Permitted(To("2001:db8::1", 443)) &&
+          !Permitted(From(helper, To("2001:db8::7", 51821, IPPROTO_UDP))) &&
+          !Permitted(From(kEngine, To("2001:db8::53", 53, IPPROTO_UDP))) &&
+          Permitted(From(helper, outgoing)),
+          "dual stack confines IPv6 to the tunnel interface and keeps the IPv4 transport");
+    Check(ConfirmAmneziaWgNetworkProtection(kTunnel) && Permitted(tunnel_ipv6) &&
+          !Permitted(other_ipv6),
+          "confirmation keeps the dual-stack tunnel exception");
+    if (kill_switch) {
+      SimulateCrash();
+      std::string restored_user;
+      Check(RestoreNetworkProtection(&restored_user) && restored_user == user &&
+            IsAmneziaWgNetworkProtection() && !Permitted(tunnel_ipv4) && !Permitted(tunnel_ipv6),
+            "restart restores the block without the dual-stack tunnel exception");
+    }
+    Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(),
+          "explicit disconnect releases the dual-stack AmneziaWG policy");
+    pending_transport = attempt_transport = established_transport = {};
+  }
+  NetworkProtectionOptions legacy_ipv6;
+  legacy_ipv6.amneziawg_ipv6 = true;
+  Check(SetNetworkProtectionUser(user) && !PrepareNetworkProtection(owner, legacy_ipv6) &&
+        DisableNetworkProtection(owner) && active_filters.empty(),
+        "the dual-stack exception exists only for an AmneziaWG policy");
+  pending_transport = attempt_transport = established_transport = {};
 }
 
 // W-EnginePermit: the VPN transport exception admits only the endpoints of the
@@ -2292,6 +2422,7 @@ int main() {
   PendingOwnership();
   HostInternalServices();
   EngineTransport();
+  AmneziaWgTransport();
   std::cout << "Production network filter construction tests passed (no packets or WFP changes)\n";
   return EXIT_SUCCESS;
 }

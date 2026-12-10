@@ -20,7 +20,7 @@ const _source = Location(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     for (final protection in [
       'killSwitch',
       'dnsProtection',
@@ -161,7 +161,7 @@ void main() {
     },
   );
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     test('pre-enrollment GET cannot erase $protocol device binding', () async {
       final older = Completer<DeviceList>();
       final store = _Store()..binding = null;

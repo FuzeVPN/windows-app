@@ -14,6 +14,8 @@ inline bool SameNetworkProtectionOptions(
   return left.kill_switch == right.kill_switch &&
          left.dns_protection == right.dns_protection &&
          left.web_rtc_protection == right.web_rtc_protection &&
+         left.amneziawg == right.amneziawg &&
+         left.amneziawg_ipv6 == right.amneziawg_ipv6 &&
          fuzevpn::SameSplitTunnelPolicy(left.split, right.split);
 }
 
@@ -23,11 +25,12 @@ inline bool SameNetworkProtectionOptions(
 //   VPN transport (declared endpoints), tunnel-interface, internal host
 //   service and split-tunnel exceptions are dynamic;
 // - kill switch off: nothing is persistent. The whole policy lives in the
-//   dynamic session, exists only once a tunnel is promoted and disappears
+//   dynamic session, normally starts once a tunnel is promoted and disappears
 //   with that session (runtime exit or crash) or with the tunnel (Disconnect,
 //   the next connection attempt, or the tunnel interface removed or its link
-//   down: network_protection.cpp watches it). It never cuts the network on
-//   its own after a reboot, a crash or a dropped tunnel.
+//   down: network_protection.cpp watches it). AmneziaWG starts this dynamic
+//   policy during preparation to contain IPv6 before setting up its routes.
+//   This policy never cuts the network after a reboot or runtime crash.
 // While a tunnel is up, IPv4, IPv6 and forwarded traffic are confined to the
 // tunnel whatever the kill switch (TunnelVision, DHCP option 121, on-link
 // routes, WSL2/Hyper-V/ICS forwarding); only split-tunnel exceptions the user
@@ -48,10 +51,10 @@ struct NetworkProtectionFilterPlan {
 
 inline NetworkProtectionFilterPlan BuildNetworkProtectionFilterPlan(
     bool prepared, const NetworkProtectionOptions& options) {
-  const bool confine = options.kill_switch || !prepared;
+  const bool confine = options.kill_switch || options.amneziawg || !prepared;
   return {
       options.kill_switch,
-      true,
+      !options.amneziawg || prepared,
       prepared,
       false,
       !prepared,
@@ -75,7 +78,7 @@ class NetworkProtectionLifecycle {
 
   bool CanPromote(NetworkProtectionOwner owner,
                   const NetworkProtectionOptions& options) const {
-    return !options.kill_switch ||
+    return (!options.kill_switch && !options.amneziawg) ||
            (phase_ != NetworkProtectionPhase::inactive && owner_ == owner &&
             SameNetworkProtectionOptions(options_, options));
   }

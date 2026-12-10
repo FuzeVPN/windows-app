@@ -13,6 +13,8 @@ published unchanged with their existing notices and source archives.
 |---|---|---|
 | WireGuard Windows embeddable service | v1.1.1, f0605c3e3dcc5ff801e19158fd6255378b99e17c, built with Go 1.27.4; AMD64/ARM64 | MIT, `licenses/WireGuard-NOTICE.md`; Go/module BSD and LLVM runtime notices included |
 | WireGuardNT | 1.1, original vendor-signed AMD64/ARM64 DLLs | WireGuardNT Prebuilt Binaries License, `licenses/WireGuardNT-LICENSE.txt` and `WIREGUARD_NOTICE.md` |
+| AmneziaWG Windows tunnel and Go engine | `amneziawg-windows/v3` and `amneziawg-go/v3` at `v3.1.20260814`, built with Go 1.27.4 for AMD64 and ARM64 | MIT, with Go and linked module notices in `licenses/AmneziaWG-NOTICES.txt` |
+| Wintun | 0.14.1, original vendor-signed AMD64/ARM64 DLLs | Wintun Prebuilt Binaries License, `licenses/Wintun-LICENSE.txt` and `licenses/Wintun-README.md`; upstream source is GPL-2.0 |
 | OpenVPN 3 Core | 566cd3a5e9edaa835911468dc1e6c4cae2af143e (master merge of the signed release/3.11.8), FuzeVPN changes in `fuzevpn-patches/`, local build source | MPL-2.0 option, `licenses/OpenVPN3-MPL-2.0.txt` |
 | OpenVPN DCO driver | 2.8.15, a9e9f5d546c2beebb07b29867e42692b6241eeb5; AMD64/ARM64 | MIT, `openvpn-dco/NOTICE.md` and `openvpn-dco/LICENSE.txt` |
 | OpenSSL | 3.5.10 | Apache-2.0, `licenses/openssl-copyright.txt` |

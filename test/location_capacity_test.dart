@@ -305,7 +305,7 @@ void main() {
     },
   );
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     testWidgets(
       '${protocol.name}: a filtered catalogue retains the active tunnel and permits cached reconnect',
       (tester) async {

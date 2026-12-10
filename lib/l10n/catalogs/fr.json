@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.",
   "La connexion VPN a été annulée.": "La connexion VPN a été annulée.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Le serveur WireGuard n’a pas confirmé la connexion sécurisée."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.",
+  "Retirer le profil AmneziaWG": "Retirer le profil AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Le retrait coupe toute connexion AmneziaWG de cet appareil.",
+  "Profil AmneziaWG retiré.": "Profil AmneziaWG retiré.",
+  "Impossible de retirer le profil AmneziaWG.": "Impossible de retirer le profil AmneziaWG.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG est indisponible sur cet ordinateur.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Désactivez le tunnel fractionné pour utiliser AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.",
+  "Le profil AmneziaWG reçu est invalide.": "Le profil AmneziaWG reçu est invalide.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard."
 }

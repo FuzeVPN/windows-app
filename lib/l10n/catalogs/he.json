@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "חריג: תעבורה שמנהור מפוצל שולח מחוץ ל-VPN משתמשת בחיבור הרגיל שלך, ללא ההגנות האלה, כולל WebRTC.",
   "La connexion VPN a été annulée.": "חיבור ה-VPN בוטל.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "חיבור ה-VPN בוטל. מתג הניתוק עדיין חוסם את תעבורת הרשת.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "שרת WireGuard לא אישר את החיבור המאובטח."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "שרת WireGuard לא אישר את החיבור המאובטח.",
+  "Retirer le profil AmneziaWG": "הסרת פרופיל AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "הסרת הפרופיל תנתק את כל חיבורי AmneziaWG במכשיר הזה.",
+  "Profil AmneziaWG retiré.": "פרופיל AmneziaWG הוסר.",
+  "Impossible de retirer le profil AmneziaWG.": "לא ניתן להסיר את פרופיל AmneziaWG.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG אינו זמין במחשב הזה.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "כדי להשתמש ב-AmneziaWG, כבו את המנהור המפוצל.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "לפני החלפת השרת, הסירו את פרופיל AmneziaWG של המכשיר הזה.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "לפני חידוש הזהות של המכשיר הזה, הסירו את פרופיל AmneziaWG הקיים שלו.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "פרופיל AmneziaWG מופעל כעת. נסו שוב בעוד רגע.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "חיבור AmneziaWG נכשל. בדקו את הרשת או בחרו פרוטוקול אחר.",
+  "Le profil AmneziaWG reçu est invalide.": "פרופיל AmneziaWG שהתקבל אינו תקין.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "כדי להוסיף את AmneziaWG, בחרו את השרת הנוכחי של המכשיר הזה.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "לפני רישום המכשיר הזה עם WireGuard, הסירו את פרופיל AmneziaWG שלו."
 }

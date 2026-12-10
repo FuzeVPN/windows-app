@@ -903,6 +903,9 @@ class MigrationStore extends SecureStore {
 
 class MigrationWireGuard extends WireGuardBridge
     with NativeProtectionStatusFixture {
+  @override
+  Future<bool> isAmneziaWgAvailable() async => false;
+
   // No connect interruption here (an older service or a portable
   // copy): the caller waits for the call in flight, as before.
   @override

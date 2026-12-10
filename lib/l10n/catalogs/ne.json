@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "अपवाद: स्प्लिट टनेलिङले VPN बाहिर पठाउने ट्राफिकले WebRTC सहित, यी सुरक्षाहरू बिना तपाईंको सामान्य जडान प्रयोग गर्छ।",
   "La connexion VPN a été annulée.": "VPN जडान रद्द गरियो।",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN जडान रद्द गरियो। kill switch ले अझै नेटवर्क ट्राफिक रोकिरहेको छ।",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard सर्भरले सुरक्षित जडान पुष्टि गरेन।"
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard सर्भरले सुरक्षित जडान पुष्टि गरेन।",
+  "Retirer le profil AmneziaWG": "AmneziaWG प्रोफाइल हटाउनुहोस्",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "प्रोफाइल हटाउँदा यो उपकरणका सबै AmneziaWG जडानहरू विच्छेद हुनेछन्।",
+  "Profil AmneziaWG retiré.": "AmneziaWG प्रोफाइल हटाइयो।",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG प्रोफाइल हटाउन सकिएन।",
+  "AmneziaWG est indisponible sur cet ordinateur.": "यो कम्प्युटरमा AmneziaWG उपलब्ध छैन।",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWG प्रयोग गर्न स्प्लिट टनेलिङ बन्द गर्नुहोस्।",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "सर्भर बदल्नुअघि यो उपकरणको AmneziaWG प्रोफाइल हटाउनुहोस्।",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "यो उपकरणको पहिचान नवीकरण गर्नुअघि यसको विद्यमान AmneziaWG प्रोफाइल हटाउनुहोस्।",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG प्रोफाइल सक्रिय हुँदैछ। केही छिनपछि फेरि प्रयास गर्नुहोस्।",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG जडान असफल भयो। नेटवर्क जाँच गर्नुहोस् वा अर्को प्रोटोकल छान्नुहोस्।",
+  "Le profil AmneziaWG reçu est invalide.": "प्राप्त AmneziaWG प्रोफाइल अमान्य छ।",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG थप्न यो उपकरणले हाल प्रयोग गरिरहेको सर्भर छान्नुहोस्।",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "यो उपकरणलाई WireGuard मार्फत दर्ता गर्नुअघि यसको AmneziaWG प्रोफाइल हटाउनुहोस्।"
 }

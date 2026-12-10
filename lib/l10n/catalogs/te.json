@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "మినహాయింపు: స్ప్లిట్ టన్నెలింగ్ VPN వెలుపలికి పంపే ట్రాఫిక్ WebRTC సహా, ఈ రక్షణలు లేకుండా మీ సాధారణ కనెక్షన్‌ను ఉపయోగిస్తుంది.",
   "La connexion VPN a été annulée.": "VPN కనెక్షన్ రద్దు చేయబడింది.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN కనెక్షన్ రద్దు చేయబడింది. Kill switch ఇప్పటికీ నెట్‌వర్క్ ట్రాఫిక్‌ను నిరోధిస్తోంది.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard సర్వర్ సురక్షిత కనెక్షన్‌ను నిర్ధారించలేదు."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard సర్వర్ సురక్షిత కనెక్షన్‌ను నిర్ధారించలేదు.",
+  "Retirer le profil AmneziaWG": "AmneziaWG ప్రొఫైల్‌ను తీసివేయండి",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "ప్రొఫైల్‌ను తీసివేస్తే ఈ పరికరంలోని AmneziaWG కనెక్షన్‌లన్నీ తెగిపోతాయి.",
+  "Profil AmneziaWG retiré.": "AmneziaWG ప్రొఫైల్ తీసివేయబడింది.",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG ప్రొఫైల్‌ను తీసివేయలేకపోయాము.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "ఈ కంప్యూటర్‌లో AmneziaWG అందుబాటులో లేదు.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWG ఉపయోగించడానికి స్ప్లిట్ టన్నెలింగ్‌ను నిలిపివేయండి.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "సర్వర్‌ను మార్చే ముందు ఈ పరికరం యొక్క AmneziaWG ప్రొఫైల్‌ను తీసివేయండి.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "పరికర గుర్తింపును పునరుద్ధరించే ముందు దాని ప్రస్తుత AmneziaWG ప్రొఫైల్‌ను తీసివేయండి.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG ప్రొఫైల్ సక్రియమవుతోంది. కాసేపటి తర్వాత మళ్లీ ప్రయత్నించండి.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG కనెక్షన్ విఫలమైంది. నెట్‌వర్క్‌ను తనిఖీ చేయండి లేదా మరో ప్రోటోకాల్‌ను ఎంచుకోండి.",
+  "Le profil AmneziaWG reçu est invalide.": "అందుకున్న AmneziaWG ప్రొఫైల్ చెల్లదు.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG జోడించడానికి ఈ పరికరం ప్రస్తుతం ఉపయోగిస్తున్న సర్వర్‌ను ఎంచుకోండి.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "ఈ పరికరాన్ని WireGuardతో నమోదు చేయడానికి ముందు దాని AmneziaWG ప్రొఫైల్‌ను తీసివేయండి."
 }

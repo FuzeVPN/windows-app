@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "例外：スプリットトンネルによって VPN の外に送られる通信は、WebRTC を含め、これらの保護なしで通常の接続を使用します。",
   "La connexion VPN a été annulée.": "VPN接続はキャンセルされました。",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN接続はキャンセルされました。キルスイッチは引き続きネットワークトラフィックをブロックしています。",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard サーバーが安全な接続を確認しませんでした。"
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard サーバーが安全な接続を確認しませんでした。",
+  "Retirer le profil AmneziaWG": "AmneziaWG プロファイルを削除",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "プロファイルを削除すると、このデバイスで有効な AmneziaWG 接続が切断されます。",
+  "Profil AmneziaWG retiré.": "AmneziaWG プロファイルを削除しました。",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG プロファイルを削除できませんでした。",
+  "AmneziaWG est indisponible sur cet ordinateur.": "このコンピューターでは AmneziaWG を利用できません。",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWG を使用するには、スプリットトンネリングを無効にしてください。",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "サーバーを変更する前に、このデバイスから AmneziaWG プロファイルを削除してください。",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "デバイスの識別情報を更新する前に、このデバイスの既存の AmneziaWG プロファイルを削除してください。",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG プロファイルを有効化しています。しばらくしてからもう一度お試しください。",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG の接続に失敗しました。ネットワークを確認するか、別のプロトコルを選択してください。",
+  "Le profil AmneziaWG reçu est invalide.": "受信した AmneziaWG プロファイルは無効です。",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG を追加するには、このデバイスが現在使用しているサーバーを選択してください。",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "このデバイスを WireGuard で登録する前に、AmneziaWG プロファイルを削除してください。"
 }

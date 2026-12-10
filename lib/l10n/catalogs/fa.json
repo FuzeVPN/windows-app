@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "استثنا: ترافیکی که تونل تقسیم‌شده بیرون از VPN می‌فرستد، از اتصال معمول شما و بدون این محافظت‌ها استفاده می‌کند، از جمله WebRTC.",
   "La connexion VPN a été annulée.": "اتصال VPN لغو شد.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "اتصال VPN لغو شد. کلید قطع اضطراری همچنان ترافیک شبکه را مسدود می‌کند.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "سرور WireGuard اتصال امن را تأیید نکرد."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "سرور WireGuard اتصال امن را تأیید نکرد.",
+  "Retirer le profil AmneziaWG": "حذف پروفایل AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "با حذف پروفایل، همهٔ اتصال‌های AmneziaWG این دستگاه قطع می‌شوند.",
+  "Profil AmneziaWG retiré.": "پروفایل AmneziaWG حذف شد.",
+  "Impossible de retirer le profil AmneziaWG.": "حذف پروفایل AmneziaWG ممکن نبود.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG در این رایانه در دسترس نیست.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "برای استفاده از AmneziaWG، تونل تقسیم‌شده را غیرفعال کنید.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "پیش از تغییر سرور، پروفایل AmneziaWG این دستگاه را حذف کنید.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "پیش از نوسازی هویت دستگاه، پروفایل فعلی AmneziaWG را از آن حذف کنید.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "پروفایل AmneziaWG در حال فعال‌سازی است. کمی بعد دوباره امتحان کنید.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "اتصال AmneziaWG برقرار نشد. شبکه را بررسی کنید یا پروتکل دیگری انتخاب کنید.",
+  "Le profil AmneziaWG reçu est invalide.": "پروفایل دریافتی AmneziaWG نامعتبر است.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "برای افزودن AmneziaWG، سرور فعلی این دستگاه را انتخاب کنید.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "پیش از ثبت این دستگاه با WireGuard، پروفایل AmneziaWG آن را حذف کنید."
 }

@@ -266,6 +266,9 @@ class _SettingsPageState extends State<_SettingsPage> {
           _SplitTunnelPanel(controller: controller),
         ];
 
+        final amneziaWgUnavailable =
+            controller.protocolPreference == VpnProtocolPreference.amneziaWg &&
+            !controller.amneziaWgAvailable;
         final connection = <Widget>[
           _SettingsPanel(
             icon: Icons.sync_outlined,
@@ -337,14 +340,32 @@ class _SettingsPageState extends State<_SettingsPage> {
                     value: VpnProtocolPreference.openVpn,
                     label: Text('OpenVPN'),
                   ),
+                  if (controller.amneziaWgAvailable)
+                    const ButtonSegment(
+                      value: VpnProtocolPreference.amneziaWg,
+                      label: Text('AmneziaWG'),
+                    ),
                 ],
-                selected: {controller.protocolPreference},
+                selected: {
+                  if (!amneziaWgUnavailable) controller.protocolPreference,
+                },
                 onSelectionChanged:
                     controller.requiresExplicitDisconnect ||
                         controller.isConnectionBusy
                     ? null
                     : (value) => controller.setProtocolPreference(value.first),
               ),
+              if (amneziaWgUnavailable) ...[
+                const SizedBox(height: 16),
+                Text(
+                  context.tr(
+                    'Aucun emplacement compatible n’est disponible pour ce protocole.',
+                  ),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
               if (controller.protocolPreference ==
                   VpnProtocolPreference.automatic) ...[
                 const SizedBox(height: 16),
@@ -698,6 +719,7 @@ class _SettingsSegmentedControl<T> extends StatelessWidget {
       painter.dispose();
       final vertical = constraints.maxWidth < segmentWidth * segments.length;
       return SegmentedButton<T>(
+        emptySelectionAllowed: selected.isEmpty,
         showSelectedIcon: showSelectedIcon,
         direction: vertical ? Axis.vertical : Axis.horizontal,
         expandedInsets: vertical ? null : EdgeInsets.zero,

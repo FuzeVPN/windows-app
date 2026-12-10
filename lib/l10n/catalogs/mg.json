@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Fanavahana: ny fifamoivoizana alefan'ny tonelina mizara any ivelan'ny VPN dia mampiasa ny fifandraisanao mahazatra, tsy misy ireo fiarovana ireo, anisan'izany ny WebRTC.",
   "La connexion VPN a été annulée.": "Nofoanana ny fifandraisana VPN.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "Nofoanana ny fifandraisana VPN. Mbola manakana ny fifamoivoizana amin'ny tambajotra ny kill switch.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Tsy nanamarina ny fifandraisana voaaro ny mpizara WireGuard."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Tsy nanamarina ny fifandraisana voaaro ny mpizara WireGuard.",
+  "Retirer le profil AmneziaWG": "Esory ny mombamomba AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Ny fanesorana azy dia hanapaka ny fifandraisana AmneziaWG rehetra amin’ity fitaovana ity.",
+  "Profil AmneziaWG retiré.": "Nesorina ny mombamomba AmneziaWG.",
+  "Impossible de retirer le profil AmneziaWG.": "Tsy afaka nanala ny mombamomba AmneziaWG.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "Tsy azo ampiasaina amin’ity solosaina ity ny AmneziaWG.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Vonoy ny tonelina mizara raha hampiasa AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Esory ny mombamomba AmneziaWG an’ity fitaovana ity alohan’ny hanovana mpizara.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Esory ny mombamomba AmneziaWG efa misy amin’ity fitaovana ity alohan’ny hanavaozana ny famantarana azy.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "Eo am-pampandehanana ny mombamomba AmneziaWG. Andramo indray afaka fotoana fohy.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Tsy tafapetraka ny fifandraisana AmneziaWG. Jereo ny tambajotra na mifidiana protokola hafa.",
+  "Le profil AmneziaWG reçu est invalide.": "Tsy manan-kery ny mombamomba AmneziaWG voaray.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Safidio ny mpizara ampiasain’ity fitaovana ity izao mba hanampiana AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Esory ny mombamomba AmneziaWG an’ity fitaovana ity alohan’ny hanoratana azy amin’ny WireGuard."
 }

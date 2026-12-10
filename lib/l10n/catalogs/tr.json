@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "İstisna: Bölünmüş tünelin VPN dışına yönlendirdiği trafik, WebRTC dahil, bu korumalar olmadan normal bağlantınızı kullanır.",
   "La connexion VPN a été annulée.": "VPN bağlantısı iptal edildi.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN bağlantısı iptal edildi. Kill switch ağ trafiğini engellemeye devam ediyor.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard sunucusu güvenli bağlantıyı onaylamadı."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard sunucusu güvenli bağlantıyı onaylamadı.",
+  "Retirer le profil AmneziaWG": "AmneziaWG profilini kaldır",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Profili kaldırmak, bu cihazdaki etkin AmneziaWG bağlantılarını keser.",
+  "Profil AmneziaWG retiré.": "AmneziaWG profili kaldırıldı.",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG profili kaldırılamadı.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG bu bilgisayarda kullanılamıyor.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWG kullanmak için bölünmüş tünellemeyi kapatın.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Sunucuyu değiştirmeden önce bu cihazdan AmneziaWG profilini kaldırın.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Cihazın kimliğini yenilemeden önce bu cihazdaki mevcut AmneziaWG profilini kaldırın.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG profili etkinleştiriliyor. Biraz sonra tekrar deneyin.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG bağlantısı başarısız oldu. Ağı kontrol edin veya başka bir protokol seçin.",
+  "Le profil AmneziaWG reçu est invalide.": "Alınan AmneziaWG profili geçersiz.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG eklemek için bu cihazın geçerli sunucusunu seçin.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Bu cihazı WireGuard ile kaydetmeden önce cihazdan AmneziaWG profilini kaldırın."
 }

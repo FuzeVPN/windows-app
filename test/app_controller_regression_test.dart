@@ -264,7 +264,7 @@ void main() {
     );
   }
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     for (final cacheAvailable in [true, false]) {
       testWidgets(
         'native ${protocol.name} resume with cache=$cacheAvailable never calls blocked API',
@@ -460,7 +460,7 @@ void main() {
     },
   );
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     for (final cacheAvailable in [true, false]) {
       test(
         'startup ${protocol.name} lock resumes cache=$cacheAvailable before API',

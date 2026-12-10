@@ -9,6 +9,7 @@ part of '../app_controller.dart';
 extension DeviceFlow on AppController {
   Future<void> _forgetCurrentDeviceBinding() async {
     currentDeviceId = null;
+    _amneziaWgProfileDeviceId = null;
     realDeviceLocation = null;
     await _safe<void>(_store.clearCurrentDeviceId());
   }
@@ -108,6 +109,8 @@ extension DeviceFlow on AppController {
       if (currentLocation != null) {
         realDeviceLocation = currentLocation;
       }
+      await _refreshCurrentAmneziaWgProfile(token);
+      if (!current()) return;
       devicesReachable = true;
       _traceControllerPhase(
         'devices',
@@ -139,7 +142,10 @@ extension DeviceFlow on AppController {
           .then<void>((_) {}, onError: (Object _) {})
           .then((_) => _revokeDeviceById(deviceId));
     }
-    if (_disposed || _session.isSigningOut || _isInstallingUpdate) {
+    if (_disposed ||
+        _session.isSigningOut ||
+        _isInstallingUpdate ||
+        isRevokingAmneziaWgProfile) {
       return Future.value(DeviceRevocationResult.failed);
     }
     // Reserve the native lifecycle before reading the token or issuing DELETE.
@@ -243,6 +249,9 @@ extension DeviceFlow on AppController {
     if (_disposed) return false;
     await cleanup(_disconnectActiveTunnel);
     await cleanup(_wireguard.resetIdentity);
+    if (currentDeviceHasAmneziaWgProfile || _amneziaWgRuntimeAvailable) {
+      await cleanup(_wireguard.resetAmneziaWgIdentity);
+    }
     await cleanup(_openVpn.deleteProfile);
     // No command can begin while this device is being removed, so this
     // read settles the state the invalidation above left in `disconnecting`.
@@ -250,6 +259,7 @@ extension DeviceFlow on AppController {
     if (_disposed) return false;
     if (currentDeviceId == null || currentDeviceId == deviceId) {
       currentDeviceId = null;
+      _amneziaWgProfileDeviceId = null;
       realDeviceLocation = null;
       await cleanup(_store.clearCurrentDeviceId);
     }
@@ -300,6 +310,8 @@ extension DeviceFlow on AppController {
             if (!cleanupFailed && vpnStatus == VpnStatus.disconnected) {
               for (final erase in [
                 _wireguard.resetIdentity,
+                if (_amneziaWgRuntimeAvailable)
+                  _wireguard.resetAmneziaWgIdentity,
                 _openVpn.deleteProfile,
               ]) {
                 try {
@@ -398,6 +410,7 @@ extension DeviceFlow on AppController {
         return;
       }
       currentDeviceId = null;
+      _amneziaWgProfileDeviceId = null;
       await _safe<void>(_store.clearCurrentDeviceId());
       profile = null;
       devices = const [];

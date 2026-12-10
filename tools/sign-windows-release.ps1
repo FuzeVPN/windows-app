@@ -47,7 +47,8 @@ if (-not $OnlyAdditionalFiles) {
     (Join-Path $ReleaseDirectory 'fuzevpn_windows.exe'),
     (Join-Path $ReleaseDirectory 'fuzevpn-service.exe'),
     (Join-Path $ReleaseDirectory 'fuzevpn-update.exe'),
-    (Join-Path $ReleaseDirectory 'fuzevpn-tunnel.exe')
+    (Join-Path $ReleaseDirectory 'fuzevpn-tunnel.exe'),
+    (Join-Path $ReleaseDirectory 'fuzevpn-amneziawg.exe')
   )
 }
 $executables += $AdditionalFiles
@@ -62,6 +63,7 @@ if (-not $OnlyAdditionalFiles) {
 }
 foreach ($executable in $preflight) {
   [void](Assert-ProjectPath $executable $projectRoot)
+  if ([IO.Path]::GetFileName($executable) -ieq 'wintun.dll') { throw 'Wintun must retain its original vendor signature.' }
   if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "Release executable not found: $executable"
   }

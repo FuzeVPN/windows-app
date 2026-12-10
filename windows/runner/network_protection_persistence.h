@@ -52,12 +52,17 @@ struct Intent {
   bool established = true;
   // The live owner. Persisted only while `established`.
   std::string user;
+  // Same releasing channel as WireGuard, with the AmneziaWG tunnel backend.
+  // Whether its profile is dual stack is not persisted: a restored policy
+  // holds no tunnel exception, and the next attempt names its own families.
+  bool amneziawg = false;
 };
 
 // Option bit of a policy whose tunnel never came up (no persisted owner).
 // Builds up to 1.3.1 do not know it and treat such a record as damaged
 // (unknown, fail closed): only a downgrade during a connection attempt meets it.
 inline constexpr UINT8 kPendingFlag = 8;
+inline constexpr UINT8 kAmneziaWgFlag = 16;
 
 inline bool ValidUser(const std::string& user) {
   if (user.size() < 5 || user.size() > 184 || user.rfind("S-1-", 0) != 0) return false;
@@ -73,6 +78,7 @@ inline bool ValidUser(const std::string& user) {
 // An established intent requires a valid owner. A pending one never writes
 // its owner, which may be empty (a pending policy restored after a restart).
 inline std::vector<UINT8> Encode(const Intent& intent) {
+  if (intent.amneziawg && !intent.wireguard) return {};
   if (intent.established ? !ValidUser(intent.user)
                          : !intent.user.empty() && !ValidUser(intent.user)) return {};
   const std::string owner = intent.established ? intent.user : std::string();
@@ -80,7 +86,8 @@ inline std::vector<UINT8> Encode(const Intent& intent) {
       static_cast<UINT8>(intent.wireguard ? 0 : 1),
       static_cast<UINT8>((intent.kill_switch ? 1 : 0) |
           (intent.dns ? 2 : 0) | (intent.web_rtc ? 4 : 0) |
-          (intent.established ? 0 : kPendingFlag)),
+          (intent.established ? 0 : kPendingFlag) |
+          (intent.amneziawg ? kAmneziaWgFlag : 0)),
       static_cast<UINT8>(owner.size())};
   bytes.insert(bytes.end(), owner.begin(), owner.end());
   return bytes;
@@ -90,13 +97,16 @@ inline bool Decode(const FWP_BYTE_BLOB& blob, Intent* intent) {
   if (!blob.data || blob.size < 8 || blob.size > 192 ||
       blob.data[0] != 'F' || blob.data[1] != 'Z' || blob.data[2] != 'N' ||
       blob.data[3] != 'P' || blob.data[4] != 1 || blob.data[5] > 1 ||
-      (blob.data[6] & ~15U) || blob.size != 8U + blob.data[7]) return false;
+      (blob.data[6] & ~(15U | kAmneziaWgFlag)) ||
+      blob.size != 8U + blob.data[7]) return false;
   Intent candidate;
   candidate.wireguard = blob.data[5] == 0;
   candidate.kill_switch = (blob.data[6] & 1) != 0;
   candidate.dns = (blob.data[6] & 2) != 0;
   candidate.web_rtc = (blob.data[6] & 4) != 0;
   candidate.established = (blob.data[6] & kPendingFlag) == 0;
+  candidate.amneziawg = (blob.data[6] & kAmneziaWgFlag) != 0;
+  if (candidate.amneziawg && !candidate.wireguard) return false;
   candidate.user.assign(reinterpret_cast<const char*>(blob.data + 8), blob.data[7]);
   // A pending record names nobody; an established one names a valid account.
   if (candidate.established ? !ValidUser(candidate.user) : !candidate.user.empty()) return false;

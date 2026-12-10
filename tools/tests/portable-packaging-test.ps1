@@ -29,6 +29,9 @@ Check ([Convert]::ToBase64String($bytes) -ceq [Convert]::ToBase64String((Convert
 MustReject { Get-PortableRuntimePaths @($fixture | Where-Object Path -ne 'fuzevpn-service.exe') } 'Missing service must fail.'
 Check ($commonRequired -ccontains 'fuzevpn-tunnel.exe') 'The native engine cache requires the WireGuard tunnel service image.'
 MustReject { Get-PortableRuntimePaths @($fixture | Where-Object Path -ne 'fuzevpn-tunnel.exe') } 'Missing WireGuard tunnel host must fail.'
+foreach ($file in @('fuzevpn-amneziawg.exe', 'wintun.dll', 'licenses/AmneziaWG-NOTICES.txt', 'licenses/Wintun-LICENSE.txt', 'licenses/Wintun-README.md')) {
+  MustReject { Get-PortableRuntimePaths @($fixture | Where-Object { $_.Path.Replace('\','/') -ine $file }) } "Missing AmneziaWG runtime file must fail: $file"
+}
 MustReject { Get-PortableRuntimePaths @($fixture + $fixture[0]) } 'Duplicate case-insensitive payload path must fail.'
 $armFixture = @($commonRequired + @('libssl-3-arm64.dll','libcrypto-3-arm64.dll') | ForEach-Object { [pscustomobject]@{ Path=$_; Length=12; Sha256=('a'*64) } })
 $armSelected = @(Get-PortableRuntimePaths $armFixture arm64)

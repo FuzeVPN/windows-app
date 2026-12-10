@@ -31,6 +31,7 @@ try {
   $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
   $env:DART_SUPPRESS_ANALYTICS = 'true'
   $env:GIT_TERMINAL_PROMPT = '0'
+  & (Join-Path $PSScriptRoot 'build-amneziawg.ps1') -Initialize -Offline:$Offline -DownloadSeeds $DownloadSeeds
   if (-not $SkipFlutter) {
   $flutterRoot = Join-Path $toolchain 'flutter'
   Initialize-FuzeGitDependency -Repository $pins.flutter.repository -Commit $pins.flutter.commit -Tag $pins.flutter.tag -Directory $flutterRoot -Offline:$Offline

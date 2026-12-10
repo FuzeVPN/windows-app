@@ -835,6 +835,7 @@ std::optional<bool> RuntimeConfirmedUnclaimed() {
 
 bool IsRuntimeStatusMethod(const std::string& name) {
   return name == "diagnostics.collectSnapshot" || name == "wireguard.isConnected" || name == "openvpn.isConnected" ||
+      name == "wireguard.activeProtocol" ||
       name == "wireguard.isNetworkProtectionActive" ||
       name == "openvpn.isNetworkProtectionActive" ||
       name == "wireguard.networkProtectionStatus" ||
@@ -861,6 +862,7 @@ bool IsAdministratorReleaseMethod(const std::string& name) {
 // Requests whose bounded connect wait the owner may interrupt (L-Cancel).
 bool IsCancellableConnectMethod(const std::string& name) {
   return name == "wireguard.connect" || name == "wireguard.reconnect" ||
+      name == "wireguard.connectAmneziaWg" ||
       name == "openvpn.importAndConnect" || name == "openvpn.reconnect";
 }
 
@@ -926,7 +928,7 @@ fuzevpn_authz::Policy (*server_authorization_policy)() = fuzevpn_authz::Producti
 fuzevpn_authz::Rejection AuthorizeConnectServer(
     const std::string& name, const flutter::EncodableValue* arguments,
     std::optional<flutter::EncodableValue>* sanitized = nullptr) {
-  const bool wireguard = name == "wireguard.connect";
+  const bool wireguard = name == "wireguard.connect" || name == "wireguard.connectAmneziaWg";
   if (!wireguard && name != "openvpn.importAndConnect") return fuzevpn_authz::Rejection::none;
   const auto* map = arguments == nullptr ? nullptr :
       std::get_if<flutter::EncodableMap>(arguments);
@@ -956,6 +958,7 @@ fuzevpn_authz::Rejection AuthorizeConnectServer(
   const auto rejection = fuzevpn_authz::AuthorizeServer(
       request, server_authorization_policy(), &carried_dns);
   if (rejection == fuzevpn_authz::Rejection::none && sanitized != nullptr &&
+      name != "wireguard.connectAmneziaWg" &&
       carried_dns.size() != request.dns.size()) {
     flutter::EncodableMap copy = *map;
     flutter::EncodableList resolvers;
@@ -1028,12 +1031,14 @@ bool MayReleaseRuntimeOwnership(const std::string& name, bool had_owner) {
   return name == "wireguard.disconnect" || name == "openvpn.disconnect" ||
       name == "broker.releaseRuntime" ||
       name == "wireguard.resetIdentity" || name == "openvpn.deleteProfile" ||
+      name == "wireguard.resetAmneziaWgIdentity" ||
       // A standalone identity/cache lookup borrows the runtime only briefly.
       // Inside an existing prepare/enrol/connect sequence it must preserve
       // ownership even if all WFP options are disabled and no tunnel exists yet.
       (!had_owner && (name == "wireguard.prepareIdentityForAccount" ||
        name == "wireguard.recreateIdentityForAccount" ||
        name == "wireguard.getOrCreatePublicKey" ||
+       name == "wireguard.getOrCreateAmneziaWgPublicKey" ||
        name == "openvpn.getOrCreateCsr" || name == "openvpn.renewCsr" ||
        name == "wireguard.reconnect" || name == "openvpn.reconnect"));
 }
@@ -1177,6 +1182,10 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
             {flutter::EncodableValue("stage"), flutter::EncodableValue("server_authorization")},
             {flutter::EncodableValue("reason"),
              flutter::EncodableValue(fuzevpn_authz::RejectionReason(rejection))}}));
+  } else if ((name == "openvpn.importAndConnect" || name == "openvpn.reconnect" ||
+              name == "openvpn.prepareConnection") &&
+             IsAmneziaWgTunnelRunning()) {
+    result.Error("tunnel_active", "Stop the AmneziaWG tunnel before connecting OpenVPN.");
   } else if (name == "broker.releaseRuntime") {
     ReleaseRuntimeTunnels(&result);
     PublishTunnelStatus(wireguard_status, openvpn_status);

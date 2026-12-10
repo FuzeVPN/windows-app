@@ -15,6 +15,15 @@ struct NetworkProtectionOptions {
   // Runtime-only exceptions. They live in the dynamic WFP session, so a crash
   // or reboot leaves the persistent fail-closed baseline without them.
   fuzevpn::SplitTunnelPolicy split;
+  // The WireGuard-family channel shares ownership, but AmneziaWG uses its
+  // own transport image and, unless its profile is dual stack, carries IPv4
+  // only.
+  bool amneziawg = false;
+  // The AmneziaWG profile routes IPv6 through its interface as well. Only
+  // that interface is opened to IPv6: the endpoint, the helper's transport
+  // and every physical interface stay as for an IPv4 profile. Runtime-only,
+  // like the tunnel exception it widens.
+  bool amneziawg_ipv6 = false;
 };
 
 enum class NetworkProtectionOwner { wire_guard, open_vpn };
@@ -62,8 +71,10 @@ class ScopedNetworkProtectionRetention final {
 // physical network, besides narrowly scoped DHCP and IPv6 neighbour-discovery
 // traffic; forwarded traffic (WSL2, Hyper-V, Docker, connection sharing) is
 // blocked as well. The host's own DHCP server and DNS proxy stay reachable
-// from its internal virtual networks only (network_protection_host_services.h). With the kill switch disabled nothing is installed, and a
-// kill-switch-off policy this owner left for its previous tunnel is released.
+// from its internal virtual networks only (network_protection_host_services.h).
+// With the kill switch disabled, AmneziaWG prepares dynamic confinement before
+// its routes take effect. For other engines preparation installs
+// nothing and releases a dynamic policy this owner left for its previous tunnel.
 bool PrepareNetworkProtection(NetworkProtectionOwner owner,
                               const NetworkProtectionOptions& options);
 
@@ -80,12 +91,21 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
 bool PromoteNetworkProtection(NetworkProtectionOwner owner,
                               std::uint64_t tunnel_interface_luid,
                               const NetworkProtectionOptions& options);
+bool PromoteNetworkProtection(NetworkProtectionOwner owner,
+                              std::uint64_t tunnel_interface_luid,
+                              const NetworkProtectionOptions& options,
+                              bool establish);
+// Commit a provisionally allowed AmneziaWG interface after the authenticated
+// peer and routed HTTPS probe have succeeded.
+bool ConfirmAmneziaWgNetworkProtection(std::uint64_t tunnel_interface_luid);
 
 // W-EnginePermit: the VPN transport exception (the engine's UDP and, for
 // WireGuard, the tunnel service host's) admits only the endpoints of the
 // connection being established or kept. Each entry is "address:port",
 // "[ipv6]:port" or "host.name:port"; a host name admits its port at any
 // address until narrowed. At most 16 entries; a malformed list returns false.
+// AmneziaWG takes one literal IPv4 address at its fixed UDP port and never
+// installs a wildcard transport permit.
 // Bootstrap DNS (port 53) stays permitted apart. While no endpoint of an
 // owner is bound in this process, its transport keeps admitting any UDP.
 // - Declare records the endpoints of the connect request being served. The
@@ -103,12 +123,19 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
 //   session, with all its exceptions, are kept.
 bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
                                              const std::vector<std::string>& endpoints);
+bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
+                                             const std::vector<std::string>& endpoints,
+                                             bool amneziawg);
 void WithdrawNetworkProtectionEngineEndpoints();
 bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
                                            const std::vector<std::string>& endpoints);
+bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
+                                           const std::vector<std::string>& endpoints,
+                                           bool amneziawg);
 // The fixed port of the generated OpenVPN profile ("proto udp4", one
 // `remote`, openvpn_core_module.cpp): its endpoint is "address:1194".
 inline constexpr std::uint16_t kOpenVpnTransportPort = 1194;
+inline constexpr std::uint16_t kAmneziaWgTransportPort = 51821;
 
 // Called by the engine with the API addresses its own bootstrap resolver has
 // just returned to the UI, before that reply is sent. The prepared UI
@@ -136,6 +163,9 @@ NetworkProtectionStatus GetNetworkProtectionStatus(NetworkProtectionOwner owner)
 // A retained handle is not evidence that BFE still holds the committed filters.
 // False means the runtime must report an unavailable status and retain ownership.
 bool IsNetworkProtectionStateKnown();
+// Reports which backend owns the verified WireGuard-family policy, including
+// a fail-closed block restored after the runtime restarted.
+bool IsAmneziaWgNetworkProtection();
 // Passive diagnostics only. Captures local policy under try_lock, then queries
 // BFE on an independent read session without holding the protection mutex.
 // Contention, missing filters and concurrent policy changes yield unknown.
@@ -169,5 +199,8 @@ enum class PersistedNetworkProtection { absent, present, unknown };
 PersistedNetworkProtection ReadPersistedNetworkProtection(
     NetworkProtectionOwner* owner, bool* kill_switch,
     std::string* user = nullptr);
+PersistedNetworkProtection ReadPersistedNetworkProtection(
+    NetworkProtectionOwner* owner, bool* kill_switch,
+    std::string* user, bool* amneziawg);
 
 #endif  // RUNNER_NETWORK_PROTECTION_H_

@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "ልዩ ሁኔታ፦ የተከፈለ ዋሻ ከ VPN ውጭ የሚልከው ትራፊክ WebRTCን ጨምሮ ያለእነዚህ ጥበቃዎች መደበኛ ግንኙነትዎን ይጠቀማል።",
   "La connexion VPN a été annulée.": "የ VPN ግንኙነቱ ተሰርዟል።",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "የ VPN ግንኙነቱ ተሰርዟል። Kill switch አሁንም የኔትወርክ ትራፊክን እያገደ ነው።",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "የ WireGuard አገልጋዩ ደህንነቱ የተጠበቀውን ግንኙነት አላረጋገጠም።"
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "የ WireGuard አገልጋዩ ደህንነቱ የተጠበቀውን ግንኙነት አላረጋገጠም።",
+  "Retirer le profil AmneziaWG": "የAmneziaWG መገለጫን አስወግድ",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "መገለጫውን ማስወገድ በዚህ መሣሪያ ላይ ያሉ ሁሉንም የAmneziaWG ግንኙነቶች ያቋርጣል።",
+  "Profil AmneziaWG retiré.": "የAmneziaWG መገለጫ ተወግዷል።",
+  "Impossible de retirer le profil AmneziaWG.": "የAmneziaWG መገለጫን ማስወገድ አልተቻለም።",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG በዚህ ኮምፒውተር ላይ አይገኝም።",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWGን ለመጠቀም የተከፋፈለ ቱነልን ያሰናክሉ።",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "አገልጋይ ከመቀየርዎ በፊት የዚህን መሣሪያ የAmneziaWG መገለጫ ያስወግዱ።",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "የዚህን መሣሪያ ማንነት ከማደስዎ በፊት ነባሩን የAmneziaWG መገለጫ ያስወግዱ።",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "የAmneziaWG መገለጫው እየነቃ ነው። ከጥቂት ቆይታ በኋላ እንደገና ይሞክሩ።",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "የAmneziaWG ግንኙነት አልተሳካም። አውታረ መረቡን ይፈትሹ ወይም ሌላ ፕሮቶኮል ይምረጡ።",
+  "Le profil AmneziaWG reçu est invalide.": "የተቀበሉት የAmneziaWG መገለጫ የሚሰራ አይደለም።",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWGን ለማከል ይህ መሣሪያ አሁን የሚጠቀምበትን አገልጋይ ይምረጡ።",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "ይህን መሣሪያ በWireGuard ከመመዝገብዎ በፊት የAmneziaWG መገለጫውን ያስወግዱ።"
 }

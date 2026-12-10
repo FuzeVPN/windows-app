@@ -19,7 +19,8 @@
         "operation_cancelled",
         "runtime_detection_failed",
         "runtime_owned_by_another_user",
-        "runtime_status_unavailable"
+        "runtime_status_unavailable",
+        "tunnel_active"
       ]
     },
     "runtimeAbsent": {
@@ -34,18 +35,24 @@
       "dart": ["lib/core/wireguard_bridge.dart", "lib/core/window_bridge.dart"],
       "native": ["windows/runner/wireguard_tunnel.cpp"],
       "methods": [
+        "activeProtocol",
         "cancelConnect",
         "connect",
+        "connectAmneziaWg",
         "disconnect",
+        "getOrCreateAmneziaWgPublicKey",
         "getOrCreatePublicKey",
+        "isAmneziaWgAvailable",
         "isConnected",
         "isNetworkProtectionActive",
         "networkProtectionStatus",
+        "prepareAmneziaWgConnection",
         "prepareConnection",
         "prepareIdentityForAccount",
         "reconnect",
         "recreateIdentityForAccount",
         "releaseRuntimeAsAdministrator",
+        "resetAmneziaWgIdentity",
         "resetIdentity",
         "resolveApiAddresses",
         "suspendForMigration",
@@ -57,6 +64,7 @@
         "api_bootstrap_unavailable",
         "connection_cancelled",
         "endpoint_resolution_failed",
+        "invalid_argument",
         "invalid_configuration",
         "key_unavailable",
         "network_protection_failed",
@@ -75,6 +83,7 @@
         "openvpn_connection_failed": "privileged_broker.cpp returns it only for the openvpn scope"
       },
       "genericErrorCodes": {
+        "invalid_argument": "an AmneziaWG identity reset carried a malformed account identifier; the caller reports that local identity cleanup failed",
         "invalid_request": "a request this interface built itself was malformed; only the generic text and the local trace apply",
         "operation_cancelled": "the application is closing; nothing remains on screen to show it"
       }
@@ -156,7 +165,8 @@
       "errorCodes": ["invalid_argument"],
       "dartErrorHandlers": ["lib/diagnostic_integration.dart"],
       "notEmittedOnChannel": {
-        "connection_cancelled": "a passive diagnostic never requests Windows elevation"
+        "connection_cancelled": "a passive diagnostic never requests Windows elevation",
+        "tunnel_active": "the broker emits it only for OpenVPN prepare, connect and reconnect while AmneziaWG is running"
       },
       "genericErrorCodes": {
         "broker_busy": "a passive diagnostic read: any failure leaves the check unknown (diagnostic_integration.dart)",

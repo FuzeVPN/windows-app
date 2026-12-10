@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'package:flutter/services.dart';
+
+import 'amneziawg_models.dart';
 import 'models.dart';
 import 'split_tunnel.dart';
 import 'traffic_statistics.dart';
@@ -52,6 +54,27 @@ class WireGuardBridge {
   Future<bool> isConnected() async =>
       await _channel.invokeMethod<bool>('isConnected') ?? false;
 
+  Future<bool> isAmneziaWgAvailable() async =>
+      await _channel.invokeMethod<bool>('isAmneziaWgAvailable') ?? false;
+
+  Future<VpnProtocol?> activeProtocol() async =>
+      switch (await _channel.invokeMethod<String>('activeProtocol')) {
+        'wireguard' => VpnProtocol.wireGuard,
+        'amneziawg' => VpnProtocol.amneziaWg,
+        _ => null,
+      };
+
+  Future<String> getOrCreateAmneziaWgPublicKey(String accountId) async =>
+      await _channel.invokeMethod<String>('getOrCreateAmneziaWgPublicKey', {
+        'accountId': accountId,
+      }) ??
+      (throw PlatformException(code: 'key_unavailable'));
+
+  Future<void> resetAmneziaWgIdentity({String? accountId}) =>
+      _channel.invokeMethod<void>('resetAmneziaWgIdentity', {
+        if (accountId != null) 'accountId': accountId,
+      });
+
   Future<bool> isNetworkProtectionActive() async =>
       await _channel.invokeMethod<bool>('isNetworkProtectionActive') ?? false;
 
@@ -96,6 +119,13 @@ class WireGuardBridge {
         ..._splitTunnel,
       });
 
+  Future<void> prepareAmneziaWgConnection() =>
+      _channel.invokeMethod<void>('prepareAmneziaWgConnection', {
+        'killSwitch': _killSwitch,
+        'dnsProtection': _dnsProtection,
+        'webRtcProtection': _webRtcProtection,
+      });
+
   /// Reuses the last native configuration without a control-plane request.
   /// False means no configuration is available; failures remain exceptions.
   Future<bool> reconnect() async =>
@@ -124,6 +154,18 @@ class WireGuardBridge {
     });
     unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
   }
+
+  Future<void> connectAmneziaWg(
+    AmneziaWgConfiguration configuration, {
+    required String accountId,
+  }) => _channel.invokeMethod<void>('connectAmneziaWg', {
+    ...configuration.channelArguments,
+    'accountId': accountId,
+    'killSwitch': _killSwitch,
+    'dnsProtection': _dnsProtection,
+    'webRtcProtection': _webRtcProtection,
+  });
+
   Future<void> disconnect() => _channel.invokeMethod('disconnect');
 
   /// Interrupts a connect in flight; the service answers it out of band.

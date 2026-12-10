@@ -56,6 +56,7 @@ bool random_policy = true;
 // SCM that grants stop access. SERVICE_CONTROL_STOP is refused while the last
 // observed state is START_PENDING, exactly as SCM does before AcceptStop.
 bool privileged = false, protection_active = false, protection_known = true;
+std::string amneziawg_protection_owner;
 bool scm_full_access = false;
 DWORD last_state = SERVICE_STOPPED;
 int releases = 0, stop_requests = 0, refused_stops = 0;
@@ -78,6 +79,7 @@ void Reset() {
   pin_flags = 0; pin_address = nullptr; random_policy = true;
   privileged = protection_active = scm_full_access = false;
   protection_known = true;
+  amneziawg_protection_owner.clear();
   last_state = SERVICE_STOPPED;
   releases = stop_requests = refused_stops = 0;
   stop_requested_in = 0;
@@ -262,6 +264,28 @@ bool PromoteNetworkProtection(NetworkProtectionOwner, std::uint64_t,
   fixture::Check(false, "promotion reached although protection was never prepared");
   return false;
 }
+bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner,
+                                             const std::vector<std::string>&, bool) {
+  fixture::Check(false, "legacy identity fixtures cannot declare an AmneziaWG endpoint");
+  return false;
+}
+void WithdrawNetworkProtectionEngineEndpoints() {}
+bool PromoteNetworkProtection(NetworkProtectionOwner owner, std::uint64_t luid,
+                              const NetworkProtectionOptions& options, bool) {
+  return PromoteNetworkProtection(owner, luid, options);
+}
+bool ConfirmAmneziaWgNetworkProtection(std::uint64_t) {
+  fixture::Check(false, "legacy identity fixtures cannot qualify an AmneziaWG connection");
+  return false;
+}
+bool IsAmneziaWgNetworkProtection() { return !fixture::amneziawg_protection_owner.empty(); }
+bool IsRetainedNetworkProtectionUnowned() { return false; }
+PersistedNetworkProtection ReadPersistedNetworkProtection(NetworkProtectionOwner*, bool*, std::string* user) {
+  if (!IsAmneziaWgNetworkProtection()) return PersistedNetworkProtection::absent;
+  if (user) *user = fixture::amneziawg_protection_owner;
+  return PersistedNetworkProtection::present;
+}
+bool IsOpenVpnTunnelStopped() { return true; }
 bool IsNetworkProtectionActive(NetworkProtectionOwner) {
   ++fixture::wfp; return fixture::privileged && fixture::protection_active;
 }
@@ -911,6 +935,114 @@ int main() {
   TestConfigurationScrub();
   TestTunnelHostPreflight();
   TestEngineEndpointsNarrowed();
+
+  fixture::Reset();
+  SeedIdentity("account-a");
+  const auto installed_wireguard = fixture::store;
+  std::string awg_public, awg_private;
+  Check(AmneziaWgIdentity("account-a", true, &awg_public, &awg_private) &&
+      !awg_private.empty() && awg_public == EncodeKey(fixture::kExpectedPublic),
+      "AmneziaWG uses its own native X25519 identity record");
+  const auto writes_after_enrollment = fixture::writes;
+  Check(AmneziaWgIdentity("account-a", false, &awg_public, &awg_private) &&
+      fixture::writes == writes_after_enrollment,
+      "reading AmneziaWG identity must preserve its key");
+  using Value = flutter::EncodableValue;
+  flutter::EncodableMap parameters{
+      {Value("HeaderProtectionKey"), Value(awg_public)},
+      {Value("RandomTrailers"), Value(true)}, {Value("DisableCookies"), Value(false)}};
+  for (int32_t index = 1; index <= 4; ++index) {
+    parameters.emplace(Value("S" + std::to_string(index)), Value(int32_t{16}));
+    parameters.emplace(Value("H" + std::to_string(index)), Value(std::to_string(index)));
+  }
+  auto arguments = std::make_unique<Value>(flutter::EncodableMap{
+      {Value("accountId"), Value("account-a")}, {Value("deviceId"), Value("device-a")},
+      {Value("endpoint"), Value("192.0.2.10:51821")}, {Value("serverPublicKey"), Value(awg_public)},
+      {Value("addresses"), Value(flutter::EncodableList{Value("10.240.0.2/32")})},
+      {Value("allowedIps"), Value(flutter::EncodableList{Value("0.0.0.0/0")})},
+      {Value("dns"), Value(flutter::EncodableList{Value("10.240.0.1")})},
+      {Value("mtu"), Value(int32_t{1280})}, {Value("persistentKeepaliveSeconds"), Value(int32_t{25})},
+      {Value("parameters"), Value(parameters)}});
+  const flutter::MethodCall<Value> profile_call("wireguard.connectAmneziaWg", std::move(arguments));
+  Check(RememberAmneziaWgProfile(profile_call, ProtectedStoreUserId(), awg_public),
+      "AmneziaWG writes its profile to the protected store");
+  Check(!ReadAmneziaWgReconnectProfile(), "AmneziaWG requires retained protection to restore a profile");
+  fixture::amneziawg_protection_owner = "another-windows-user";
+  Check(!ReadAmneziaWgReconnectProfile(), "AmneziaWG refuses another Windows user's retained profile");
+  fixture::amneziawg_protection_owner = ProtectedStoreUserId();
+  const auto restored_awg = ReadAmneziaWgReconnectProfile();
+  Check(restored_awg && restored_awg->configuration->endpoint == "192.0.2.10:51821" &&
+      restored_awg->binding.Matches({ProtectedStoreUserId(), "account-a", awg_public, {}}),
+      "AmneziaWG restores a validated profile with the original identity binding");
+  Check(restored_awg && restored_awg->configuration->address_ipv6.empty() &&
+      !restored_awg->configuration->protection.amneziawg_ipv6,
+      "an IPv4 AmneziaWG profile leaves IPv6 closed on its interface");
+  {
+    // A dual-stack profile: one private IPv6 host with both default routes.
+    const auto shaped = [&](std::vector<std::string> addresses, std::vector<std::string> routes) {
+      auto map = std::get<flutter::EncodableMap>(*profile_call.arguments());
+      flutter::EncodableList address_list, route_list;
+      for (auto& address : addresses) address_list.emplace_back(std::move(address));
+      for (auto& route : routes) route_list.emplace_back(std::move(route));
+      map[Value("addresses")] = Value(std::move(address_list));
+      map[Value("allowedIps")] = Value(std::move(route_list));
+      return Value(std::move(map));
+    };
+    const std::vector<std::string> both{"0.0.0.0/0", "::/0"};
+    AmneziaWgConfiguration dual;
+    Check(DecodeAmneziaWgConfiguration(
+              shaped({"10.240.0.2/32", "FD0D:295D:995B:1234:0:0:0:2/128"}, both), &dual) &&
+          dual.address == "10.240.0.2/32" && dual.address_ipv6 == "fd0d:295d:995b:1234::2/128" &&
+          dual.protection.amneziawg && dual.protection.amneziawg_ipv6,
+        "a dual-stack AmneziaWG profile carries its private IPv6 host in the service's own form");
+    bool refused = true;
+    for (const auto& [addresses, routes] :
+         std::vector<std::pair<std::vector<std::string>, std::vector<std::string>>>{
+             {{"10.240.0.2/32", "fd0d::2/128"}, {"0.0.0.0/0"}},
+             {{"10.240.0.2/32"}, both},
+             {{"10.240.0.2/32", "fd0d::2/128"}, {"0.0.0.0/0", "fc00::/7"}},
+             {{"10.240.0.2/32", "fd0d::2/128"}, {"::/0", "0.0.0.0/0"}},
+             {{"fd0d::2/128", "10.240.0.2/32"}, both},
+             {{"10.240.0.2/32", "2001:db8::2/128"}, both},
+             {{"10.240.0.2/32", "fe80::2/128"}, both},
+             {{"10.240.0.2/32", "fd0d::2/64"}, both},
+             {{"10.240.0.2/32", "fd0d::2"}, both},
+             {{"10.240.0.2/32", "10.240.0.3/32"}, both},
+             {{"10.240.0.2/32", "fd0d::2/128", "fd0d::3/128"}, {"0.0.0.0/0", "::/0", "::/0"}}}) {
+      AmneziaWgConfiguration rejected;
+      refused &= !DecodeAmneziaWgConfiguration(shaped(addresses, routes), &rejected);
+    }
+    Check(refused, "AmneziaWG refuses families whose addresses and routes do not match");
+    const flutter::MethodCall<Value> dual_call("wireguard.connectAmneziaWg",
+        std::make_unique<Value>(shaped({"10.240.0.2/32", "fd0d:295d:995b:1234::2/128"}, both)));
+    Check(RememberAmneziaWgProfile(dual_call, ProtectedStoreUserId(), awg_public),
+        "AmneziaWG writes its dual-stack profile to the protected store");
+    const auto restored_dual = ReadAmneziaWgReconnectProfile();
+    Check(restored_dual &&
+          restored_dual->configuration->address_ipv6 == "fd0d:295d:995b:1234::2/128" &&
+          restored_dual->configuration->protection.amneziawg_ipv6,
+        "AmneziaWG restores a dual-stack profile with both families");
+  }
+  const std::string other_account = "account-b";
+  Check(ResetAmneziaWgIdentity(&other_account) &&
+      fixture::store.count(kAmneziaWgProfileStoreKey) == 1,
+      "an unrelated account cannot remove the stored AmneziaWG profile");
+  Check(ResetAmneziaWgIdentity(nullptr) && fixture::store == installed_wireguard,
+      "AmneziaWG revocation removes its identity and profile only");
+  SecureErase(&awg_private);
+  fixture::CheckLocalOnly();
+
+  fuzevpn_awg::State awg_state;
+  Check(!fuzevpn_awg::ReadEngineRecord("PROBE", &awg_state) &&
+      fuzevpn_awg::ReadEngineRecord("READY 42", &awg_state) &&
+      !fuzevpn_awg::ReadEngineRecord("READY 43", &awg_state) &&
+      fuzevpn_awg::ReadEngineRecord("STATS 123 10 5", &awg_state) &&
+      fuzevpn_awg::ReadEngineRecord("STATS 123 41 16", &awg_state) &&
+      !fuzevpn_awg::ReadEngineRecord("STATS 123 41 16 trailing", &awg_state) &&
+      fuzevpn_awg::ReadEngineRecord("PROBE", &awg_state) && awg_state.probe &&
+      awg_state.initial_stats.rx == 10 && awg_state.initial_stats.tx == 5 &&
+      awg_state.stats.rx == 41 && awg_state.stats.tx == 16,
+      "AmneziaWG accepts readiness, baseline peer counters, and a separate probe result");
 
   // Only the dedicated tunnel service host (fuzevpn-tunnel.exe) loads
   // tunnel.dll, through wireguard_tunnel_host.h. The loader keeps process-wide

@@ -22,6 +22,8 @@ Read the [full licence](LICENSE) and the
 | OpenVPN DCO for Windows | MIT; `third_party/openvpn-dco/2.8.15/LICENSE.txt` and `NOTICE.md` |
 | WireGuard Windows embeddable service | MIT with Go, module and LLVM notices; `third_party/wireguard/1.1/NOTICE.md` and the accompanying licence files |
 | WireGuardNT original prebuilt DLL | WireGuardNT Prebuilt Binaries License; `third_party/wireguard/1.1/LICENSE-WireGuardNT.txt`. It is not MPL-covered and must not be modified or relicensed. |
+| AmneziaWG Windows tunnel and Go engine | MIT, with linked module and Go notices supplied in `licenses/AmneziaWG-NOTICES.txt` in the binary distribution |
+| Wintun original prebuilt DLL | Wintun Prebuilt Binaries License. The license and readme from the official archive are supplied in the binary distribution. |
 | WiX source and local modifications to WiX | Microsoft Reciprocal License (MS-RL); `installer/WiX-MS-RL.txt` and the corresponding-source archive |
 | miniz | MIT; `third_party/miniz/LICENSE` |
 | tray_manager, including its vendored Windows fixes | MIT; `third_party/tray_manager/LICENSE` and `FUZEVPN-PATCHES.md` |

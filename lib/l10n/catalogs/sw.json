@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Kighairi: trafiki ambayo tunnel iliyogawanywa inatuma nje ya VPN hutumia muunganisho wako wa kawaida, bila ulinzi huu, pamoja na WebRTC.",
   "La connexion VPN a été annulée.": "Muunganisho wa VPN umeghairiwa.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "Muunganisho wa VPN umeghairiwa. Kill switch bado inazuia trafiki ya mtandao.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Seva ya WireGuard haikuthibitisha muunganisho salama."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Seva ya WireGuard haikuthibitisha muunganisho salama.",
+  "Retirer le profil AmneziaWG": "Ondoa wasifu wa AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Kuondoa wasifu kutasitisha miunganisho yote ya AmneziaWG kwenye kifaa hiki.",
+  "Profil AmneziaWG retiré.": "Wasifu wa AmneziaWG umeondolewa.",
+  "Impossible de retirer le profil AmneziaWG.": "Wasifu wa AmneziaWG haukuweza kuondolewa.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG haipatikani kwenye kompyuta hii.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Zima tunnel iliyogawanywa ili kutumia AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Ondoa wasifu wa AmneziaWG kwenye kifaa hiki kabla ya kubadili seva.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Ondoa wasifu uliopo wa AmneziaWG kwenye kifaa hiki kabla ya kusasisha utambulisho wake.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "Wasifu wa AmneziaWG unaamilishwa. Jaribu tena baada ya muda mfupi.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Muunganisho wa AmneziaWG umeshindwa. Kagua mtandao au chagua itifaki nyingine.",
+  "Le profil AmneziaWG reçu est invalide.": "Wasifu wa AmneziaWG uliopokelewa si halali.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Chagua seva inayotumiwa na kifaa hiki ili kuongeza AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Ondoa wasifu wa AmneziaWG kwenye kifaa hiki kabla ya kukisajili kwa WireGuard."
 }

@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 
 import '../brand_config.dart';
+import 'amneziawg_models.dart';
 import 'diagnostic_log.dart';
 import 'diagnostics_models.dart';
 import 'dns_filter.dart';
@@ -17,9 +18,8 @@ import 'windows_tls_trust.dart';
 
 /// A deliberately small representation of an API error.
 ///
-/// It keeps only the stable fields the UI is allowed to act upon. Response
-/// bodies, headers other than Retry-After, credentials and VPN configuration
-/// are intentionally discarded.
+/// It keeps only the stable fields the UI is allowed to act upon. Raw
+/// responses, credentials and VPN configuration are intentionally discarded.
 const _apiTraceZoneKey = #fuzeApiTraceRequest;
 
 class ApiException implements Exception, DiagnosticFailureDetails {
@@ -27,6 +27,7 @@ class ApiException implements Exception, DiagnosticFailureDetails {
     required this.statusCode,
     required this.errorCode,
     this.retryAfterSeconds,
+    this.serverRequestId,
     this.observedHttpStatus,
     this.localErrorCode,
     this.windowsError,
@@ -35,6 +36,9 @@ class ApiException implements Exception, DiagnosticFailureDetails {
   final int statusCode;
   final String errorCode;
   final int? retryAfterSeconds;
+
+  /// Bounded support reference returned by an AmneziaWG server failure.
+  final String? serverRequestId;
 
   /// Null for locally synthesized transport failures, not an observed HTTP reply.
   final int? observedHttpStatus;
@@ -113,10 +117,12 @@ class ApiException implements Exception, DiagnosticFailureDetails {
     required int statusCode,
     required String body,
     String? retryAfterHeader,
+    bool keepServerRequestId = false,
     DateTime? now,
   }) {
     var errorCode = 'api_error';
     int? retryAfterSeconds = _retryAfter(retryAfterHeader, now: now);
+    String? serverRequestId;
     try {
       final decoded = jsonDecode(body);
       if (decoded is Map<String, dynamic>) {
@@ -125,6 +131,14 @@ class ApiException implements Exception, DiagnosticFailureDetails {
           errorCode = candidate;
         }
         retryAfterSeconds ??= _retryAfterValue(decoded['retry_after_seconds']);
+        final reference = decoded['request_id'];
+        if (keepServerRequestId &&
+            statusCode == HttpStatus.internalServerError &&
+            reference is String &&
+            RegExp(r'^[A-Za-z0-9_-]{1,64}$').stringMatch(reference) ==
+                reference) {
+          serverRequestId = reference;
+        }
       }
     } catch (_) {
       // A malformed error response is still represented without retaining it.
@@ -133,6 +147,7 @@ class ApiException implements Exception, DiagnosticFailureDetails {
       statusCode: statusCode,
       errorCode: errorCode,
       retryAfterSeconds: retryAfterSeconds,
+      serverRequestId: serverRequestId,
       observedHttpStatus: statusCode,
     );
   }
@@ -796,6 +811,181 @@ class ApiClient {
         .toList();
   }
 
+  Future<AmneziaWgProfile> createAmneziaWgDevice({
+    required String token,
+    required String name,
+    required String publicKey,
+    required String locationId,
+    bool dualStack = false,
+  }) => _enrollAmneziaWg(
+    token: token,
+    publicKey: publicKey,
+    locationId: locationId,
+    name: name,
+    dualStack: dualStack,
+  );
+
+  Future<AmneziaWgProfile> attachAmneziaWgProfile({
+    required String token,
+    required String deviceId,
+    required String publicKey,
+    required String locationId,
+    bool dualStack = false,
+  }) => _enrollAmneziaWg(
+    token: token,
+    publicKey: publicKey,
+    locationId: locationId,
+    deviceId: deviceId,
+    dualStack: dualStack,
+  );
+
+  Future<AmneziaWgProfile> _enrollAmneziaWg({
+    required String token,
+    required String publicKey,
+    required String locationId,
+    required bool dualStack,
+    String? deviceId,
+    String? name,
+  }) async {
+    if (!isAmneziaWgKey(publicKey)) {
+      throw const ApiException(
+        statusCode: HttpStatus.badRequest,
+        errorCode: 'invalid_device',
+      );
+    }
+    final response = await _request(
+      'POST',
+      deviceId == null
+          ? '/v1/devices/amneziawg'
+          : _amneziaWgProfilePath(deviceId),
+      token: token,
+      body: {
+        if (name != null) 'name': name,
+        if (deviceId == null) 'location_id': locationId,
+        'public_key': publicKey,
+        'protocol_version': amneziaWgProtocolVersion,
+        'ip_families': dualStack
+            ? amneziaWgDualStackIpFamilies
+            : const [amneziaWgIpFamily],
+      },
+    );
+    return _readAmneziaWgProfile(
+      response,
+      expectedDeviceId: deviceId,
+      expectedLocationId: locationId,
+      enrolling: true,
+    );
+  }
+
+  Future<AmneziaWgProfile> getAmneziaWgProfile({
+    required String token,
+    required String deviceId,
+    String? locationId,
+  }) async {
+    final response = await _request(
+      'GET',
+      _amneziaWgProfilePath(deviceId),
+      token: token,
+    );
+    return _readAmneziaWgProfile(
+      response,
+      expectedDeviceId: deviceId,
+      expectedLocationId: locationId,
+    );
+  }
+
+  Future<void> revokeAmneziaWgProfile({
+    required String token,
+    required String deviceId,
+  }) async {
+    final response = await _request(
+      'DELETE',
+      _amneziaWgProfilePath(deviceId),
+      token: token,
+    );
+    await _readResponseBody(response);
+    if (response.statusCode != HttpStatus.noContent ||
+        !_hasNoStore(response.headers.value(HttpHeaders.cacheControlHeader))) {
+      throw _amneziaWgResponseError(response, 'invalid_amneziawg_profile');
+    }
+  }
+
+  static String _amneziaWgProfilePath(String deviceId) =>
+      '/v1/devices/${Uri.encodeComponent(deviceId)}/profiles/amneziawg';
+
+  Future<AmneziaWgProfile> _readAmneziaWgProfile(
+    HttpClientResponse response, {
+    required String? expectedDeviceId,
+    required String? expectedLocationId,
+    bool enrolling = false,
+  }) async {
+    const errorCode = 'invalid_amneziawg_profile';
+    final body = await _readAmneziaWgObject(
+      response,
+      statuses: enrolling
+          ? const {HttpStatus.ok, HttpStatus.created, HttpStatus.accepted}
+          : const {HttpStatus.ok},
+      errorCode: errorCode,
+    );
+    try {
+      final retryAfter = ApiException._retryAfter(
+        response.headers.value(HttpHeaders.retryAfterHeader),
+        now: _retryAfterClock(),
+      );
+      final profile = AmneziaWgProfile.fromJson(
+        body,
+        expectedDeviceId: expectedDeviceId,
+        expectedLocationId: expectedLocationId,
+        retryAfterSeconds: retryAfter ?? 2,
+      );
+      if (response.statusCode == HttpStatus.accepted) {
+        if (profile.ready ||
+            retryAfter == null ||
+            response.headers.value(HttpHeaders.locationHeader) !=
+                _amneziaWgProfilePath(profile.deviceId)) {
+          throw const FormatException();
+        }
+      } else if (enrolling && !profile.ready) {
+        throw const FormatException();
+      }
+      return profile;
+    } on FormatException {
+      throw _amneziaWgResponseError(response, errorCode);
+    } on HttpException {
+      throw _amneziaWgResponseError(response, errorCode);
+    }
+  }
+
+  Future<Map<String, dynamic>> _readAmneziaWgObject(
+    HttpClientResponse response, {
+    required Set<int> statuses,
+    required String errorCode,
+  }) async {
+    try {
+      final body = await _readJsonObject(response);
+      if (statuses.contains(response.statusCode) &&
+          _hasNoStore(response.headers.value(HttpHeaders.cacheControlHeader))) {
+        return body;
+      }
+    } on FormatException {
+      // Parsing errors must never expose the response or any tunnel secret.
+    } on TypeError {
+      // A response without a JSON object is equally invalid.
+    } on HttpException {
+      // Multiple incompatible header values are malformed.
+    }
+    throw _amneziaWgResponseError(response, errorCode);
+  }
+
+  static ApiException _amneziaWgResponseError(
+    HttpClientResponse response,
+    String errorCode,
+  ) => ApiException(
+    statusCode: HttpStatus.badGateway,
+    errorCode: errorCode,
+    observedHttpStatus: response.statusCode,
+  );
+
   Future<DeviceConfiguration> registerDevice({
     required String token,
     required String name,
@@ -1212,7 +1402,7 @@ class ApiClient {
           requestId: traceId,
         ),
       );
-      Future<HttpClientResponse> send(String? bearer) => _requestImpl(
+      Future<HttpClientResponse> attempt(String? bearer) => _requestImpl(
         method,
         path,
         token: bearer,
@@ -1223,6 +1413,30 @@ class ApiClient {
         ifNoneMatch: ifNoneMatch,
         allowNotModified: allowNotModified,
       );
+      Future<HttpClientResponse> send(String? bearer) async {
+        try {
+          return await attempt(bearer);
+        } on HttpException catch (error) {
+          // dart:io reports this when a kept-alive connection is closed under
+          // the request, as happens to one opened before a tunnel changed the
+          // routes. That connection is gone, and a read is safe to repeat:
+          // once. A request that changes state is never sent twice.
+          if (method != 'GET') rethrow;
+          cancellation?.check();
+          unawaited(
+            DiagnosticLog.recordFailure(
+              area: 'api_request',
+              event: 'attempt_failed',
+              error: error,
+              stage: 'request',
+              requestId: traceId,
+              durationMs: timer.elapsedMilliseconds,
+            ),
+          );
+          return attempt(bearer);
+        }
+      }
+
       try {
         HttpClientResponse response;
         try {
@@ -1410,6 +1624,7 @@ class ApiClient {
         statusCode: response.statusCode,
         body: body,
         retryAfterHeader: response.headers.value(HttpHeaders.retryAfterHeader),
+        keepServerRequestId: path.endsWith('/amneziawg'),
         now: _retryAfterClock(),
       );
     }

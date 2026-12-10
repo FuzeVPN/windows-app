@@ -118,7 +118,7 @@ class _QuietUpdates extends WindowsUpdateController {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     test(
       '${protocol.name} preserves broker failure origin before enrollment',
       () async {

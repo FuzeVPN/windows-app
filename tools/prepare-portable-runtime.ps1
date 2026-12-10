@@ -43,6 +43,7 @@ function Get-PortableRuntimePaths {
   $opensslSuffix = if ($Architecture -eq 'arm64') { 'arm64' } else { 'x64' }
   $required = @(
     'fuzevpn-service.exe','fuzevpn-tunnel.exe','lz4.dll',"libssl-3-$opensslSuffix.dll","libcrypto-3-$opensslSuffix.dll",'tunnel.dll','wireguard.dll',
+    'fuzevpn-amneziawg.exe','wintun.dll','licenses/AmneziaWG-NOTICES.txt','licenses/Wintun-LICENSE.txt','licenses/Wintun-README.md',
     'concrt140.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll',
     'msvcp140_codecvt_ids.dll','vcruntime140.dll',
     'openvpn-dco/NOTICE.md','openvpn-dco/win10/ovpn-dco.inf','openvpn-dco/win10/ovpn-dco.cat',
@@ -239,6 +240,12 @@ foreach ($name in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.
     if (-not $ReplaceExistingSignature) { throw 'The runtime helper must be unsigned before embedding, or replacement must be explicitly authorized.' }
     [void](Assert-SignedFile $file @verification)
   }
+}
+$amneziawg = Join-Path $ReleaseDirectory 'fuzevpn-amneziawg.exe'
+if ($DevTest) {
+  if ((Get-AuthenticodeSignature -LiteralPath $amneziawg).Status -ne 'NotSigned') { throw 'DevTest requires an unsigned AmneziaWG helper.' }
+} else {
+  [void](Assert-SignedFile $amneziawg @verification)
 }
 $inventory = @(Get-ReleaseInventory $ReleaseDirectory $projectRoot)
 $payload = @(Get-PortableRuntimePaths $inventory $Architecture)

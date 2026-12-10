@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "ഒഴിവാക്കൽ: സ്പ്ലിറ്റ് ടണലിംഗ് VPN-ന് പുറത്തേക്ക് അയയ്ക്കുന്ന ട്രാഫിക് WebRTC ഉൾപ്പെടെ, ഈ സംരക്ഷണങ്ങളില്ലാതെ നിങ്ങളുടെ സാധാരണ കണക്ഷൻ ഉപയോഗിക്കുന്നു.",
   "La connexion VPN a été annulée.": "VPN കണക്ഷൻ റദ്ദാക്കി.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN കണക്ഷൻ റദ്ദാക്കി. കിൽ സ്വിച്ച് ഇപ്പോഴും നെറ്റ്‌വർക്ക് ട്രാഫിക് തടയുന്നു.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard സെർവർ സുരക്ഷിത കണക്ഷൻ സ്ഥിരീകരിച്ചില്ല."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard സെർവർ സുരക്ഷിത കണക്ഷൻ സ്ഥിരീകരിച്ചില്ല.",
+  "Retirer le profil AmneziaWG": "AmneziaWG പ്രൊഫൈൽ നീക്കം ചെയ്യുക",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "പ്രൊഫൈൽ നീക്കം ചെയ്യുമ്പോൾ ഈ ഉപകരണത്തിലെ എല്ലാ AmneziaWG കണക്ഷനുകളും വിച്ഛേദിക്കപ്പെടും.",
+  "Profil AmneziaWG retiré.": "AmneziaWG പ്രൊഫൈൽ നീക്കം ചെയ്തു.",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG പ്രൊഫൈൽ നീക്കം ചെയ്യാനായില്ല.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "ഈ കമ്പ്യൂട്ടറിൽ AmneziaWG ലഭ്യമല്ല.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWG ഉപയോഗിക്കാൻ സ്പ്ലിറ്റ് ടണലിംഗ് പ്രവർത്തനരഹിതമാക്കുക.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "സെർവർ മാറ്റുന്നതിന് മുമ്പ് ഈ ഉപകരണത്തിന്റെ AmneziaWG പ്രൊഫൈൽ നീക്കം ചെയ്യുക.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "ഈ ഉപകരണത്തിന്റെ ഐഡന്റിറ്റി പുതുക്കുന്നതിന് മുമ്പ് നിലവിലുള്ള AmneziaWG പ്രൊഫൈൽ നീക്കം ചെയ്യുക.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG പ്രൊഫൈൽ സജീവമാക്കുകയാണ്. അൽപ്പസമയത്തിനുശേഷം വീണ്ടും ശ്രമിക്കുക.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG കണക്ഷൻ പരാജയപ്പെട്ടു. നെറ്റ്‌വർക്ക് പരിശോധിക്കുകയോ മറ്റൊരു പ്രോട്ടോക്കോൾ തിരഞ്ഞെടുക്കുകയോ ചെയ്യുക.",
+  "Le profil AmneziaWG reçu est invalide.": "ലഭിച്ച AmneziaWG പ്രൊഫൈൽ അസാധുവാണ്.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG ചേർക്കാൻ ഈ ഉപകരണത്തിന്റെ നിലവിലെ സെർവർ തിരഞ്ഞെടുക്കുക.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "ഈ ഉപകരണം WireGuard ഉപയോഗിച്ച് രജിസ്റ്റർ ചെയ്യുന്നതിന് മുമ്പ് അതിന്റെ AmneziaWG പ്രൊഫൈൽ നീക്കം ചെയ്യുക."
 }

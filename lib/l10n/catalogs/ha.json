@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Keɓancewa: zirga-zirgar da rababben rami ke tura wa wajen VPN tana amfani da haɗin ka na yau da kullum, ba tare da waɗannan kariyar ba, har da WebRTC.",
   "La connexion VPN a été annulée.": "An soke haɗin VPN.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "An soke haɗin VPN. Kill switch har yanzu yana toshe zirga-zirgar hanyar sadarwa.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Sabar WireGuard ba ta tabbatar da amintaccen haɗin ba."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Sabar WireGuard ba ta tabbatar da amintaccen haɗin ba.",
+  "Retirer le profil AmneziaWG": "Cire bayanan haɗin AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Cire bayanan haɗin zai katse dukkan haɗin AmneziaWG a wannan na’urar.",
+  "Profil AmneziaWG retiré.": "An cire bayanan haɗin AmneziaWG.",
+  "Impossible de retirer le profil AmneziaWG.": "An kasa cire bayanan haɗin AmneziaWG.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "Babu AmneziaWG a wannan kwamfutar.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Kashe rarraba zirga-zirgar VPN don amfani da AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Cire bayanan haɗin AmneziaWG na wannan na’urar kafin ka sauya uwar garke.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Cire bayanan haɗin AmneziaWG na yanzu kafin ka sabunta shaidar wannan na’urar.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "Ana kunna bayanan haɗin AmneziaWG. Sake gwadawa nan da ɗan lokaci.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Haɗin AmneziaWG ya gaza. Duba hanyar sadarwa ko zaɓi wata ƙa’idar haɗi.",
+  "Le profil AmneziaWG reçu est invalide.": "Bayanan haɗin AmneziaWG da aka karɓa ba su inganta ba.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Zaɓi uwar garken da wannan na’urar ke amfani da ita yanzu don ƙara AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Cire bayanan haɗin AmneziaWG na wannan na’urar kafin ka yi mata rajista da WireGuard."
 }

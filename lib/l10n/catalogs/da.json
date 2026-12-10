@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Undtagelse: trafik, som opdelt tunnel sender uden for VPN, bruger din normale forbindelse uden disse beskyttelser, WebRTC inklusive.",
   "La connexion VPN a été annulée.": "VPN-forbindelsen blev annulleret.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN-forbindelsen blev annulleret. Kill switch blokerer stadig netværkstrafik.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard-serveren bekræftede ikke den sikre forbindelse."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard-serveren bekræftede ikke den sikre forbindelse.",
+  "Retirer le profil AmneziaWG": "Fjern AmneziaWG-profilen",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Når profilen fjernes, afbrydes alle AmneziaWG-forbindelser på denne enhed.",
+  "Profil AmneziaWG retiré.": "AmneziaWG-profilen er fjernet.",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG-profilen kunne ikke fjernes.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG er ikke tilgængelig på denne computer.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Slå opdelt tunnel fra for at bruge AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Fjern AmneziaWG-profilen fra denne enhed, før du skifter server.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Fjern den eksisterende AmneziaWG-profil fra enheden, før du fornyer enhedens identitet.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG-profilen aktiveres. Prøv igen om et øjeblik.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG-forbindelsen mislykkedes. Kontrollér netværket, eller vælg en anden protokol.",
+  "Le profil AmneziaWG reçu est invalide.": "Den modtagne AmneziaWG-profil er ugyldig.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Vælg den server, som denne enhed bruger nu, for at tilføje AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Fjern enhedens AmneziaWG-profil, før du registrerer den med WireGuard."
 }

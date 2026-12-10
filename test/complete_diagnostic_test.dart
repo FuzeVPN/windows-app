@@ -251,7 +251,7 @@ void main() {
     expect(delivery.sent, hasLength(1));
     final report = delivery.sent.single;
     expect(report.manual, isTrue);
-    expect(report.json['app_version'], '1.3.1');
+    expect(report.json['app_version'], '1.4.2');
     expect(((report.json['checks'] as List).single as Map)['result'], 'passed');
     final support = supportOf(report);
     expect((support['service'] as Map)['state'], 'stopped');

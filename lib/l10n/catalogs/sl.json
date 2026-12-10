@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Izjema: promet, ki ga razdeljeni predor pošilja zunaj VPN, uporablja vašo običajno povezavo brez teh zaščit, vključno z WebRTC.",
   "La connexion VPN a été annulée.": "Povezava VPN je bila preklicana.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "Povezava VPN je bila preklicana. Kill switch še vedno blokira omrežni promet.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Strežnik WireGuard ni potrdil varne povezave."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Strežnik WireGuard ni potrdil varne povezave.",
+  "Retirer le profil AmneziaWG": "Odstrani profil AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Če odstranite profil, se prekinejo vse povezave te naprave prek AmneziaWG.",
+  "Profil AmneziaWG retiré.": "Profil AmneziaWG je bil odstranjen.",
+  "Impossible de retirer le profil AmneziaWG.": "Profila AmneziaWG ni bilo mogoče odstraniti.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG v tem računalniku ni na voljo.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Za uporabo AmneziaWG izklopite razdeljeni predor.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Pred menjavo strežnika odstranite profil AmneziaWG te naprave.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Pred obnovitvijo identitete te naprave odstranite obstoječi profil AmneziaWG.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "Profil AmneziaWG se aktivira. Poskusite znova čez nekaj trenutkov.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Povezava prek AmneziaWG ni uspela. Preverite omrežje ali izberite drug protokol.",
+  "Le profil AmneziaWG reçu est invalide.": "Prejeti profil AmneziaWG ni veljaven.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Če želite dodati AmneziaWG, izberite trenutni strežnik te naprave.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Preden to napravo registrirate za uporabo z WireGuard, odstranite njen profil AmneziaWG."
 }

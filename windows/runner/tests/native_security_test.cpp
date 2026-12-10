@@ -383,6 +383,7 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #include "legacy_runtime_guard_test.h"
 
 bool IsWireGuardTunnelConnected() { return false; }
+bool IsAmneziaWgTunnelRunning() { return false; }
 bool IsOpenVpnTunnelConnected() { return false; }
 std::string test_runtime_user = "S-1-5-21-1-2-3-1001";
 std::optional<bool> test_wireguard_stopped = true;
@@ -896,6 +897,7 @@ void TestProtocolValidation() {
   };
   for (const char* method : {"wireguard.disconnect", "openvpn.disconnect",
        "wireguard.suspendForMigration", "openvpn.suspendForMigration",
+       "wireguard.activeProtocol",
        "wireguard.networkProtectionStatus", "openvpn.networkProtectionStatus",
        "wireguard.resolveApiAddresses", "wireguard.reconnect", "openvpn.reconnect",
        "wireguard.trafficStatistics", "openvpn.trafficStatistics"}) {
@@ -941,6 +943,59 @@ void TestProtocolValidation() {
   });
   const auto valid = EncodedCall("wireguard.prepareConnection", &protection);
   Check(accepted(valid), "valid typed options accepted before decoding");
+  const flutter::EncodableValue empty_map(flutter::EncodableMap{});
+  Check(accepted(EncodedCall("wireguard.resetAmneziaWgIdentity", &empty_map)) &&
+        accepted(EncodedCall("wireguard.resetAmneziaWgIdentity")) &&
+        accepted(EncodedCall("wireguard.prepareAmneziaWgConnection", &protection)),
+        "AmneziaWG profile reset permits no account, and preparation uses typed options");
+  auto awg_parameters = flutter::EncodableMap{
+      {flutter::EncodableValue("HeaderProtectionKey"), flutter::EncodableValue("fixture")},
+      {flutter::EncodableValue("RandomTrailers"), flutter::EncodableValue(true)},
+      {flutter::EncodableValue("DisableCookies"), flutter::EncodableValue(false)}};
+  for (int32_t index = 1; index <= 4; ++index) {
+    awg_parameters.emplace(flutter::EncodableValue("S" + std::to_string(index)),
+                           flutter::EncodableValue(int32_t{16}));
+    awg_parameters.emplace(flutter::EncodableValue("H" + std::to_string(index)),
+                           flutter::EncodableValue(std::to_string(index)));
+  }
+  using Value = flutter::EncodableValue;
+  auto awg = flutter::EncodableMap{
+      {Value("accountId"), Value("account-a")}, {Value("deviceId"), Value("device-a")},
+      {Value("addresses"), Value(flutter::EncodableList{Value("10.240.0.2/32")})},
+      {Value("dns"), Value(flutter::EncodableList{Value("10.240.0.1")})},
+      {Value("allowedIps"), Value(flutter::EncodableList{Value("0.0.0.0/0")})},
+      {Value("serverPublicKey"), Value("fixture")}, {Value("endpoint"), Value("192.0.2.10:51821")},
+      {Value("mtu"), Value(int32_t{1280})}, {Value("persistentKeepaliveSeconds"), Value(int32_t{25})},
+      {Value("parameters"), Value(awg_parameters)},
+  };
+  const Value valid_awg(awg);
+  Check(accepted(EncodedCall("wireguard.connectAmneziaWg", &valid_awg)),
+        "the broker admits the typed AmneziaWG profile shape");
+  {
+    // A dual-stack profile adds one IPv6 host and the IPv6 default route.
+    auto dual = awg;
+    dual[Value("addresses")] = Value(flutter::EncodableList{
+        Value("10.240.0.2/32"), Value("fd0d:295d:995b:1234:ffff:ffff:ffff:ffff/128")});
+    dual[Value("allowedIps")] = Value(flutter::EncodableList{Value("0.0.0.0/0"), Value("::/0")});
+    const Value dual_awg(dual);
+    auto crowded = dual;
+    crowded[Value("addresses")] = Value(flutter::EncodableList{
+        Value("10.240.0.2/32"), Value("fd0d::2/128"), Value("fd0d::3/128")});
+    const Value crowded_awg(crowded);
+    auto routed = dual;
+    routed[Value("allowedIps")] = Value(flutter::EncodableList{
+        Value("0.0.0.0/0"), Value("::/0"), Value("fc00::/7")});
+    const Value routed_awg(routed);
+    Check(accepted(EncodedCall("wireguard.connectAmneziaWg", &dual_awg)) &&
+          !accepted(EncodedCall("wireguard.connectAmneziaWg", &crowded_awg)) &&
+          !accepted(EncodedCall("wireguard.connectAmneziaWg", &routed_awg)),
+          "the broker admits at most one IPv6 host and route beside the IPv4 ones");
+  }
+  awg_parameters.emplace(Value("Jc"), Value(int32_t{1}));
+  awg[Value("parameters")] = Value(awg_parameters);
+  const Value invalid_awg(awg);
+  Check(!accepted(EncodedCall("wireguard.connectAmneziaWg", &invalid_awg)),
+        "the broker refuses extra AmneziaWG engine options");
   bool all_truncations_rejected = true;
   for (size_t length = 0; length < valid.size(); ++length)
     all_truncations_rejected &= !fuzevpn_ipc::ValidateMethodRequest(valid.data(), length);

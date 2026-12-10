@@ -107,10 +107,12 @@ class AppPreferences {
     protocolPreference = switch (savedProtocol) {
       'auto' => VpnProtocolPreference.automatic,
       'openvpn' => VpnProtocolPreference.openVpn,
+      'amneziawg' => VpnProtocolPreference.amneziaWg,
       _ => VpnProtocolPreference.wireGuard,
     };
     vpnProtocol = switch (protocolPreference) {
       VpnProtocolPreference.openVpn => VpnProtocol.openVpn,
+      VpnProtocolPreference.amneziaWg => VpnProtocol.amneziaWg,
       VpnProtocolPreference.automatic ||
       VpnProtocolPreference.wireGuard => VpnProtocol.wireGuard,
     };

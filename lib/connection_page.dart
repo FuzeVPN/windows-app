@@ -9,6 +9,29 @@ class _ConnectionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final subscriptionRequired = _showsSubscriptionRequiredHero(controller);
+    final switchingWhileBlocked = controller.canSwitchFromBlockedAmneziaWg;
+    final availableLocations = switchingWhileBlocked
+        ? [if (controller.selectedLocation case final location?) location]
+        : controller.locations;
+    final alternatives =
+        (controller.protocolPreference == VpnProtocolPreference.amneziaWg ||
+                switchingWhileBlocked) &&
+            !controller.isConnectionBusy &&
+            (!controller.requiresExplicitDisconnect || switchingWhileBlocked)
+        ? {
+            if (availableLocations.any(
+              (location) =>
+                  location.supportedProtocols.contains(VpnProtocol.wireGuard),
+            ))
+              VpnProtocolPreference.wireGuard: 'WireGuard',
+            if (controller.openVpnRuntimeAvailable &&
+                availableLocations.any(
+                  (location) =>
+                      location.supportedProtocols.contains(VpnProtocol.openVpn),
+                ))
+              VpnProtocolPreference.openVpn: 'OpenVPN',
+          }
+        : const <VpnProtocolPreference, String>{};
     final state = controller.runtimeVerificationPending
         ? _ConnectionState(
             label: context.tr('État VPN inconnu'),
@@ -116,15 +139,41 @@ class _ConnectionPage extends StatelessWidget {
                   : controller.errorMessage!,
               actionLabel: _isInformationalNotice(controller)
                   ? null
+                  : alternatives.isNotEmpty
+                  ? 'Protocole VPN'
                   : 'Diagnostic',
               onAction: _isInformationalNotice(controller)
                   ? null
+                  : alternatives.isNotEmpty
+                  ? () => _selectAlternativeProtocol(context, alternatives)
                   : () => controller.selectSection(AppSection.help),
             ),
           ],
         ],
       ),
     );
+  }
+
+  Future<void> _selectAlternativeProtocol(
+    BuildContext context,
+    Map<VpnProtocolPreference, String> alternatives,
+  ) async {
+    final selection = await showDialog<VpnProtocolPreference>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(context.tr('Protocole VPN')),
+        children: [
+          for (final option in alternatives.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(option.key),
+              child: Text(option.value),
+            ),
+        ],
+      ),
+    );
+    if (selection != null && context.mounted) {
+      await controller.chooseAmneziaWgAlternative(selection);
+    }
   }
 }
 
@@ -675,9 +724,11 @@ class _ConnectionSummaryState extends State<_ConnectionSummary> {
               _ConnectionDetail(
                 icon: Icons.vpn_key_outlined,
                 label: context.tr('Protocole VPN'),
-                value: protocol == VpnProtocol.openVpn
-                    ? 'OpenVPN'
-                    : 'WireGuard',
+                value: switch (protocol) {
+                  VpnProtocol.wireGuard => 'WireGuard',
+                  VpnProtocol.openVpn => 'OpenVPN',
+                  VpnProtocol.amneziaWg => 'AmneziaWG',
+                },
               ),
               if (connected && controller.connectedAt != null)
                 _ConnectionDetail(

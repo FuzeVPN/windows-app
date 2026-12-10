@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Išimtis: srautas, kurį padalytasis tunelis siunčia už VPN ribų, naudoja įprastą jūsų ryšį be šių apsaugų, įskaitant WebRTC.",
   "La connexion VPN a été annulée.": "VPN prisijungimas atšauktas.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN prisijungimas atšauktas. Apsaugos jungiklis vis dar blokuoja tinklo srautą.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard serveris nepatvirtino saugaus ryšio."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard serveris nepatvirtino saugaus ryšio.",
+  "Retirer le profil AmneziaWG": "Pašalinti AmneziaWG profilį",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Pašalinus profilį nutrūks visi šio įrenginio AmneziaWG ryšiai.",
+  "Profil AmneziaWG retiré.": "AmneziaWG profilis pašalintas.",
+  "Impossible de retirer le profil AmneziaWG.": "Nepavyko pašalinti AmneziaWG profilio.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "Šiame kompiuteryje AmneziaWG nepasiekiamas.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Jei norite naudoti AmneziaWG, išjunkite padalytąjį tunelį.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Prieš keisdami serverį pašalinkite šio įrenginio AmneziaWG profilį.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Prieš atnaujindami šio įrenginio tapatybę pašalinkite esamą AmneziaWG profilį.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG profilis aktyvinamas. Netrukus bandykite dar kartą.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Nepavyko prisijungti per AmneziaWG. Patikrinkite tinklą arba pasirinkite kitą protokolą.",
+  "Le profil AmneziaWG reçu est invalide.": "Gautas AmneziaWG profilis netinkamas.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Norėdami pridėti AmneziaWG, pasirinkite dabartinį šio įrenginio serverį.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Prieš registruodami šį įrenginį naudoti su WireGuard, pašalinkite jo AmneziaWG profilį."
 }

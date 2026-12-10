@@ -13,6 +13,17 @@ extension LocationMigrationFlow on AppController {
     if (target == null) return;
     final sourceProtocol = activeProtocol;
     final targetProtocol = _protocolForLocation(target);
+    if (currentDeviceHasAmneziaWgProfile &&
+        (realDeviceLocation?.id ?? tunnelLocationId) != target.id) {
+      pendingTargetLocation = null;
+      _transitionConnection(
+        operationId,
+        sourceProtocol == null ? VpnStatus.error : VpnStatus.connected,
+      );
+      errorMessage = AppController._amneziaWgLocationLockedMessage;
+      _notify();
+      return;
+    }
     if (targetProtocol == null) {
       if (sourceProtocol != null) {
         _transitionConnection(operationId, VpnStatus.connected);
@@ -93,7 +104,7 @@ extension LocationMigrationFlow on AppController {
         )) {
           return false;
         }
-        if (protocol == VpnProtocol.wireGuard) {
+        if (protocol.nativeOwner == VpnProtocol.wireGuard) {
           await _wireguard.suspendForMigration();
         } else {
           await DiagnosticLog.record(
@@ -239,10 +250,11 @@ extension LocationMigrationFlow on AppController {
     }
   }
 
-  Future<bool> _isTunnelStillConnected(VpnProtocol protocol) =>
-      protocol == VpnProtocol.openVpn
-      ? _openVpn.isConnected()
-      : _wireguard.isConnected();
+  Future<bool> _isTunnelStillConnected(VpnProtocol protocol) async {
+    if (protocol == VpnProtocol.openVpn) return _openVpn.isConnected();
+    if (!await _wireguard.isConnected()) return false;
+    return await _wireGuardBackend() == protocol;
+  }
 
   Future<void> _resumeStoredLocationMigration({int? operationId}) async {
     final epoch = _migration.epoch;
@@ -581,6 +593,10 @@ extension LocationMigrationFlow on AppController {
           'Votre session a expiré. Connectez-vous de nouveau.';
     } else {
       switch (error.errorCode) {
+        case 'device_location_locked':
+          locationMigrationError =
+              AppController._amneziaWgLocationLockedMessage;
+          break;
         case 'location_migration_pending':
           locationMigrationError = 'Un changement de serveur est déjà en cours pour cet appareil. Il sera repris ici dès que son identifiant est disponible.';
           break;

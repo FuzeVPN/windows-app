@@ -525,6 +525,13 @@ class AutomaticStore extends SecureStore {
 
 class AutomaticWireGuard extends WireGuardBridge
     with NativeProtectionStatusFixture {
+  @override
+  Future<bool> isAmneziaWgAvailable() async => false;
+
+  @override
+  Future<VpnProtocol?> activeProtocol() async =>
+      connected ? VpnProtocol.wireGuard : null;
+
   // No connect interruption here (an older service or a portable
   // copy): the caller waits for the call in flight, as before.
   @override

@@ -815,6 +815,9 @@ extension AppDiagnostics on AppController {
         TlsException _ => 'tls_handshake_failed',
         SocketException _ => 'network_unreachable',
         TimeoutException _ => 'request_timeout',
+        // The peer closed an established exchange, also after the client's
+        // retry on another connection: the API did not answer.
+        HttpException _ => 'network_error',
         FormatException _ => 'invalid_api_response',
         _ => 'unexpected_error',
       })!;
@@ -866,6 +869,8 @@ extension AppDiagnostics on AppController {
       if (httpStatus != null) {
         connectivity = 'passed';
       } else if (!localUnavailable &&
+          // A closed exchange had a connection: it does not disprove access.
+          error is! HttpException &&
           const {
             'network_unreachable',
             'network_error',

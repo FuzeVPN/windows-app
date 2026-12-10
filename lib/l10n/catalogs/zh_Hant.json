@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "例外：分割通道傳送到 VPN 之外的流量會使用您的一般連線，不受這些保護，包括 WebRTC。",
   "La connexion VPN a été annulée.": "VPN 連線已取消。",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN 連線已取消。終止開關仍會封鎖網路流量。",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard 伺服器未確認安全連線。"
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard 伺服器未確認安全連線。",
+  "Retirer le profil AmneziaWG": "移除 AmneziaWG 設定檔",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "移除後，此裝置上的所有 AmneziaWG 連線都會中斷。",
+  "Profil AmneziaWG retiré.": "AmneziaWG 設定檔已移除。",
+  "Impossible de retirer le profil AmneziaWG.": "無法移除 AmneziaWG 設定檔。",
+  "AmneziaWG est indisponible sur cet ordinateur.": "此電腦無法使用 AmneziaWG。",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "請關閉分割通道以使用 AmneziaWG。",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "請先移除此裝置上的 AmneziaWG 設定檔，再切換伺服器。",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "請先移除此裝置上現有的 AmneziaWG 設定檔，再更新裝置身分。",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG 設定檔正在啟用。請稍後再試。",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG 連線失敗。請檢查網路或選擇其他通訊協定。",
+  "Le profil AmneziaWG reçu est invalide.": "收到的 AmneziaWG 設定檔無效。",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "選擇此裝置目前使用的伺服器來新增 AmneziaWG。",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "請先移除此裝置的 AmneziaWG 設定檔，再使用 WireGuard 註冊此裝置。"
 }

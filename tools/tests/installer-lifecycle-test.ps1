@@ -155,7 +155,9 @@ function Assert-InstallFolder {
   $bad = Get-NonAdminWriteRights $acl $writeRights
   Check ($bad.Count -eq 0) "non-administrators can modify the install folder: $($bad -join '; ')"
   foreach ($name in @('fuzevpn_windows.exe', 'fuzevpn-service.exe', 'fuzevpn-update.exe', 'fuzevpn-runtime.exe',
-      'fuzevpn-tunnel.exe', 'tunnel.dll', 'wireguard.dll', 'THIRD_PARTY_NOTICES.md', 'licenses\Flutter-BSD-3-Clause.txt',
+      'fuzevpn-tunnel.exe', 'tunnel.dll', 'wireguard.dll', 'fuzevpn-amneziawg.exe', 'wintun.dll',
+      'licenses\AmneziaWG-NOTICES.txt', 'licenses\Wintun-LICENSE.txt', 'licenses\Wintun-README.md',
+      'THIRD_PARTY_NOTICES.md', 'licenses\Flutter-BSD-3-Clause.txt',
       'openvpn-dco\win10\ovpn-dco.inf', 'openvpn-dco\win11\ovpn-dco.inf')) {
     Check (Test-Path -LiteralPath (Join-Path $installDirectory $name) -PathType Leaf) "installed file missing: $name"
   }

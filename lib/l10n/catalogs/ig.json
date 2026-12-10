@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "Mwepụ: okporo ụzọ data nke ọwara e kewara ekewa na-ezipụ n'èzí VPN na-eji njikọ gị nkịtị, na-enweghị nchekwa ndị a, gụnyere WebRTC.",
   "La connexion VPN a été annulée.": "Ewepụla njikọ VPN.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "Ewepụla njikọ VPN. Kill switch ka na-egbochi okporo ụzọ netwọkụ.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Sava WireGuard ekwenyeghị njikọ echekwara."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "Sava WireGuard ekwenyeghị njikọ echekwara.",
+  "Retirer le profil AmneziaWG": "Wepụ profaịlụ AmneziaWG",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "Iwepụ profaịlụ a ga-akwụsị njikọ AmneziaWG niile dị na ngwaọrụ a.",
+  "Profil AmneziaWG retiré.": "Ewepụla profaịlụ AmneziaWG.",
+  "Impossible de retirer le profil AmneziaWG.": "Enweghị ike iwepụ profaịlụ AmneziaWG.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "AmneziaWG adịghị na kọmputa a.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "Gbanyụọ ọwara e kewara ekewa iji AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "Wepụ profaịlụ AmneziaWG nke ngwaọrụ a tupu ị gbanwee ihe nkesa.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "Wepụ profaịlụ AmneziaWG dị ugbu a nke ngwaọrụ a tupu ị megharịa njirimara ya.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "A na-eme ka profaịlụ AmneziaWG rụọ ọrụ. Gbalịa ọzọ n'oge na-adịghị anya.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Njikọ AmneziaWG ekweghị. Lelee netwọkụ ma ọ bụ họrọ usoro ọzọ.",
+  "Le profil AmneziaWG reçu est invalide.": "Profaịlụ AmneziaWG enwetara ezighi ezi.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Họrọ ihe nkesa ngwaọrụ a na-eji ugbu a iji tinye AmneziaWG.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Wepụ profaịlụ AmneziaWG nke ngwaọrụ a tupu ị debanye ngwaọrụ ahụ aha na WireGuard."
 }

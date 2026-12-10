@@ -16,6 +16,7 @@ their pinned identities. It does not require a FuzeVPN account, signing secrets
 or a VPN connection. Besides the source dependencies, the pins cover
 `vcpkg.exe`, every Flutter engine and Dart SDK archive and the expected digest
 of each extracted Flutter cache tree, the WireGuard DLL hashes and publisher,
+the Go SDK and signed Wintun archive used by AmneziaWG,
 the WiX NuGet packages and the .NET SDK; [releasing](releasing.md#update-vendored-build-toolchains)
 explains how to refresh them. Native dependencies are built with the hardened
 overlay triplets in `tools/vcpkg-triplets/` (`/guard:cf`, and `/CETCOMPAT` on
@@ -53,6 +54,13 @@ prepared locally. Missing dependencies cause an error; offline mode does not
 silently substitute versions. Local caches belong under `.toolchain/` and the
 OpenVPN `vcpkg_installed/` tree. Generated output belongs under `build/` and
 `dist/`; none of those directories belongs in a source commit.
+
+Bootstrap verifies and extracts Go 1.27.4 and Wintun 0.14.1 from their official
+archives. It fetches the locked AmneziaWG Go dependencies from
+`windows/amneziawg/go.mod` and `go.sum`. CMake builds `fuzevpn-amneziawg.exe`
+offline for the selected Windows architecture and copies the matching signed
+`wintun.dll` and notices into the bundle. Run bootstrap again after these pins
+change.
 
 ## Flutter checks
 
@@ -154,6 +162,52 @@ Dart VM, with `/CETCOMPAT`; enable it only with a CET-compatible
 exercised on CET hardware. The service executable is always CET-compatible;
 tunnel.dll's Go runtime runs in `fuzevpn-tunnel.exe`, which is always linked
 `/CETCOMPAT:NO`.
+
+## AmneziaWG Windows qualification
+
+Use a Windows test machine with permission to install and run the VPN service
+and an isolated API/node that advertises AmneziaWG 3.1 over IPv4. Use a disposable
+account and record the expected public exit IPv4 from the node's allocated SNAT
+or an independent witness. The profile's UDP endpoint identifies the inlet.
+Repeat the steps on a node that also advertises IPv6 for AmneziaWG, and record
+its public exit IPv6: the application then requests a dual-stack profile.
+
+1. Select the advertised location and AmneziaWG. Try first enrollment and
+   attachment to a device with an existing profile. Verify that attachment
+   preserves the device ID and quota, and that activation finishes before the
+   native connection attempt.
+2. Verify a fresh authenticated peer handshake, increasing transmit and
+   receive counters, and a successful HTTPS request through the tunnel.
+   Compare the IPv4 seen by the witness with the expected exit IPv4. Repeat
+   after restarting the tunnel with the existing profile.
+3. Check that the outer UDP connection uses the physical interface, IPv6
+   cannot leave outside the tunnel, and the kill switch remains effective
+   while switching to or from another enabled protocol. Block UDP 51821 to
+   verify that the application reports the failure and offers compatible
+   alternatives.
+4. Remove the AmneziaWG profile and verify the node's withdrawal confirmation
+   and that the previous configuration cannot pass traffic after a restart.
+   On a mixed device, verify that its other profiles continue to work.
+5. With a dual-stack profile, run a separate IPv6 trial: the `FuzeAWG`
+   interface holds the private `/128` and the IPv6 default route, a request
+   to an IPv6 literal or an IPv6-only name leaves with the node's exit IPv6,
+   and AAAA records resolve through the IPv4 resolver. Windows prefers IPv4
+   for dual-stack names while its only IPv6 address is private, so a
+   dual-stack name does not exercise this path. Withdraw the node's IPv6 exit
+   and change the physical network: no IPv6 packet may leave through a
+   physical interface, and a location that stops advertising IPv6 keeps the
+   stored dual-stack profile. Attach an IPv4 profile to a node that starts
+   advertising IPv6 and verify that the same device and key gain IPv6. After
+   removal, both families stay blocked.
+6. Check the refusals and the cleanup. An enabled split tunnel refuses
+   AmneziaWG, even with an empty list. With UDP 51821 blocked, a first
+   enrollment whose connection fails leaves no AmneziaWG profile on the
+   device, and another location or protocol is accepted afterwards. A profile
+   that already existed is kept.
+7. On a Windows installation that has never run the engine, connect once and
+   verify that Windows Firewall shows no prompt for `fuzevpn-amneziawg.exe`.
+   The inbound block rule `FuzeVPN AmneziaWG` exists while the tunnel runs
+   and is removed after disconnection.
 
 The MSI only prepares `%ProgramData%\FuzeVPN` and `%ProgramData%\FuzeVPN-Updates`
 by handle, best effort; the runtime stays the fail-closed authority and

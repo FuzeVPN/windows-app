@@ -222,7 +222,7 @@ Future<void> _waitFor(bool Function() predicate) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     test('${protocol.name} rejects absent access before preparing WFP', () async {
       final h = _Harness(protocol);
       h.api.billing = _denied;

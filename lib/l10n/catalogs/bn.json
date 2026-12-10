@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "ব্যতিক্রম: স্প্লিট টানেলিং যে ট্রাফিক VPN-এর বাইরে পাঠায়, তা WebRTC সহ এই সুরক্ষাগুলো ছাড়াই আপনার সাধারণ সংযোগ ব্যবহার করে।",
   "La connexion VPN a été annulée.": "VPN সংযোগ বাতিল করা হয়েছে।",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN সংযোগ বাতিল করা হয়েছে। kill switch এখনও নেটওয়ার্ক ট্রাফিক ব্লক করছে।",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard সার্ভার সুরক্ষিত সংযোগ নিশ্চিত করেনি।"
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard সার্ভার সুরক্ষিত সংযোগ নিশ্চিত করেনি।",
+  "Retirer le profil AmneziaWG": "AmneziaWG প্রোফাইল সরান",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "প্রোফাইলটি সরালে এই ডিভাইসের সব AmneziaWG সংযোগ বিচ্ছিন্ন হবে।",
+  "Profil AmneziaWG retiré.": "AmneziaWG প্রোফাইল সরানো হয়েছে।",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG প্রোফাইল সরানো যায়নি।",
+  "AmneziaWG est indisponible sur cet ordinateur.": "এই কম্পিউটারে AmneziaWG উপলভ্য নয়।",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWG ব্যবহার করতে স্প্লিট টানেলিং বন্ধ করুন।",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "সার্ভার বদলানোর আগে এই ডিভাইসের AmneziaWG প্রোফাইল সরান।",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "এই ডিভাইসের পরিচয় নবায়ন করার আগে এর বর্তমান AmneziaWG প্রোফাইল সরান।",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG প্রোফাইল সক্রিয় করা হচ্ছে। একটু পরে আবার চেষ্টা করুন।",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG সংযোগ ব্যর্থ হয়েছে। নেটওয়ার্ক পরীক্ষা করুন বা অন্য প্রোটোকল বেছে নিন।",
+  "Le profil AmneziaWG reçu est invalide.": "প্রাপ্ত AmneziaWG প্রোফাইলটি অবৈধ।",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG যোগ করতে এই ডিভাইসের বর্তমান সার্ভারটি বেছে নিন।",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "এই ডিভাইসটি WireGuard দিয়ে নিবন্ধন করার আগে এর AmneziaWG প্রোফাইল সরান।"
 }

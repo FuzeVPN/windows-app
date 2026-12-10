@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "ව්‍යතිරේකය: බෙදුණු උමඟ VPN වලින් පිටතට යවන ගමනාගමනය WebRTC ඇතුළුව, මෙම ආරක්ෂාවන් නොමැතිව ඔබේ සාමාන්‍ය සම්බන්ධතාවය භාවිත කරයි.",
   "La connexion VPN a été annulée.": "VPN සම්බන්ධතාව අවලංගු කරන ලදී.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN සම්බන්ධතාව අවලංගු කරන ලදී. Kill switch තවමත් ජාල ගමනාගමනය අවහිර කරයි.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard සේවාදායකය ආරක්ෂිත සම්බන්ධතාව තහවුරු කළේ නැත."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard සේවාදායකය ආරක්ෂිත සම්බන්ධතාව තහවුරු කළේ නැත.",
+  "Retirer le profil AmneziaWG": "AmneziaWG පැතිකඩ ඉවත් කරන්න",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "පැතිකඩ ඉවත් කිරීමෙන් මෙම උපාංගයේ සක්‍රිය AmneziaWG සම්බන්ධතාව විසන්ධි වේ.",
+  "Profil AmneziaWG retiré.": "AmneziaWG පැතිකඩ ඉවත් කරන ලදී.",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG පැතිකඩ ඉවත් කිරීමට නොහැකි විය.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "මෙම පරිගණකයේ AmneziaWG ලබා ගත නොහැක.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWG භාවිත කිරීමට බෙදුණු උමඟ අක්‍රිය කරන්න.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "සේවාදායකය වෙනස් කිරීමට පෙර මෙම උපාංගයේ AmneziaWG පැතිකඩ ඉවත් කරන්න.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "මෙම උපාංගයේ අනන්‍යතාව අලුත් කිරීමට පෙර දැනට ඇති AmneziaWG පැතිකඩ ඉවත් කරන්න.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG පැතිකඩ සක්‍රිය වෙමින් පවතී. මොහොතකින් නැවත උත්සාහ කරන්න.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG සම්බන්ධතාව අසාර්ථක විය. ජාලය පරීක්ෂා කරන්න හෝ වෙනත් ප්‍රොටෝකෝලයක් තෝරන්න.",
+  "Le profil AmneziaWG reçu est invalide.": "ලැබුණු AmneziaWG පැතිකඩ වලංගු නොවේ.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG එක් කිරීමට මෙම උපාංගය දැනට භාවිත කරන සේවාදායකය තෝරන්න.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "මෙම උපාංගය WireGuard සමඟ ලියාපදිංචි කිරීමට පෙර එහි AmneziaWG පැතිකඩ ඉවත් කරන්න."
 }

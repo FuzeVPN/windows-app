@@ -34,7 +34,7 @@ if ($OutputDirectory.StartsWith($ReleaseDirectory.TrimEnd('\') + '\', [StringCom
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output directory; existing portable artifacts are never overwritten.' }
 $sourceInventory = @(Get-ReleaseInventory $ReleaseDirectory $projectRoot)
 foreach ($required in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe',
-    'fuzevpn-tunnel.exe','flutter_windows.dll','fuzevpn_tray.ico','THIRD_PARTY_NOTICES.md','licenses\Flutter-BSD-3-Clause.txt','data\icudtl.dat','data\flutter_assets\AssetManifest.bin')) {
+    'fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe','wintun.dll','flutter_windows.dll','fuzevpn_tray.ico','THIRD_PARTY_NOTICES.md','licenses\Flutter-BSD-3-Clause.txt','data\icudtl.dat','data\flutter_assets\AssetManifest.bin')) {
   if (-not ($sourceInventory.Path -contains $required)) { throw "Incomplete portable frontend: $required" }
 }
 if ($sourceInventory.Path -contains 'fuzevpn.portable') { throw 'Source Release must remain an ordinary build; the portable marker is added only to staging.' }
@@ -117,7 +117,7 @@ try {
 } finally { $archive.Dispose() }
 $sourceAfter = @(Get-ReleaseInventory $ReleaseDirectory $projectRoot)
 if (($sourceInventory | ConvertTo-Json -Compress) -cne ($sourceAfter | ConvertTo-Json -Compress)) { throw 'Source Release changed during packaging; discard this output.' }
-$signatures = @(Get-ReleaseSigningEvidence $policy @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe' | ForEach-Object { Join-Path $staging $_ }))
+$signatures = @(Get-ReleaseSigningEvidence $policy @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe' | ForEach-Object { Join-Path $staging $_ }))
 $peSignatures = @(Get-ReleasePeSigningEvidence $policy @(Get-ReleasePeFiles $staging $projectRoot) $Architecture)
 $effectiveThumbprint = if ($DevTest) { '' } else { @($signatures | Where-Object { [IO.Path]::GetFileName($_.File) -eq 'fuzevpn_windows.exe' })[0].Thumbprint }
 [ordered]@{

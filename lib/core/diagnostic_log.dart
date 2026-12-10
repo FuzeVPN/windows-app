@@ -147,6 +147,7 @@ class DiagnosticLog {
     int? trustStatus,
     int? httpStatus,
     int? requestId,
+    String? serverRequestId,
     int? connectionId,
     int? attempt,
     String? family,
@@ -186,6 +187,10 @@ class DiagnosticLog {
       if (_inRange(trustStatus, 0, 0xffffffff)) 'trust_status=$trustStatus',
       if (_inRange(httpStatus, 100, 599)) 'http_status=$httpStatus',
       if (_inRange(requestId, 1, 0x7fffffff)) 'request_id=$requestId',
+      if (serverRequestId != null &&
+          RegExp(r'^[A-Za-z0-9._-]{1,64}$').stringMatch(serverRequestId) ==
+              serverRequestId)
+        'server_request_id=$serverRequestId',
       if (_inRange(connectionId, 1, 0x7fffffff)) 'connection_id=$connectionId',
       if (_inRange(attempt, 1, 32)) 'attempt=$attempt',
       if (const {'ipv4', 'ipv6', 'system'}.contains(family)) 'family=$family',

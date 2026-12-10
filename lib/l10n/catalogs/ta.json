@@ -919,5 +919,18 @@
   "Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.": "விதிவிலக்கு: சுரங்கப் பிரிப்பு VPN-க்கு வெளியே அனுப்பும் போக்குவரத்து, WebRTC உட்பட, இந்தப் பாதுகாப்புகள் இல்லாமல் உங்கள் வழக்கமான இணைப்பைப் பயன்படுத்தும்.",
   "La connexion VPN a été annulée.": "VPN இணைப்பு ரத்துசெய்யப்பட்டது.",
   "La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.": "VPN இணைப்பு ரத்துசெய்யப்பட்டது. Kill switch இன்னும் பிணையப் போக்குவரத்தைத் தடுக்கிறது.",
-  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard சேவையகம் பாதுகாப்பான இணைப்பை உறுதிப்படுத்தவில்லை."
+  "Le serveur WireGuard n’a pas confirmé la connexion sécurisée.": "WireGuard சேவையகம் பாதுகாப்பான இணைப்பை உறுதிப்படுத்தவில்லை.",
+  "Retirer le profil AmneziaWG": "AmneziaWG சுயவிவரத்தை அகற்று",
+  "Le retrait coupe toute connexion AmneziaWG de cet appareil.": "சுயவிவரத்தை அகற்றினால், இந்தச் சாதனத்தில் உள்ள AmneziaWG இணைப்புகள் துண்டிக்கப்படும்.",
+  "Profil AmneziaWG retiré.": "AmneziaWG சுயவிவரம் அகற்றப்பட்டது.",
+  "Impossible de retirer le profil AmneziaWG.": "AmneziaWG சுயவிவரத்தை அகற்ற முடியவில்லை.",
+  "AmneziaWG est indisponible sur cet ordinateur.": "இந்தக் கணினியில் AmneziaWG கிடைக்கவில்லை.",
+  "Désactivez le tunnel fractionné pour utiliser AmneziaWG.": "AmneziaWG நெறிமுறையைப் பயன்படுத்த, பிரித்த சுரங்க இணைப்பை முடக்கவும்.",
+  "Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.": "சேவையகத்தை மாற்றும் முன், இந்தச் சாதனத்தின் AmneziaWG சுயவிவரத்தை அகற்றவும்.",
+  "Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.": "இந்தச் சாதனத்தின் அடையாளத்தைப் புதுப்பிக்கும் முன், அதன் தற்போதைய AmneziaWG சுயவிவரத்தை அகற்றவும்.",
+  "Le profil AmneziaWG est en cours d’activation. Réessayez dans quelques instants.": "AmneziaWG சுயவிவரம் செயல்படுத்தப்படுகிறது. சிறிது நேரம் கழித்து மீண்டும் முயலவும்.",
+  "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG இணைப்பு தோல்வியடைந்தது. பிணையத்தைச் சரிபார்க்கவும் அல்லது வேறொரு நெறிமுறையைத் தேர்ந்தெடுக்கவும்.",
+  "Le profil AmneziaWG reçu est invalide.": "பெறப்பட்ட AmneziaWG சுயவிவரம் செல்லுபடியாகாது.",
+  "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG நெறிமுறையைச் சேர்க்க, இந்தச் சாதனத்தின் தற்போதைய சேவையகத்தைத் தேர்ந்தெடுக்கவும்.",
+  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "இந்தச் சாதனத்தை WireGuard உடன் பதிவுசெய்யும் முன், அதன் AmneziaWG சுயவிவரத்தை அகற்றவும்."
 }
