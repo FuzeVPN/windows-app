@@ -181,10 +181,12 @@ its public exit IPv6: the application then requests a dual-stack profile.
    Compare the IPv4 seen by the witness with the expected exit IPv4. Repeat
    after restarting the tunnel with the existing profile.
 3. Check that the outer UDP connection uses the physical interface, IPv6
-   cannot leave outside the tunnel, and the kill switch remains effective
-   while switching to or from another enabled protocol. Block UDP 51821 to
-   verify that the application reports the failure and offers compatible
-   alternatives.
+   cannot leave outside the tunnel, and the kill switch lets nothing out
+   while a tunnel is connected or connecting. A protocol change goes through
+   Disconnect, which releases the kill switch as its setting states. Block
+   UDP 51821 to verify that the application reports the failure and offers
+   compatible alternatives, and that choosing one keeps the kill switch in
+   place.
 4. Remove the AmneziaWG profile and verify the node's withdrawal confirmation
    and that the previous configuration cannot pass traffic after a restart.
    On a mixed device, verify that its other profiles continue to work.
