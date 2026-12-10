@@ -329,6 +329,11 @@ void DcoAdapterReclaim(const std::wstring& executable) {
   const DWORD inaccessible = child.pid;
   const std::uint64_t inaccessible_created = child.created;
   Check(inaccessible != 0 && inaccessible_created > 1, "inaccessible fixture process created");
+  // The prober dates its process list with the coarse system clock, and a
+  // list only judges owners created before it. The kernel records the
+  // fixture's creation more precisely: let the coarse clock pass it first.
+  for (int waited = 0; waited < 500 && fuzevpn::CurrentSystemTime() <= inaccessible_created; ++waited)
+    Sleep(1);
   SetLastError(ERROR_SUCCESS);
   const HANDLE direct = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, inaccessible);
   const DWORD direct_error = GetLastError();
