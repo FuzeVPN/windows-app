@@ -611,8 +611,13 @@ Le trafic exclu sort avec l’adresse IP réelle.
 Le test `split_tunnel_dns` couvre sans réseau la politique des domaines et
 l’analyse DNS du résolveur : formes canoniques et noms réservés, questions
 et réponses malformées, pointeurs de compression, chaînes CNAME,
-indications HTTPS et choix des adresses orientables. Les règles NRPT, routes
-et filtres réels du résolveur relèvent de la validation en machine virtuelle.
+indications HTTPS et choix des adresses orientables. Le test
+`split_tunnel_sockets` ouvre en boucle locale des sockets créés comme ceux du
+résolveur et vérifie qu’une réponse part pendant qu’un autre fil attend la
+question suivante, et que l’arrêt met fin aux attentes en cours : des sockets
+ouverts sans `WSA_FLAG_OVERLAPPED` laissaient le résolveur sans réponse et
+empêchaient la déconnexion d’aboutir. Les règles NRPT, routes et filtres réels
+du résolveur relèvent de la validation en machine virtuelle.
 
 Les tests `network_filters`, `native_security` et `runtime_network_recovery`
 utilisent des adaptateurs Windows simulés. Ils couvrent la persistance après

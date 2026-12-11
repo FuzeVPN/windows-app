@@ -1123,6 +1123,18 @@ set_target_properties(fuzevpn_split_tunnel_dns_test PROPERTIES
 fuzevpn_add_native_test(split_tunnel_dns fuzevpn_split_tunnel_dns_test)
 set_tests_properties(split_tunnel_dns PROPERTIES TIMEOUT 10)
 
+add_executable(fuzevpn_split_tunnel_sockets_test EXCLUDE_FROM_ALL
+  "../tests/split_tunnel_sockets_test.cpp")
+apply_standard_settings(fuzevpn_split_tunnel_sockets_test)
+target_compile_features(fuzevpn_split_tunnel_sockets_test PRIVATE cxx_std_17)
+target_compile_definitions(fuzevpn_split_tunnel_sockets_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(fuzevpn_split_tunnel_sockets_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fuzevpn_split_tunnel_sockets_test PRIVATE ws2_32)
+set_target_properties(fuzevpn_split_tunnel_sockets_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(split_tunnel_sockets fuzevpn_split_tunnel_sockets_test)
+set_tests_properties(split_tunnel_sockets PROPERTIES TIMEOUT 60)
+
 add_executable(fuzevpn_portable_service_journal_test EXCLUDE_FROM_ALL
   "../tests/portable_service_journal_test.cpp" "update_security.cpp")
 apply_standard_settings(fuzevpn_portable_service_journal_test)

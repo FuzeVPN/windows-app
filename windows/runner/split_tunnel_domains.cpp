@@ -40,6 +40,7 @@
 
 #include "network_protection.h"
 #include "split_tunnel_dns.h"
+#include "split_tunnel_sockets.h"
 
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
@@ -175,8 +176,7 @@ bool ReceiveAll(SOCKET socket, std::uint8_t* bytes, std::size_t size) {
 // replies from that server, carrying the fresh random ID, are considered.
 bool ExchangeUdp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& query,
                  std::uint16_t id, std::vector<std::uint8_t>* reply) {
-  SOCKET socket = WSASocketW(server.si_family, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0,
-                             WSA_FLAG_NO_HANDLE_INHERIT);
+  SOCKET socket = OpenSplitTunnelSocket(server.si_family, SOCK_DGRAM, IPPROTO_UDP);
   if (socket == INVALID_SOCKET) return false;
   SocketCloser closer{socket};
   if (connect(socket, reinterpret_cast<const sockaddr*>(&server), SockaddrSize(server)) != 0 ||
@@ -203,8 +203,7 @@ bool ExchangeUdp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& q
 // The same question over TCP, after a truncated UDP reply.
 bool ExchangeTcp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& query,
                  std::uint16_t id, std::vector<std::uint8_t>* reply) {
-  SOCKET socket = WSASocketW(server.si_family, SOCK_STREAM, IPPROTO_TCP, nullptr, 0,
-                             WSA_FLAG_NO_HANDLE_INHERIT);
+  SOCKET socket = OpenSplitTunnelSocket(server.si_family, SOCK_STREAM, IPPROTO_TCP);
   if (socket == INVALID_SOCKET) return false;
   SocketCloser closer{socket};
   u_long nonblocking = 1;
@@ -579,7 +578,8 @@ bool Router::StartListeners() {
   address.sin_port = htons(53);
   if (InetPtonA(AF_INET, kResolverAddress, &address.sin_addr) != 1) return false;
   const auto open = [&](int type, int protocol) {
-    SOCKET socket = WSASocketW(AF_INET, type, protocol, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+    // Shared with the worker threads and closed from the stopping thread.
+    SOCKET socket = OpenSplitTunnelSocket(AF_INET, type, protocol);
     if (socket == INVALID_SOCKET) return socket;
     BOOL exclusive = TRUE;
     if (setsockopt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive),
@@ -647,8 +647,8 @@ void Router::StopThreads() {
     if (udp_ != INVALID_SOCKET) closesocket(udp_);
     if (tcp_ != INVALID_SOCKET) closesocket(tcp_);
     udp_ = tcp_ = INVALID_SOCKET;
-    // Their threads close them; a shutdown only ends a blocked receive.
-    for (const SOCKET client : tcp_clients_) shutdown(client, SD_BOTH);
+    // Their threads close them; this only ends a blocked receive.
+    for (const SOCKET client : tcp_clients_) EndSplitTunnelClient(client);
   }
   if (resync_event_) SetEvent(resync_event_);
   for (auto* thread : {&udp_thread_, &tcp_thread_, &resync_thread_})
