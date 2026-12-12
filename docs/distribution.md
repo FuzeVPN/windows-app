@@ -27,7 +27,10 @@ the publisher's signatures or the byte-for-byte checksum of a signed release.
 Each DevTest installer build has its own MSI ProductCode. On a test machine,
 the EXE and `msiexec /i <DevTest.msi>` can replace a compatible install at the
 same public version. Use `/i` without `REINSTALL` or `REINSTALLMODE` for this
-upgrade. To return to a signed installer of the same version, uninstall the
+upgrade. Burn supplies its own file replacement mode to the MSI. For DevTest
+upgrades the MSI restores `amus` before file costing, so a rebuilt executable
+replaces the previous one even when their versions match. The production MSI
+does not contain this action. To return to a signed installer of the same version, uninstall the
 DevTest package first, then install the signed package. Full uninstall removes
 the machine data listed below.
 

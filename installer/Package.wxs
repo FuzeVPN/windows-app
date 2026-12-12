@@ -12,6 +12,9 @@
     <!-- The old files are still present at InstallFiles. Replace them even
          when their PE versions match or MSI considers them user-modified. -->
     <Property Id="REINSTALLMODE" Value="amus" Secure="yes" />
+    <!-- Burn supplies muso on the command line, overriding the MSI default.
+         Restore the DevTest policy for upgrades before file costing. -->
+    <CustomAction Id="SetDevTestUpgradeMode" Property="REINSTALLMODE" Value="amus" />
     <?endif?>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Launch Condition="VersionNT64" Message="[FUZEVPN_WINDOWS_X64]" />
@@ -79,6 +82,9 @@
          effort: the service repeats it at its next start. -->
     <CustomAction Id="UpgradeDcoDriver" BinaryRef="InstallerActions" DllEntry="UpgradeDcoDriver" Execute="deferred" Impersonate="no" Return="ignore" HideTarget="yes" />
     <InstallExecuteSequence>
+      <?if $(var.AllowSameVersionUpgrades) = yes ?>
+      <Custom Action="SetDevTestUpgradeMode" Before="CostInitialize" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
+      <?endif?>
       <Custom Action="InitializeLocalization" Before="LaunchConditions" />
       <Custom Action="RestoreInstallFolder" Before="CostFinalize" Condition="PREVIOUS_INSTALLFOLDER" />
       <Custom Action="InitializeDesktopShortcut" Before="CostFinalize" Condition="DESKTOP_SHORTCUT = -1" />

@@ -95,19 +95,24 @@ SC_HANDLE WINAPI LeaseOpenService(SC_HANDLE, LPCWSTR, DWORD access) {
   return reinterpret_cast<SC_HANDLE>(42);
 }
 BOOL WINAPI LeaseCloseService(SC_HANDLE) { return TRUE; }
-BOOL WINAPI LeaseQuery(SC_HANDLE, SC_STATUS_TYPE, LPBYTE buffer, DWORD, LPDWORD bytes) {
+// Preserve the Win32 call boundaries in optimized builds. The injected
+// adapters mutate the same fixture state that the next call observes.
+__declspec(noinline) BOOL WINAPI LeaseQuery(SC_HANDLE, SC_STATUS_TYPE, LPBYTE buffer, DWORD capacity, LPDWORD bytes) {
   if (fixture_query_error) { SetLastError(fixture_query_error); return FALSE; }
   if (fixture_requested && fixture_pending_at && fixture_now >= fixture_pending_at) fixture_state = SERVICE_STOP_PENDING;
   if (fixture_requested && fixture_yield_at && fixture_now >= fixture_yield_at) fixture_state = SERVICE_STOPPED;
   if (fixture_requested && fixture_record && fixture_record->phase == fuzevpn_handoff::LeasePhase::requested &&
       (fixture_state == SERVICE_STOP_PENDING || fixture_state == SERVICE_STOPPED))
     fixture_record->phase = fuzevpn_handoff::LeasePhase::yielded;
-  auto* state = reinterpret_cast<SERVICE_STATUS_PROCESS*>(buffer); *state = {};
-  state->dwCurrentState = fixture_state;
-  state->dwProcessId = fixture_state == SERVICE_STOPPED ? 0 : 123;
-  *bytes = sizeof(*state); return TRUE;
+  SERVICE_STATUS_PROCESS state{};
+  *bytes = sizeof(state);
+  if (capacity < sizeof(state)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+  state.dwCurrentState = fixture_state;
+  state.dwProcessId = fixture_state == SERVICE_STOPPED ? 0 : 123;
+  std::memcpy(buffer, &state, sizeof(state));
+  return TRUE;
 }
-BOOL WINAPI LeaseControl(SC_HANDLE, DWORD command, LPSERVICE_STATUS) {
+__declspec(noinline) BOOL WINAPI LeaseControl(SC_HANDLE, DWORD command, LPSERVICE_STATUS) {
   ++fixture_controls;
   if (command != 129 || fixture_control_error) {
     SetLastError(fixture_control_error ? fixture_control_error : ERROR_ACCESS_DENIED); return FALSE;
@@ -118,12 +123,12 @@ BOOL WINAPI LeaseControl(SC_HANDLE, DWORD command, LPSERVICE_STATUS) {
   if (fixture_state == SERVICE_STOPPED && fixture_record) fixture_record->phase = fuzevpn_handoff::LeasePhase::yielded;
   return TRUE;
 }
-BOOL WINAPI LeaseStart(SC_HANDLE, DWORD, LPCWSTR*) {
+__declspec(noinline) BOOL WINAPI LeaseStart(SC_HANDLE, DWORD, LPCWSTR*) {
   ++fixture_starts; fixture_order += 'S';
   if (fixture_start_error) { SetLastError(fixture_start_error); return FALSE; }
   fixture_state = SERVICE_RUNNING; fixture_requested = false; return TRUE;
 }
-BOOL WINAPI LeaseConfig(SC_HANDLE, LPQUERY_SERVICE_CONFIGW config, DWORD bytes, LPDWORD required) {
+__declspec(noinline) BOOL WINAPI LeaseConfig(SC_HANDLE, LPQUERY_SERVICE_CONFIGW config, DWORD bytes, LPDWORD required) {
   *required = sizeof(QUERY_SERVICE_CONFIGW);
   if (!config || bytes < *required) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
   *config = {}; config->dwServiceType = SERVICE_WIN32_OWN_PROCESS;
@@ -143,7 +148,7 @@ HANDLE WINAPI LeaseMutex(LPSECURITY_ATTRIBUTES, BOOL, LPCWSTR name) {
   fixture_mutex_names.emplace_back(name ? name : L"");
   return FixtureHandle(fixture_mutex_names.back().rfind(L"Global\\", 0) == 0 ? 48 : 43);
 }
-DWORD WINAPI LeaseSecurity(HANDLE handle, SE_OBJECT_TYPE, SECURITY_INFORMATION, PSID* owner, PSID*,
+__declspec(noinline) DWORD WINAPI LeaseSecurity(HANDLE handle, SE_OBJECT_TYPE, SECURITY_INFORMATION, PSID* owner, PSID*,
     PACL* acl, PACL*, PSECURITY_DESCRIPTOR* descriptor) {
   const auto& sddl = handle == FixtureHandle(48) ? fixture_marker_sddl : fixture_mutex_sddl;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
@@ -153,7 +158,7 @@ DWORD WINAPI LeaseSecurity(HANDLE handle, SE_OBJECT_TYPE, SECURITY_INFORMATION, 
   GetSecurityDescriptorDacl(*descriptor, &present, acl, &defaulted);
   return ERROR_SUCCESS;
 }
-DWORD WINAPI LeaseWait(HANDLE handle, DWORD timeout) {
+__declspec(noinline) DWORD WINAPI LeaseWait(HANDLE handle, DWORD timeout) {
   if (handle == FixtureHandle(43)) return fixture_mutex_busy ? WAIT_TIMEOUT : WAIT_OBJECT_0;
   if (handle == FixtureHandle(48)) return fixture_marker_busy ? WAIT_TIMEOUT : WAIT_OBJECT_0;
   if (handle == FixtureHandle(44)) return fixture_old_exited ||
@@ -164,7 +169,7 @@ DWORD WINAPI LeaseWait(HANDLE handle, DWORD timeout) {
 }
 BOOL WINAPI LeaseRelease(HANDLE) { return TRUE; }
 BOOL WINAPI LeaseCloseHandle(HANDLE) { return TRUE; }
-BOOL WINAPI LeaseDuplicate(HANDLE, HANDLE, HANDLE, LPHANDLE target, DWORD, BOOL, DWORD) {
+__declspec(noinline) BOOL WINAPI LeaseDuplicate(HANDLE, HANDLE, HANDLE, LPHANDLE target, DWORD, BOOL, DWORD) {
   if (fixture_duplicate_error) { SetLastError(fixture_duplicate_error); return FALSE; }
   *target = FixtureHandle(45); return TRUE;
 }
@@ -226,14 +231,19 @@ bool LeaseValidate(SC_HANDLE, const fuzevpn_update::PinnedFile&, fuzevpn_update:
 bool TestPortableServiceLease() {
   using fuzevpn_handoff_lease_test::InstalledServiceLease;
   fuzevpn_update::PinnedFile helper; DWORD error = ERROR_SUCCESS;
-  const auto check = [](bool condition, const char* message) {
-    if (!condition) std::cerr << "Portable service lease: " << message << '\n';
+  const auto check = [&error](bool condition, const char* message) {
+    if (!condition) std::cerr << "Portable service lease: " << message
+        << " (error=" << error << ", state=" << fixture_state << ", controls=" << fixture_controls
+        << ", validations=" << fixture_validation_calls << ", mutexes=" << fixture_mutex_names.size()
+        << ", phase=" << (fixture_record ? static_cast<DWORD>(fixture_record->phase) : 0)
+        << ", clock=" << fixture_now << ")\n";
     return condition;
   };
   ResetLease();
   { InstalledServiceLease lease(LeaseValidate, &fixture_journal);
-    if (!check(lease.Acquire(helper, FixtureHandle(46), &error) && fixture_controls == 1 &&
-        lease.TrackEngine(FixtureHandle(47), &error), "idle service yields before private engine")) return false;
+    if (!check(lease.Acquire(helper, FixtureHandle(46), &error), "idle service yields") ||
+        !check(fixture_controls == 1, "idle service receives exactly one request") ||
+        !check(lease.TrackEngine(FixtureHandle(47), &error), "yielded lease tracks private engine")) return false;
   }
   if (!check(fixture_starts == 1 && fixture_order == "ES", "engine actually exits before service restoration")) return false;
   for (const auto* failure : {"cache", "environment", "process", "response", "ack", "resume"}) {
