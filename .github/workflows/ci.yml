@@ -253,7 +253,8 @@ jobs:
           $checkout = Join-Path $env:GITHUB_WORKSPACE 'relocated'
           $build = Join-Path $checkout 'build/windows/arm64'
           $tests = Join-Path $build 'native-tests/Release'
-          & (Join-Path $tests 'fuzevpn_amneziawg_test.exe') -test.v -test.timeout=2m
+          # PowerShell can split an unquoted dotted flag into "-test" and ".v".
+          & (Join-Path $tests 'fuzevpn_amneziawg_test.exe') '-test.v' '-test.timeout=2m'
           if ($LASTEXITCODE -ne 0) { throw 'The native ARM64 AmneziaWG tests failed.' }
           # The application bundle ships its Visual C++ runtime; the tests use the same files.
           Get-ChildItem -LiteralPath (Join-Path $build 'runner/Release') -Filter '*.dll' |

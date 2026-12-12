@@ -286,6 +286,10 @@ the Dart SDK and Flutter cache trees are verified against
 - `installer-lifecycle.yml` builds WiX and runs unsigned x64 DevTest EXE and
   MSI packages on a disposable Windows runner. It checks installation,
   same-version and patch upgrades, repair, removal and service state.
+  The test reads the version row from each candidate MSI and compares the
+  installed product version, registered service path and GUI version using
+  public Windows Installer metadata and the installed files. The private
+  installer key is not a source of version information for the runner.
   It runs on pushes to `main`, pull requests touching the paths listed in
   the workflow and manual dispatch. The upgrade from a previous signed
   release is advisory and requires a verifiable MSI. Keep these tests off

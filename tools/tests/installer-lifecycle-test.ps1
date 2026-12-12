@@ -39,6 +39,7 @@ if ($Scenario -eq 'PreviousRelease' -and (-not $PreviousReleaseMsi -or $BaseMsi 
 
 $upgradeCode = '{71B1A5A7-6393-4780-AF2B-C26952F66D24}'
 $serviceName = 'FuzeVPNService'
+$serviceComponent = '{7BFDFB64-AEB8-4957-8C31-F4B4C62EE911}'
 $installDirectory = Join-Path ${env:ProgramFiles} 'FuzeVPN'
 $installedGui = Join-Path $installDirectory 'fuzevpn_windows.exe'
 $programData = [Environment]::GetFolderPath('CommonApplicationData')
@@ -71,14 +72,24 @@ $LogDirectory = (Resolve-Path -LiteralPath $LogDirectory).Path
 
 $installer = New-Object -ComObject WindowsInstaller.Installer
 function Get-RelatedProducts { @($installer.RelatedProducts($upgradeCode)) }
-function Get-MsiProperty([string]$Path, [string]$Name) {
+function Get-MsiValue([string]$Path, [string]$Query) {
   $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
-  $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @("SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$Name'"))
+  $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($Query))
   [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
   $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
   $value = if ($record) { $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1) } else { $null }
   [void]$view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
   return $value
+}
+function Get-MsiProperty([string]$Path, [string]$Name) {
+  return Get-MsiValue $Path "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$Name'"
+}
+function Assert-PackageVersion([string]$Path) {
+  # MSI writes this value under a private key that is not readable by the
+  # runner. Check the authored row here and the installed product below.
+  $query = "SELECT ``Value`` FROM ``Registry`` WHERE ``Name``='Version' AND ``Component_``='ProtectedInstallFolder' AND ``Root``=2 AND ``Key``='Software\FuzeVPN\Installer'"
+  $version = Get-MsiProperty $Path 'ProductVersion'
+  Check ($version -and (Get-MsiValue $Path $query) -eq $version) "installer version row does not match ProductVersion in $Path"
 }
 function Get-ServiceConfiguration {
   return Get-CimInstance -ClassName Win32_Service -Filter "Name='$serviceName'" -ErrorAction SilentlyContinue
@@ -194,7 +205,6 @@ function Assert-Service([string]$Version) {
     if ($trustedSids -contains $sid) { continue }
     Check ($ace.AceType -ne 'AccessAllowed' -or ($ace.AccessMask -band $forbidden) -eq 0) "the service DACL lets $sid stop or reconfigure it: $sddl"
   }
-  Check ((Get-ItemProperty -LiteralPath $installerKey -Name Version).Version -eq $Version) "installer registry version is not $Version"
   $gui = [Diagnostics.FileVersionInfo]::GetVersionInfo($installedGui)
   Check ("$($gui.FileMajorPart).$($gui.FileMinorPart).$($gui.FileBuildPart)" -eq $Version) "installed application is not version $Version"
 }
@@ -212,6 +222,8 @@ function Assert-Installed([string]$Version, [string]$ExpectedCode = '') {
   if ($ExpectedCode) {
     Check ($installedCode -eq $ExpectedCode) "installed ProductCode $installedCode differs from the candidate $ExpectedCode"
   }
+  $servicePath = $installer.ComponentPath($installedCode, $serviceComponent)
+  Check ($servicePath -ieq (Join-Path $installDirectory 'fuzevpn-service.exe')) "unexpected registered service component path: $servicePath"
   Assert-Service $Version
   Assert-InstallFolder
   Assert-MachineData
@@ -249,6 +261,9 @@ function Assert-Uninstalled([string[]]$BaselineDrivers) {
 
 # --- Run. -------------------------------------------------------------------
 Check (@(Get-RelatedProducts).Count -eq 0 -and $null -eq (Get-ServiceConfiguration) -and -not (Test-Path -LiteralPath $installDirectory)) 'the runner already has FuzeVPN installed'
+foreach ($candidate in @($BaseMsi, $SameVersionMsi, $UpgradeMsi)) {
+  if ($candidate) { Assert-PackageVersion $candidate }
+}
 $upgradeVersion = Get-MsiProperty $UpgradeMsi 'ProductVersion'
 Check ($null -ne $upgradeVersion -and (Get-MsiProperty $UpgradeMsi 'UpgradeCode') -eq $upgradeCode) 'the upgrade MSI has no ProductVersion or an unexpected UpgradeCode'
 $baselineDrivers = Get-DcoDriverPackages
