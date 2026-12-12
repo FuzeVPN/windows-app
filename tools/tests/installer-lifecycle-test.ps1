@@ -199,7 +199,9 @@ function Assert-Service([string]$Version) {
   Check ("$($gui.FileMajorPart).$($gui.FileMinorPart).$($gui.FileBuildPart)" -eq $Version) "installed application is not version $Version"
 }
 function Assert-SingleProduct([string]$Version) {
-  $products = Get-RelatedProducts
+  # Function output is enumerated by the pipeline. Keep zero or one result
+  # as an array for StrictMode and index the whole product code, not a character.
+  $products = @(Get-RelatedProducts)
   Check ($products.Count -eq 1) "expected exactly one installed FuzeVPN product, found $($products.Count)"
   $installed = $installer.ProductInfo($products[0], 'VersionString')
   Check ($installed -eq "$Version.0" -or $installed -eq $Version) "installed product version $installed is not $Version"
@@ -230,9 +232,10 @@ function Assert-SameVersionUpgrade([string]$Version, [string]$ProductCode, [stri
   Check ((Get-FileHash -LiteralPath $installedGui -Algorithm SHA256).Hash -ieq $ExpectedHash) 'the installer did not replace the same-version GUI'
 }
 function Assert-Uninstalled([string[]]$BaselineDrivers) {
-  Check ((Get-RelatedProducts).Count -eq 0) 'a FuzeVPN product is still registered'
+  Check (@(Get-RelatedProducts).Count -eq 0) 'a FuzeVPN product is still registered'
   Check ($null -eq (Get-ServiceConfiguration)) 'the FuzeVPN service is still registered'
-  Check ((Get-FuzeServices).Count -eq 0) "FuzeVPN services left: $((Get-FuzeServices).Name -join ', ')"
+  $services = @(Get-FuzeServices)
+  Check ($services.Count -eq 0) "FuzeVPN services left: $(($services | ForEach-Object { $_.Name }) -join ', ')"
   Check (-not (Test-Path -LiteralPath $installDirectory)) 'the install folder is still present'
   Check (-not (Test-Path -LiteralPath $portableCache)) 'the portable runtime cache is still present'
   foreach ($directory in $machineDataDirectories) { Check (-not (Test-Path -LiteralPath $directory)) "machine data left: $directory" }
@@ -240,12 +243,12 @@ function Assert-Uninstalled([string[]]$BaselineDrivers) {
   $drivers = Get-DcoDriverPackages
   $extra = @($drivers | Where-Object { $BaselineDrivers -notcontains $_ })
   Check ($extra.Count -eq 0) "ovpn-dco driver packages left in the driver store: $($extra -join ', ')"
-  $adapters = Get-FuzeAdapters
+  $adapters = @(Get-FuzeAdapters)
   Check ($adapters.Count -eq 0) "FuzeVPN/ovpn-dco/WireGuard adapters left: $(($adapters | ForEach-Object { $_.Name }) -join ', ')"
 }
 
 # --- Run. -------------------------------------------------------------------
-Check ((Get-RelatedProducts).Count -eq 0 -and $null -eq (Get-ServiceConfiguration) -and -not (Test-Path -LiteralPath $installDirectory)) 'the runner already has FuzeVPN installed'
+Check (@(Get-RelatedProducts).Count -eq 0 -and $null -eq (Get-ServiceConfiguration) -and -not (Test-Path -LiteralPath $installDirectory)) 'the runner already has FuzeVPN installed'
 $upgradeVersion = Get-MsiProperty $UpgradeMsi 'ProductVersion'
 Check ($null -ne $upgradeVersion -and (Get-MsiProperty $UpgradeMsi 'UpgradeCode') -eq $upgradeCode) 'the upgrade MSI has no ProductVersion or an unexpected UpgradeCode'
 $baselineDrivers = Get-DcoDriverPackages
@@ -318,7 +321,10 @@ try {
   $precreated = $machineDataDirectories[1]
   [void][IO.Directory]::CreateDirectory($precreated)
   $acl = Get-Acl -LiteralPath $precreated
-  $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('*S-1-5-32-545', 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+  # The string overload expects an account name. Use the well-known SID
+  # directly so this fixture also works on localized Windows images.
+  $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
   Set-Acl -LiteralPath $precreated -AclObject $acl
   [IO.File]::WriteAllText((Join-Path $precreated $quarantineMarker), 'pre-created by the lifecycle test')
 
