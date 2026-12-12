@@ -82,6 +82,6 @@ class DeviceRegistry {
       // The native version bridge is informative; enrollment keeps a safe
       // fallback if an older runner or a test double does not expose it.
     }
-    return 'FuzeVPN 1.0.1 -- Windows';
+    return WindowBridge.fallbackDeviceName;
   }
 }

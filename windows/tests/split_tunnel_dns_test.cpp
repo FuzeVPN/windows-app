@@ -2,6 +2,7 @@
 // Pure split-tunnel domain policy and DNS message handling: no socket,
 // registry, route or WFP access.
 #include "split_tunnel_dns.h"
+#include "split_tunnel_domain_state.h"
 #include "split_tunnel_policy.h"
 
 #include <cstdint>
@@ -355,6 +356,108 @@ void Replies() {
   Check(!dns::MatchesSplitTunnelDomain({"example.com"}, "example.co"), "other name matched");
 }
 
+void UpstreamFailover() {
+  const std::string name = "vpn.example.org";
+  const auto question = Q(name, dns::kTypeA);
+  const std::vector<int> servers{1, 2};
+  std::vector<std::string> calls;
+  dns::Answer answer;
+  Bytes reply;
+  enum class Result { success, silence, timeout, failure, missing, refused, truncated };
+  const auto resolve = [&](Result first, Result tcp = Result::success,
+                           Result second = Result::success) {
+    calls.clear();
+    std::uint64_t clock = 0;
+    std::uint16_t transaction = 0;
+    return dns::ForwardQuestion(servers, Query(name, dns::kTypeA), question, 8000,
+        [&] { return clock; }, [&](std::uint16_t* id) { *id = ++transaction; return true; },
+        [&](int server, const Bytes& query, std::uint16_t id, bool stream,
+            std::uint64_t deadline, Bytes* out) {
+          calls.push_back(std::to_string(server) + (stream ? "tcp" : "udp"));
+          Check(id == server && dns::Read16(query.data()) == id && deadline == 8000,
+                "each server needs a fresh ID, with one shared deadline");
+          const Result result = server == 2 ? second : stream ? tcp : first;
+          if (result == Result::timeout) clock = deadline;
+          if (result == Result::silence || result == Result::timeout) return false;
+          if (result == Result::success) {
+            *out = Response(id, name, dns::kTypeA, {{name, dns::kTypeA, {192, 0, 2, 4}}});
+          } else {
+            const std::uint16_t flags = result == Result::failure ? 0x8182 :
+                                        result == Result::missing ? 0x8183 :
+                                        result == Result::refused ? 0x8185 : 0x8380;
+            *out = Response(id, name, dns::kTypeA, {}, flags);
+          }
+          return true;
+        }, &reply, &answer);
+  };
+  for (const auto first : {Result::failure, Result::silence}) {
+    Check(resolve(first) && calls == std::vector<std::string>{"1udp", "2udp"} &&
+              dns::Read16(reply.data()) == 2 && HasAddress(answer, "192.0.2.4"),
+          "SERVFAIL or silence must try the next tunnel DNS server");
+  }
+  Check(resolve(Result::missing) && calls.size() == 1 && answer.rcode == 3,
+        "NXDOMAIN must not fall through to a different resolver");
+  Check(resolve(Result::refused) && calls.size() == 1 && answer.rcode == dns::kRcodeRefused,
+        "an explicit refusal is final");
+  Check(resolve(Result::truncated) && calls == std::vector<std::string>{"1udp", "1tcp"} &&
+            HasAddress(answer, "192.0.2.4"), "TC must retry via TCP on the same server");
+  for (const auto tcp : {Result::failure, Result::truncated, Result::silence}) {
+    Check(resolve(Result::truncated, tcp) &&
+              calls == std::vector<std::string>{"1udp", "1tcp", "2udp"} &&
+              dns::Read16(reply.data()) == 2, "failed TCP fallback must try the next server");
+  }
+  Check(!resolve(Result::timeout) && calls.size() == 1, "stop after the shared deadline");
+  Check(!resolve(Result::failure, Result::success, Result::failure) && calls.size() == 2,
+        "an exhausted list must produce a local failure");
+}
+
+void CleanupRetries() {
+  using Owner = NetworkProtectionOwner;
+  struct Learned { int route; };
+  for (const bool route_fails : {false, true}) {
+    for (const bool rule_fails : {false, true}) {
+      dns::DomainState<Learned> state;
+      state.session.owner = Owner::open_vpn;
+      state.session.admit_in_tunnel = [](const auto&) { return true; };
+      state.rule_written = true;
+      state.learned = {{"first", {1}}, {"second", {2}}};
+      std::vector<int> routes;
+      int rules = 0;
+      const auto stop = [&](Owner owner) {
+        return state.OwnedByOther(owner) || state.FinishStop(
+            [&](int route) {
+              routes.push_back(route);
+              return !route_fails || route == 1 || routes.size() > 2;
+            }, [&] { return ++rules > 1 || !rule_fails; });
+      };
+      const bool pending = route_fails || rule_fails;
+      Check(stop(Owner::open_vpn) == !pending && state.HasWork() == pending &&
+                state.learned.size() == (route_fails ? 1u : 0u) &&
+                state.rule_written == rule_fails && !state.session.admit_in_tunnel,
+            "only failed operations may survive a stop");
+      Check(state.MustStopBeforeAttach(state.session) == pending,
+            "pending cleanup must finish before reattaching even the same policy");
+      Check(stop(Owner::wire_guard) && routes == std::vector<int>{1, 2} && rules == 1,
+            "a different engine must not take over a pending retry");
+      Check(stop(Owner::open_vpn) && !state.HasWork() &&
+                routes == (route_fails ? std::vector<int>{1, 2, 2} : std::vector<int>{1, 2}) &&
+                rules == (rule_fails ? 2 : 1), "retry each failed route and rule exactly once");
+    }
+  }
+  dns::RuleNotification notification;
+  notification.Changed(true);
+  notification.Changed(false);
+  std::vector<bool> notices;
+  const auto submit = [&] {
+    return notification.Submit([&](bool group) {
+      notices.push_back(group);
+      return notices.size() > 1;
+    });
+  };
+  Check(!submit() && submit() && submit() && notices == std::vector<bool>{true, true},
+        "a deleted rule still needs a successful notification, even with no key left to scan");
+}
+
 void Steering() {
   const std::vector<IpPrefix> addresses{P("192.0.2.1"),  P("10.1.2.3"),     P("169.254.1.1"),
                                         P("127.0.0.1"),  P("198.51.100.7"), P("2001:db8::5"),
@@ -384,6 +487,8 @@ int main() {
   QueryParsing();
   ResponseParsing();
   Replies();
+  UpstreamFailover();
+  CleanupRetries();
   Steering();
   std::cout << "split tunnel DNS tests passed\n";
   return EXIT_SUCCESS;

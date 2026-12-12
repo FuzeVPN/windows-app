@@ -152,6 +152,119 @@ void PortableFolder(const std::filesystem::path& root, const std::string& value)
   WriteText(root / L"fuzevpn.portable", "FuzeVPN portable v1\n");
   WriteText(root / L"generation.txt", value);
 }
+BOOL WINAPI NoPersistentAcls(LPCWSTR, LPWSTR, DWORD, LPDWORD, LPDWORD, LPDWORD flags, LPWSTR, DWORD) {
+  *flags = 0;
+  return TRUE;
+}
+BOOL WINAPI ReadOnlyVolume(LPCWSTR, LPWSTR, DWORD, LPDWORD, LPDWORD, LPDWORD flags, LPWSTR, DWORD) {
+  *flags = FILE_PERSISTENT_ACLS | FILE_READ_ONLY_VOLUME;
+  return TRUE;
+}
+void RunPortableLifecycleCases(Fixtures* fixtures) {
+  using namespace fuzevpn_portable_update;
+  Failure failure;
+  const auto root = fixtures->root() / L"lifecycle";
+  std::filesystem::create_directory(root);
+  const auto target = root / L"FuzeVPN", candidate = root / L"candidate", backup = root / L"backup";
+  PortableFolder(target, "old");
+  Require(!IsPortableTarget(target, &failure, NoPersistentAcls) &&
+      failure.code == "update_portable_manual", "exFAT should recommend manual extraction");
+  Require(!IsPortableTarget(target, &failure, ReadOnlyVolume) &&
+      failure.code == "update_portable_target_invalid" && failure.windows_error == ERROR_WRITE_PROTECT,
+      "read-only volume should recommend a writable location");
+  Require(IsPortableTarget(target, &failure) && failure.code.empty(), "valid target remained unavailable");
+
+  HANDLE cancelled = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  Require(cancelled != nullptr, "cancellation event unavailable");
+  // The helper receives a real process handle. The current-process pseudo
+  // handle also represents INVALID_HANDLE_VALUE to a multiple-object wait.
+  HANDLE running = OpenProcess(SYNCHRONIZE, FALSE, GetCurrentProcessId());
+  Require(running != nullptr, "cannot obtain a waitable process handle");
+  Require(WaitForPortableParent(running, cancelled, 1) == ERROR_TIMEOUT,
+          "frontend that stays open should time out");
+  Require(SetEvent(cancelled) && WaitForPortableParent(running, cancelled, 1000) == ERROR_CANCELLED,
+          "frontend shutdown failure should cancel handoff");
+  CloseHandle(running);
+  HANDLE exited = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+  Require(exited && WaitForPortableParent(exited, cancelled, 1000) == ERROR_CANCELLED,
+          "an abandoned handoff must stay cancelled even if the frontend exits");
+  CloseHandle(cancelled);
+  Require(WaitForPortableParent(exited, nullptr, 1000) == ERROR_SUCCESS,
+          "handoff after cancellation should be retryable");
+  CloseHandle(exited);
+
+  // AUDIT-N1: run the updater's actual finalization through the first-frame
+  // handshake. The synthetic child is a copy of this test, never the product.
+  WriteText(target / L"notes.txt", "personal");
+  std::filesystem::create_directory(target / L"personal");
+  WriteText(target / L"personal" / L"nested.txt", "nested");
+  WriteText(target / L"generation.txt", "modified locally");
+  PortableFolder(candidate, "new");
+  std::filesystem::copy_file(fuzevpn_update::CurrentExecutable(), candidate / L"fuzevpn_windows.exe");
+  Require(ReplaceAndRestart(target, candidate, backup, &failure, 10000), "first frame not acknowledged");
+  Require(ReadText(target / L"generation.txt") == "new" && !std::filesystem::exists(candidate) &&
+      ReadText(backup / L"notes.txt") == "personal" &&
+      ReadText(backup / L"personal" / L"nested.txt") == "nested" &&
+      ReadText(backup / L"generation.txt") == "modified locally", "post-restart cleanup lost user files");
+
+  const auto restored = root / L"restored", failed = root / L"failed", saved = root / L"saved";
+  PortableFolder(restored, "previous");
+  WriteText(restored / L"notes.txt", "personal");
+  PortableFolder(failed, "exit-before-frame");
+  std::filesystem::copy_file(fuzevpn_update::CurrentExecutable(), failed / L"fuzevpn_windows.exe");
+  Require(!ReplaceAndRestart(restored, failed, saved, &failure, 10000) &&
+      failure.code == "update_install_failed" && failure.stage == "portable_restart" &&
+      failure.windows_error == ERROR_PROCESS_ABORTED &&
+      ReadText(restored / L"generation.txt") == "previous" &&
+      ReadText(restored / L"notes.txt") == "personal" && !std::filesystem::exists(saved),
+      "early process exit failed to restore the previous folder");
+}
+
+void AgeDirectory(const std::filesystem::path& directory) {
+  HANDLE handle = CreateFileW(directory.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  Require(handle != INVALID_HANDLE_VALUE, "cannot date fixture generation");
+  FILETIME old{};
+  GetSystemTimeAsFileTime(&old);
+  ULARGE_INTEGER time{};
+  time.LowPart = old.dwLowDateTime;
+  time.HighPart = old.dwHighDateTime;
+  time.QuadPart -= 72ull * 60 * 60 * 10000000;
+  old = {time.LowPart, time.HighPart};
+  const bool changed = SetFileTime(handle, &old, nullptr, nullptr) != FALSE;
+  CloseHandle(handle);
+  Require(changed, "cannot age fixture generation");
+}
+void RunPortablePurgeCases(Fixtures* fixtures) {
+  const auto root = fixtures->root() / L"purge";
+  std::filesystem::create_directory(root);
+  const auto stale = root / std::wstring(32, L'a'), active = root / std::wstring(32, L'b');
+  const auto fresh = root / std::wstring(32, L'c'), mixed = root / std::wstring(32, L'd');
+  for (const auto& directory : {stale, active, fresh, mixed}) {
+    std::filesystem::create_directory(directory);
+    WriteText(directory / L"fuzevpn-update.exe", "inactive fixture");
+    WriteText(directory / L"FuzeVPN-Portable.zip", "archive fixture");
+    if (directory != fresh) AgeDirectory(directory);
+  }
+  WriteText(mixed / L"notes.txt", "personal");
+  HANDLE busy = CreateFileW((active / L"fuzevpn-update.exe").c_str(), GENERIC_READ, FILE_SHARE_READ,
+      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  Require(busy != INVALID_HANDLE_VALUE, "failed to pin live helper");
+  HANDLE reading = CreateFileW((active / L"FuzeVPN-Portable.zip").c_str(), GENERIC_READ, FILE_SHARE_READ,
+      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  Require(reading != INVALID_HANDLE_VALUE, "failed to pin live archive");
+  fuzevpn_update::PurgeOldPackages(root, false);
+  CloseHandle(reading);
+  CloseHandle(busy);
+  Require(!std::filesystem::exists(stale) && std::filesystem::exists(active / L"fuzevpn-update.exe") &&
+      std::filesystem::exists(active / L"FuzeVPN-Portable.zip") &&
+      std::filesystem::exists(fresh / L"fuzevpn-update.exe") &&
+      std::filesystem::exists(fresh / L"FuzeVPN-Portable.zip") &&
+      !std::filesystem::exists(mixed / L"FuzeVPN-Portable.zip") &&
+      ReadText(mixed / L"notes.txt") == "personal", "targeted portable cleanup used the wrong generation");
+  fuzevpn_update::PurgeOldPackages(root, false);
+  Require(!std::filesystem::exists(active), "released helper or archive remained after later purge");
+}
 void RunCases(Fixtures* fixtures) {
   using namespace fuzevpn_portable_update;
   Failure failure;
@@ -328,6 +441,12 @@ void RunHelperAttemptCases(Fixtures* fixtures) {
 
 int main(int argc, char** argv) {
   try {
+    if (argc == 2 && std::string_view(argv[1]).rfind("--fuzevpn-portable-ready=", 0) == 0) {
+      if (ReadText(L"generation.txt") != "new") return 2;
+      if (!fuzevpn_portable_update::SignalPortableFirstFrame(argv[1])) return 3;
+      Sleep(500); // Remain alive while the parent consumes the acknowledgement.
+      return 0;
+    }
     if (argc == 5 && std::string(argv[1]) == "--verify-archive") {
       // ZIP integrity/extraction is architecture-independent. Release PE/AOT
       // architecture, signature and manifest audits remain separate checks.
@@ -373,7 +492,9 @@ int main(int argc, char** argv) {
     RunCases(&fixtures);
     RunInventoryCases(&fixtures);
     RunHelperAttemptCases(&fixtures);
-    std::cout << "Portable ZIP security, signed-inventory consistency, helper retries and transaction/rollback cases passed\n";
+    RunPortableLifecycleCases(&fixtures);
+    RunPortablePurgeCases(&fixtures);
+    std::cout << "Portable ZIP, inventory, retries, delayed cleanup, AUDIT-N1 and early-exit rollback passed\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "Portable update tests failed: " << error.what() << '\n';

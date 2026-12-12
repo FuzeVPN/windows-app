@@ -4,6 +4,7 @@ This is a historical record of the 1.0.x qualification campaigns of October
 2026. It is not updated for later versions: the current behaviour is
 described in the other guides, and the 1.3.1 security review and its
 remediation are tracked in [audit-1.3.1-remediation.md](audit-1.3.1-remediation.md).
+For the 1.4.4 functional review, see the [1.4.6 fixes and regression tests](audit-1.4.6-remediation.md).
 
 Release 1.0.11 includes all source corrections below, including storage and
 collection diagnostics and cleanup before updating from a disconnected UI.

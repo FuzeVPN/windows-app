@@ -76,7 +76,8 @@ mixin _ScriptedSessionRoutes on ApiClient {
     if (!upgrade) {
       // A refresh token is never presented with a second request ID: that
       // would be a replay, which revokes the session.
-      expect(
+      // May run while a widget test advances its fake clock with pump().
+      expectSync(
         _requestIdOfRefreshToken.putIfAbsent(token, () => requestId),
         requestId,
       );
@@ -142,6 +143,51 @@ class _NoUpdates extends WindowsUpdateController {
 final _requestId = RegExp(r'^[A-Za-z0-9_-]{43}$');
 
 void main() {
+  testWidgets(
+    'AUDIT-C04 previous server replay cannot hold local sign-out past its deadline',
+    (tester) async {
+      final oldRequest = Completer<Object>();
+      final scripted = _Api()..disk = {};
+      scripted.answers.add(oldRequest.future);
+      final store = SecureStore();
+      final sessions = SessionRenewal(api: scripted, store: store);
+      final expires = DateTime.utc(2099);
+      await store.saveRenewableSession(
+        RenewableSession(tokens: _pair(_access1, _refresh1, expires)),
+      );
+      await const SessionRevocationStore().write([
+        PendingRevocation.classic(_classic, 'q' * 43),
+      ]);
+      final replay = sessions.replayRevocations(force: true);
+      await tester.pump();
+      expect(scripted.sent, hasLength(1));
+      var finished = false;
+      final signOut = sessions.signOut().then((_) {
+        finished = true;
+      });
+      await tester.pump();
+      await tester.pump(
+        SessionRenewal.signOutRevocationWait + const Duration(seconds: 1),
+      );
+      final finishedInTime = finished;
+      final endedInTime = await store.token() == null;
+      final pending = await const SessionRevocationStore().read();
+      oldRequest.complete(_answer(404, 'not_found'));
+      await tester.pump();
+      await replay;
+      await signOut;
+      expect(await store.token(), isNull);
+      expect(pending.map((item) => item.token), [_classic, _refresh1]);
+      expect(scripted.logouts, [_refresh1]);
+      expect(await const SessionRevocationStore().read(), isEmpty);
+      expect(
+        (finishedInTime, endedInTime),
+        (true, true),
+        reason: 'One previous server request delayed the local sign-out beyond the advertised budget.',
+      );
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late Map<String, String> disk;
@@ -604,6 +650,51 @@ void main() {
   });
 
   group('sign-out', () {
+    testWidgets(
+      'a slow renewal leaves the same pending request for later sign-out',
+      (tester) async {
+        storeRenewable(_pair(_access1, _refresh1, now));
+        final stalled = Completer<Object>();
+        final rotated = _pair(
+          _access2,
+          _refresh2,
+          now.add(const Duration(hours: 1)),
+        );
+        api.answers.addAll([stalled.future, rotated]);
+        final sessions = renewal();
+        final rotating = sessions.accessToken();
+        await tester.pump();
+        final requestId = api.sent.single.requestId;
+        final queued = sessions.retryToken(_access1);
+        await tester.pump();
+        var ended = false;
+        final leaving = sessions
+            .signOut(elapsed: const Duration(seconds: 8))
+            .then((_) {
+              ended = true;
+            });
+        await tester.pump(const Duration(seconds: 1));
+        expect(ended, isFalse);
+        await tester.pump(const Duration(seconds: 1));
+        expect(ended, isTrue);
+        expect(await SecureStore().token(), isNull);
+        final pending = (await const SessionRevocationStore().read()).single;
+        expect(pending.renewsFirst, isTrue);
+        expect(pending.requestId, requestId);
+        expect(pending.token, _refresh1);
+        stalled.complete(rotated);
+        await tester.pump();
+        await rotating;
+        await queued;
+        await leaving;
+        expect(await SecureStore().token(), isNull);
+        await sessions.replayRevocations(force: true);
+        expect(api.sent.map((item) => item.requestId), [requestId, requestId]);
+        expect(api.logouts, [_refresh2]);
+        expect(disk, isEmpty);
+      },
+    );
+
     test(
       'ends the server session with the refresh token, best effort',
       () async {

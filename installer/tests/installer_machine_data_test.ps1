@@ -31,11 +31,17 @@ Assert ($null -ne $remove -and $remove.DllEntry -eq 'RemoveMachineData' -and $re
 Assert ($sequence['RemoveMachineData'].After -eq 'CommitMaintenance' -and
         $sequence['RemoveMachineData'].Condition -eq 'NOT UPGRADINGPRODUCTCODE AND REMOVE="ALL"') 'Machine data and the ovpn-dco adapter are removed only by an explicit full uninstall, never by an upgrade.'
 
-$report = $actions['ReportUninstallRestart']
-Assert ($null -ne $report -and $report.DllEntry -eq 'ReportUninstallRestart' -and $report.Return -eq 'ignore' -and
-        $report.GetAttribute('Execute') -in @('', 'immediate')) 'The ovpn-dco restart must be reported by an immediate action that never fails the uninstall.'
-Assert ($sequence['ReportUninstallRestart'].After -eq 'InstallFinalize' -and
-        $sequence['ReportUninstallRestart'].Condition -eq 'NOT UPGRADINGPRODUCTCODE AND REMOVE="ALL"') 'The pending restart is reported after InstallFinalize of an explicit full uninstall.'
+$report = $actions['ReportDriverRestart']
+Assert ($null -ne $report -and $report.DllEntry -eq 'ReportDriverRestart' -and $report.Return -eq 'ignore' -and
+        $report.GetAttribute('Execute') -in @('', 'immediate')) 'The driver restart must be reported by an immediate action.'
+Assert ($sequence['ReportDriverRestart'].After -eq 'InstallFinalize' -and
+        $sequence['ReportDriverRestart'].Condition -eq 'NOT UPGRADINGPRODUCTCODE') 'Final restart reporting must cover installation, upgrade, repair and explicit uninstall, skipping only removal of the old product on upgrade.'
+
+$startup = $actions['RemoveStartupEntry']
+Assert ($null -ne $startup -and $startup.DllEntry -eq 'RemoveStartupEntry' -and $startup.Execute -eq 'commit' -and
+        $startup.Impersonate -eq 'yes' -and $startup.Return -eq 'ignore') 'Only clean the calling user profile after successful removal.'
+Assert ($sequence['RemoveStartupEntry'].After -eq 'RemoveMachineData' -and
+        $sequence['RemoveStartupEntry'].Condition -eq 'NOT UPGRADINGPRODUCTCODE AND REMOVE="ALL"') 'An upgrade must preserve the startup preference.'
 
 # Audit M3: an outdated ovpn-dco binding is upgraded at install time, as
 # SYSTEM, once the files are in place, without ever failing the install.
@@ -45,7 +51,7 @@ Assert ($null -ne $upgrade -and $upgrade.DllEntry -eq 'UpgradeDcoDriver' -and $u
 Assert ($sequence['UpgradeDcoDriver'].After -eq 'InstallFiles' -and
         $sequence['UpgradeDcoDriver'].Condition -eq 'NOT UPGRADINGPRODUCTCODE AND NOT (REMOVE="ALL")') 'The ovpn-dco upgrade runs after InstallFiles on every install, repair and upgrade, never on uninstall.'
 
-foreach ($name in @('PrepareMachineData', 'RemoveMachineData', 'UpgradeDcoDriver')) {
+foreach ($name in @('PrepareMachineData', 'RemoveMachineData', 'UpgradeDcoDriver', 'RemoveStartupEntry')) {
   $property = $package.SelectSingleNode("//*[local-name()='Property' and @Id='$name']")
   Assert ($null -ne $property -and $property.Hidden -eq 'yes') "The $name transaction data must stay out of MSI logs."
 }
@@ -68,12 +74,15 @@ foreach ($id in @('MachineDataFolder', 'MachineUpdateFolder', 'ProtectedMachineD
 }
 
 $actionsSource = [IO.File]::ReadAllText((Join-Path $installerRoot 'custom_actions.cpp'))
-foreach ($name in @('PrepareMachineData', 'RemoveMachineData', 'UpgradeDcoDriver')) {
+foreach ($name in @('PrepareMachineData', 'RemoveMachineData', 'UpgradeDcoDriver', 'RemoveStartupEntry')) {
   Assert ($actionsSource.Contains('L"' + $name + '"')) "InitializeMaintenance must pass transaction data to $name."
   Assert ($actionsSource -match "__stdcall $name\(MSIHANDLE install\)") "Missing exported custom action: $name"
 }
-Assert ($actionsSource -match '__stdcall ReportUninstallRestart\(MSIHANDLE install\)') 'Missing exported custom action: ReportUninstallRestart'
-Assert ($actionsSource.Contains('RecordUninstallRestart()') -and $actionsSource.Contains('MSIRUNMODE_REBOOTATEND')) 'A restart needed by the ovpn-dco removal must be recorded and reported.'
+Assert ($actionsSource -match '__stdcall ReportDriverRestart\(MSIHANDLE install\)') 'Missing exported custom action: ReportDriverRestart'
+Assert ($actionsSource.Contains('RecordRestart(driver_restart::kInstaller)') -and
+        $actionsSource.Contains('driver_restart::RecordUpgrade(restart, previous, RecordRestart)') -and
+        $actionsSource.Contains('driver_restart::ReportPending(install, RestartStatus, MsiSetMode')) 'Driver removal and upgrade restarts must both reach Windows Installer.'
+Assert ($actionsSource.Contains('RegOpenCurrentUser(') -and $actionsSource.Contains('fuzevpn_startup::Remove(user, command)')) 'Remove the matching startup command only in the calling profile.'
 $prepareBody = [regex]::Match($actionsSource, '(?s)__stdcall PrepareMachineData\(MSIHANDLE install\) \{(.*?)\r?\n\}').Groups[1].Value
 Assert ($prepareBody -ne '' -and $prepareBody.Contains('EnsureProtectedDirectory(') -and -not ($prepareBody -match 'Fail(Code)?\(')) 'PrepareMachineData must create the roots by handle and never fail the installation.'
 Assert ($actionsSource.Contains('fuzevpn::dco::RemoveForUninstall(')) 'Uninstall must remove the ovpn-dco adapter through the shared routine.'

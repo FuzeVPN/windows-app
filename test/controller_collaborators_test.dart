@@ -66,10 +66,11 @@ class _Store extends SecureStore {
 
 class _Window extends WindowBridge {
   const _Window(this.name);
-  final String name;
+  final String? name;
 
   @override
-  Future<String> deviceName() async => name;
+  Future<String> deviceName() async =>
+      name ?? (throw StateError('Window bridge unavailable'));
 }
 
 VpnDevice _device(String id, int day) => VpnDevice(
@@ -198,8 +199,11 @@ void main() {
       );
       expect(
         await DeviceRegistry(window: const _Window(' ')).name(),
-        'FuzeVPN 1.0.1 -- Windows',
+        'FuzeVPN -- Windows',
       );
+      final unavailable = DeviceRegistry(window: const _Window(null));
+      expect(await unavailable.name(), 'FuzeVPN -- Windows');
+      expect(await unavailable.name(), WindowBridge.fallbackDeviceName);
     });
   });
 

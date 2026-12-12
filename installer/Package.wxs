@@ -43,6 +43,7 @@
     <Property Id="RollbackMaintenance" Hidden="yes" />
     <Property Id="PrepareMachineData" Hidden="yes" />
     <Property Id="RemoveMachineData" Hidden="yes" />
+    <Property Id="RemoveStartupEntry" Hidden="yes" />
     <Property Id="UpgradeDcoDriver" Hidden="yes" />
     <Icon Id="FuzeVpnIcon" SourceFile="$(var.ReleaseDir)\fuzevpn_tray.ico" />
     <Binary Id="InstallerActions" SourceFile="$(var.CustomActionDll)" />
@@ -67,9 +68,11 @@
          protected machine data and the portable-engine cache. Commit phase:
          rollback could not restore them; failures are logged, never fatal. -->
     <CustomAction Id="RemoveMachineData" BinaryRef="InstallerActions" DllEntry="RemoveMachineData" Execute="commit" Impersonate="no" Return="ignore" HideTarget="yes" />
-    <!-- Commit actions cannot call MsiSetMode: a restart the ovpn-dco removal
-         needs is recorded by RemoveMachineData and reported here (3010). -->
-    <CustomAction Id="ReportUninstallRestart" BinaryRef="InstallerActions" DllEntry="ReportUninstallRestart" Execute="immediate" Return="ignore" />
+    <!-- Only the initiating user's own Run value, on successful removal. -->
+    <CustomAction Id="RemoveStartupEntry" BinaryRef="InstallerActions" DllEntry="RemoveStartupEntry" Execute="commit" Impersonate="yes" Return="ignore" HideTarget="yes" />
+    <!-- Report both driver upgrade and removal restarts after commit (3010).
+         The deferred and commit actions cannot call MsiSetMode. -->
+    <CustomAction Id="ReportDriverRestart" BinaryRef="InstallerActions" DllEntry="ReportDriverRestart" Execute="immediate" Return="ignore" />
     <!-- Audit M3: once the new files are installed, an ovpn-dco adapter still
          bound to an older same-ABI package moves to the bundled one, without
          waiting for the (on-demand) service or an OpenVPN connection. Best
@@ -85,7 +88,8 @@
       <Custom Action="CommitMaintenance" Before="InstallFinalize" Condition="NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PrepareMachineData" Before="CreateFolders" Condition="NOT UPGRADINGPRODUCTCODE AND NOT (REMOVE=&quot;ALL&quot;)" />
       <Custom Action="RemoveMachineData" After="CommitMaintenance" Condition="NOT UPGRADINGPRODUCTCODE AND REMOVE=&quot;ALL&quot;" />
-      <Custom Action="ReportUninstallRestart" After="InstallFinalize" Condition="NOT UPGRADINGPRODUCTCODE AND REMOVE=&quot;ALL&quot;" />
+      <Custom Action="RemoveStartupEntry" After="RemoveMachineData" Condition="NOT UPGRADINGPRODUCTCODE AND REMOVE=&quot;ALL&quot;" />
+      <Custom Action="ReportDriverRestart" After="InstallFinalize" Condition="NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="UpgradeDcoDriver" After="InstallFiles" Condition="NOT UPGRADINGPRODUCTCODE AND NOT (REMOVE=&quot;ALL&quot;)" />
     </InstallExecuteSequence>
     <InstallUISequence>

@@ -11,6 +11,8 @@ client; the hosted FuzeVPN API and VPN servers are separate services.
 | Privileged broker | `fuzevpn_service` target | Restricted native commands for installed mode |
 | Portable helper | `fuzevpn_runtime` target | Privileged runtime for portable mode |
 | Update helper | `fuzevpn_update` target | Validated package handoff and portable replacement |
+| WireGuard tunnel host | `fuzevpn_tunnel` target | Hosts the embedded WireGuard tunnel service |
+| AmneziaWG engine | `windows/amneziawg/` and `fuzevpn_amneziawg` target | Separate Go process using Wintun |
 | Installer and maintenance | `installer/` | WiX packages, installation checks and cleanup |
 
 The interface ordinarily runs without administrator privileges. Installed mode
@@ -18,6 +20,11 @@ uses a Windows service for privileged work; portable mode starts the helper
 through elevation. Native boundaries validate the installation or distribution
 mode, callers and operation inputs. Runtime package signatures and architecture
 checks are part of production distribution policy.
+
+The broker starts `fuzevpn-amneziawg.exe` for AmneziaWG connections. This
+process uses `wintun.dll`. The client tracks the active protocol separately
+even though AmneziaWG and WireGuard share a native channel. See
+[diagnostics](diagnostics.md) for the protocol values sent to the v1 API.
 
 OpenVPN 3 Core is compiled into the GUI and broker. WireGuard's embeddable
 service and official WireGuardNT runtime are loaded as separate libraries;
@@ -50,13 +57,14 @@ cannot make the service spin (`broker_pipe_listener.h`). After caller
 authentication a client has 5 s to send its request and 10 s to read the
 answer. A separate cancellation pipe, with the same access control and caller
 checks, lets the owner of an in-flight connection (or an elevated
-administrator) cancel it; both engines stop waiting and return
+administrator) cancel it. A cancelled connection returns
 `connection_cancelled` while the prepared protection stays in place.
 
 The UI image check alone cannot prove that the UI is not controlled by another
 program running as the same user. The service therefore checks every
-`wireguard.connect` and `openvpn.importAndConnect` itself: full tunnel only,
-resolvers carried by the tunnel, no local or link-local endpoint. Verification
+`wireguard.connect`, `wireguard.connectAmneziaWg` and `openvpn.importAndConnect`
+request itself. The checks require a full tunnel, resolvers carried by the
+tunnel and an endpoint outside local and link-local networks. Verification
 of a configuration signed by the API is implemented but stays disabled until
 the backend signs configurations. See
 [server authorization](server-authorization.md) for the checks and the backend
@@ -85,6 +93,13 @@ public key (a machine root) and the Artifact Signing identity-validation EKU.
 Their revocation status must be known; offline, the update is postponed rather
 than installed. The integrated updater disconnects the VPN and lifts the kill
 switch before it starts the installer, and says so in its confirmation dialog.
+
+For portable updates initiated by 1.4.6, the update helper keeps the old
+directory and waits for the replacement UI to render its first frame.
+An early exit triggers a rollback attempt. If the new process is still alive
+after 90 seconds without confirmation, both directories remain available.
+The [first upgrade from older helpers](distribution.md#first-upgrade-from-an-earlier-portable-helper)
+requires a separate manual transition.
 
 The elevated portable helper reads its manifest from its own in-memory image
 and checks that the file it pinned is the running image. Its locks live in a

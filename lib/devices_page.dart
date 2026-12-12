@@ -249,8 +249,10 @@ class _DeviceRow extends StatelessWidget {
                       .tr('Ajouté le {date}')
                       .replaceAll(
                         '{date}',
-                        MaterialLocalizations.of(context)
-                            .formatMediumDate(device.createdAt!.toLocal()),
+                        formatAppDate(
+                          device.createdAt!,
+                          Localizations.localeOf(context),
+                        ),
                       ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,

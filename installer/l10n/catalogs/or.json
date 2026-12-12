@@ -72,7 +72,7 @@
   "msi.WindowsX64": "ଏହି ସ୍ଥାପକ ପାଇଁ Windows {Architecture} ଆବଶ୍ୟକ। ଆପଣଙ୍କ କମ୍ପ୍ୟୁଟର ପାଇଁ ଉପଯୁକ୍ତ ପ୍ୟାକେଜ୍ ବାଛନ୍ତୁ।",
   "msi.Rollback": "FuzeVPN ସୁରକ୍ଷିତ ଭାବେ ସ୍ଥାପନ କିମ୍ବା ହଟାଇବା ପାଇଁ Windows Installer ର ପୁନରୁଦ୍ଧାର ସକ୍ରିୟ ହେବା ଆବଶ୍ୟକ।",
   "msi.ServiceDisplayName": "FuzeVPN — VPN ସେବା",
-  "msi.ServiceDescription": "କେବଳ FuzeVPN ର WireGuard ଏବଂ OpenVPN ଟନେଲ ପରିଚାଳନା କରେ।",
+  "msi.ServiceDescription": "FuzeVPN ର ଟନେଲ ପରିଚାଳନା କରେ।",
   "native.1": "FuzeVPN ସ୍ଥାପିତ, କିନ୍ତୁ ଏହାର ସେବା ପୁନଃଚାଲୁ ହୋଇଥିବା ନିଶ୍ଚିତ କରିନାହିଁ। ଆପ୍ ମରାମତି ପାଇଁ ସ୍ଥାପନ ପୁଣି ଚଲାନ୍ତୁ।",
   "native.2": "Windows ସଂସ୍କରଣ କିମ୍ବା ଆର୍କିଟେକ୍ଚର ଯାଞ୍ଚ କରିହେଲା ନାହିଁ। ସ୍ଥାପନ ଲଗ୍ ଦେଖନ୍ତୁ।",
   "native.3": "FuzeVPN ପାଇଁ Windows 10 କିମ୍ବା Windows 11 ଆବଶ୍ୟକ।",

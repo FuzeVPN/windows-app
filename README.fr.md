@@ -2,9 +2,9 @@
 
 [English](README.md) · [Versions](https://github.com/FuzeVPN/windows-app/releases) · [Site](https://fuzevpn.com)
 
-FuzeVPN est un client VPN Windows développé avec Flutter et C++ natif. Il prend
-en charge Windows 10 et 11 sur x64 et ARM64, WireGuard et OpenVPN, une version
-installée et une version portable, ainsi qu'une interface traduite en 70 langues.
+FuzeVPN est un client VPN pour Windows 10 et 11 sur x64 et ARM64. Les sources
+actuelles prennent en charge WireGuard, OpenVPN et AmneziaWG. Les versions
+installée et portable proposent une interface en 70 langues.
 La connexion au service FuzeVPN nécessite un compte FuzeVPN et un abonnement
 éligible. La publication de ce client n'inclut pas le serveur du service.
 
@@ -24,16 +24,22 @@ ZIP portables. Choisissez l'architecture de votre installation Windows.
 Conservez le dossier portable complet, notamment ses notices, licences et
 pilotes. Vérifiez les téléchargements avec les empreintes fournies.
 
-La branche prise en charge est 1.3.x (voir [SECURITY.md](SECURITY.md)). Elle
-ajoute aux fonctions ci-dessus le tunnel fractionné par adresses IP, le
-bloqueur de publicités DNS du compte, le volume de trafic pendant la
-connexion, les filtres d’emplacements, la connexion au compte depuis le
-navigateur et le diagnostic complet. Les sources postérieures à 1.3.1
-contiennent aussi les corrections de l’audit de sécurité de 1.3.1 : kill
-switch étendu au trafic transféré (WSL2, Hyper-V, partage de connexion),
-confinement au tunnel sans kill switch, contrôle des serveurs par le service
-Windows, libération sur poste partagé et dépendances mises à jour. Voir
-[l’état des corrections](docs/audit-1.3.1-remediation.md).
+> **Vous utilisez une copie portable 1.4.4 ou de version inconnue ?**
+> Déconnectez le VPN et quittez le client. Sauvegardez vos fichiers personnels
+> hors du dossier de l’application, puis extrayez le ZIP vérifié dans un
+> nouveau dossier vide. Gardez l’ancienne copie. Son programme de mise à jour
+> peut supprimer des fichiers avant le démarrage de la nouvelle version.
+> Suivez la [procédure de première mise à jour](docs/distribution.md#first-upgrade-from-an-earlier-portable-helper).
+
+## Changements dans les sources 1.4.6
+
+Le client conserve l’emplacement choisi quand la liste des serveurs est
+temporairement indisponible. Se réidentifier pour consulter son compte ne
+déclenche plus de connexion VPN. Un changement de protocole annule la reprise
+en attente. Les mises à jour portables lancées depuis la 1.4.6 conservent
+l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
+Consultez le [suivi des corrections et des tests](docs/audit-1.4.6-remediation.md)
+et la [liste des versions prises en charge](SECURITY.md#supported-versions).
 
 Les sources actuelles incluent aussi le tunnel fractionné par domaine pour
 WireGuard et OpenVPN, et le mode **IPv4 uniquement** pour les trois protocoles
@@ -84,6 +90,7 @@ architectures, la réutilisation hors ligne, les tests et les règles des paquet
 | [Localisation](docs/localization.md) | Catalogues, génération et contrôles des traductions |
 | [Licences](LICENSING.md) | Périmètre MPL-2.0, licences tierces, tags de sources et marques |
 | [Corrections de l’audit 1.3.1](docs/audit-1.3.1-remediation.md) | État de chaque constat de l’audit de sécurité de 1.3.1 |
+| [Correctifs 1.4.6](docs/audit-1.4.6-remediation.md) | Audit fonctionnel 1.4.4, tests de régression et transition depuis une ancienne copie portable |
 
 Consultez [CONTRIBUTING.md](CONTRIBUTING.md) avant de contribuer et
 [SECURITY.md](SECURITY.md) pour signaler une vulnérabilité en privé.

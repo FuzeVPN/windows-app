@@ -49,7 +49,14 @@ class AppPreferences {
   String? securitySettingsError;
   String? ipv4OnlySettingsError;
   String? splitTunnelSettingsError;
-  String? experienceSettingsError;
+  String? settingsPageError;
+  String? locationSettingsError;
+  String? get experienceSettingsError =>
+      locationSettingsError ?? settingsPageError;
+  set experienceSettingsError(String? value) {
+    settingsPageError = value;
+    locationSettingsError = null;
+  }
 
   /// Writes reserved and not yet durable: no connection starts meanwhile.
   int experienceWritesPending = 0;
@@ -214,8 +221,9 @@ class AppPreferences {
   Future<bool> persistExperience(
     Future<void> Function() write,
     void Function() commit,
-    String failureMessage,
-  ) async {
+    String failureMessage, {
+    bool locationPreference = false,
+  }) async {
     experienceWritesPending++;
     _notify();
     var saved = false;
@@ -228,7 +236,11 @@ class AppPreferences {
         saved = true;
       } catch (_) {
         if (_isDisposed()) return;
-        experienceSettingsError = failureMessage;
+        if (locationPreference) {
+          locationSettingsError = failureMessage;
+        } else {
+          experienceSettingsError = failureMessage;
+        }
       }
       _notify();
     });
@@ -353,20 +365,19 @@ class AppPreferences {
   }
 
   Future<void> toggleFavorite(Location location) async {
-    final previous = {...favoriteLocationIds};
-    if (!favoriteLocationIds.add(location.id)) {
-      favoriteLocationIds.remove(location.id);
-    }
-    experienceSettingsError = null;
-    _notify();
-    try {
-      await _store.saveFavoriteLocationIds(favoriteLocationIds);
-    } catch (_) {
-      favoriteLocationIds = previous;
-      experienceSettingsError =
-          'Ce favori n’a pas pu être enregistré sur cet ordinateur.';
-      _notify();
-    }
+    // Apply each click to the last durable set. An older failed write must
+    // never roll a later successful change back in the directory.
+    late final Set<String> next;
+    await persistExperience(
+      () {
+        next = {...favoriteLocationIds};
+        if (!next.add(location.id)) next.remove(location.id);
+        return _store.saveFavoriteLocationIds(next);
+      },
+      () => favoriteLocationIds = next,
+      'Ce favori n’a pas pu être enregistré sur cet ordinateur.',
+      locationPreference: true,
+    );
   }
 
   /// Keeps the five most recent locations, best effort.

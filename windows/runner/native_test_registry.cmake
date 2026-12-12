@@ -11,6 +11,10 @@ function(fuzevpn_add_native_test name target)
   if(NOT target_type STREQUAL "EXECUTABLE")
     message(FATAL_ERROR "Native test ${name} must reference an executable target.")
   endif()
+  # An executable exporting a fixture symbol also produces an import library
+  # and .exp under MSVC. Keep all three out of the installation directory.
+  set_target_properties("${target}" PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
   add_test(NAME "${name}" COMMAND "${target}" ${ARGN})
   set_tests_properties("${name}" PROPERTIES
     FUZEVPN_NATIVE_REGISTERED TRUE FUZEVPN_NATIVE_TARGET "${target}")

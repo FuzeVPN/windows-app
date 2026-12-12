@@ -1703,7 +1703,7 @@ void AmneziaWgTransport() {
 // W-EnginePermit: the VPN transport exception admits only the endpoints of the
 // connection being established or kept, updated with the other runtime
 // exceptions; bootstrap DNS stays apart.
-void EngineTransport() {
+void EngineTransport(const std::filesystem::path& module_path) {
   const wchar_t kTunnelHost[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-tunnel.exe";
   const auto udp = [](const wchar_t* app, const char* address, UINT16 port, bool inbound = false) {
     return From(app, To(address, port, IPPROTO_UDP, inbound));
@@ -1860,7 +1860,8 @@ void EngineTransport() {
   pending_transport = attempt_transport = established_transport = {};
 
   // The OpenVPN profile the core receives uses that single remote and port.
-  std::ifstream source(std::filesystem::path(__FILE__).parent_path() / ".." / "runner" / "openvpn_core_module.cpp");
+  std::ifstream source(module_path);
+  Check(source.good(), "openvpn_core_module.cpp not found");
   const std::string text((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
   Check(text.find("proto udp4\\nremote \" + a.endpoint + \" " + std::to_string(kOpenVpnTransportPort) + "\\n") !=
             std::string::npos && text.find("remote-random") == std::string::npos,
@@ -2103,8 +2104,9 @@ void PendingOwnership() {
 }
 }  // namespace capture
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
   using namespace capture;
+  Check(argc == 2, "expected path to openvpn_core_module.cpp");
   fuzevpn_network_failure::Clear();
   std::thread diagnostic_worker([] {
     fuzevpn_network_failure::Capture(fuzevpn_network_failure::Stage::filter_enum_create,
@@ -2542,7 +2544,7 @@ int main() {
   DescriptorScope();
   PendingOwnership();
   HostInternalServices();
-  EngineTransport();
+  EngineTransport(argv[1]);
   AmneziaWgTransport();
   std::cout << "Production network filter construction tests passed (no packets or WFP changes)\n";
   return EXIT_SUCCESS;

@@ -7,6 +7,7 @@
 #include "privileged_broker.h"
 #include "wireguard_endpoint.h"
 #include <filesystem>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -79,6 +80,13 @@ std::string Line(std::string_view fields) {
   return "2026-10-05T20:12:11.932Z " + std::string(fields) + "\r\n";
 }
 void ParserChecks() {
+  const auto local_only = SanitizeNativeDiagnosticTail(
+      Line("area=split_tunnel_domains event=attach_started owner=wireguard mode=exclude domain_count=2") +
+      Line("area=split_tunnel_domains event=attach_failed owner=openvpn reason=nrpt_write_failed") +
+      Line("area=broker event=connection_failed code=50"));
+  Check(Integer(local_only, "discarded_lines") == 2 && Events(local_only).size() == 1 &&
+      Text(std::get<Map>(Events(local_only)[0]), "area") == "broker",
+      "domain resolver records stay local until the server vocabulary supports them");
   const auto normal = SanitizeNativeDiagnosticTail(
       Line("area=broker event=connection_failed code=50") +
       Line("area=broker event=response_acknowledged") +
@@ -243,6 +251,31 @@ void ServiceChecks() {
       Integer(service, "configuration_win32_error") == ERROR_ACCESS_DENIED &&
       manager_access == SC_MANAGER_CONNECT, "minimal read permissions preserve status when config denied");
 }
+void LocalGenerationChecks() {
+  // The reader for collection 1 completes after the caller has abandoned it.
+  // A separate stale observation simulates a five-second reader without
+  // making this isolated test wait for a real deadline.
+  bool stale = true;
+  AsyncSnapshot<LocalObservation> cache([&](const auto& request) {
+    const bool late = request.user == "3" && std::exchange(stale, false);
+    const auto tick = GetTickCount64();
+    return LocalObservation{late ? tick - 5000 : tick,
+        {{Value("collection_pending"), Value(false)},
+         {Value("state"), Value(request.user == "1" || late ? "stopped" : "running")}}};
+  });
+  Check(Flag(PollLocalDiagnostics(cache, 1), "collection_pending"), "first collection starts");
+  for (const int id : {2, 3}) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    Map response;
+    do {
+      response = PollLocalDiagnostics(cache, id);
+      if (!Flag(response, "collection_pending")) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < end);
+    Check(!Flag(response, "collection_pending") && Text(response, "state") == "running",
+          "only a fresh result for this collection is consumed");
+  }
+}
 void PartialCollectionChecks() {
   const auto valid = [] { return Map{{Value("fixture"), Value(true)}}; };
   for (unsigned failed = 0; failed < 4; ++failed) {
@@ -285,6 +318,7 @@ int wmain(int argc, wchar_t** argv) {
   try {
     Check(argc == 2, "isolated fixture directory required");
     ParserChecks(); WireGuardSnapshotChecks(); ServiceChecks(); PartialCollectionChecks();
+    LocalGenerationChecks();
     FileChecks(argv[1]);
     std::cout << "native local diagnostics: parser, privacy, bounds, automatic SCM evidence passed\n";
     return 0;

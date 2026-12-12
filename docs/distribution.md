@@ -3,9 +3,9 @@
 FuzeVPN supports installed and portable Windows distributions for x64 and ARM64.
 See [building signed releases](releasing.md) for the complete production procedure.
 Each release provides one EXE, one MSI and one portable ZIP per architecture.
-The supported line is 1.3.x ([SECURITY.md](../SECURITY.md)). Releases from the
-first version after 1.3.1 onwards are built from an annotated source tag
-`v<version>`; [LICENSING.md](../LICENSING.md) lists the earlier releases that
+Check [supported versions](../SECURITY.md#supported-versions) for the release
+policy. Releases after 1.3.1 are built from an annotated source tag
+`v<version>`. [LICENSING.md](../LICENSING.md) lists the earlier releases that
 have no tag. The initial 1.0.6 source snapshot and its original signed
 packages remain available separately.
 
@@ -71,17 +71,65 @@ manifest for a portable package. Portable replacement requires a filesystem
 with persistent access-control lists, such as NTFS or ReFS; on other supported
 storage, close the app and replace the extracted folder manually.
 
-After a successful portable update, the helper deletes the
-`.FuzeVPN-backup-<nonce>` copy of the previous version (by handle, without
-following links); the copy is kept only when the update fails.
+### First upgrade from an earlier portable helper
+
+The helper in the **running** copy performs the replacement. In particular,
+the original 1.4.4 source at `927decc` deletes the old directory after a
+successful launch. Shipping a new helper inside the incoming ZIP cannot
+change that first replacement. Use a manual transition for copies running
+that behavior or when the helper version is unknown. Use the same procedure
+on FAT and exFAT.
+
+1. Disconnect, quit the old copy and wait for cleanup to finish. Copy any
+   added or edited files to a separate location outside the application tree.
+2. Verify the complete ZIP for your Windows architecture and extract it to
+   a new empty directory. Keep the old directory in place.
+3. Launch the new copy, confirm that it opens and that your preferences are
+   available. Check the saved files before retiring the old directory.
+
+For release qualification, perform those steps with an old copy containing
+a text file, a nested personal directory and an edited file. Check their
+contents in the original folder. Announce the manual transition before
+offering portable updates to affected builds. If the update service cannot
+distinguish old helpers, hold the portable feed for those clients until
+the manual migration path is in place.
+
+### Subsequent portable updates
+
+Starting with 1.4.6, the running helper keeps the entire previous directory
+as a sibling named
+`.FuzeVPN-backup-<nonce>`, including additions and edits. It can take as much
+disk space as the previous copy. Review and remove old backups manually when
+you no longer need them. Cleanup of inactive temporary helpers and leftover
+ZIP downloads runs separately at the next update after 48 hours.
+
+If the frontend refuses to quit or is still open after 90 seconds, the helper
+abandons the candidate and the frontend can retry. After replacement the new
+frontend acknowledges its first rendered frame. If it exits before then, the
+helper attempts to restore and relaunch the previous copy. If the new process
+is still running without confirmation after 90 seconds, the helper reports
+the failure and leaves both folders intact. Close the app before restoring
+the backup manually.
+
+### Installed application maintenance
+
+Setup asks the application in the target directory to exit before replacing
+its files. Launching it during that wait exits immediately. After an
+interrupted installation the window can still open for diagnostics, while
+the VPN remains unavailable. Running a repair starts a new transaction and
+asks the window to close again.
 
 A full uninstall removes the service, `%ProgramData%\FuzeVPN`,
 `%ProgramData%\FuzeVPN-Updates`, `%ProgramFiles%\FuzeVPN Runtime` when they
 are trusted and not in use, and the ovpn-dco adapters FuzeVPN created. It
 deletes unused ovpn-dco driver packages when no other OpenVPN product is
 registered, and otherwise only vulnerable ones (older than 2.8.14) that have a
-safe replacement. It returns 3010 when the driver removal needs a restart. Portable copies are user folders and are not
-touched.
+safe replacement. Installation, upgrade, repair and removal report code 3010
+when the driver needs Windows to restart. OpenVPN remains unavailable while
+its driver restart is pending. A successful full uninstall also removes
+the invoking user's FuzeVPN startup command if it still points at the removed
+executable. Other accounts, portable copies and changed commands are left
+alone. Upgrades and repairs preserve the startup preference.
 
 Public release publication and the live update API are separate actions.
 Uploading files to GitHub does not change the hosted update service.

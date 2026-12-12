@@ -16,6 +16,9 @@ enum VpnNotificationEvent {
   /// window may be hidden.
   cancelledWhileBlocked,
 
+  /// A requested stop left a tunnel running or could not be confirmed.
+  stopFailed,
+
   /// A stop on purpose (Disconnect, sign-out) failed and the VPN's
   /// protections keep blocking Internet access: the user must try again.
   stopFailedWhileBlocked,
@@ -40,13 +43,17 @@ VpnNotificationEvent? vpnNotificationEventFor({
   bool cancelled = false,
 }) {
   if (!initialized || !enabled || previous == current) return null;
+  if (intentional && previous == VpnStatus.disconnecting) {
+    return switch (current) {
+      VpnStatus.connected || VpnStatus.error => VpnNotificationEvent.stopFailed,
+      VpnStatus.blocked => VpnNotificationEvent.stopFailedWhileBlocked,
+      _ => null,
+    };
+  }
   if (current == VpnStatus.connected) {
     return VpnNotificationEvent.connected;
   }
   if (intentional) {
-    if (current == VpnStatus.blocked && previous == VpnStatus.disconnecting) {
-      return VpnNotificationEvent.stopFailedWhileBlocked;
-    }
     if (current == VpnStatus.disconnected ||
         current == VpnStatus.disconnecting ||
         current == VpnStatus.blocked) {

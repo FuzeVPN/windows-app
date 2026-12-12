@@ -15,6 +15,48 @@ import 'support/audit_fixtures.dart' as audit;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final (initial, updates, stop, expectedCalls) in const [
+    (false, [false], false, 0),
+    (false, [true], false, 0),
+    (true, [true], false, 1),
+    (true, [false], false, 0),
+    (true, [false, true], false, 0),
+    (true, [true], true, 0),
+  ]) {
+    testWidgets(
+      'AUDIT-R5 offline launch with auto-connect $initial then $updates, stop=$stop',
+      (tester) async {
+        final api = audit.ProbeApi()..offline = true;
+        final store = _AuditLaunchStore()..autoConnect = initial;
+        final window = audit.ProbeWindow();
+        final wg = audit.ProbeWireGuard();
+        final controller = audit.makeController(
+          api: api,
+          store: store,
+          window: window,
+          wg: wg,
+        );
+        try {
+          await controller.initialize();
+          expect(controller.profile, isNull);
+          expect(controller.autoConnectOnLaunch, initial);
+          controller.automaticReconnectEnabled = false;
+          for (final value in updates) {
+            await controller.setAutoConnectOnLaunch(value);
+            expect(controller.autoConnectOnLaunch, value);
+          }
+          if (stop) await controller.disconnectVpn();
+          api.offline = false;
+          await window.listener!(WindowsConnectivityEvent.networkAvailable);
+          expect(controller.profile, audit.account);
+          expect(wg.connectCalls, expectedCalls);
+        } finally {
+          controller.dispose();
+        }
+      },
+    );
+  }
+
   for (final failPersistence in [false, true]) {
     test(
       'server change keeps WFP throughout pending storage (failure=$failPersistence)',
@@ -292,4 +334,9 @@ class _TrackingLoginApi extends audit.ProbeApi {
     loginCalls++;
     return const AuthSession(accessToken: 'synthetic-only');
   }
+}
+
+class _AuditLaunchStore extends audit.ProbeStore {
+  @override
+  Future<void> saveAutoConnectOnLaunch(bool value) async => autoConnect = value;
 }

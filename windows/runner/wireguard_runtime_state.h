@@ -49,21 +49,29 @@ class WireGuardPeerHealth {
     if (!current.handshake) return false;
     if (!initialized_ || current.handshake != previous_.handshake ||
         current.rx != previous_.rx || current.tx < previous_.tx) {
-      pending_ = false;
-      pending_since_ = 0;
-    } else if (current.tx > previous_.tx && !pending_) {
-      pending_ = true;
-      pending_since_ = now_ms;
+      pending_ = stalled_ = false;
+    } else if (!stalled_) {
+      // Allow two 25 s keepalive intervals plus sampling jitter. A longer
+      // pause ends this run of traffic, even if the next sample has new TX.
+      if (pending_ && now_ms - last_send_ > 60000) pending_ = false;
+      if (current.tx > previous_.tx) {
+        if (!pending_) pending_since_ = now_ms;
+        pending_ = true;
+        last_send_ = now_ms;
+        // Only a new transmission can establish a stall. Keep reporting it
+        // until there is evidence of recovery, even if traffic then stops.
+        stalled_ = now_ms - pending_since_ >= 240000;
+      }
     }
     previous_ = current;
     initialized_ = true;
-    return !pending_ || now_ms - pending_since_ < 240000;
+    return !stalled_;
   }
   void Reset() { *this = {}; }
  private:
   WireGuardPeerStats previous_{};
-  std::uint64_t pending_since_ = 0;
-  bool initialized_ = false, pending_ = false;
+  std::uint64_t pending_since_ = 0, last_send_ = 0;
+  bool initialized_ = false, pending_ = false, stalled_ = false;
 };
 
 // Active observation identity is independent from permission/intention to

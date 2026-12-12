@@ -21,6 +21,7 @@ std::wstring fixture_directory;
 std::wstring fixture_command;
 std::wstring gate_token;
 std::wstring gate_directory;
+std::wstring waiting_event;
 bool gate_exists = true;
 bool clear_denied = false;
 bool create_denied = false;
@@ -211,6 +212,10 @@ HANDLE WINAPI MaintenanceProcess(DWORD, BOOL, DWORD) {
   return reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(15));
 }
 DWORD WINAPI MaintenanceWait(HANDLE, DWORD) { return WAIT_OBJECT_0; }
+HANDLE WINAPI MaintenanceOpenEvent(DWORD access, BOOL inherit, LPCWSTR name) {
+  if (access != SYNCHRONIZE || inherit || name != waiting_event) return nullptr;
+  return reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(18));
+}
 BOOL WINAPI MaintenanceCloseHandle(HANDLE) { return TRUE; }
 HANDLE WINAPI MaintenanceSnapshot(DWORD flags, DWORD pid) {
   if (flags != TH32CS_SNAPPROCESS || pid != 0) { SetLastError(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE; }
@@ -233,6 +238,7 @@ ULONGLONG WINAPI MaintenanceTick() { return fixture_now; }
 void WINAPI MaintenanceSleep(DWORD value) { fixture_now += value; }
 void ResetMaintenance() {
   gate_exists = true; gate_token = fixture_token; gate_directory = fixture_directory;
+  waiting_event.clear();
   clear_denied = create_denied = disable_denied = config_denied = false;
   replace_gate_during_start = protected_creation = false;
   fixture_start_error = ERROR_SUCCESS; start_type = SERVICE_DISABLED; clean_stop = 1;
@@ -313,6 +319,7 @@ DWORD MaintenanceRemoveNetwork() { ++filter_cleanup_calls; return fixture_filter
 #define QueryServiceStatus MaintenanceStatus
 #define ControlService MaintenanceStop
 #define OpenProcess MaintenanceProcess
+#define OpenEventW MaintenanceOpenEvent
 #define WaitForSingleObject MaintenanceWait
 #define CloseHandle MaintenanceCloseHandle
 #define ValidateInstallationTarget TestMaintenanceTarget
@@ -324,6 +331,7 @@ DWORD MaintenanceRemoveNetwork() { ++filter_cleanup_calls; return fixture_filter
 #define Sleep MaintenanceSleep
 #define RemoveForMaintenance MaintenanceRemoveNetwork
 #include "../maintenance_state.cpp"
+#undef OpenEventW
 #undef RemoveForMaintenance
 #undef ValidateInstallationTarget
 #undef fuzevpn_maintenance
@@ -337,6 +345,31 @@ bool TestMaintenanceRecovery() {
   fixture_command = L"\"" + fixture_directory + L"\\fuzevpn-service.exe\" --fuzevpn-vpn-service";
   DWORD error = ERROR_SUCCESS; bool attempted = false;
   const auto finish = [&]() { return fuzevpn_maintenance_test::EndInstallerMaintenance(fixture_token, true, &error, &attempted); };
+  {
+    using fuzevpn_maintenance_test::UiMaintenance;
+    ResetMaintenance();
+    const auto image = fixture_directory + L"\\fuzevpn_windows.exe";
+    UiMaintenance repair;
+    if (!VerifyMaintenance(!repair.ShouldExit(image) && !repair.ShouldExit(image) &&
+        fuzevpn_maintenance_test::IsBlocked(),
+        "interrupted maintenance retains the runtime gate and leaves diagnostics available")) return false;
+    gate_token = other_token;
+    if (!VerifyMaintenance(repair.ShouldExit(image),
+        "a new transaction replacing a stale gate requests application exit")) return false;
+    waiting_event = fuzevpn_maintenance_test::ExitEvent(other_token);
+    UiMaintenance launched_during_wait, portable;
+    if (!VerifyMaintenance(launched_during_wait.ShouldExit(image) &&
+        !portable.ShouldExit(L"D:\\Portable\\fuzevpn_windows.exe"),
+        "setup releases only its own application when the UI starts during the exit wait")) return false;
+    UiMaintenance interrupted, running;
+    gate_token = fixture_token;
+    if (!VerifyMaintenance(!interrupted.ShouldExit(image),
+        "another transaction's exit signal cannot close this UI")) return false;
+    gate_exists = false;
+    if (!VerifyMaintenance(!running.ShouldExit(image), "an absent gate allows startup")) return false;
+    gate_exists = true;
+    if (!VerifyMaintenance(running.ShouldExit(image), "normal maintenance closes a running UI")) return false;
+  }
   ResetMaintenance();
   if (!VerifyMaintenance(finish() && attempted && start_calls == 1 &&
       !gate_exists && start_type == SERVICE_AUTO_START, "successful relaunch")) return false;

@@ -82,7 +82,7 @@ class DiagnosticSupport {
     final normalized = <Map<String, Object?>>[];
     var discarded = 0;
     for (final event in events) {
-      final safe = sanitizeNativeEvent(event);
+      final safe = sanitizeLocalNativeEvent(event);
       if (safe == null) {
         discarded++;
       } else {
@@ -143,7 +143,7 @@ class DiagnosticSupport {
       if (!_timestamp(entry['timestamp'])) _invalid();
       final source = entry.remove('source');
       final safe = source == 'application'
-          ? LocalDiagnosticTrace.sanitizeEvent(entry)
+          ? LocalDiagnosticTrace.supportEvent(entry)
           : source == 'native'
           ? sanitizeNativeEvent(entry)
           : null;
@@ -155,6 +155,40 @@ class DiagnosticSupport {
   }
 
   static Map<String, Object?>? sanitizeNativeEvent(Object? value) {
+    final event = sanitizeLocalNativeEvent(value);
+    if (event == null || (event['event'] as String).endsWith('_succeeded')) {
+      return null;
+    }
+    if (event['area'] == 'wireguard' &&
+        event['event'] == 'connection_attempt_snapshot') {
+      // v1 has no WireGuard snapshot or success event. Only a failed final
+      // candidate can describe a failed connection, not an intermediate retry.
+      final count = event['candidates'];
+      if (event['success'] != 0 ||
+          count is! int ||
+          count < 1 ||
+          event['candidate_index'] != count - 1) {
+        return null;
+      }
+      event['event'] = 'connect_failed';
+    }
+    event.removeWhere((key, _) => _localAttemptFields.contains(key));
+    return event;
+  }
+
+  static const _localAttemptFields = {
+    'candidates',
+    'candidate_index',
+    'handshake',
+    'service_start_ms',
+    'handshake_wait_ms',
+    'stop_ms',
+    'tx_bytes',
+    'rx_bytes',
+    'stats_reads',
+  };
+
+  static Map<String, Object?>? sanitizeLocalNativeEvent(Object? value) {
     if (value is! Map || value.length > 40) return null;
     final raw = Map<Object?, Object?>.from(value);
     final area = raw['area'], event = raw['event'];
@@ -207,16 +241,7 @@ class DiagnosticSupport {
         'pending_groups',
         'elapsed_ms',
         'budget_ms',
-        // WireGuard per-candidate attempt snapshot.
-        'candidates',
-        'candidate_index',
-        'handshake',
-        'service_start_ms',
-        'handshake_wait_ms',
-        'stop_ms',
-        'tx_bytes',
-        'rx_bytes',
-        'stats_reads',
+        ..._localAttemptFields,
       }.contains(key)) {
         if (value is int && value >= 0 && value <= 0xffffffff) {
           result[key as String] = value;

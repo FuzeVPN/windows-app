@@ -106,6 +106,7 @@ class _StartupApi extends fixture.ProbeApi {
   int locationsCalls = 0;
   int loginCalls = 0;
   bool failLocations = false;
+  List<Location>? availableLocations;
   String? registeredLocation;
 
   @override
@@ -136,6 +137,7 @@ class _StartupApi extends fixture.ProbeApi {
       );
     }
     if (offline) return super.locations();
+    if (availableLocations case final available?) return available;
     return const [
       Location(
         id: 'target',
@@ -253,6 +255,104 @@ Future<void> _closeApp(WidgetTester tester, AppController controller) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('AUDIT-R2 keep saved location after catalogue failure', () async {
+    final api = _StartupApi()..failLocations = true;
+    final store = _StartupStore()..autoConnect = false;
+    final app = _makeController(
+      api: api,
+      store: store,
+      wireguard: _StartupWireGuard(),
+      openVpn: _StartupOpenVpn(),
+    );
+    addTearDown(app.dispose);
+    await app.initialize();
+    expect(app.locations, isEmpty);
+    api.failLocations = false;
+    await app.refreshLocations();
+    expect(app.locations.any((item) => item.id == fixture.source.id), isTrue);
+    expect(app.selectedLocation?.id, fixture.source.id);
+  });
+
+  testWidgets('AUDIT-R2 automatic launch retries the saved location', (
+    tester,
+  ) async {
+    final api = _StartupApi()..failLocations = true;
+    final wg = _StartupWireGuard();
+    final app = _makeController(
+      api: api,
+      store: _StartupStore()..autoConnect = true,
+      wireguard: wg,
+    );
+    try {
+      await app.initialize();
+      expect(wg.connectCalls, 0);
+      api.failLocations = false;
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(api.registeredLocation, fixture.source.id);
+      expect(wg.connectCalls, 1);
+      expect(app.vpnStatus, VpnStatus.connected);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  for (final absent in [false, true]) {
+    test(
+      'AUDIT-R2 keep saved server through catalogue changes, absent=$absent',
+      () async {
+        final api = _StartupApi()..failLocations = true;
+        final app = _makeController(api: api, store: _StartupStore());
+        addTearDown(app.dispose);
+        await app.initialize();
+        api.failLocations = false;
+        api.availableLocations = [
+          fixture.target,
+          if (!absent)
+            const Location(
+              id: 'source',
+              city: 'Source',
+              countryCode: 'DE',
+              displayName: 'Source',
+              supportedProtocols: {VpnProtocol.openVpn},
+            ),
+        ];
+        await app.refreshLocations();
+        expect(app.selectedLocation?.id, absent ? null : fixture.source.id);
+        await app.quickConnect();
+        expect(app.vpnStatus, VpnStatus.error);
+        expect(api.registeredLocation, isNull);
+        api.availableLocations = null;
+        await app.refreshLocations();
+        expect(app.selectedLocation?.id, fixture.source.id);
+        await app.quickConnect();
+        expect(api.registeredLocation, fixture.source.id);
+      },
+    );
+  }
+
+  test('AUDIT-C07 retry preserves the saved server on enrollment', () async {
+    final api = _StartupApi()..failLocations = true;
+    final store = _StartupStore()..savedLocation = fixture.source.id;
+    final app = _makeController(api: api, store: store);
+    addTearDown(app.dispose);
+    await app.initialize();
+    expect(app.profile, isNotNull);
+    expect(app.apiReachable, isFalse);
+    expect(app.selectedLocation, isNull);
+    api.failLocations = false;
+    await app.refreshLocations();
+    expect(app.apiReachable, isTrue);
+    expect(app.locations.first.id, fixture.target.id);
+    expect(app.locations.last.id, fixture.source.id);
+    await app.quickConnect();
+    expect(
+      (app.selectedLocation?.id, api.registeredLocation),
+      (fixture.source.id, fixture.source.id),
+      reason: 'Retrying the catalogue must keep the saved server.',
+    );
+  });
 
   for (final protocol in ['wireguard', 'openvpn']) {
     testWidgets(

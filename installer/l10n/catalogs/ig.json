@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Ngwa nrụnye a chọrọ Windows {Architecture}. Họrọ ngwugwu dabara na kọmputa gị.",
   "msi.Rollback": "A ga-agbanye mweghachi Windows Installer iji wụnye ma ọ bụ wepụ FuzeVPN n'enweghị nsogbu.",
   "msi.ServiceDisplayName": "FuzeVPN – ọrụ VPN",
-  "msi.ServiceDescription": "Ọ na-ejikwa naanị ọwara FuzeVPN WireGuard na OpenVPN.",
+  "msi.ServiceDescription": "Ọ na-ejikwa ọwara FuzeVPN.",
   "native.1": "Arụnyela FuzeVPN, mana ọrụ ya ekwenyeghị na ọ malitegharịrị. Gbaa nrụnye ọzọ iji rụzie ngwa ahụ.",
   "native.2": "Enweghị ike inyocha ụdị ma ọ bụ nhazi Windows. Lee ndekọ nrụnye.",
   "native.3": "FuzeVPN chọrọ Windows 10 ma ọ bụ Windows 11.",

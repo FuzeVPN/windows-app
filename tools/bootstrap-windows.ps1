@@ -12,6 +12,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$Architecture = $Architecture.ToLowerInvariant()
 Import-Module (Join-Path $PSScriptRoot 'BuildSupport.psm1') -Force
 $root = Get-FuzeProjectRoot
 $pins = Get-FuzeDependencyPins
@@ -31,6 +32,7 @@ try {
   $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
   $env:DART_SUPPRESS_ANALYTICS = 'true'
   $env:GIT_TERMINAL_PROMPT = '0'
+  [void](Get-FuzePinnedDownload -Pin $pins.tray_manager_upstream -Offline:$Offline -DownloadSeeds $DownloadSeeds)
   & (Join-Path $PSScriptRoot 'build-amneziawg.ps1') -Initialize -Offline:$Offline -DownloadSeeds $DownloadSeeds
   if (-not $SkipFlutter) {
   $flutterRoot = Join-Path $toolchain 'flutter'
@@ -95,8 +97,6 @@ try {
     if ($Offline) { $arguments += '--no-downloads' }
     Invoke-FuzeChecked $vcpkg $arguments
     Publish-FuzeNativeTriplet -InstallRoot $installRoot -Architecture $arch
-    $openssl = Join-Path $core "vcpkg_installed/$arch-windows/share/openssl/OpenSSLConfigVersion.cmake"
-    if (-not (Test-Path -LiteralPath $openssl) -or (Get-Content -LiteralPath $openssl -Raw) -notmatch 'set\(PACKAGE_VERSION 3\.5\.10\)') { throw "The pinned OpenSSL 3.5.10 build is missing for $arch." }
   }
   if ($IncludeInstaller) {
     $dotnetArchive = Get-FuzePinnedDownload -Pin $pins.dotnet -Offline:$Offline -DownloadSeeds $DownloadSeeds

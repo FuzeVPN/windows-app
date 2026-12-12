@@ -14,6 +14,7 @@ bool ResolveApiBootstrapAddresses(std::vector<std::string>* addresses);
 // The absolute monotonic deadline shares the enclosing connection's budget.
 bool ResolveWireGuardEndpointAddresses(const std::string& host,
                                       std::uint64_t connection_deadline,
+                                      bool ipv4_only,
                                       std::vector<std::string>* addresses);
 
 #endif

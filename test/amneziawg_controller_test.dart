@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/amneziawg_models.dart';
@@ -10,12 +12,23 @@ import 'package:fuzevpn_windows/core/dns_filter.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
+import 'package:fuzevpn_windows/main.dart' show FuzeVpnApp;
 
 import 'amneziawg_api_test.dart' show amneziaWgProfileJson;
 import 'support/audit_fixtures.dart' as audit;
 
 const _deviceId = 'device-test';
 const _publicKey = 'synthetic-amneziawg-public-key';
+const _unauthorizedProfile = ApiException(
+  statusCode: HttpStatus.unauthorized,
+  observedHttpStatus: HttpStatus.unauthorized,
+  errorCode: 'unauthorized',
+);
+const _localProfileFailure = ApiException(
+  statusCode: HttpStatus.unauthorized,
+  errorCode: 'unauthorized',
+  localErrorCode: 'broker_unavailable',
+);
 const _revokedWireGuardKey = ApiException(
   statusCode: HttpStatus.conflict,
   observedHttpStatus: HttpStatus.conflict,
@@ -48,6 +61,431 @@ const _sourceWithoutAmneziaWg = Location(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('AUDIT-F61 a new attempt replaces the device quota card', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _AmneziaApi()
+      ..registerError = const ApiException(
+        statusCode: HttpStatus.conflict,
+        observedHttpStatus: HttpStatus.conflict,
+        errorCode: 'device_limit',
+      );
+    final app = AppController(
+      api: api,
+      wireguard: _AmneziaWireGuard(),
+      store: _AmneziaStore()
+        ..killSwitchSetting = false
+        ..splitTunnel = SplitTunnelSettings.disabled.copyWith(enabled: true),
+      window: audit.ProbeWindow(),
+      openVpn: audit.ProbeOpenVpn(),
+      updates: _NoUpdates(),
+    );
+    try {
+      await tester.pumpWidget(FuzeVpnApp(controller: app));
+      await tester.pumpAndSettle();
+      await app.quickConnect();
+      await tester.pumpAndSettle();
+      expect(find.text('Retirez un appareil existant'), findsOneWidget);
+
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      await app.quickConnect();
+      await tester.pumpAndSettle();
+      expect(app.deviceEnrollmentIssue, isNull);
+      expect(find.text('Retirez un appareil existant'), findsNothing);
+      expect(
+        find.text('Désactivez le tunnel fractionné pour utiliser AmneziaWG.'),
+        findsOneWidget,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.dispose();
+    }
+  });
+
+  for (final connecting in [false, true]) {
+    test(
+      'a profile 401 requires passive sign-in (connecting $connecting)',
+      () async {
+        final api = _AmneziaApi()..amneziaProfile = true;
+        final bridge = _AmneziaWireGuard();
+        final store = _AmneziaStore()..deviceId = _deviceId;
+        final app = await _initialize(api, bridge, store);
+        api.onGet = () => throw _unauthorizedProfile;
+        if (connecting) {
+          await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+          await app.quickConnect();
+        } else {
+          await app.refreshDevices();
+        }
+        await pumpEventQueue();
+        expect(app.profile, isNull);
+        expect(store.deviceId, isNull);
+        expect(app.currentDeviceHasAmneziaWgProfile, isFalse);
+        expect(app.isLoadingDevices, isFalse);
+        expect(app.isConnectionBusy, isFalse);
+        expect(app.takeResumeConnectionAfterSignIn(), isFalse);
+        expect(api.attachCalls, 0);
+        expect(bridge.amneziaConnects, 0);
+      },
+    );
+  }
+
+  test('a local profile read failure keeps the session', () async {
+    final api = _AmneziaApi()..amneziaProfile = true;
+    final store = _AmneziaStore()..deviceId = _deviceId;
+    final app = await _initialize(api, _AmneziaWireGuard(), store);
+    api.onGet = () => throw _localProfileFailure;
+    await app.refreshDevices();
+    expect(app.profile, isNotNull);
+    expect(app.takeSignInPrompt(), isFalse);
+    expect(store.deviceId, _deviceId);
+  });
+
+  for (final local in [false, true]) {
+    test(
+      'profile withdrawal expires only a refused session (local $local)',
+      () async {
+        final api = _AmneziaApi()
+          ..amneziaProfile = true
+          ..revocationError = local
+              ? _localProfileFailure
+              : _unauthorizedProfile;
+        final bridge = _AmneziaWireGuard();
+        final store = _AmneziaStore()..deviceId = _deviceId;
+        final app = await _initialize(api, bridge, store);
+        expect(
+          await app.revokeCurrentAmneziaWgProfile(),
+          DeviceRevocationResult.failed,
+        );
+        await pumpEventQueue();
+        expect(app.profile != null, local);
+        expect(store.deviceId, local ? _deviceId : null);
+        expect(app.isRevokingAmneziaWgProfile, isFalse);
+        expect(app.deviceErrorMessage != null, local);
+        expect(app.takeSignInPrompt(), !local);
+        expect(bridge.amneziaResets, 0);
+        expect(bridge.amneziaConnects, 0);
+        expect(api.amneziaProfile, isTrue);
+      },
+    );
+  }
+
+  for (final error in [
+    _unauthorizedProfile,
+    const ApiException(
+      statusCode: HttpStatus.notFound,
+      observedHttpStatus: HttpStatus.notFound,
+      errorCode: 'not_found',
+    ),
+  ]) {
+    test(
+      'a late direct profile ${error.statusCode} cannot undo a newer refresh',
+      () async {
+        final api = _OverlappingDetailApi()
+          ..legacyProfile = true
+          ..includeProfileMetadata = false
+          ..registerError = const ApiException(
+            statusCode: HttpStatus.conflict,
+            observedHttpStatus: HttpStatus.conflict,
+            errorCode: 'device_location_locked',
+          );
+        final app = await _initialize(
+          api,
+          _AmneziaWireGuard(),
+          _AmneziaStore()..deviceId = _deviceId,
+        );
+        final older = Completer<AmneziaWgProfile>();
+        api.nextDetail = older;
+        final connecting = app.quickConnect();
+        await api.detailStarted.future;
+        api.amneziaProfile = true;
+        await app.refreshDevices();
+        expect(app.currentDeviceHasAmneziaWgProfile, isTrue);
+        older.completeError(error);
+        await connecting;
+        expect(app.currentDeviceHasAmneziaWgProfile, isTrue);
+        expect(app.profile, isNotNull);
+        expect(app.takeSignInPrompt(), isFalse);
+        expect(api.revokeOpenVpnCalls, 0);
+      },
+    );
+  }
+
+  test('a late detail 404 cannot undo a newer account refresh', () async {
+    final api = _OverlappingDetailApi()
+      ..legacyProfile = true
+      ..includeProfileMetadata = false;
+    final app = await _initialize(
+      api,
+      _AmneziaWireGuard(),
+      _AmneziaStore()..deviceId = _deviceId,
+    );
+    final older = Completer<AmneziaWgProfile>();
+    api.nextDetail = older;
+    final first = app.refreshDevices();
+    await api.detailStarted.future;
+    api.amneziaProfile = true;
+    await app.refreshDevices();
+    expect(app.currentDeviceHasAmneziaWgProfile, isTrue);
+    older.completeError(
+      const ApiException(
+        statusCode: HttpStatus.notFound,
+        observedHttpStatus: HttpStatus.notFound,
+        errorCode: 'not_found',
+      ),
+    );
+    await first;
+    expect(app.currentDeviceHasAmneziaWgProfile, isTrue);
+    expect(app.isLoadingDevices, isFalse);
+  });
+
+  test(
+    'Devices includes this PC after its first AmneziaWG connection',
+    () async {
+      final api = _AmneziaApi()..additionalDevices = 1;
+      final app = await _initialize(api, _AmneziaWireGuard(), _AmneziaStore());
+      expect(app.devices, hasLength(1));
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      await app.quickConnect();
+      expect(app.activeProtocol, VpnProtocol.amneziaWg);
+      app.selectSection(AppSection.devices);
+      await pumpEventQueue();
+      expect(app.devices.where(app.isCurrentDevice), hasLength(1));
+      expect(app.deviceLimit - app.devices.length, 3);
+    },
+  );
+
+  test(
+    'AUDIT-P6 full AmneziaWG node is not offered when refresh fails',
+    () async {
+      final api = _AuditFullNode();
+      final app = await _initialize(api, _AmneziaWireGuard(), _AmneziaStore());
+      app.killSwitchEnabled = false;
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      expect(app.selectedLocation?.id, _source.id);
+      api.unavailable = true;
+      await app.quickConnect();
+      await pumpEventQueue();
+      expect(
+        app.deviceEnrollmentIssue?.kind,
+        DeviceEnrollmentIssueKind.serverFull,
+      );
+      expect(api.locationReads, 1);
+      expect(app.apiReachable, isFalse);
+      expect(app.selectedLocation?.id, isNot(_source.id));
+      expect(app.locations.any((item) => item.id == _source.id), isFalse);
+    },
+  );
+
+  testWidgets('AUDIT-P5 removing a profile must cancel its pending reconnect', (
+    tester,
+  ) async {
+    final api = _AmneziaApi()..legacyProfile = true;
+    final bridge = _AuditNoReplay();
+    final app = AppController(
+      api: api,
+      wireguard: bridge,
+      store: _AmneziaStore()..deviceId = _deviceId,
+      window: audit.ProbeWindow(),
+      openVpn: audit.ProbeOpenVpn(),
+      updates: _NoUpdates(),
+    );
+    try {
+      await app.initialize();
+      app.killSwitchEnabled = false;
+      app.automaticReconnectEnabled = true;
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      await app.quickConnect();
+      expect(api.attachCalls, 1);
+      expect(app.activeProtocol, VpnProtocol.amneziaWg);
+      bridge.connected = false;
+      bridge.protectionActive = false;
+      await app.checkTunnelHealthNow();
+      await app.checkTunnelHealthNow();
+      expect(app.activeProtocol, isNull);
+      expect(app.requiresExplicitDisconnect, isFalse);
+      expect(
+        await app.revokeCurrentAmneziaWgProfile(),
+        DeviceRevocationResult.revoked,
+      );
+      expect(api.amneziaProfile, isFalse);
+      await tester.pump(const Duration(seconds: 4));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final state = (
+        api.attachCalls,
+        bridge.reconnectCalls,
+        api.amneziaProfile,
+      );
+      expect(state, (1, 0, false));
+    } finally {
+      app.dispose();
+    }
+  });
+
+  test(
+    'AUDIT-P3 a lost reply after native success does not revoke a new profile',
+    () async {
+      final api = _AmneziaApi();
+      final bridge = _AuditLostReply();
+      final app = await _initialize(api, bridge, _AmneziaStore());
+      app.killSwitchEnabled = false;
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      await app.quickConnect();
+      expect(bridge.amneziaConnects, 1);
+      expect(bridge.connected, isTrue);
+      expect(app.activeProtocol, VpnProtocol.amneziaWg);
+      expect(app.vpnStatus, VpnStatus.connected);
+      expect(api.revokeProfileCalls, 0);
+      expect(bridge.amneziaResets, 0);
+    },
+  );
+
+  test('AUDIT-P4 unsupported AmneziaWG alone does not advertise WireGuard', () {
+    final node = Location.fromJson({
+      'id': 'only-v4',
+      'city': 'Paris',
+      'country_code': 'FR',
+      'display_name': 'test',
+      'supported_protocols': ['amneziawg'],
+      'protocol_capabilities': {
+        'amneziawg': {
+          'protocol_versions': ['4.0'],
+          'supported_ip_families': ['ipv4'],
+        },
+      },
+    });
+    expect(node.supportedProtocols, isNot(contains(VpnProtocol.wireGuard)));
+  });
+
+  test(
+    'AUDIT-P1 preserve the advertised profile on a failed detail read',
+    () async {
+      final api = _AmneziaApi()
+        ..legacyProfile = true
+        ..amneziaProfile = true
+        ..onGet = () => throw const FormatException('details unavailable');
+      final store = _AmneziaStore()..deviceId = _deviceId;
+      final bridge = _AmneziaWireGuard()..failAmnezia = true;
+      final app = await _initialize(api, bridge, store);
+      app.killSwitchEnabled = false;
+      expect(app.devices.single.hasAmneziaWgProfile, isTrue);
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      await app.quickConnect();
+      expect(api.profileReads, greaterThanOrEqualTo(2));
+      expect(bridge.amneziaConnects, 1);
+      expect(api.revokeProfileCalls, 0);
+      expect(bridge.amneziaResets, 0);
+      expect(api.amneziaProfile, isTrue);
+    },
+  );
+
+  test(
+    'AUDIT-P2 reject a locked destination before stopping the source',
+    () async {
+      final api = _AmneziaApi()..amneziaProfile = true;
+      final bridge = _AmneziaWireGuard()..available = false;
+      final app = await _initialize(
+        api,
+        bridge,
+        _AmneziaStore()..deviceId = _deviceId,
+      );
+      app.killSwitchEnabled = false;
+      await app.quickConnect();
+      expect(app.activeProtocol, VpnProtocol.wireGuard);
+      expect(app.devices.single.hasAmneziaWgProfile, isTrue);
+      final before = bridge.disconnectCalls;
+      final result = await app.prepareLocationChange(audit.target);
+      await app.confirmPreparedLocationChange();
+      expect(result, LocationChangePreparation.unavailable);
+      expect(app.pendingTargetLocation, isNull);
+      expect(app.errorMessage, contains('AmneziaWG'));
+      expect(app.currentDeviceHasAmneziaWgProfile, isTrue);
+      expect(bridge.disconnectCalls, before);
+      expect(app.activeProtocol, VpnProtocol.wireGuard);
+      expect(app.selectedLocation?.id, _source.id);
+    },
+  );
+
+  test(
+    'an unreadable profile detail without metadata is not an absence',
+    () async {
+      final api = _AmneziaApi()
+        ..amneziaProfile = true
+        ..includeProfileMetadata = false
+        ..onGet = () => throw const ApiException(
+          statusCode: HttpStatus.serviceUnavailable,
+          observedHttpStatus: HttpStatus.serviceUnavailable,
+          errorCode: 'node_unavailable',
+        );
+      final bridge = _AmneziaWireGuard()..failAmnezia = true;
+      final app = await _initialize(
+        api,
+        bridge,
+        _AmneziaStore()..deviceId = _deviceId,
+      );
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      await app.quickConnect();
+      expect(bridge.amneziaConnects, 1);
+      expect(api.revokeProfileCalls, 0);
+      expect(bridge.amneziaResets, 0);
+    },
+  );
+
+  test('a profile restored by key survives a failed connection', () async {
+    final api = _AmneziaApi()..acknowledgeCreation = false;
+    final bridge = _AmneziaWireGuard()..failAmnezia = true;
+    final store = _AmneziaStore();
+    final app = await _initialize(api, bridge, store);
+    await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+    await app.quickConnect();
+    expect(api.createCalls, 1);
+    expect(bridge.amneziaConnects, 1);
+    expect(api.revokeProfileCalls, 0);
+    expect(bridge.amneziaResets, 0);
+    expect(store.deviceId, _deviceId);
+  });
+
+  test('an unconfirmed native state prevents automatic withdrawal', () async {
+    final api = _AmneziaApi();
+    final bridge = _UnknownState()..failAmnezia = true;
+    final app = await _initialize(api, bridge, _AmneziaStore());
+    await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+    await app.quickConnect();
+    expect(bridge.amneziaConnects, 1);
+    expect(api.revokeProfileCalls, 0);
+    expect(bridge.amneziaResets, 0);
+  });
+
+  test(
+    'removing AmneziaWG does not stop a connected WireGuard profile',
+    () async {
+      final api = _AmneziaApi()..amneziaProfile = true;
+      final bridge = _AmneziaWireGuard();
+      final app = await _initialize(
+        api,
+        bridge,
+        _AmneziaStore()..deviceId = _deviceId,
+      );
+      await app.quickConnect();
+      expect(app.activeProtocol, VpnProtocol.wireGuard);
+      final stops = bridge.disconnectCalls;
+      expect(
+        await app.revokeCurrentAmneziaWgProfile(),
+        DeviceRevocationResult.revoked,
+      );
+      expect(bridge.disconnectCalls, stops);
+      expect(app.activeProtocol, VpnProtocol.wireGuard);
+      expect(app.currentDeviceHasAmneziaWgProfile, isFalse);
+      expect(app.currentDeviceId, _deviceId);
+    },
+  );
 
   test('the native engine and the catalogue both gate AmneziaWG', () async {
     final api = _AmneziaApi();
@@ -649,6 +1087,7 @@ class _NoUpdates extends WindowsUpdateController {
 }
 
 class _AmneziaApi extends audit.ProbeApi {
+  bool acknowledgeCreation = true;
   bool advertised = true;
   bool rateLimited = false;
   bool pendingOnCreation = false;
@@ -662,6 +1101,7 @@ class _AmneziaApi extends audit.ProbeApi {
   // The key already holds a dual-stack profile, which is never reduced.
   bool dualStackProfile = false;
   bool failRevocation = false;
+  ApiException? revocationError;
   int nodeWaits = 0;
   int createCalls = 0;
   int attachCalls = 0;
@@ -821,7 +1261,10 @@ class _AmneziaApi extends audit.ProbeApi {
     }
     _refuseEnrollment(dualStack);
     amneziaProfile = true;
-    return _profile(ready: !pendingOnCreation);
+    return _profile(
+      ready: !pendingOnCreation,
+      created: !pendingOnCreation && acknowledgeCreation,
+    );
   }
 
   @override
@@ -838,7 +1281,7 @@ class _AmneziaApi extends audit.ProbeApi {
     expect(locationId, _source.id);
     _refuseEnrollment(dualStack);
     amneziaProfile = true;
-    return _profile();
+    return _profile(created: acknowledgeCreation);
   }
 
   @override
@@ -868,6 +1311,7 @@ class _AmneziaApi extends audit.ProbeApi {
   }) async {
     revokeProfileCalls++;
     expect(deviceId, _deviceId);
+    if (revocationError case final error?) throw error;
     if (failRevocation) {
       throw const ApiException(
         statusCode: HttpStatus.serviceUnavailable,
@@ -878,11 +1322,40 @@ class _AmneziaApi extends audit.ProbeApi {
     amneziaProfile = false;
   }
 
-  AmneziaWgProfile _profile({bool ready = true}) => AmneziaWgProfile.fromJson({
-    ...amneziaWgProfileJson(ready: ready, dualStack: dualStackProfile),
-    'device_id': _deviceId,
-    'location_id': _source.id,
-  }, retryAfterSeconds: 1);
+  AmneziaWgProfile _profile({bool ready = true, bool created = false}) =>
+      AmneziaWgProfile.fromJson(
+        {
+          ...amneziaWgProfileJson(ready: ready, dualStack: dualStackProfile),
+          'device_id': _deviceId,
+          'location_id': _source.id,
+        },
+        retryAfterSeconds: 1,
+        createdByRequest: created,
+      );
+}
+
+class _OverlappingDetailApi extends _AmneziaApi {
+  Completer<AmneziaWgProfile>? nextDetail;
+  final detailStarted = Completer<void>();
+
+  @override
+  Future<AmneziaWgProfile> getAmneziaWgProfile({
+    required String token,
+    required String deviceId,
+    String? locationId,
+  }) {
+    final pending = nextDetail;
+    if (pending == null) {
+      return super.getAmneziaWgProfile(
+        token: token,
+        deviceId: deviceId,
+        locationId: locationId,
+      );
+    }
+    nextDetail = null;
+    detailStarted.complete();
+    return pending.future;
+  }
 }
 
 class _AmneziaStore extends audit.ProbeStore {
@@ -960,7 +1433,8 @@ class _AmneziaWireGuard extends audit.ProbeWireGuard {
     dualStackConnects.add(configuration.dualStack);
     expect(configuration.deviceId, _deviceId);
     expect(accountId, audit.account.userId);
-    if (failAmnezia) throw PlatformException(code: 'handshake_failed');
+    if (failAmnezia) throw PlatformException(code: 'tunnel_handshake_timeout');
+    _active = VpnProtocol.amneziaWg;
     connected = true;
   }
 
@@ -976,5 +1450,63 @@ class _AmneziaWireGuard extends audit.ProbeWireGuard {
   Future<void> resetAmneziaWgIdentity({String? accountId}) async {
     amneziaResets++;
     expect(accountId, audit.account.userId);
+  }
+}
+
+class _UnknownState extends _AmneziaWireGuard {
+  @override
+  Future<bool> isConnected() async {
+    if (amneziaConnects > 0) {
+      throw PlatformException(code: 'runtime_status_unavailable');
+    }
+    return super.isConnected();
+  }
+}
+
+class _AuditFullNode extends _AmneziaApi {
+  bool unavailable = false;
+  @override
+  Future<List<Location>> locations() async {
+    if (unavailable) {
+      throw const ApiException(
+        statusCode: 503,
+        errorCode: 'service_unavailable',
+      );
+    }
+    return super.locations();
+  }
+
+  @override
+  Future<AmneziaWgProfile> createAmneziaWgDevice({
+    required String token,
+    required String name,
+    required String publicKey,
+    required String locationId,
+    bool dualStack = false,
+  }) async {
+    throw const ApiException(
+      statusCode: 409,
+      observedHttpStatus: 409,
+      errorCode: 'server_full',
+    );
+  }
+}
+
+class _AuditNoReplay extends _AmneziaWireGuard {
+  @override
+  Future<bool> reconnect() async {
+    reconnectCalls++;
+    return false;
+  }
+}
+
+class _AuditLostReply extends _AmneziaWireGuard {
+  @override
+  Future<void> connectAmneziaWg(
+    AmneziaWgConfiguration configuration, {
+    required String accountId,
+  }) async {
+    await super.connectAmneziaWg(configuration, accountId: accountId);
+    throw PlatformException(code: 'broker_response_timeout');
   }
 }

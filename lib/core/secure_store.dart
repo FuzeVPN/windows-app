@@ -280,6 +280,11 @@ class SecureStore {
         deviceId: migration['device'] as String,
         targetLocationId: migration['target'] as String,
         userId: migration['user'] as String,
+        targetProtocols: {
+          if (migration['protocols'] case final List protocols)
+            for (final name in protocols.whereType<String>())
+              if (vpnProtocolFromApi(name) case final protocol?) protocol,
+        },
       );
     }
     final values = await Future.wait([
@@ -429,12 +434,19 @@ class SecureStore {
     return result;
   }
 
-  static Map<String, String> _encodeMigration(StoredLocationMigration value) =>
+  static Map<String, Object> _encodeMigration(StoredLocationMigration value) =>
       {
         'id': value.migrationId,
         'device': value.deviceId,
         'target': value.targetLocationId,
         'user': value.userId,
+        // AmneziaWG requires its own live capabilities and cannot migrate.
+        if (value.targetProtocols.isNotEmpty)
+          'protocols': [
+            if (value.targetProtocols.contains(VpnProtocol.wireGuard))
+              'wireguard',
+            if (value.targetProtocols.contains(VpnProtocol.openVpn)) 'openvpn',
+          ],
       };
 
   static String _encodeLocationIds(Iterable<String> values) => values

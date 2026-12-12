@@ -27,8 +27,11 @@ x64 and ARM64 and runs the native tests on both; builds the x64 production
 policy without signing; runs CodeQL on the C/C++ code and the workflows; and
 replays the fuzzing corpus with a short fuzzing run. Longer fuzzing and the
 AddressSanitizer native tests run nightly
-(see [windows/fuzz/README.md](windows/fuzz/README.md)). CI does not sign
-packages, install a driver or a service, or establish a live VPN connection.
+(see [windows/fuzz/README.md](windows/fuzz/README.md)). The separate
+[installer workflow](.github/workflows/installer-lifecycle.yml) installs,
+upgrades, repairs and removes x64 DevTest packages on disposable Windows
+runners. Keep the lifecycle tests off development workstations. Public CI
+does not sign packages or establish a live VPN connection.
 
 Keep existing third-party notices and generated-file conventions. Update JSON
 translation catalogs before regenerating Dart constants. If a contribution

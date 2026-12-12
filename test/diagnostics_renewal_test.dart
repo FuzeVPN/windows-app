@@ -140,6 +140,47 @@ AppController _controller({
       ..vpnStatus = VpnStatus.connected;
 
 void main() {
+  test(
+    'AUDIT-D07 WireGuard export agrees with the checked-in backend fixture',
+    () {
+      final event = DiagnosticSupport.sanitizeNativeEvent({
+        'timestamp': '2026-10-28T00:22:36.395Z',
+        'area': 'wireguard',
+        'event': 'connection_attempt_snapshot',
+        'candidates': 1,
+        'candidate_index': 0,
+        'stage': 'peer_ready',
+        'handshake': 0,
+        'success': 0,
+        'elapsed_ms': 14300,
+        'budget_ms': 69000,
+        'service_start_ms': 900,
+        'handshake_wait_ms': 12000,
+        'stop_ms': 1200,
+        'tx_bytes': 592,
+        'rx_bytes': 0,
+        'stats_reads': 190,
+      });
+      expect(event, isNotNull);
+      expect(
+        backendSupportViolations({'source': 'native', ...event!}),
+        isEmpty,
+      );
+    },
+  );
+
+  test('AUDIT-D08 a valid local AmneziaWG connection event should not flag the entire source as rejected', () async {
+    final trace = await LocalDiagnosticTrace.collect(
+      path: 'build/audit-d08-no-such-trace/absent.log',
+      currentLines: [
+        '2026-10-05T20:34:01.001Z area=wireguard event=connection_started',
+        '2026-10-05T20:34:02.001Z area=amneziawg event=connection_started',
+      ],
+    );
+    expect((trace['events'] as List).first, containsPair('area', 'wireguard'));
+    expect(trace['status'], isNot('rejected'));
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   for (final code in ['openvpn_signer_unavailable', 'node_unavailable']) {

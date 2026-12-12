@@ -185,8 +185,62 @@ class LocalDiagnosticTrace {
     return sanitizeEvent(values);
   }
 
-  /// Revalidates serialized support events, including queued reports read from
-  /// disk. A schema already checked during collection is not implicitly trusted.
+  /// Convert validated local references to the closed Windows support v1
+  /// vocabulary. The original trace is kept on the device.
+  static Map<String, Object?>? supportEvent(Map<Object?, Object?> input) {
+    final event = sanitizeEvent(input);
+    if (event == null || event['area'] == 'amneziawg') return null;
+    final stage = event['stage'];
+    if (runtimeStorageStages.contains(stage) ||
+        secureStoreStages.contains(stage)) {
+      event['stage'] = 'storage';
+    } else if (stage == 'device_binding_storage') {
+      event['stage'] = 'stored_device_binding';
+    }
+    switch (event['event']) {
+      case 'device_binding_failed':
+      case 'openvpn_profile_release_failed':
+      case 'profile_pending_exhausted':
+        event['event'] = 'failed';
+      case 'native_connect_cancelled':
+        event['event'] = 'cancelled';
+      case 'openvpn_profile_release_started':
+        event['event'] = 'started';
+      case 'openvpn_profile_release_completed':
+        event['event'] = 'completed';
+      case 'openvpn_profile_release_required':
+      case 'profile_pending_wait':
+        return null;
+    }
+    final code = event['code'];
+    if (code == 'connection_cancelled') {
+      event['code'] = 'cancelled';
+    } else if (deviceEnrollmentTraceCodes.contains(code) ||
+        _localUpdateCodes.contains(code)) {
+      event.remove('code');
+    }
+    return event;
+  }
+
+  static const _localUpdateCodes = {
+    'check',
+    'prepare',
+    'install',
+    'discard',
+    'installed',
+    'portable',
+    'idle',
+    'checking',
+    'downloading',
+    'installing',
+    'launched',
+    'error',
+    'disabled_for_testing',
+    'noupdate',
+    'disabledfortesting',
+  };
+
+  /// Revalidate events including queued reports read from disk.
   static Map<String, Object?>? sanitizeEvent(Map<Object?, Object?> input) {
     final rawTimestamp = input['timestamp'];
     if (rawTimestamp is! String || !_timestamp.hasMatch(rawTimestamp)) {
@@ -246,6 +300,7 @@ class LocalDiagnosticTrace {
   static final _identifiers = <String, Set<String>>{
     'area': {
       'account',
+      'amneziawg',
       'api_request',
       'api_transport',
       'devices',

@@ -195,6 +195,35 @@ AppController make(
 );
 
 void main() {
+  test('AUDIT-C06 interrupted device refresh cannot leave a permanent spinner after failed sign-out', () async {
+    final api = Api();
+    final store = Store()..failTokenDelete = true;
+    final app = make(api, store)
+      ..profile = f.account
+      ..isInitialized = true
+      ..currentDeviceId = f.device.deviceId
+      ..devices = [f.device];
+    addTearDown(app.dispose);
+    final loading = Completer<void>();
+    app.addListener(() {
+      if (app.isLoadingDevices && !loading.isCompleted) loading.complete();
+    });
+    final refreshing = app.refreshDevices();
+    await loading.future;
+    expect(app.isLoadingDevices, isTrue);
+    final leaving = app.signOut();
+    await Future.wait([refreshing, leaving]);
+    expect(store.tokenDeletes, 1);
+    expect(app.errorMessage, isNotNull);
+    expect(app.isSigningOut, isFalse);
+    expect(
+      app.isLoadingDevices,
+      isFalse,
+      reason:
+          'No device request remains, yet the refresh button stays disabled.',
+    );
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   for (final failingTokenDelete in [true, false]) {

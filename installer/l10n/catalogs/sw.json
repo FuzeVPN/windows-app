@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Kisakinishi hiki kinahitaji Windows {Architecture}. Chagua kifurushi kinacholingana na kompyuta yako.",
   "msi.Rollback": "Urejeshaji wa Windows Installer lazima uwezeshwe ili kusakinisha au kuondoa FuzeVPN kwa usalama.",
   "msi.ServiceDisplayName": "FuzeVPN — huduma ya VPN",
-  "msi.ServiceDescription": "Hudhibiti tunnel za FuzeVPN WireGuard na OpenVPN pekee.",
+  "msi.ServiceDescription": "Hudhibiti tunnel za FuzeVPN.",
   "native.1": "FuzeVPN imesakinishwa, lakini huduma yake haikuthibitisha kuwa imeanzishwa upya. Endesha usakinishaji tena ili kurekebisha programu.",
   "native.2": "Haiwezekani kuthibitisha toleo au usanifu wa Windows. Angalia kumbukumbu ya usakinishaji.",
   "native.3": "FuzeVPN inahitaji Windows 10 au Windows 11.",

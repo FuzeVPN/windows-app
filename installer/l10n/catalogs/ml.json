@@ -72,7 +72,7 @@
   "msi.WindowsX64": "ഈ ഇൻസ്റ്റാളറിന് Windows {Architecture} ആവശ്യമാണ്. നിങ്ങളുടെ കമ്പ്യൂട്ടറിന് അനുയോജ്യമായ പാക്കേജ് തിരഞ്ഞെടുക്കുക.",
   "msi.Rollback": "FuzeVPN സുരക്ഷിതമായി ഇൻസ്റ്റാൾ ചെയ്യാനോ അൺഇൻസ്റ്റാൾ ചെയ്യാനോ Windows Installer റോൾബാക്ക് പ്രവർത്തനക്ഷമമാക്കണം.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN സേവനം",
-  "msi.ServiceDescription": "FuzeVPN WireGuard, OpenVPN ടണലുകൾ മാത്രം നിയന്ത്രിക്കുന്നു.",
+  "msi.ServiceDescription": "FuzeVPN ടണലുകൾ നിയന്ത്രിക്കുന്നു.",
   "native.1": "FuzeVPN ഇൻസ്റ്റാൾ ചെയ്തെങ്കിലും അതിന്റെ സേവനം പുനരാരംഭിച്ചത് സ്ഥിരീകരിച്ചില്ല. ആപ്പ് നന്നാക്കാൻ ഇൻസ്റ്റാളേഷൻ വീണ്ടും പ്രവർത്തിപ്പിക്കുക.",
   "native.2": "Windows പതിപ്പോ ആർക്കിടെക്ചറോ സ്ഥിരീകരിക്കാനായില്ല. ഇൻസ്റ്റാളേഷൻ ലോഗ് കാണുക.",
   "native.3": "FuzeVPN-ന് Windows 10 അല്ലെങ്കിൽ Windows 11 ആവശ്യമാണ്.",

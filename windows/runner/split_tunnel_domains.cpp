@@ -19,7 +19,6 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -42,6 +41,7 @@
 #include "privileged_broker.h"
 #include "split_tunnel_dns.h"
 #include "split_tunnel_domain_diagnostics.h"
+#include "split_tunnel_domain_state.h"
 #include "split_tunnel_sockets.h"
 
 #ifndef SIO_UDP_CONNRESET
@@ -63,6 +63,7 @@ constexpr wchar_t kLocalNrptKey[] =
 constexpr std::size_t kMaxLearnedAddresses = 1024;
 constexpr DWORD kUpstreamUdpTimeoutMs = 2000;
 constexpr DWORD kUpstreamTcpTimeoutMs = 4000;
+constexpr DWORD kUpstreamTotalTimeoutMs = 8000;
 constexpr DWORD kClientTcpTimeoutMs = 10000;
 constexpr int kMaxWorkers = 64;
 constexpr std::size_t kMaxTcpClients = 16;
@@ -182,17 +183,23 @@ bool RandomId(std::uint16_t* id) {
                                         BCRYPT_USE_SYSTEM_PREFERRED_RNG));
 }
 
-bool WaitSocket(SOCKET socket, SHORT events, DWORD timeout_ms) {
+bool WaitSocket(SOCKET socket, SHORT events, std::uint64_t deadline) {
+  const auto now = GetTickCount64();
+  if (now >= deadline) return false;
   WSAPOLLFD poll{};
   poll.fd = socket;
   poll.events = events;
-  return WSAPoll(&poll, 1, static_cast<INT>(timeout_ms)) == 1 && (poll.revents & events) != 0;
+  return WSAPoll(&poll, 1, static_cast<INT>(deadline - now)) == 1 && (poll.revents & events) != 0;
 }
 
-bool SendAll(SOCKET socket, const std::uint8_t* bytes, std::size_t size) {
+// Upstream TCP is nonblocking, with one budget for the entire framed exchange.
+// Local clients keep their blocking sockets and separate per-call timeouts.
+bool SendAll(SOCKET socket, const std::uint8_t* bytes, std::size_t size, std::uint64_t deadline = 0) {
   while (size > 0) {
+    if (deadline && !WaitSocket(socket, POLLWRNORM, deadline)) return false;
     const int sent = send(socket, reinterpret_cast<const char*>(bytes),
                           static_cast<int>(std::min<std::size_t>(size, 65535)), 0);
+    if (deadline && sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) continue;
     if (sent <= 0) return false;
     bytes += sent;
     size -= static_cast<std::size_t>(sent);
@@ -200,10 +207,12 @@ bool SendAll(SOCKET socket, const std::uint8_t* bytes, std::size_t size) {
   return true;
 }
 
-bool ReceiveAll(SOCKET socket, std::uint8_t* bytes, std::size_t size) {
+bool ReceiveAll(SOCKET socket, std::uint8_t* bytes, std::size_t size, std::uint64_t deadline = 0) {
   while (size > 0) {
+    if (deadline && !WaitSocket(socket, POLLRDNORM, deadline)) return false;
     const int received = recv(socket, reinterpret_cast<char*>(bytes),
                               static_cast<int>(std::min<std::size_t>(size, 65535)), 0);
+    if (deadline && received == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) continue;
     if (received <= 0) return false;
     bytes += received;
     size -= static_cast<std::size_t>(received);
@@ -214,21 +223,22 @@ bool ReceiveAll(SOCKET socket, std::uint8_t* bytes, std::size_t size) {
 // One question to one VPN DNS server over a connected UDP socket: only
 // replies from that server, carrying the fresh random ID, are considered.
 bool ExchangeUdp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& query,
-                 std::uint16_t id, std::vector<std::uint8_t>* reply) {
+                 std::uint16_t id, std::uint64_t deadline, std::vector<std::uint8_t>* reply) {
+  deadline = std::min<std::uint64_t>(deadline, GetTickCount64() + kUpstreamUdpTimeoutMs);
   SOCKET socket = OpenSplitTunnelSocket(server.si_family, SOCK_DGRAM, IPPROTO_UDP);
   if (socket == INVALID_SOCKET) return false;
   SocketCloser closer{socket};
-  if (connect(socket, reinterpret_cast<const sockaddr*>(&server), SockaddrSize(server)) != 0 ||
+  u_long nonblocking = 1;
+  if (ioctlsocket(socket, FIONBIO, &nonblocking) != 0 ||
+      connect(socket, reinterpret_cast<const sockaddr*>(&server), SockaddrSize(server)) != 0 ||
       send(socket, reinterpret_cast<const char*>(query.data()), static_cast<int>(query.size()),
            0) != static_cast<int>(query.size())) return false;
-  const auto deadline = GetTickCount64() + kUpstreamUdpTimeoutMs;
   std::vector<std::uint8_t> buffer(split_dns::kMaxMessageSize);
   while (true) {
-    const auto now = GetTickCount64();
-    if (now >= deadline || !WaitSocket(socket, POLLRDNORM, static_cast<DWORD>(deadline - now)))
-      return false;
+    if (!WaitSocket(socket, POLLRDNORM, deadline)) return false;
     const int received = recv(socket, reinterpret_cast<char*>(buffer.data()),
                               static_cast<int>(buffer.size()), 0);
+    if (received == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) continue;
     // A connected UDP socket reports an ICMP unreachable as a reset.
     if (received == SOCKET_ERROR) return false;
     if (received >= 2 && Read16(buffer.data()) == id) {
@@ -241,7 +251,8 @@ bool ExchangeUdp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& q
 
 // The same question over TCP, after a truncated UDP reply.
 bool ExchangeTcp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& query,
-                 std::uint16_t id, std::vector<std::uint8_t>* reply) {
+                 std::uint16_t id, std::uint64_t deadline, std::vector<std::uint8_t>* reply) {
+  deadline = std::min<std::uint64_t>(deadline, GetTickCount64() + kUpstreamTcpTimeoutMs);
   SOCKET socket = OpenSplitTunnelSocket(server.si_family, SOCK_STREAM, IPPROTO_TCP);
   if (socket == INVALID_SOCKET) return false;
   SocketCloser closer{socket};
@@ -249,27 +260,20 @@ bool ExchangeTcp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& q
   if (ioctlsocket(socket, FIONBIO, &nonblocking) != 0) return false;
   if (connect(socket, reinterpret_cast<const sockaddr*>(&server), SockaddrSize(server)) != 0 &&
       WSAGetLastError() != WSAEWOULDBLOCK) return false;
-  if (!WaitSocket(socket, POLLWRNORM, kUpstreamTcpTimeoutMs)) return false;
+  if (!WaitSocket(socket, POLLWRNORM, deadline)) return false;
   int error = 0;
   int length = sizeof(error);
   if (getsockopt(socket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &length) != 0 ||
       error != 0) return false;
-  nonblocking = 0;
-  DWORD timeout = kUpstreamTcpTimeoutMs;
-  if (ioctlsocket(socket, FIONBIO, &nonblocking) != 0 ||
-      setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout),
-                 sizeof(timeout)) != 0 ||
-      setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout),
-                 sizeof(timeout)) != 0) return false;
   std::array<std::uint8_t, 2> prefix{};
   Write16(prefix.data(), static_cast<std::uint16_t>(query.size()));
-  if (!SendAll(socket, prefix.data(), prefix.size()) ||
-      !SendAll(socket, query.data(), query.size()) ||
-      !ReceiveAll(socket, prefix.data(), prefix.size())) return false;
+  if (!SendAll(socket, prefix.data(), prefix.size(), deadline) ||
+      !SendAll(socket, query.data(), query.size(), deadline) ||
+      !ReceiveAll(socket, prefix.data(), prefix.size(), deadline)) return false;
   const std::size_t size = Read16(prefix.data());
   if (size < split_dns::kHeaderSize) return false;
   std::vector<std::uint8_t> buffer(size);
-  if (!ReceiveAll(socket, buffer.data(), buffer.size()) || Read16(buffer.data()) != id)
+  if (!ReceiveAll(socket, buffer.data(), buffer.size(), deadline) || Read16(buffer.data()) != id)
     return false;
   *reply = std::move(buffer);
   return true;
@@ -370,10 +374,8 @@ bool WriteRule(const std::wstring& name, const std::vector<std::string>& domains
 
 // Removes the named rules (or, with `orphaned`, every rule whose owner
 // process is gone) from both policy locations.
-bool DeleteRules(const std::wstring* only, bool orphaned) {
+bool DeleteRules(const std::wstring* only, bool orphaned, split_dns::RuleNotification& notification) {
   bool success = true;
-  bool changed = false;
-  bool group_policy_changed = false;
   for (const wchar_t* path : {kPolicyNrptKey, kLocalNrptKey}) {
     HKEY key = nullptr;
     const LSTATUS opened =
@@ -410,16 +412,14 @@ bool DeleteRules(const std::wstring* only, bool orphaned) {
     for (const auto& name : names) {
       const LSTATUS status = RegDeleteTreeW(key, name.c_str());
       if (status == ERROR_SUCCESS) {
-        changed = true;
-        if (path == kPolicyNrptKey) group_policy_changed = true;
+        notification.Changed(path == kPolicyNrptKey);
       } else if (status != ERROR_FILE_NOT_FOUND) {
         success = false;
       }
     }
     RegCloseKey(key);
   }
-  if (changed && !NotifyNameResolutionPolicy(group_policy_changed)) success = false;
-  return success;
+  return notification.Submit(NotifyNameResolutionPolicy) && success;
 }
 
 struct ForwardingTable {
@@ -542,15 +542,12 @@ class Router {
   std::mutex control_mutex_;
   // Session state; resolver threads take it briefly, never while waiting.
   std::mutex mutex_;
-  SplitTunnelDomainSession session_;
+  split_dns::DomainState<Learned> state_;
   std::vector<SOCKADDR_INET> servers_;
   std::vector<IpPrefix> vpn_dns_;
   std::vector<IpPrefix> endpoints_;
-  std::map<std::string, Learned> learned_;
   std::uint64_t generation_ = 1;
-  bool running_ = false;
   bool attached_ = false;
-  bool rule_written_ = false;
   std::vector<std::string> rule_domains_;
   std::wstring rule_name_;
 
@@ -826,13 +823,13 @@ std::vector<std::uint8_t> Router::Resolve(const std::uint8_t* bytes, std::size_t
   {
     std::lock_guard<std::mutex> lock(mutex_);
     snapshot.generation = generation_;
-    snapshot.mode = session_.policy.mode;
-    snapshot.domains = session_.policy.domains;
+    snapshot.mode = state_.session.policy.mode;
+    snapshot.domains = state_.session.policy.domains;
     snapshot.servers = servers_;
     snapshot.vpn_dns = vpn_dns_;
     snapshot.endpoints = endpoints_;
-    snapshot.tunnel_ipv6 = session_.tunnel_ipv6;
-    snapshot.attached = running_ && attached_;
+    snapshot.tunnel_ipv6 = state_.session.tunnel_ipv6;
+    snapshot.attached = state_.running && attached_;
   }
   const auto reply_with = [&](std::uint8_t rcode) {
     return split_dns::BuildReply(bytes, query, rcode);
@@ -850,26 +847,15 @@ std::vector<std::uint8_t> Router::Resolve(const std::uint8_t* bytes, std::size_t
   if (include && !snapshot.tunnel_ipv6 && query.question.type == split_dns::kTypeAaaa)
     return reply_with(split_dns::kRcodeNoError);
 
-  std::vector<std::uint8_t> forwarded(bytes, bytes + size);
   std::vector<std::uint8_t> reply;
   split_dns::Answer answer;
-  bool answered = false;
-  for (const auto& server : snapshot.servers) {
-    if (stopping_) break;
-    std::uint16_t id = 0;
-    if (!RandomId(&id)) break;
-    Write16(forwarded.data(), id);
-    if (!ExchangeUdp(server, forwarded, id, &reply) ||
-        !split_dns::ParseResponse(reply.data(), reply.size(), id, query.question, &answer))
-      continue;
-    if (answer.truncated &&
-        (!ExchangeTcp(server, forwarded, id, &reply) ||
-         !split_dns::ParseResponse(reply.data(), reply.size(), id, query.question, &answer) ||
-         answer.truncated))
-      continue;
-    answered = true;
-    break;
-  }
+  const bool answered = split_dns::ForwardQuestion(
+      snapshot.servers, std::vector<std::uint8_t>(bytes, bytes + size), query.question,
+      GetTickCount64() + kUpstreamTotalTimeoutMs, [] { return GetTickCount64(); }, RandomId,
+      [this](const SOCKADDR_INET& server, const std::vector<std::uint8_t>& forwarded,
+             std::uint16_t id, bool use_tcp, std::uint64_t deadline, std::vector<std::uint8_t>* out) {
+        return !stopping_ && (use_tcp ? ExchangeTcp : ExchangeUdp)(server, forwarded, id, deadline, out);
+      }, &reply, &answer);
   if (!answered) return reply_with(split_dns::kRcodeServerFailure);
 
   if (answer.rcode == split_dns::kRcodeNoError && !answer.addresses.empty()) {
@@ -905,15 +891,15 @@ bool Router::RemoveRouteLocked(Route* route) {
 }
 
 bool Router::EnsureRouteLocked(Learned* entry, const ForwardingTable& table) {
-  const bool include = session_.policy.mode == SplitTunnelMode::include;
+  const bool include = state_.session.policy.mode == SplitTunnelMode::include;
   std::optional<MIB_IPFORWARD_ROW2> desired;
   if (include) {
-    if (session_.tunnel_luid == 0) return false;
+    if (state_.session.tunnel_luid == 0) return false;
     NET_LUID tunnel{};
-    tunnel.Value = session_.tunnel_luid;
+    tunnel.Value = state_.session.tunnel_luid;
     desired = HostRoute(entry->prefix, tunnel, nullptr);
   } else if (table.valid) {
-    if (const auto physical = PhysicalInterface(table, entry->prefix.ipv6, session_.tunnel_luid))
+    if (const auto physical = PhysicalInterface(table, entry->prefix.ipv6, state_.session.tunnel_luid))
       desired = ExclusionRoute(table, *physical, entry->prefix);
   }
   if (!desired) {
@@ -944,36 +930,36 @@ bool Router::EnsureRouteLocked(Learned* entry, const ForwardingTable& table) {
 }
 
 void Router::ReapplyLocked() {
-  if (!running_ || !attached_ || learned_.empty()) return;
+  if (!state_.running || !attached_ || state_.learned.empty()) return;
   const auto table = ReadForwardingTable();
   std::vector<IpPrefix> addresses;
-  for (auto& [key, entry] : learned_) {
+  for (auto& [key, entry] : state_.learned) {
     EnsureRouteLocked(&entry, table);
     addresses.push_back(entry.prefix);
   }
-  if (session_.policy.mode == SplitTunnelMode::include && session_.admit_in_tunnel)
-    session_.admit_in_tunnel(addresses);
+  if (state_.session.policy.mode == SplitTunnelMode::include && state_.session.admit_in_tunnel)
+    state_.session.admit_in_tunnel(addresses);
 }
 
 bool Router::Apply(std::uint64_t generation, const std::vector<IpPrefix>& addresses) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (generation != generation_ || !running_ || !attached_) return false;
+  if (generation != generation_ || !state_.running || !attached_) return false;
   std::vector<IpPrefix> fresh;
   for (const auto& address : addresses)
-    if (learned_.find(FormatIpPrefix(address)) == learned_.end()) fresh.push_back(address);
-  if (learned_.size() + fresh.size() > kMaxLearnedAddresses) return false;
+    if (state_.learned.find(FormatIpPrefix(address)) == state_.learned.end()) fresh.push_back(address);
+  if (state_.learned.size() + fresh.size() > kMaxLearnedAddresses) return false;
   // Filters first: an excluded address is permitted, an included one is
   // blocked outside the tunnel, before any route sends it anywhere.
-  if (!fresh.empty() && !AddSplitTunnelDomainAddresses(session_.policy, fresh)) return false;
-  for (const auto& address : fresh) learned_.emplace(FormatIpPrefix(address), Learned{address, {}});
+  if (!fresh.empty() && !AddSplitTunnelDomainAddresses(state_.session.policy, fresh)) return false;
+  for (const auto& address : fresh) state_.learned.emplace(FormatIpPrefix(address), Learned{address, {}});
   bool success = true;
   const auto table = ReadForwardingTable();
   // Every answer re-checks its routes, so a route an engine replaced is
   // restored on the next lookup at the latest.
   for (const auto& address : addresses)
-    success = EnsureRouteLocked(&learned_[FormatIpPrefix(address)], table) && success;
-  if (session_.policy.mode == SplitTunnelMode::include && session_.admit_in_tunnel)
-    success = session_.admit_in_tunnel(addresses) && success;
+    success = EnsureRouteLocked(&state_.learned[FormatIpPrefix(address)], table) && success;
+  if (state_.session.policy.mode == SplitTunnelMode::include && state_.session.admit_in_tunnel)
+    success = state_.session.admit_in_tunnel(addresses) && success;
   return success;
 }
 
@@ -981,34 +967,29 @@ bool Router::StopLocked(const char* reason) {
   bool was_active = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    was_active = running_ || rule_written_ || !learned_.empty();
+    was_active = state_.HasWork();
     ++generation_;
-    running_ = false;
+    state_.running = false;
     attached_ = false;
   }
   if (!was_active && !udp_thread_.joinable()) return true;
   // An administrator can release another user's runtime. Stop records only
   // need the protocol and the cleanup step, not the previous policy details.
-  const ResolverDiagnostic diagnostic(session_.owner);
+  const ResolverDiagnostic diagnostic(state_.session.owner);
   diagnostic.Record("stop_started", reason);
   StopThreads();
   bool success = true;
   const char* rule_event = nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    for (auto& [key, entry] : learned_) success = RemoveRouteLocked(&entry.route) && success;
-    learned_.clear();
-    if (rule_written_) {
-      if (DeleteRules(&rule_name_, false)) {
-        rule_written_ = false;
-        rule_domains_.clear();
-        rule_event = "nrpt_cleanup_succeeded";
-      } else {
-        success = false;
-        rule_event = "nrpt_cleanup_failed";
-      }
-    }
-    session_ = {};
+    success = state_.FinishStop(
+        [this](Route& route) { return RemoveRouteLocked(&route); },
+        [&] {
+          const bool removed = DeleteRules(&rule_name_, false, state_.notification);
+          if (removed) rule_domains_.clear();
+          rule_event = removed ? "nrpt_cleanup_succeeded" : "nrpt_cleanup_failed";
+          return removed;
+        });
     servers_.clear();
     vpn_dns_.clear();
     endpoints_.clear();
@@ -1049,13 +1030,16 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
   bool start = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    restart = running_ && !SameSplitTunnelPolicy(session_.policy, session.policy);
+    restart = state_.MustStopBeforeAttach(session);
   }
-  // A changed policy forgets everything learned for the previous one.
-  if (restart) StopLocked("policy_changed");
+  // A new session must not inherit stale routes or overwrite a pending retry.
+  if (restart && !StopLocked("policy_changed")) {
+    diagnostic.Record("attach_failed", "policy_changed");
+    return false;
+  }
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    start = !running_;
+    start = !state_.running;
   }
   if (start) {
     if (rule_name_.empty()) rule_name_ = RuleName();
@@ -1073,26 +1057,26 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
   const char* rule_event = "nrpt_reused";
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    session_ = session;
+    state_.session = session;
     servers_ = std::move(servers);
     vpn_dns_ = SplitTunnelHostPrefixes(session.vpn_dns);
     endpoints_ = SplitTunnelHostPrefixes(session.endpoints);
     watched_tunnel_ = session.tunnel_luid;
     // The listener is bound before the rule points the DNS client at it.
-    if (!rule_written_ || rule_domains_ != session.policy.domains) {
+    if (!state_.rule_written || rule_domains_ != session.policy.domains) {
       if (WriteRule(rule_name_, session.policy.domains)) {
-        rule_written_ = true;
+        state_.rule_written = true;
         rule_domains_ = session.policy.domains;
         rule_event = "nrpt_written";
       } else {
         // A partially written key may exist: it is removed with the stop.
-        rule_written_ = true;
+        state_.rule_written = true;
         success = false;
         rule_event = "nrpt_write_failed";
       }
     }
     if (success) {
-      running_ = true;
+      state_.running = true;
       attached_ = true;
       ReapplyLocked();
     }
@@ -1101,7 +1085,7 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
   if (!success) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      running_ = true;
+      state_.running = true;
     }
     StopLocked("nrpt_write_failed");
     diagnostic.Record("attach_failed", "nrpt_write_failed");
@@ -1114,19 +1098,19 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
 void Router::Detach(NetworkProtectionOwner owner) {
   std::lock_guard<std::mutex> control(control_mutex_);
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!running_ || session_.owner != owner) return;
+  if (!state_.running || state_.session.owner != owner) return;
   attached_ = false;
   // Routes into a tunnel that is going away are useless, and on a reused
   // OpenVPN DCO adapter they would read as foreign configuration.
-  if (session_.policy.mode == SplitTunnelMode::include)
-    for (auto& [key, entry] : learned_) RemoveRouteLocked(&entry.route);
+  if (state_.session.policy.mode == SplitTunnelMode::include)
+    for (auto& [key, entry] : state_.learned) RemoveRouteLocked(&entry.route);
 }
 
 bool Router::Stop(NetworkProtectionOwner owner) {
   std::lock_guard<std::mutex> control(control_mutex_);
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if ((running_ || rule_written_) && session_.owner != owner) return true;
+    if (state_.OwnedByOther(owner)) return true;
   }
   return StopLocked("requested");
 }
@@ -1161,7 +1145,8 @@ bool RecoverSplitTunnelDomainState() {
   try {
     // Routes share the OpenVPN runtime's journal and its recovery.
     openvpn::Win::RecoverOrphanedRoutes();
-    return DeleteRules(nullptr, true);
+    split_dns::RuleNotification notification;
+    return DeleteRules(nullptr, true, notification);
   } catch (...) {
     return false;
   }

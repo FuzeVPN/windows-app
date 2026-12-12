@@ -49,17 +49,19 @@ class WindowsUpdateController extends ChangeNotifier {
 
   /// Whether [isPortable] reflects the installation, read by an update check
   /// or by [ensureInstallationMode].
-  bool get installationModeKnown => _environment != null;
+  bool get installationModeKnown => canUseInstaller || isPortable;
 
   /// Reads the installation mode when no update check has loaded it yet: the
   /// Quit dialog needs it, because a portable copy stops the VPN before it
   /// closes. A failure leaves it unknown.
   Future<void> ensureInstallationMode() async {
-    if (installationModeKnown) return;
+    if (_disposed || installationModeKnown || isBusy) return;
+    final generation = _generation;
     try {
       final value = await _bridge.getEnvironment();
-      if (_disposed || _environment != null) return;
-      _environment = value;
+      // A newer check owns the environment, including its package choice.
+      if (!_current(generation) || installationModeKnown) return;
+      _setEnvironment(value);
       notifyListeners();
     } catch (_) {
       // Still unknown: the Quit dialog then stops before closing.
@@ -70,7 +72,10 @@ class WindowsUpdateController extends ChangeNotifier {
       _environment?.installationMode == WindowsInstallationMode.installed;
   bool get canUpdate => canUseInstaller || isPortable;
   bool get canAutomaticallyUpdate =>
-      canUpdate && (_release?.supportsAutomaticUpdate ?? false);
+      canUpdate &&
+      _error?.code != 'update_portable_manual' &&
+      (_release?.supportsAutomaticUpdate ?? false) &&
+      (_release?.minWindowsBuild ?? 0) <= _environment!.windowsBuild;
   bool get requiresManualInstallation =>
       _status == WindowsUpdateStatus.unsupported &&
       _error?.code == 'update_installer_manual';
@@ -251,8 +256,26 @@ class WindowsUpdateController extends ChangeNotifier {
     return completion.future;
   }
 
+  void _setEnvironment(WindowsUpdateEnvironment value) {
+    final previous = _environment;
+    _environment = value;
+    final candidate = _release;
+    if (candidate == null) return;
+    if (previous?.arch != value.arch ||
+        candidate.package != value.package ||
+        candidate.version.compareTo(value.version) <= 0) {
+      // An unavailable installation is allowed to query installer metadata.
+      // Do not present that offer if discovery later identifies a ZIP copy.
+      _release = null;
+      if (!isBusy) {
+        _status = WindowsUpdateStatus.idle;
+        _error = null;
+      }
+    }
+  }
+
   Future<void> _loadEnvironment(int generation, {bool refresh = false}) async {
-    if (!refresh && _environment != null) {
+    if (!refresh && installationModeKnown) {
       _trace('environment_cached', stage: 'environment', durationMs: 0);
       return;
     }
@@ -273,7 +296,7 @@ class WindowsUpdateController extends ChangeNotifier {
               : 'unsupported',
           stage: 'environment',
         );
-        if (_current(generation)) _environment = value;
+        if (_current(generation)) _setEnvironment(value);
       } on FormatException {
         throw const WindowsUpdateFailure(
           'update_environment_invalid',
@@ -352,7 +375,8 @@ class WindowsUpdateController extends ChangeNotifier {
       stage: 'update_check',
       durationMs: timer.elapsedMilliseconds,
     );
-    return candidate;
+    // Keep only an actionable version across a subsequent offline check.
+    return _isNewer(candidate) ? candidate : null;
   }
 
   bool _preparedEnvironmentMatches(WindowsUpdateEnvironment environment) {
@@ -360,6 +384,7 @@ class WindowsUpdateController extends ChangeNotifier {
     _trace('prepared_environment_started', stage: 'environment');
     final matches =
         _prepared?.environment.arch == environment.arch &&
+        _prepared?.environment.version == environment.version &&
         _prepared?.environment.installationMode == environment.installationMode;
     _trace(
       'prepared_environment_completed',
@@ -492,12 +517,12 @@ class WindowsUpdateController extends ChangeNotifier {
         await _discardPrepared();
         if (!_current(generation)) return;
       }
-      if (!_isNewer(candidate)) {
+      if (candidate == null) {
         _status = WindowsUpdateStatus.noUpdate;
         _traceSuccessfulCheck('no_update');
         return;
       }
-      if (!_supported(candidate) || !_automaticPackageSupported(candidate!)) {
+      if (!_supported(candidate) || !_automaticPackageSupported(candidate)) {
         _traceSuccessfulCheck(
           requiresManualInstallation ? 'manual_installation' : 'unsupported',
         );
@@ -517,15 +542,15 @@ class WindowsUpdateController extends ChangeNotifier {
     _UpdateOperation.prepare,
     WindowsUpdateStatus.downloading,
     (generation) async {
+      final displayed = _release;
       await _loadEnvironment(generation, refresh: true);
       if (!_current(generation)) return;
       _requireUpdateDistribution();
       if (!_supported(null)) return;
-      final displayed = _release;
       final candidate = await _latestRelease(revalidate: true);
       if (!_current(generation)) return;
       _release = candidate;
-      if (candidate == null || !_isNewer(candidate)) {
+      if (candidate == null) {
         await _discardPrepared();
         if (_current(generation)) _status = WindowsUpdateStatus.noUpdate;
         return;
@@ -594,7 +619,7 @@ class WindowsUpdateController extends ChangeNotifier {
     final candidate = await _latestRelease(revalidate: true);
     if (!_current(generation)) return false;
     _release = candidate;
-    if (candidate == null || !_isNewer(candidate)) {
+    if (candidate == null) {
       await _discardPrepared();
       if (_current(generation)) _status = WindowsUpdateStatus.noUpdate;
       return false;
@@ -648,6 +673,39 @@ class WindowsUpdateController extends ChangeNotifier {
     if (_current(generation)) _status = WindowsUpdateStatus.launched;
     return true;
   }, false);
+
+  /// Remain reserved until the helper exits. A successful replacement cannot
+  /// report back to this process because it requires the process to be gone.
+  Future<void> watchPortableExit({
+    required bool cancel,
+    required VoidCallback onAbandoned,
+  }) async {
+    if (_disposed || !isPortable || _status != WindowsUpdateStatus.launched) {
+      return;
+    }
+    final generation = _generation;
+    var failure = const WindowsUpdateFailure(
+      'update_install_failed',
+      stage: 'portable_wait',
+    );
+    try {
+      await _bridge.waitForPortableExit(cancel: cancel);
+    } catch (error) {
+      failure = _failure(
+        error,
+        fallback: 'update_install_failed',
+        stage: 'portable_wait',
+      );
+    }
+    if (!_current(generation) || _status != WindowsUpdateStatus.launched) {
+      return;
+    }
+    _trace('operation_failed', failure: failure);
+    _error = failure;
+    _status = WindowsUpdateStatus.error;
+    onAbandoned();
+    notifyListeners();
+  }
 
   Future<void> discardPreparedUpdate() => _run<void>(
     _UpdateOperation.discard,

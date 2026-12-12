@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Ovaj instalacijski program zahtijeva Windows {Architecture}. Odaberite paket koji odgovara vašem računalu.",
   "msi.Rollback": "Vraćanje promjena u programu Windows Installer mora biti omogućeno za sigurnu instalaciju ili deinstalaciju FuzeVPN-a.",
   "msi.ServiceDisplayName": "FuzeVPN – VPN usluga",
-  "msi.ServiceDescription": "Upravlja samo FuzeVPN WireGuard i OpenVPN tunelima.",
+  "msi.ServiceDescription": "Upravlja tunelima aplikacije FuzeVPN.",
   "native.1": "FuzeVPN je instaliran, ali njegova usluga nije potvrdila ponovno pokretanje. Ponovno pokrenite instalaciju kako biste popravili aplikaciju.",
   "native.2": "Nije moguće provjeriti verziju ili arhitekturu sustava Windows. Pogledajte instalacijski zapisnik.",
   "native.3": "FuzeVPN zahtijeva Windows 10 ili Windows 11.",

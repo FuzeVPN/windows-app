@@ -72,7 +72,7 @@
   "msi.WindowsX64": "תוכנית התקנה זו דורשת Windows {Architecture}. יש לבחור את החבילה המתאימה למחשב.",
   "msi.Rollback": "יש להפעיל את אפשרות ביטול הפעולות של Windows Installer כדי להתקין או להסיר את FuzeVPN בבטחה.",
   "msi.ServiceDisplayName": "FuzeVPN — שירות VPN",
-  "msi.ServiceDescription": "מנהל רק מנהרות WireGuard ו-OpenVPN של FuzeVPN.",
+  "msi.ServiceDescription": "מנהל את המנהרות של FuzeVPN.",
   "native.1": "FuzeVPN מותקן, אך השירות שלו לא אישר שהופעל מחדש. יש להפעיל שוב את ההתקנה כדי לתקן את היישום.",
   "native.2": "לא ניתן לאמת את גרסת Windows או את הארכיטקטורה. יש לעיין ביומן ההתקנה.",
   "native.3": "FuzeVPN דורש Windows 10 או Windows 11.",

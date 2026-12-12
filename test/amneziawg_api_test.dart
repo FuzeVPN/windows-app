@@ -106,74 +106,90 @@ void main() {
           },
         };
 
-    var requests = 0;
-    final api = await _serve((request) async {
-      requests++;
-      expect(request.method, 'GET');
-      expect(request.uri.path, '/v1/locations');
-      expect(request.headers.value(HttpHeaders.authorizationHeader), isNull);
-      request.response.write(
-        jsonEncode({
-          'locations': [
-            location(
-              _locationId,
-              capabilities: amneziaWg(['4.0', '3.1'], ['ipv4', 'ipv6']),
-            ),
-            location('ipv4-only', capabilities: amneziaWg(['3.1'], ['ipv4'])),
-            location(
-              'amneziawg-only',
-              protocols: ['amneziawg'],
-              capabilities: amneziaWg(['3.1'], ['ipv4']),
-            ),
-            location(
-              'other-version',
-              capabilities: amneziaWg(['3.0', '4.0'], ['ipv4']),
-            ),
-            location('ipv6-only', capabilities: amneziaWg(['3.1'], ['ipv6'])),
-            // The capabilities alone never add a protocol the entry omits.
-            location(
-              'not-advertised',
-              protocols: ['wireguard', 'openvpn'],
-              capabilities: amneziaWg(['3.1'], ['ipv4']),
-            ),
-            location('no-capabilities'),
-            location('malformed-version', capabilities: amneziaWg([3.1], ['ipv4'])),
-            location('malformed-families', capabilities: amneziaWg(['3.1'], 'ipv4')),
-            location('malformed-capabilities', capabilities: ['amneziawg']),
-          ],
-        }),
-      );
-    });
+      var requests = 0;
+      final api = await _serve((request) async {
+        requests++;
+        expect(request.method, 'GET');
+        expect(request.uri.path, '/v1/locations');
+        expect(request.headers.value(HttpHeaders.authorizationHeader), isNull);
+        request.response.write(
+          jsonEncode({
+            'locations': [
+              location(
+                _locationId,
+                capabilities: amneziaWg(['4.0', '3.1'], ['ipv4', 'ipv6']),
+              ),
+              location('ipv4-only', capabilities: amneziaWg(['3.1'], ['ipv4'])),
+              location(
+                'amneziawg-only',
+                protocols: ['amneziawg'],
+                capabilities: amneziaWg(['3.1'], ['ipv4']),
+              ),
+              location('legacy-location')..remove('supported_protocols'),
+              location('empty-protocols', protocols: []),
+              location('unknown-protocol', protocols: ['future']),
+              location(
+                'unsupported-amneziawg-only',
+                protocols: ['amneziawg'],
+                capabilities: amneziaWg(['4.0'], ['ipv4']),
+              ),
+              location(
+                'other-version',
+                capabilities: amneziaWg(['3.0', '4.0'], ['ipv4']),
+              ),
+              location('ipv6-only', capabilities: amneziaWg(['3.1'], ['ipv6'])),
+              // The capabilities alone never add a protocol the entry omits.
+              location(
+                'not-advertised',
+                protocols: ['wireguard', 'openvpn'],
+                capabilities: amneziaWg(['3.1'], ['ipv4']),
+              ),
+              location('no-capabilities'),
+              location(
+                'malformed-version',
+                capabilities: amneziaWg([3.1], ['ipv4']),
+              ),
+              location(
+                'malformed-families',
+                capabilities: amneziaWg(['3.1'], 'ipv4'),
+              ),
+              location('malformed-capabilities', capabilities: ['amneziawg']),
+            ],
+          }),
+        );
+      });
 
-    const legacy = {VpnProtocol.wireGuard, VpnProtocol.openVpn};
-    final locations = await api.locations();
-    final protocols = {
-      for (final location in locations)
-        location.id: location.supportedProtocols,
-    };
-    expect(requests, 1);
-    // Only a usable entry that announces IPv6 for AmneziaWG itself receives
-    // dual-stack requests; the root families describe the other protocols.
-    expect(
-      [
+      const legacy = {VpnProtocol.wireGuard, VpnProtocol.openVpn};
+      final locations = await api.locations();
+      final protocols = {
         for (final location in locations)
-          if (location.amneziaWgDualStack) location.id,
-      ],
-      [_locationId],
-    );
-    expect(protocols, {
-      _locationId: {...legacy, VpnProtocol.amneziaWg},
-      'ipv4-only': {...legacy, VpnProtocol.amneziaWg},
-      'amneziawg-only': {VpnProtocol.amneziaWg},
-      'other-version': legacy,
-      'ipv6-only': legacy,
-      'not-advertised': legacy,
-      'no-capabilities': legacy,
-      'malformed-version': legacy,
-      'malformed-families': legacy,
-      'malformed-capabilities': legacy,
-    });
-  });
+          location.id: location.supportedProtocols,
+      };
+      expect(requests, 1);
+      // Only a usable entry that announces IPv6 for AmneziaWG itself receives
+      // dual-stack requests; the root families describe the other protocols.
+      expect(
+        [
+          for (final location in locations)
+            if (location.amneziaWgDualStack) location.id,
+        ],
+        [_locationId],
+      );
+      expect(protocols, {
+        _locationId: {...legacy, VpnProtocol.amneziaWg},
+        'ipv4-only': {...legacy, VpnProtocol.amneziaWg},
+        'amneziawg-only': {VpnProtocol.amneziaWg},
+        'legacy-location': {VpnProtocol.wireGuard},
+        'other-version': legacy,
+        'ipv6-only': legacy,
+        'not-advertised': legacy,
+        'no-capabilities': legacy,
+        'malformed-version': legacy,
+        'malformed-families': legacy,
+        'malformed-capabilities': legacy,
+      });
+    },
+  );
 
   test('enrolls, polls, attaches and revokes a dedicated profile', () async {
     const requestBody = {
@@ -231,6 +247,7 @@ void main() {
     expect(pending.deviceId, _deviceId);
     expect(pending.locationId, _locationId);
     expect(pending.ready, isFalse);
+    expect(pending.createdByRequest, isFalse);
     expect(pending.configuration, isNull);
     expect(pending.retryAfterSeconds, 3);
 
@@ -239,6 +256,7 @@ void main() {
       deviceId: _deviceId,
     );
     expect(active.ready, isTrue);
+    expect(active.createdByRequest, isFalse);
     expect(active.configuration!.channelArguments, {
       'deviceId': _deviceId,
       'addresses': ['10.240.0.2/32'],
@@ -262,6 +280,28 @@ void main() {
     await api.revokeAmneziaWgProfile(token: 'session', deviceId: _deviceId);
     expect(calls, 4);
   });
+
+  test(
+    'only a 201 enrollment confirms creation of an AmneziaWG profile',
+    () async {
+      var calls = 0;
+      final api = await _serve((request) async {
+        expect(request.method, 'POST');
+        request.response
+          ..statusCode = ++calls == 1 ? HttpStatus.created : HttpStatus.ok
+          ..write(jsonEncode(amneziaWgProfileJson()));
+      });
+      for (final created in [true, false]) {
+        final profile = await api.attachAmneziaWgProfile(
+          token: 'session',
+          deviceId: _deviceId,
+          publicKey: _publicKey,
+          locationId: _locationId,
+        );
+        expect(profile.createdByRequest, created);
+      }
+    },
+  );
 
   test(
     'attaches and reuses WireGuard on an existing AmneziaWG device',
@@ -388,70 +428,73 @@ void main() {
     );
   });
 
-  test('a dual-stack profile keeps its families, addresses and routes aligned', () {
-    for (final fields in <Map<String, Object>>[
-      {
-        'ip_families': ['ipv4'],
-      },
-      {
-        'ip_families': ['ipv6', 'ipv4'],
-      },
-      {
-        'ip_families': ['ipv4', 'ipv6', 'ipv6'],
-      },
-      {
-        'addresses': ['10.240.0.2/32'],
-      },
-      {
-        'addresses': [_privateIpv6, '10.240.0.2/32'],
-      },
-      {
-        'addresses': ['10.240.0.2/32', '2001:db8::2/128'],
-      },
-      {
-        'addresses': ['10.240.0.2/32', 'fd0d:295d:995b:1234::2/64'],
-      },
-      {
-        'addresses': ['10.240.0.2/32', 'fe80::2%7/128'],
-      },
-      {
-        'addresses': ['10.240.0.2/32', 'fd0d::10.240.0.2/128'],
-      },
-      {
-        'addresses': ['10.240.0.2/32', '10.240.0.3/32'],
-      },
-      {
-        'allowed_ips': ['0.0.0.0/0'],
-      },
-      {
-        'allowed_ips': ['::/0', '0.0.0.0/0'],
-      },
-      {
-        'allowed_ips': ['0.0.0.0/0', 'fd00::/8'],
-      },
-      {
-        'dns': ['fd0d:295d:995b:1234::1'],
-      },
-      {'endpoint': '[2001:db8::1]:51821'},
-    ]) {
+  test(
+    'a dual-stack profile keeps its families, addresses and routes aligned',
+    () {
+      for (final fields in <Map<String, Object>>[
+        {
+          'ip_families': ['ipv4'],
+        },
+        {
+          'ip_families': ['ipv6', 'ipv4'],
+        },
+        {
+          'ip_families': ['ipv4', 'ipv6', 'ipv6'],
+        },
+        {
+          'addresses': ['10.240.0.2/32'],
+        },
+        {
+          'addresses': [_privateIpv6, '10.240.0.2/32'],
+        },
+        {
+          'addresses': ['10.240.0.2/32', '2001:db8::2/128'],
+        },
+        {
+          'addresses': ['10.240.0.2/32', 'fd0d:295d:995b:1234::2/64'],
+        },
+        {
+          'addresses': ['10.240.0.2/32', 'fe80::2%7/128'],
+        },
+        {
+          'addresses': ['10.240.0.2/32', 'fd0d::10.240.0.2/128'],
+        },
+        {
+          'addresses': ['10.240.0.2/32', '10.240.0.3/32'],
+        },
+        {
+          'allowed_ips': ['0.0.0.0/0'],
+        },
+        {
+          'allowed_ips': ['::/0', '0.0.0.0/0'],
+        },
+        {
+          'allowed_ips': ['0.0.0.0/0', 'fd00::/8'],
+        },
+        {
+          'dns': ['fd0d:295d:995b:1234::1'],
+        },
+        {'endpoint': '[2001:db8::1]:51821'},
+      ]) {
+        expect(
+          () => AmneziaWgProfile.fromJson({
+            ...amneziaWgProfileJson(dualStack: true),
+            ...fields,
+          }),
+          throwsFormatException,
+          reason: '${fields.keys.single}: ${fields.values.single}',
+        );
+      }
+      // The IPv6 route alone never rides on an IPv4 profile.
       expect(
         () => AmneziaWgProfile.fromJson({
-          ...amneziaWgProfileJson(dualStack: true),
-          ...fields,
+          ...amneziaWgProfileJson(),
+          'allowed_ips': ['0.0.0.0/0', '::/0'],
         }),
         throwsFormatException,
-        reason: '${fields.keys.single}: ${fields.values.single}',
       );
-    }
-    // The IPv6 route alone never rides on an IPv4 profile.
-    expect(
-      () => AmneziaWgProfile.fromJson({
-        ...amneziaWgProfileJson(),
-        'allowed_ips': ['0.0.0.0/0', '::/0'],
-      }),
-      throwsFormatException,
-    );
-  });
+    },
+  );
 
   test('profile validation rejects mismatched and unsupported data', () {
     for (final fields in <Map<String, Object>>[

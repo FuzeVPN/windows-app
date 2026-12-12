@@ -18,6 +18,8 @@ int main() {
     if (std::wstring_view(loc::Resolve(id).code) != L"zh_Hans") return 5;
   if (std::wstring_view(loc::Resolve(0xffff).code) != L"en") return 6;
   if (std::wstring_view(loc::Resolve(2057).code) != L"en") return 7; // en-GB fallback.
+  for (const auto id : {1044u, 2068u}) // Bokmål and Nynorsk share the Bokmål catalog.
+    if (std::wstring_view(loc::Resolve(id).code) != L"nb") return 18;
   if (!loc::Find(L"mg") || loc::Find(L"mg")->language_id != 0 ||
       std::wstring_view(loc::Resolve(0).code) != L"en" ||
       std::wstring_view(loc::Resolve(4096).code) != L"en") return 12;

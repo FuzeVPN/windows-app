@@ -72,7 +72,7 @@
   "msi.WindowsX64": "ამ ინსტალერს Windows {Architecture} სჭირდება. აირჩიეთ თქვენი კომპიუტერის შესაბამისი პაკეტი.",
   "msi.Rollback": "FuzeVPN-ის უსაფრთხოდ ინსტალაციის ან წაშლისთვის Windows Installer-ის აღდგენა ჩართული უნდა იყოს.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN სერვისი",
-  "msi.ServiceDescription": "მართავს მხოლოდ FuzeVPN-ის WireGuard და OpenVPN გვირაბებს.",
+  "msi.ServiceDescription": "მართავს FuzeVPN-ის გვირაბებს.",
   "native.1": "FuzeVPN დაინსტალირებულია, მაგრამ მისმა სერვისმა ხელახალი გაშვება არ დაადასტურა. აპლიკაციის შესაკეთებლად ხელახლა გაუშვით ინსტალაცია.",
   "native.2": "Windows-ის ვერსიის ან არქიტექტურის შემოწმება ვერ მოხერხდა. იხილეთ ინსტალაციის ჟურნალი",
   "native.3": "FuzeVPN-ს Windows 10 ან Windows 11 სჭირდება.",

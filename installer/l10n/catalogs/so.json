@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Rakibahani wuxuu u baahan yahay Windows {Architecture}. Dooro xirmada ku habboon kombiyuutarkaaga.",
   "msi.Rollback": "Dib u celinta Windows Installer waa in la hawlgeliyaa si FuzeVPN si ammaan ah loo rakibo ama looga saaro.",
   "msi.ServiceDisplayName": "FuzeVPN – adeegga VPN",
-  "msi.ServiceDescription": "Wuxuu maamulaa tunnel-yada FuzeVPN WireGuard iyo OpenVPN oo keliya.",
+  "msi.ServiceDescription": "Wuxuu maamulaa tunnel-yada FuzeVPN.",
   "native.1": "FuzeVPN waa rakiban yahay, balse adeeggiisu ma xaqiijin inuu dib u bilaabmay. Mar kale wad rakibidda si aad u hagaajiso app-ka.",
   "native.2": "Nooca ama qaab-dhismeedka Windows lama xaqiijin karo. Eeg diiwaanka rakibidda.",
   "native.3": "FuzeVPN wuxuu u baahan yahay Windows 10 ama Windows 11.",

@@ -34,7 +34,7 @@ struct Internet {
 };
 struct FileHandle {
   HANDLE value = INVALID_HANDLE_VALUE;
-  ~FileHandle() { if (value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+  ~FileHandle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
 };
 Failure Failed(const char* code, const char* stage, DWORD windows_error = ERROR_SUCCESS,
                DWORD http_status = 0, LONG trust_status = ERROR_SUCCESS) {
@@ -216,6 +216,7 @@ struct UpdateChannel::Impl {
   };
   struct Job {
     std::string method, first, second, third, package;
+    bool cancel = false;
     std::unique_ptr<Result> result;
   };
   struct Completion {
@@ -232,6 +233,7 @@ struct UpdateChannel::Impl {
   std::deque<Completion> completions;
   bool busy = false;
   std::unique_ptr<Prepared> prepared;
+  FileHandle portable_process, portable_cancel;
   std::thread worker;
 
   Impl(flutter::FlutterEngine* engine, HWND handle) : window(handle) {
@@ -260,6 +262,13 @@ struct UpdateChannel::Impl {
         if (job.package != "installer" && job.package != "portable") {
           result->Error("invalid_argument"); return;
         }
+      } else if (job.method == "waitForPortableExit") {
+        const auto* map = call.arguments() ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
+        if (!map) { result->Error("invalid_argument"); return; }
+        const auto found = map->find(EncodableValue("cancel"));
+        const auto* cancel = found == map->end() ? nullptr : std::get_if<bool>(&found->second);
+        if (!cancel) { result->Error("invalid_argument"); return; }
+        job.cancel = *cancel;
       } else if (job.method == "installUpdate" || job.method == "discardUpdate") {
         const auto* token = Argument(call.arguments(), "token");
         if (!token || !ValidToken(*token)) { result->Error("invalid_argument"); return; }
@@ -297,8 +306,9 @@ struct UpdateChannel::Impl {
     if (!portable && mode != fuzevpn_distribution::Mode::installed) return Failed("update_environment_unavailable", "environment");
     if ((job.package == "portable") != portable)
       return Failed("update_package_mode_mismatch", "environment");
-    if (portable && !fuzevpn_portable_update::IsPortableTarget(CurrentExecutable().parent_path()))
-      return Failed("update_portable_target_invalid", "portable_target");
+    Failure portable_target;
+    if (portable && !fuzevpn_portable_update::IsPortableTarget(CurrentExecutable().parent_path(), &portable_target))
+      return portable_target;
     PinnedFile application;
     std::vector<BYTE> publisher;
     Version installed, target;
@@ -338,8 +348,9 @@ struct UpdateChannel::Impl {
   }
   Failure InstallPortable(const std::filesystem::path& directory,
                           const PinnedFile& helper, const std::vector<BYTE>& publisher) {
-    if (!fuzevpn_portable_update::IsPortableTarget(directory))
-      return Failed("update_portable_target_invalid", "portable_target");
+    Failure portable_target;
+    if (!fuzevpn_portable_update::IsPortableTarget(directory, &portable_target)) return portable_target;
+    if (portable_process.value != INVALID_HANDLE_VALUE) return Failed("update_busy", "portable_wait");
     if (!MatchesHash(prepared->file->get(), prepared->hash))
       return Failed("update_hash_mismatch", "portable_hash");
     const auto copied_helper = prepared->directory->path() / L"fuzevpn-update.exe";
@@ -363,6 +374,8 @@ struct UpdateChannel::Impl {
       return Failed("update_verification_failed", "portable_helper_signature", 0, 0, trust_status);
     FileHandle read_pipe, write_pipe, parent_process;
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
+    FileHandle cancel{CreateEventW(&inheritable, TRUE, FALSE, nullptr)};
+    if (!cancel.value) return Failed("update_install_failed", "portable_launch", GetLastError());
     if (!CreatePipe(&read_pipe.value, &write_pipe.value, &inheritable, 0) ||
         !SetHandleInformation(read_pipe.value, HANDLE_FLAG_INHERIT, 0) ||
         !DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &parent_process.value,
@@ -375,7 +388,7 @@ struct UpdateChannel::Impl {
     if (!InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_size))
       return Failed("update_install_failed", "portable_launch", GetLastError());
     struct Attributes { LPPROC_THREAD_ATTRIBUTE_LIST value; ~Attributes() { DeleteProcThreadAttributeList(value); } } cleanup{attributes};
-    HANDLE inherited[] = {write_pipe.value, parent_process.value};
+    HANDLE inherited[] = {write_pipe.value, parent_process.value, cancel.value};
     if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
         sizeof(inherited), nullptr, nullptr))
       return Failed("update_install_failed", "portable_launch", GetLastError());
@@ -391,12 +404,19 @@ struct UpdateChannel::Impl {
         L" --version " + Wide(prepared->version.text()) + L" --target \"" + directory.wstring() +
         L"\" --parent-handle " + std::to_wstring(reinterpret_cast<uintptr_t>(parent_process.value)) +
         L" --ready-handle " + std::to_wstring(reinterpret_cast<uintptr_t>(write_pipe.value)) +
-        L" --language " + catalog.code;
+        L" --language " + catalog.code +
+        L" --cancel-handle " + std::to_wstring(reinterpret_cast<uintptr_t>(cancel.value));
     if (!CreateProcessW(copied_helper.c_str(), command.data(), nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr,
         prepared->directory->path().c_str(), &startup.StartupInfo, &process))
       return Failed("update_install_failed", "portable_launch", GetLastError());
     FileHandle launched{process.hProcess}; CloseHandle(process.hThread);
+    // The readiness write can race a timeout, a broken pipe or shutdown.
+    // Every exit before ownership transfer must disarm the waiting helper.
+    struct CancelUnacknowledged {
+      const FileHandle& event;
+      ~CancelUnacknowledged() { if (event.value != INVALID_HANDLE_VALUE) SetEvent(event.value); }
+    } cancel_unacknowledged{cancel};
     CloseHandle(write_pipe.value); write_pipe.value = INVALID_HANDLE_VALUE;
     const ULONGLONG deadline = GetTickCount64() + 120000;
     DWORD available = 0;
@@ -419,7 +439,32 @@ struct UpdateChannel::Impl {
     attempt.keep = true;
     prepared->directory->Keep();
     prepared.reset();
+    portable_process.value = launched.value;
+    launched.value = INVALID_HANDLE_VALUE;
+    portable_cancel.value = cancel.value;
+    cancel.value = INVALID_HANDLE_VALUE;
     return {};
+  }
+  Failure WaitForPortableExit(bool cancel) {
+    // The helper normally outlives this frontend. Never join it during engine
+    // teardown: it is waiting for this process to exit before touching files.
+    if (portable_process.value == INVALID_HANDLE_VALUE)
+      return Failed("update_install_failed", "portable_wait", ERROR_INVALID_HANDLE);
+    FileHandle process{portable_process.value}, cancellation{portable_cancel.value};
+    portable_process.value = portable_cancel.value = INVALID_HANDLE_VALUE;
+    if (cancel && !SetEvent(cancellation.value))
+      return Failed("update_install_failed", "portable_wait", GetLastError());
+    while (!stopping) {
+      const DWORD wait = WaitForSingleObject(process.value, 50);
+      if (wait == WAIT_TIMEOUT) continue;
+      DWORD result = ERROR_SUCCESS;
+      if (wait == WAIT_FAILED || !GetExitCodeProcess(process.value, &result)) result = GetLastError();
+      // This frontend is still running. Even an unexpected zero exit cannot
+      // mean that the helper has completed its replacement.
+      return Failed("update_install_failed", "portable_wait",
+                    result == ERROR_SUCCESS ? ERROR_PROCESS_ABORTED : result);
+    }
+    return Failed("update_cancelled", "portable_wait");
   }
   Failure Install(const Job& job) {
     if (!fuzevpn_architecture::NativeSystemMatchesBuild()) return Failed("update_unsupported", "environment");
@@ -490,6 +535,7 @@ struct UpdateChannel::Impl {
       try {
         if (job.method == "prepareUpdate") completion.error = Prepare(job, &completion.value);
         else if (job.method == "installUpdate") completion.error = Install(job);
+        else if (job.method == "waitForPortableExit") completion.error = WaitForPortableExit(job.cancel);
         else if (prepared && prepared->token == job.first) prepared.reset();
       } catch (...) {
         completion.error = job.method == "prepareUpdate" ?
@@ -500,7 +546,12 @@ struct UpdateChannel::Impl {
         std::lock_guard<std::mutex> lock(mutex);
         completions.push_back(std::move(completion));
       }
-      PostMessageW(window, kUpdateCompletedMessage, 0, 0);
+      // The window's queue can be full. Keep the completion outstanding until
+      // the window can drain it or its destructor takes over during shutdown.
+      while (!stopping && !PostMessageW(window, kUpdateCompletedMessage, 0, 0)) {
+        if (GetLastError() != ERROR_NOT_ENOUGH_QUOTA) break;
+        Sleep(25);
+      }
     }
     CoUninitialize();
   }

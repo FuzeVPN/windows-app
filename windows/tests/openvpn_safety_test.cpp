@@ -562,12 +562,12 @@ int wmain(int argc, wchar_t** argv) try {
     return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), output.data(), static_cast<DWORD>(output.size()),
         &written, nullptr) && written == output.size() ? 17 : 18;
   }
-  Check(argc == 1, "fixtures cannot run arbitrary commands");
+  Check(argc == 2, "expected path to openvpn_core_module.cpp");
   OpenVpnFailureClassificationTests();
   OpenVpnAddressConfigurationTests();
   OpenVpnCleanupDiagnosticTests();
   OpenVpnNetworkContractTests();
-  OpenVpnConnectSequenceTests();
+  OpenVpnConnectSequenceTests(argv[1]);
   WorkerExceptions();
   OpenVpnDcoAdapterReuseTests();
   std::wstring executable(32768, L'\0');

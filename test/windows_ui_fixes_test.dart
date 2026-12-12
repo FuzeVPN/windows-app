@@ -659,31 +659,43 @@ void main() {
     },
   );
 
-  testWidgets('device date uses localized label and month', (tester) async {
-    tester.view.physicalSize = const Size(1280, 720);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final controller = _Controller()..section = AppSection.devices;
-    controller.devices = [
-      VpnDevice(
-        deviceId: 'device-1',
-        name: 'Desktop',
-        location: controller.selectedLocation,
-        createdAt: DateTime(2026, 9, 11),
-      ),
-    ];
-    await tester.pumpWidget(FuzeVpnApp(controller: controller));
-    await tester.pump();
-    final context = tester.element(find.byType(Scaffold).first);
-    final date = MaterialLocalizations.of(
-      context,
-    ).formatMediumDate(DateTime(2026, 9, 11));
-    expect(find.text('Added on $date'), findsOneWidget);
-    expect(find.textContaining('septembre'), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-    controller.dispose();
-  });
+  for (final entry in const {
+    AppLanguage.english: 'Added on September 11, 2026',
+    AppLanguage.french: 'Ajouté le 11 septembre 2026',
+    // Malagasy has Intl dates but no Material catalog. The remaining five
+    // languages have neither and must use the ISO date, never English text.
+    AppLanguage.malagasy: "Nampiana tamin'ny 11 Septambra 2026",
+    AppLanguage.hausa: 'An ƙara a ranar 2026-09-11',
+    AppLanguage.somali: 'Waxaa lagu daray 2026-09-11',
+    AppLanguage.yoruba: 'A fi kún un ní 2026-09-11',
+    AppLanguage.igbo: 'Agbakwunyere na 2026-09-11',
+    AppLanguage.kinyarwanda: 'Byongeweho ku wa 2026-09-11',
+  }.entries) {
+    testWidgets('device date includes year in ${entry.key.name}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = _Controller()
+        ..language = entry.key
+        ..section = AppSection.devices;
+      controller.devices = [
+        VpnDevice(
+          deviceId: 'device-1',
+          name: 'Desktop',
+          location: controller.selectedLocation,
+          createdAt: DateTime(2026, 9, 11),
+        ),
+      ];
+      await tester.pumpWidget(FuzeVpnApp(controller: controller));
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    });
+  }
 
   testWidgets('sign-in failure is translated in the actual dialog', (
     tester,

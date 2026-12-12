@@ -87,12 +87,17 @@ class AmneziaWgProfile {
     required this.locationId,
     required this.configuration,
     required this.retryAfterSeconds,
+    required this.createdByRequest,
   });
 
   final String deviceId;
   final String locationId;
   final AmneziaWgConfiguration? configuration;
   final int retryAfterSeconds;
+
+  /// Only a creation acknowledged by the enrollment response can be undone.
+  /// Replaying a profile or polling for readiness does not establish ownership.
+  final bool createdByRequest;
 
   bool get ready => configuration != null;
 
@@ -101,6 +106,7 @@ class AmneziaWgProfile {
     String? expectedDeviceId,
     String? expectedLocationId,
     int retryAfterSeconds = 2,
+    bool createdByRequest = false,
   }) {
     final schema = json['schema_version'];
     final deviceId = json['device_id'];
@@ -127,6 +133,7 @@ class AmneziaWgProfile {
           ? AmneziaWgConfiguration._fromJson(json, deviceId: deviceId)
           : null,
       retryAfterSeconds: retryAfterSeconds,
+      createdByRequest: createdByRequest,
     );
   }
 }

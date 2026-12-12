@@ -86,8 +86,7 @@ Future<void> _loadFonts(WidgetTester tester) async {
     for (final entry in {
       'Archivo': archivo.path,
       'Segoe UI': 'C:/Windows/Fonts/segoeui.ttf',
-      'MaterialIcons':
-          '.toolchain/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+      'MaterialIcons': '.toolchain/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
     }.entries) {
       final file = File(entry.value);
       if (!await file.exists()) continue;
@@ -143,6 +142,95 @@ Future<void> _close(WidgetTester tester, AppController app) async {
 }
 
 void main() {
+  testWidgets('AUDIT-U07 - Locations honors a missing AmneziaWG engine', (
+    tester,
+  ) async {
+    const node = Location(
+      id: 'fr-paris',
+      city: 'Paris',
+      countryCode: 'FR',
+      displayName: 'Paris 1',
+      supportedProtocols: {VpnProtocol.amneziaWg},
+    );
+    final app = _UiController()
+      ..section = AppSection.locations
+      ..protocolPreference = VpnProtocolPreference.amneziaWg
+      ..vpnProtocol = VpnProtocol.amneziaWg
+      ..locations = const [node]
+      ..selectedLocation = null;
+    try {
+      await tester.pumpWidget(FuzeVpnApp(controller: app));
+      await tester.pumpAndSettle();
+      expect(app.amneziaWgAvailable, isFalse);
+      final action = find.byKey(const ValueKey('location-select-country-FR'));
+      expect(action, findsOneWidget);
+      expect(
+        tester.widget<InkWell>(action).onTap,
+        isNull,
+        reason: 'The current preference has no runnable local engine.',
+      );
+      final settings = find.widgetWithText(OutlinedButton, 'Réglages');
+      await tester.ensureVisible(settings);
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(app.section, AppSection.settings);
+      expect(
+        find.byKey(const ValueKey('settings-content-connection')),
+        findsOneWidget,
+      );
+    } finally {
+      await _close(tester, app);
+    }
+  });
+
+  testWidgets('AUDIT-U08 - Locations reports a failed favorite write', (
+    tester,
+  ) async {
+    final app = _UiController()..section = AppSection.locations;
+    const store = MethodChannel('com.fuzevpn/windows_secure_store');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var writes = 0;
+    messenger.setMockMethodCallHandler(store, (call) async {
+      if (call.arguments case {'key': 'favorite_locations'}
+          when call.method == 'write') {
+        if (++writes == 1) {
+          throw PlatformException(code: 'storage_write_failed');
+        }
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(store, null));
+    try {
+      await tester.pumpWidget(FuzeVpnApp(controller: app));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('location-search')),
+        'Target',
+      );
+      await tester.pumpAndSettle();
+      final add = find.byTooltip('Ajouter aux favoris');
+      await tester.ensureVisible(add);
+      await tester.pumpAndSettle();
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(writes, 1);
+      expect(app.isFavoriteLocation(fixtures.target), isFalse);
+      expect(app.experienceSettingsError, contains('favori'));
+      final warning = find.text(app.experienceSettingsError!);
+      expect(warning, findsOneWidget);
+      expect(app.settingsPageError, isNull);
+      await tester.ensureVisible(add);
+      await tester.pumpAndSettle();
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(writes, 2);
+      expect(app.isFavoriteLocation(fixtures.target), isTrue);
+      expect(warning, findsNothing);
+    } finally {
+      await _close(tester, app);
+    }
+  });
+
   for (final updateAvailable in [false, true]) {
     testWidgets(
       'session recovery and page actions remain reachable at 640x360 text x2 (update $updateAvailable)',

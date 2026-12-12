@@ -75,6 +75,23 @@ const _inactive = NetworkProtectionStatus(
 );
 
 void main() {
+  test(
+    'AUDIT-R3 overlapping health ticks do not erase negative readings',
+    () async {
+      final wg = _WireGuard()..protectionActive = true;
+      final app = _controller(wg, _OpenVpn());
+      addTearDown(app.dispose);
+      await app.checkTunnelHealthNow();
+      final gate = Completer<bool>();
+      wg.nextStatus = gate;
+      final second = app.checkTunnelHealthNow();
+      await app.checkTunnelHealthNow();
+      gate.complete(false);
+      await second;
+      expect(app.vpnStatus, VpnStatus.blocked);
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   for (final reconnect in [false, true]) {

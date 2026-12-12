@@ -233,19 +233,22 @@ class LocationMigration {
   }
 }
 
-/// DPAPI-protected resume marker. It contains only opaque public identifiers.
+/// DPAPI-protected resume marker. Only public identifiers and the destination's
+/// advertised protocols are needed to resume a move after a restart.
 class StoredLocationMigration {
   const StoredLocationMigration({
     required this.migrationId,
     required this.deviceId,
     required this.targetLocationId,
     required this.userId,
+    this.targetProtocols = const {},
   });
 
   final String migrationId;
   final String deviceId;
   final String targetLocationId;
   final String userId;
+  final Set<VpnProtocol> targetProtocols;
 }
 
 VpnProtocol? vpnProtocolFromApi(String value) => switch (value) {
@@ -261,6 +264,7 @@ class Location {
     required this.countryCode,
     required this.displayName,
     this.supportedProtocols = const {VpnProtocol.wireGuard},
+    this.protocolsAdvertised = true,
     this.supportedIpFamilies = const {IpFamily.ipv4},
     this.amneziaWgDualStack = false,
     this.p2pAllowed = false,
@@ -270,6 +274,10 @@ class Location {
   final String countryCode;
   final String displayName;
   final Set<VpnProtocol> supportedProtocols;
+
+  /// Abbreviated device records can omit the list. Their legacy default
+  /// must not override a known destination's explicit protocol list.
+  final bool protocolsAdvertised;
   final Set<IpFamily> supportedIpFamilies;
 
   /// AmneziaWG announces its own families: its profiles here can also carry
@@ -307,9 +315,11 @@ class Location {
       city: json['city'] as String,
       countryCode: json['country_code'] as String,
       displayName: json['display_name'] as String,
-      supportedProtocols: protocols.isEmpty
-          ? const {VpnProtocol.wireGuard}
-          : protocols,
+      protocolsAdvertised: json.containsKey('supported_protocols'),
+      // Only a legacy location without the field defaults to WireGuard.
+      supportedProtocols: json.containsKey('supported_protocols')
+          ? protocols
+          : const {VpnProtocol.wireGuard},
       supportedIpFamilies: families.isEmpty ? const {IpFamily.ipv4} : families,
       amneziaWgDualStack:
           amneziaWg && amneziaWgCapabilitiesDualStack(capabilities),
@@ -368,9 +378,19 @@ _TunnelIpConfiguration _parseTunnelIpConfiguration(
   final hasAddresses = json.containsKey('addresses');
   final hasFamilies = json.containsKey('ip_families');
   if (!hasAddresses && !hasFamilies) {
+    // Historical responses sometimes listed both default routes despite
+    // providing only one IPv4 address. Preserve that input format but send
+    // exactly the family the engine can configure. Never rewrite a signed
+    // routing list or silently discard arbitrary prefixes.
+    final routes = switch (historicalAllowedIps) {
+      [] || ['0.0.0.0/0'] => historicalAllowedIps,
+      ['0.0.0.0/0', '::/0'] when ServerAuthorization.fromJson(json) == null =>
+        const ['0.0.0.0/0'],
+      _ => throw const FormatException('Configuration réseau invalide.'),
+    };
     return _TunnelIpConfiguration(
       addresses: List.unmodifiable([address]),
-      allowedIps: List.unmodifiable(historicalAllowedIps),
+      allowedIps: List.unmodifiable(routes),
       ipFamilies: const [IpFamily.ipv4],
     );
   }

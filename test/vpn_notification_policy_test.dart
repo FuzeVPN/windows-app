@@ -4,6 +4,20 @@ import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/vpn_notification_policy.dart';
 
 void main() {
+  test(
+    'AUDIT-R4 a failed voluntary stop is not a new successful connection',
+    () {
+      final notification = vpnNotificationEventFor(
+        previous: VpnStatus.disconnecting,
+        current: VpnStatus.connected,
+        initialized: true,
+        enabled: true,
+        intentional: true,
+      );
+      expect(notification, isNot(VpnNotificationEvent.connected));
+    },
+  );
+
   test('notifie uniquement une connexion confirmée', () {
     expect(
       vpnNotificationEventFor(

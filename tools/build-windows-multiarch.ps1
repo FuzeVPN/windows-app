@@ -11,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'BuildSupport.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'BuildProvenance.psm1') -Force
+$target = (Get-FuzeBuildPlan -Architecture $Architecture).Targets[0]
+$Architecture = $target.Architecture
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $flutter = Join-Path $projectRoot '.toolchain\flutter\bin\flutter.bat'
 $tools = Get-FuzeVisualStudioTools -Architecture $Architecture
@@ -30,8 +32,8 @@ $cmake = Join-Path $visualStudio 'Common7\IDE\CommonExtensions\Microsoft\CMake\C
 if (-not (Test-Path -LiteralPath $cmake)) { throw 'Visual Studio CMake is required.' }
 $buildRoot = Join-Path $projectRoot ('build\windows\' + $Architecture)
 Suspend-FuzeBuildReceipt -SourceBuildCache (Join-Path $buildRoot 'CMakeCache.txt')
-$targetPlatform = 'windows-' + $Architecture
-$generatorPlatform = if ($Architecture -eq 'arm64') { 'ARM64' } else { 'x64' }
+$targetPlatform = $target.FlutterPlatform
+$generatorPlatform = $target.GeneratorPlatform
 $runtimeRoot = Join-Path $projectRoot '.toolchain\build-runtime'
 [void][IO.Directory]::CreateDirectory((Join-Path $runtimeRoot 'temp'))
 
@@ -66,6 +68,16 @@ try {
     "-DFUZEVPN_ALLOW_PORTABLE_DEV=$developmentFlag")
   Invoke-TaskChecked $cmake @('--build', $buildRoot, '--config', 'Release',
     '--target', 'INSTALL', '--parallel', "$Parallel")
+  # Older builds placed the tunnel-host test import library in the product.
+  # Quarantine only these known generated files on the first incremental build.
+  foreach ($extension in @('lib', 'exp')) {
+    $legacy = Join-Path $buildRoot "runner/Release/fuzevpn_wireguard_tunnel_host_test.$extension"
+    if (Test-Path -LiteralPath $legacy -PathType Leaf) {
+      $destination = Join-Path $buildRoot 'native-tests/legacy'
+      [void][IO.Directory]::CreateDirectory($destination)
+      Move-Item -LiteralPath $legacy -Destination $destination -Force
+    }
+  }
   # This receipt is created only after INSTALL succeeds. Compiled resource 302
   # independently binds the policy to each executable; a changed cache alone
   # cannot qualify a retained DevTest executable for a production release.

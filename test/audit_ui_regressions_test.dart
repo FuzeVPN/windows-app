@@ -11,6 +11,7 @@ import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/main.dart';
 
+import 'auth_session_regression_test.dart' as expiry show Api;
 import 'support/audit_fixtures.dart' as fixture;
 
 class _UiController extends AppController {
@@ -90,6 +91,69 @@ Future<void> _submitSignIn(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'AUDIT-U09 - a passive subscription refresh must not start a VPN',
+    (tester) async {
+      final api = expiry.Api()..rejectSubscription = true;
+      final app = _UiController(api: api);
+      try {
+        await _pumpApp(tester, app);
+        expect(app.vpnStatus, VpnStatus.disconnected);
+        expect(app.autoConnectOnLaunch, isFalse);
+        expect(app.quickConnectCalls, 0);
+        // Same passive refresh as the account panel on opening.
+        await tester.runAsync(() => app.refreshSubscription());
+        await tester.pumpAndSettle();
+        expect(app.profile, isNull);
+        expect(_dialogs, findsOneWidget);
+        expect(app.quickConnectCalls, 0);
+        api.rejectSubscription = false;
+        await _submitSignIn(tester);
+        expect(app.profile, fixture.account);
+        expect(
+          app.quickConnectCalls,
+          0,
+          reason: 'Only the account subscription was requested.',
+        );
+      } finally {
+        await _closeApp(tester, app);
+      }
+    },
+  );
+
+  testWidgets('AUDIT-U10 - server save failure describes the local write', (
+    tester,
+  ) async {
+    final store = fixture.ProbeStore()..selectionGate = Completer<void>();
+    final app = _UiController(api: fixture.ProbeApi(), store: store)
+      ..section = AppSection.locations;
+    try {
+      await _pumpApp(tester, app);
+      await tester.enterText(
+        find.byKey(const ValueKey('location-search')),
+        'Target',
+      );
+      await tester.pumpAndSettle();
+      final row = find.byKey(const ValueKey('location-server-target'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pump();
+      expect(store.selectionWriteStarted, isTrue);
+      store.selectionGate!.completeError(StateError('Synthetic write failure'));
+      await tester.pumpAndSettle();
+      expect(app.selectedLocation, fixture.source);
+      expect(app.experienceSettingsError, contains('serveur choisi'));
+      expect(
+        find.text('Impossible de vérifier cet appareil pour le moment.'),
+        findsNothing,
+      );
+      expect(find.text(app.experienceSettingsError!), findsOneWidget);
+    } finally {
+      await _closeApp(tester, app);
+    }
+  });
+
   for (final killSwitch in [false, true]) {
     testWidgets(
       '401 opens one required sign-in and resumes once (kill switch $killSwitch)',

@@ -39,7 +39,7 @@ class WindowsUpdatePanel extends StatelessWidget {
               // The signature may be valid: Windows could not reach the
               // revocation service (offline, captive portal).
               ? 'L’état de révocation du certificat de la mise à jour n’a pas pu être vérifié (hors ligne ?). Réessayez une fois connecté.'
-              : _updateError(failure.code));
+              : _updateError(failure.code, stage: failure.stage));
       return Card(
         clipBehavior: Clip.antiAlias,
         child: Padding(
@@ -247,7 +247,8 @@ class WindowsUpdatePanel extends StatelessWidget {
                       icon: const Icon(Icons.refresh),
                       label: Text(context.tr('Rechercher une mise à jour')),
                     ),
-                    if (manualInstallation)
+                    if (manualInstallation ||
+                        failure?.code == 'update_portable_manual')
                       OutlinedButton.icon(
                         onPressed: controller.isBusy
                             ? null
@@ -400,9 +401,11 @@ String _statusText(WindowsUpdateStatus state, {bool portable = false}) =>
 /// failure model keeps.
 const _certificateRevocationFailure = 0x800B010E;
 
-String _updateError(String code) => switch (code) {
+String _updateError(String code, {String? stage}) => switch (code) {
   'update_unsupported' =>
     'Cette mise à jour n’est pas compatible avec cet ordinateur.',
+  'update_portable_manual' when stage == 'portable_target' =>
+    'Ce disque ne prend pas en charge la mise à jour automatique. Fermez FuzeVPN et extrayez la nouvelle archive portable dans un autre dossier.',
   'update_portable_manual' => _portableUpdateMessage,
   'update_environment_unavailable' => _distributionUnavailableMessage,
   'maintenance_in_progress' =>

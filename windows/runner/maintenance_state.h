@@ -9,6 +9,18 @@ namespace fuzevpn_maintenance {
 // Read errors are blocking. The gate is machine-wide and only writable by
 // administrators/SYSTEM; a failed installer cannot accidentally reopen VPNs.
 bool IsBlocked();
+// The persistent gate can outlive a crashed installer. The UI observes the
+// transaction for its own directory, independently of the runtime's gate.
+class UiMaintenance {
+ public:
+  bool ShouldExit(const std::wstring& executable) noexcept;
+ private:
+  std::wstring previous_;
+  bool initialized_ = false;
+};
+inline std::wstring ExitEvent(const std::wstring& transaction) {
+  return L"Global\\FuzeVPN-MaintenanceExit-" + transaction;
+}
 bool BeginInstallerMaintenance(const std::wstring& transaction,
                                const std::wstring& installation_directory,
                                DWORD* error);

@@ -444,7 +444,7 @@ extension AppLanguageLocale on AppLanguage {
   static AppLanguage fromStorage(String? value) {
     final normalized = value?.replaceAll('-', '_');
     if (normalized == 'pt') return AppLanguage.brazilianPortuguese;
-    if (normalized == 'no') return AppLanguage.norwegian;
+    if (normalized == 'no' || normalized == 'nn') return AppLanguage.norwegian;
     if (normalized == 'tl') return AppLanguage.filipino;
     if (normalized == 'iw') return AppLanguage.hebrew;
     for (final (code, script, language) in [

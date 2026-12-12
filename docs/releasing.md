@@ -7,9 +7,10 @@ released version for verification is a local operation; use a new version for
 a new public publication instead of replacing existing release assets.
 
 The public version is defined in `pubspec.yaml`. When incrementing it, update
-the diagnostic fallback in `lib/core/diagnostics_controller.dart` and its
-corresponding version assertions. The build scripts generate native version
-resources; the package verifier requires their agreement with the public version.
+the diagnostic fallback in `lib/core/diagnostics_controller.dart`. Run
+`flutter test --no-pub test/complete_diagnostic_test.dart` to check that it
+matches the package version. The build scripts generate native version
+resources and the verifier checks them against the public version.
 
 Installer version strings must also satisfy the updater already shipped in
 1.0.6--1.0.8. WiX 7 DTF can encode text fields as binary and return a byte count
@@ -141,8 +142,10 @@ Production uses the build script without `-DevTest`; its
 
 Each successful build also writes `build/windows/<arch>/build-provenance.json`
 outside the distributable payload. Packaging requires this receipt and the
-neutral compiled policy resource in all four application executables. Changing
-the CMake cache without rebuilding cannot qualify retained development binaries
+neutral compiled policy resource in five executables (`fuzevpn_windows.exe`,
+`fuzevpn-service.exe`, `fuzevpn-update.exe`, `fuzevpn-runtime.exe` and
+`fuzevpn-tunnel.exe`). The Go engine ships as a separate binary in the same
+package. Changing the CMake cache without rebuilding cannot qualify development binaries
 for production. Signing preserves the compiled receipt, verifies unchanged
 executable sections and asset hashes, then records the final signed bytes.
 The portable package keeps its own receipt beside its staging folder.
@@ -264,6 +267,12 @@ GitHub release publication and updating the live update API are separate
 operations. `tools/new-windows-update-manifest.ps1` creates metadata from a
 verified installer or portable package report; each architecture and package
 kind needs its own matching URL and SHA-256.
+
+Run `./tools/tests/update-manifest-test.ps1 -FixtureVersion $version` with
+the four signed reports in `dist/production` (installer and portable for each
+architecture). The test requires all four reports. Before offering a portable
+update, verify the [manual transition for older copies](distribution.md#first-upgrade-from-an-earlier-portable-helper)
+and the [1.4.6 qualification checklist](audit-1.4.6-remediation.md#qualification-avant-diffusion).
 
 ## Update vendored build toolchains
 

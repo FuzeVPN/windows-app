@@ -46,7 +46,8 @@ inline const NativeCatalog* NativeStoredCatalog(std::wstring_view value) {
   }
   if (const auto* catalog = FindNativeCatalog(code)) return catalog;
   constexpr struct { const wchar_t* saved; const wchar_t* catalog; } aliases[] = {
-      {L"pt", L"pt_BR"}, {L"no", L"nb"}, {L"tl", L"fil"}, {L"iw", L"he"},
+      {L"pt", L"pt_BR"}, {L"no", L"nb"}, {L"nn", L"nb"},
+      {L"tl", L"fil"}, {L"iw", L"he"},
       {L"pa_Guru", L"pa"}, {L"az_Latn", L"az"}, {L"uz_Latn", L"uz"},
       {L"sr_Cyrl", L"sr"}, {L"ha_Latn", L"ha"},
       {L"zh", L"zh_Hans"}, {L"zh_CN", L"zh_Hans"}, {L"zh_SG", L"zh_Hans"},
@@ -137,15 +138,18 @@ inline bool NativeRightToLeft(const NativeCatalog& catalog) {
 }
 
 inline std::wstring PortableUpdateFailureText(const NativeCatalog& catalog,
-                                               DWORD error) {
+                                               DWORD error, std::string_view code) {
   std::wstring windows_error = catalog.windows_error;
   const auto placeholder = windows_error.find(L"{code}");
   if (placeholder != std::wstring::npos) {
     windows_error.replace(placeholder, 6, std::to_wstring(error));
   }
+  // The replacement can succeed and the subsequent frontend start can fail.
+  // Preserve the stable ASCII failure code chosen by the failing operation.
+  if (code.empty()) code = "update_portable_replace_failed";
   return std::wstring(catalog.portable_update_failure) + L"\n\n" +
-      catalog.error_code + L" : \u2066update_portable_replace_failed\u2069\n" +
-      windows_error;
+      catalog.error_code + L" : \u2066" + std::wstring(code.begin(), code.end()) +
+      L"\u2069\n" + windows_error;
 }
 
 inline void ShowNativeError(const NativeCatalog& catalog,

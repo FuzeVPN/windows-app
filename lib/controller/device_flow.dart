@@ -9,7 +9,7 @@ part of '../app_controller.dart';
 extension DeviceFlow on AppController {
   Future<void> _forgetCurrentDeviceBinding() async {
     currentDeviceId = null;
-    _amneziaWgProfileDeviceId = null;
+    _amneziaWgProfile = null;
     realDeviceLocation = null;
     await _safe<void>(_store.clearCurrentDeviceId());
   }
@@ -25,6 +25,23 @@ extension DeviceFlow on AppController {
       _deviceRegistry.removeLocally(deviceId);
     } catch (_) {
       // The old device then stays listed in Devices, where it can be removed.
+    }
+  }
+
+  // Enrollment records the binding before connecting. Fetch the authoritative
+  // name, profiles and quota when Devices is opened, or when the command
+  // finishes if that page is already open. Never race an unfinished enrollment.
+  void _refreshMissingDeviceOnDisplay() {
+    if (!_disposed &&
+        section == AppSection.devices &&
+        profile != null &&
+        currentDeviceId != null &&
+        _deviceRegistry.current == null &&
+        _connectionCommand == null &&
+        !_isRevokingCurrentDevice &&
+        !isLoadingDevices &&
+        !_subscriptionApiBlocked) {
+      unawaited(refreshDevices());
     }
   }
 
@@ -44,10 +61,17 @@ extension DeviceFlow on AppController {
       if (_isCurrentSession(sessionEpoch, userId) &&
           refreshEpoch == _deviceRegistry.refreshEpoch) {
         isLoadingDevices = false;
+        if (mutationEpoch != _deviceRegistry.mutationEpoch) {
+          // A fetch begun before enrollment may finish after the command.
+          _refreshMissingDeviceOnDisplay();
+        }
         _notify();
       }
     }
 
+    isLoadingDevices = true;
+    deviceErrorMessage = null;
+    _notify();
     final token = await _traceOptionalLoad(
       _accessToken(),
       stage: 'device_catalogue_session_storage',
@@ -64,7 +88,7 @@ extension DeviceFlow on AppController {
       finishLoading();
       return;
     }
-    if (token == null || profile == null) {
+    if (token == null || token.isEmpty || profile == null) {
       _traceControllerPhase(
         'devices',
         'device_catalogue_refresh',
@@ -72,16 +96,18 @@ extension DeviceFlow on AppController {
         code: 'session_unavailable',
         durationMs: clock.elapsedMilliseconds,
       );
-      devices = const [];
-      deviceErrorMessage = null;
-      isLoadingDevices = false;
-      _notify();
+      if (profile == null) {
+        devices = const [];
+      } else {
+        // A failed local read says nothing about the last server snapshot.
+        // Keep it for this account, but don't present its quota as current.
+        devicesReachable = false;
+        deviceErrorMessage = 'Votre session enregistrée ne peut pas être lue. Réessayez la vérification.';
+      }
+      finishLoading();
       return;
     }
 
-    isLoadingDevices = true;
-    deviceErrorMessage = null;
-    _notify();
     try {
       final deviceList = await _api.devices(token);
       if (!current()) return;
@@ -97,11 +123,7 @@ extension DeviceFlow on AppController {
         mutationEpoch = _deviceRegistry.mutationEpoch;
         await forgettingBinding;
         if (!current()) return;
-        _migration.cancelPolling();
-        locationMigration = null;
-        pendingTargetLocation = null;
-        locationMigrationMessage = null;
-        locationMigrationError = null;
+        _migration.clear();
         await _safe<void>(_store.clearLocationMigration());
         if (!current()) return;
       }
@@ -109,7 +131,10 @@ extension DeviceFlow on AppController {
       if (currentLocation != null) {
         realDeviceLocation = currentLocation;
       }
-      await _refreshCurrentAmneziaWgProfile(token);
+      await _refreshCurrentAmneziaWgProfile(
+        token,
+        expectedRefreshEpoch: refreshEpoch,
+      );
       if (!current()) return;
       devicesReachable = true;
       _traceControllerPhase(
@@ -126,6 +151,12 @@ extension DeviceFlow on AppController {
         durationMs: clock.elapsedMilliseconds,
       );
       if (!current()) return;
+      if (error is ApiException &&
+          error.isUnauthorized &&
+          !_hasLocalApiCause(error)) {
+        await _expireLocalSession();
+        return;
+      }
       devicesReachable = false;
       deviceErrorMessage =
           'La liste de vos appareils ne peut pas être chargée pour le moment.';
@@ -194,15 +225,21 @@ extension DeviceFlow on AppController {
 
     deviceErrorMessage = null;
     deviceEnrollmentIssue = null;
-    _signInPromptPending = false;
+    _pendingSignIn = null;
     _notify();
     try {
       _deviceRegistry.invalidateSnapshots();
       await _api.revokeDevice(token: token, deviceId: deviceId);
-    } catch (_) {
+    } catch (error) {
       if (_isCurrentSession(sessionEpoch, userId)) {
-        deviceErrorMessage = 'Cet appareil n’a pas pu être retiré. Vérifiez votre connexion puis réessayez.';
-        _notify();
+        if (error is ApiException &&
+            error.isUnauthorized &&
+            !_hasLocalApiCause(error)) {
+          await _expireLocalSession();
+        } else {
+          deviceErrorMessage = 'Cet appareil n’a pas pu être retiré. Vérifiez votre connexion puis réessayez.';
+          _notify();
+        }
       }
       return DeviceRevocationResult.failed;
     }
@@ -259,7 +296,7 @@ extension DeviceFlow on AppController {
     if (_disposed) return false;
     if (currentDeviceId == null || currentDeviceId == deviceId) {
       currentDeviceId = null;
-      _amneziaWgProfileDeviceId = null;
+      _amneziaWgProfile = null;
       realDeviceLocation = null;
       await cleanup(_store.clearCurrentDeviceId);
     }
@@ -350,11 +387,15 @@ extension DeviceFlow on AppController {
 
   Future<void> _signOut() async {
     if (_session.isSigningOut || _disposed || _isInstallingUpdate) return;
+    final clock = Stopwatch()..start();
     _session.isSigningOut = true;
-    _deferredStartupAutoConnect = false;
+    _cancelStartupAutoConnect();
     cancelBrowserSignIn();
     _suspendDiagnostics(purge: true);
     _session.epoch++;
+    // The superseded refresh can no longer clear its spinner, even if
+    // deleting the local session subsequently fails and the user stays in.
+    isLoadingDevices = false;
     _runtimeVerificationTimer?.cancel();
     _runtimeVerificationTimer = null;
     _clearSubscriptionState();
@@ -404,21 +445,20 @@ extension DeviceFlow on AppController {
         final writing = _session.tokenWrite;
         if (writing != null) await _safe<void>(writing);
         // A renewable session is also ended on the server, best effort.
-        await _sessions.signOut();
+        await _sessions.signOut(elapsed: clock.elapsed);
       } catch (_) {
         errorMessage = 'La session enregistrée n’a pas pu être effacée. Réessayez la déconnexion du compte.';
         return;
       }
       currentDeviceId = null;
-      _amneziaWgProfileDeviceId = null;
+      _amneziaWgProfile = null;
       await _safe<void>(_store.clearCurrentDeviceId());
       profile = null;
       devices = const [];
       revokingDeviceId = null;
-      isLoadingDevices = false;
       deviceErrorMessage = null;
       deviceEnrollmentIssue = null;
-      _signInPromptPending = false;
+      _pendingSignIn = null;
       realDeviceLocation = null;
     } finally {
       _session.isSigningOut = false;

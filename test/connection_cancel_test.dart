@@ -743,6 +743,35 @@ String _label(bool killSwitch) =>
     killSwitch ? 'kill switch actif' : 'kill switch inactif';
 
 void main() {
+  testWidgets('AUDIT-R1 changing protocol supersedes a pending retry', (
+    tester,
+  ) async {
+    final h = _Harness(killSwitch: false)
+      ..attachTunnel(VpnProtocol.wireGuard, killSwitch: false);
+    try {
+      await h.start();
+      await h.dropTunnel(VpnProtocol.wireGuard);
+      h.wireGuard.failReconnect = true;
+      await tester.pump(const Duration(seconds: 3));
+      await _settle(tester, h.controller);
+      expect(h.wireGuard.reconnectCalls, 1);
+      expect(h.controller.isConnectionBusy, isFalse);
+      expect(h.controller.requiresExplicitDisconnect, isFalse);
+      await h.controller.setProtocolPreference(VpnProtocolPreference.openVpn);
+      expect(h.controller.protocolPreference, VpnProtocolPreference.openVpn);
+      h.wireGuard.failReconnect = false;
+      await tester.pump(const Duration(seconds: 6));
+      await _settle(tester, h.controller);
+      expect(h.wireGuard.reconnectCalls, 1);
+      expect(h.controller.activeProtocol, isNull);
+      await h.controller.quickConnect();
+      expect(h.controller.activeProtocol, VpnProtocol.openVpn);
+      expect(h.openVpn.importCalls, 1);
+    } finally {
+      h.controller.dispose();
+    }
+  });
+
   group('NetworkProtectionStatus.runtimeAbsent', () {
     test('est absent par défaut et lu seulement comme booléen', () {
       final ordinary = NetworkProtectionStatus.fromMap(const {

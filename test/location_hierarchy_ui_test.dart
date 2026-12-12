@@ -135,6 +135,93 @@ Future<void> _activateByKeyboard(WidgetTester tester, String key) async {
 }
 
 void main() {
+  testWidgets('a locked AmneziaWG destination explains the refusal in the list', (
+    tester,
+  ) async {
+    final controller = _HierarchyController()
+      ..currentDeviceId = 'this-pc'
+      ..devices = const [
+        VpnDevice(
+          deviceId: 'this-pc',
+          name: 'Test',
+          location: _frankfurt1,
+          createdAt: null,
+          hasAmneziaWgProfile: true,
+        ),
+      ];
+    await _pump(tester, controller);
+    const reason =
+        'Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.';
+    expect(find.textContaining(reason), findsOneWidget);
+    await _tap(tester, 'location-select-country-FR');
+    expect(controller.requested, isEmpty);
+    await tester.enterText(_key('location-search'), 'Paris');
+    await tester.pumpAndSettle();
+    expect(find.textContaining(reason), findsOneWidget);
+    await _tap(tester, 'location-server-fr-paris');
+    expect(controller.requested, isEmpty);
+    expect(controller.selectedLocation, _frankfurt1);
+  });
+
+  testWidgets('AUDIT-U04 - resizing preserves a location search', (
+    tester,
+  ) async {
+    final app = _HierarchyController();
+    await _pump(tester, app);
+    final field = _key('location-search');
+    await tester.enterText(field, 'Paris');
+    await tester.pumpAndSettle();
+    expect(_key('location-server-fr-paris'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, 'Paris');
+    tester.view.physicalSize = const Size(1024, 680);
+    await tester.pumpAndSettle();
+    expect(app.section, AppSection.locations);
+    expect(tester.widget<TextField>(field).controller!.text, 'Paris');
+    expect(_key('location-server-fr-paris'), findsOneWidget);
+    expect(_hasFocusWithin(field), isTrue);
+    tester.view.physicalSize = const Size(1080, 680);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, 'Paris');
+    expect(_hasFocusWithin(field), isTrue);
+  });
+
+  testWidgets('AUDIT-U05 - Ctrl+F focuses the location search input', (
+    tester,
+  ) async {
+    final app = _HierarchyController()..section = AppSection.connection;
+    await _pump(tester, app);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    Future<void> findLocation() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await findLocation();
+    expect(app.section, AppSection.locations);
+    final search = _key('location-search');
+    expect(search, findsOneWidget);
+    expect(_hasFocusWithin(search), isTrue);
+    tester.testTextInput.enterText('Paris');
+    await tester.pumpAndSettle();
+    expect(_key('location-server-fr-paris'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    // Tab can reach the clear button nested inside the TextField.
+    expect(
+      tester.widget<TextField>(search).focusNode!.hasPrimaryFocus,
+      isFalse,
+    );
+    await findLocation();
+    expect(tester.widget<TextField>(search).focusNode!.hasPrimaryFocus, isTrue);
+    expect(
+      tester.widget<TextField>(search).controller!.selection,
+      const TextSelection(baseOffset: 0, extentOffset: 5),
+    );
+  });
+
   testWidgets('navigation arrows are mirrored once, by Flutter, in RTL', (
     tester,
   ) async {
@@ -404,8 +491,7 @@ void main() {
         'Segoe UI Variable Display': 'C:/Windows/Fonts/segoeui.ttf',
         'Segoe UI': 'C:/Windows/Fonts/segoeui.ttf',
         'Roboto': 'C:/Windows/Fonts/segoeui.ttf',
-        'MaterialIcons':
-            '.toolchain/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+        'MaterialIcons': '.toolchain/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
       };
       for (final entry in fontFiles.entries) {
         final file = File(entry.value);

@@ -228,6 +228,34 @@ bool IsBlocked() {
   return status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND;
 }
 
+bool UiMaintenance::ShouldExit(const std::wstring& executable) noexcept {
+  try {
+    Key key;
+    std::wstring transaction, directory;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kKey, 0,
+          KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key.value) == ERROR_SUCCESS &&
+        ReadString(key.value, L"Transaction", &transaction) && ValidToken(transaction) &&
+        ReadString(key.value, L"Directory", &directory) && ValidDirectory(directory) &&
+        fuzevpn_installation::SamePath(directory + L"\\fuzevpn_windows.exe", executable)) {
+      // A repair can replace a stale transaction without deleting the key.
+      if (initialized_ && previous_ != transaction) return true;
+      // An instance launched while the installer waits already sees the new
+      // transaction on its first read. A stale gate alone must leave the UI
+      // available for diagnostics after an interrupted installation.
+      Handle waiting{OpenEventW(SYNCHRONIZE, FALSE, ExitEvent(transaction).c_str())};
+      if (waiting.value && WaitForSingleObject(waiting.value, 0) == WAIT_OBJECT_0)
+        return true;
+      previous_ = transaction;
+    } else {
+      previous_.clear();
+    }
+    initialized_ = true;
+  } catch (...) {
+    // Observation cannot grant runtime access. IsBlocked still fails closed.
+  }
+  return false;
+}
+
 bool BeginInstallerMaintenance(const std::wstring& transaction,
                                const std::wstring& directory, DWORD* error) {
   maintenance_stage = L"request_validation";

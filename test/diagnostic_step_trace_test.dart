@@ -34,6 +34,34 @@ Future<Map<String, Object?>> _collect(List<String> lines) async {
 }
 
 void main() {
+  test('AmneziaWG retains the engine stage on connection failures', () async {
+    for (final (code, stage) in [
+      ('invalid_configuration', 'profile_create'),
+      ('tunnel_failure', 'adapter_create'),
+      ('tunnel_failure', 'addresses_apply'),
+      ('tunnel_failure', 'routes_apply'),
+      ('tunnel_failure', 'tunnel_start'),
+      ('tunnel_handshake_timeout', 'handshake'),
+      ('tunnel_failure', 'network_check'),
+      ('tunnel_failure', 'postconditions'),
+      ('tunnel_failure', 'arbitrary-stage'),
+    ]) {
+      final position = DiagnosticLog.recentLines.length;
+      await DiagnosticLog.recordFailure(
+        area: 'amneziawg',
+        event: 'connection_failed',
+        error: PlatformException(code: code, details: {'stage': stage}),
+      );
+      final line = _since(position).single;
+      expect(line, contains('code=$code'));
+      if (stage == 'arbitrary-stage') {
+        expect(line, isNot(contains('stage=')));
+      } else {
+        expect(line, contains('stage=$stage'));
+      }
+    }
+  });
+
   test('OpenVPN native exceptions preserve only their fixed stage', () async {
     final position = DiagnosticLog.recentLines.length;
     await DiagnosticLog.recordFailure(

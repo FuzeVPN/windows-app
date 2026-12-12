@@ -72,7 +72,7 @@
   "msi.WindowsX64": "يتطلب هذا المثبّت Windows {Architecture}. اختر الحزمة المناسبة لجهاز الكمبيوتر الخاص بك.",
   "msi.Rollback": "يجب تفعيل استعادة Windows Installer لتثبيت FuzeVPN أو إلغاء تثبيته بأمان.",
   "msi.ServiceDisplayName": "FuzeVPN — خدمة VPN",
-  "msi.ServiceDescription": "تدير فقط قنوات WireGuard وOpenVPN الخاصة بـ FuzeVPN.",
+  "msi.ServiceDescription": "تدير أنفاق FuzeVPN.",
   "native.1": "تم تثبيت FuzeVPN، لكن خدمته لم تؤكد إعادة تشغيلها. أعد تشغيل التثبيت لإصلاح التطبيق.",
   "native.2": "تعذّر التحقق من إصدار Windows أو بنيته. راجع سجل التثبيت",
   "native.3": "يتطلب FuzeVPN نظام Windows 10 أو Windows 11.",

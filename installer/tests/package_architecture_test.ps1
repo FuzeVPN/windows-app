@@ -64,9 +64,19 @@ try { Assert-PortableBuildMode $cacheRelease $cacheFile -TargetArchitecture x64 
 Check ($receiptFailure -ceq 'A successful build receipt is required; rebuild before packaging.') 'A CMake cache alone must not authorize packaging.'
 # Exercise the architecture/mode routing here without compiling a PE fixture in
 # every installer test. The separate provenance suite checks real resource-302
-# DLL fixtures and receipt contents; this double verifies the exact call boundary.
+# DLL fixtures and receipt contents. The release inventory test checks real
+# payloads after compilation. Here both doubles verify the routing boundary.
 $originalReceiptAssertion=(Get-Command Assert-FuzeBuildReceipt).ScriptBlock
+$originalPathsAssertion=(Get-Command Assert-FuzePackagePaths).ScriptBlock
+[IO.File]::WriteAllText((Join-Path $cacheRelease 'fixture.txt'),'synthetic payload')
 $script:receiptCalls=0
+$script:pathsCalls=0
+function Assert-FuzePackagePaths {
+  param([object[]]$Inventory,[string]$Architecture)
+  Check ($Architecture -ceq $script:receiptArchitecture) 'The inventory must be checked for the selected architecture.'
+  Check ($Inventory.Path -ccontains 'fixture.txt') 'The inventory must come from the selected release directory.'
+  $script:pathsCalls++
+}
 function Assert-FuzeBuildReceipt {
   param([string]$ReleaseDirectory,[string]$ReceiptPath,[string]$Architecture,[switch]$Development)
   Check ($ReleaseDirectory -ceq $cacheRelease) 'Build receipt must inspect the selected release.'
@@ -89,9 +99,12 @@ try {
     }
   }
   Check ($script:receiptCalls -eq 4) 'Only matching architecture/mode pairs may reach the receipt check.'
+  Check ($script:pathsCalls -eq 4) 'Only matching architecture/mode pairs may reach the package inventory check.'
 } finally {
   Set-Item -Path Function:Assert-FuzeBuildReceipt -Value $originalReceiptAssertion
+  Set-Item -Path Function:Assert-FuzePackagePaths -Value $originalPathsAssertion
 }
+Reject { Assert-FuzePackagePaths -Inventory @(Get-ReleaseInventory $cacheRelease $projectRoot) -Architecture x64 } 'The real package check must reject a synthetic payload.'
 $runtimeCommon=@('fuzevpn-service.exe','fuzevpn-tunnel.exe','lz4.dll','tunnel.dll','wireguard.dll','concrt140.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll','msvcp140_codecvt_ids.dll','vcruntime140.dll',
  'fuzevpn-amneziawg.exe','wintun.dll','licenses/AmneziaWG-NOTICES.txt','licenses/Wintun-LICENSE.txt','licenses/Wintun-README.md',
  'openvpn-dco/NOTICE.md','openvpn-dco/win10/ovpn-dco.inf','openvpn-dco/win10/ovpn-dco.cat','openvpn-dco/win10/ovpn-dco.sys','openvpn-dco/win11/ovpn-dco.inf','openvpn-dco/win11/ovpn-dco.cat','openvpn-dco/win11/ovpn-dco.sys','THIRD_PARTY_NOTICES.md','WIREGUARD_NOTICE.md','licenses/OpenVPN3-corresponding-source.zip')

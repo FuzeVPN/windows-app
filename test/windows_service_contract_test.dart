@@ -55,7 +55,10 @@ void main() {
       main,
       contains('instance_decision != FuzeVpnSingleInstanceDecision::primary'),
     );
-    expect(main, contains('ActivateExistingInstance'));
+    expect(main, contains('FuzeVpnStartedMinimized(command_line_arguments)'));
+    expect(main, contains('ReuseExistingInstance(minimized)'));
+    expect(main, contains('FuzeVpnTryReuseExistingWindow('));
+    expect(singleInstance, contains('minimized || post_activation(window)'));
     expect(main, contains('FindWindowExW'));
     expect(main, contains('QueryFullProcessImageNameW'));
     expect(main, contains('PostMessageW'));
@@ -77,6 +80,8 @@ void main() {
       expect(window, contains('getDeviceName'));
       expect(window, contains('FLUTTER_VERSION'));
       expect(window, contains("version.find('+')"));
+      expect(window, isNot(contains('"1.0.1"')));
+      expect(window, contains('version.empty()'));
       expect(window, contains('RtlGetVersion'));
       expect(window, contains('version.dwBuildNumber >= 22000'));
       expect(window, contains('Windows 11'));

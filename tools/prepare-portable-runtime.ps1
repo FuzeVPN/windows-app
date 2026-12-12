@@ -35,6 +35,7 @@ function Assert-PortableBuildMode {
   $target = [regex]::Match([IO.File]::ReadAllText($Cache), '(?m)^CMAKE_GENERATOR_PLATFORM:INTERNAL=([^\r\n]+)\s*$')
   if (-not $target.Success -or $target.Groups[1].Value.Trim() -ine $TargetArchitecture) { throw 'The source CMake cache architecture must match the requested package.' }
   [void](Assert-FuzeBuildReceipt -ReleaseDirectory $release -ReceiptPath (Join-Path ([IO.Path]::GetDirectoryName($Cache)) 'build-provenance.json') -Architecture $TargetArchitecture -Development:$Development)
+  Assert-FuzePackagePaths -Inventory @(Get-ReleaseInventory $release $projectRoot) -Architecture $TargetArchitecture
   return $Cache
 }
 

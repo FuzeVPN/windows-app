@@ -98,7 +98,8 @@ Map EncodeSnapshot(const RuntimeObservation& source) {
              protection->phase == NetworkProtectionStatus::Phase::prepared));
         const bool cleanup_complete = std::string_view(Cleanup(engine.cleanup_state)) == "completed" &&
             source.protection_known && !source.wireguard_protection.active && !source.openvpn_protection.active;
-        runtime[Value("protocol")] = Value(openvpn ? "openvpn" : "wireguard");
+        // The channel is shared. The version-1 report cannot name AmneziaWG.
+        runtime[Value("protocol")] = Value(openvpn ? "openvpn" : engine.amneziawg ? "unknown" : "wireguard");
         runtime[Value("cleanup_eligible")] = Value(cleanup_eligible);
         snapshot[Value("phase")] = Value(Phase(engine.phase));
         const char* cleanup = Cleanup(engine.cleanup_state);

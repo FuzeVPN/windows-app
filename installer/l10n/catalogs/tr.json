@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Bu yükleyici Windows {Architecture} gerektirir. Bilgisayarınıza uygun paketi seçin.",
   "msi.Rollback": "FuzeVPN’i güvenle yüklemek veya kaldırmak için Windows Installer geri yüklemesi etkinleştirilmelidir.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN hizmeti",
-  "msi.ServiceDescription": "Yalnızca FuzeVPN’in WireGuard ve OpenVPN tünellerini yönetir.",
+  "msi.ServiceDescription": "FuzeVPN’in tünellerini yönetir.",
   "native.1": "FuzeVPN yüklü, ancak hizmeti yeniden başlatıldığını doğrulamadı. Uygulamayı onarmak için kurulumu yeniden çalıştırın.",
   "native.2": "Windows sürümü veya mimarisi doğrulanamıyor. Kurulum günlüğünü inceleyin.",
   "native.3": "FuzeVPN Windows 10 veya Windows 11 gerektirir.",

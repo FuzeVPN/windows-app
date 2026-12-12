@@ -22,6 +22,7 @@ include("$registry")
 # actually builds every registration and preserves its command arguments.
 [IO.File]::WriteAllText((Join-Path $good 'test.cpp'), @'
 #include <cstring>
+extern "C" __declspec(dllexport) int fixture_export() { return 42; }
 int main(int argc, char** argv) {
   return argc == 2 && std::strcmp(argv[1], "fixture-argument") == 0 ? 0 : 1;
 }
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
 add_executable(first EXCLUDE_FROM_ALL test.cpp)
 add_executable(second EXCLUDE_FROM_ALL test.cpp)
 add_executable(manual_probe EXCLUDE_FROM_ALL manual.cpp)
+set_target_properties(first second PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(first_case first fixture-argument)
 fuzevpn_add_native_test(second_case second fixture-argument)
 fuzevpn_add_native_script_test(script_case "${CMAKE_CURRENT_SOURCE_DIR}/contract.ps1")
@@ -41,6 +43,12 @@ fuzevpn_validate_native_test_registry()
 $goodBuild = Join-Path $good 'build'
 Invoke-FuzeChecked $tools.CMake @('-S',$good,'-B',$goodBuild,'-G','Visual Studio 18 2026','-A','x64')
 Invoke-FuzeChecked $tools.CMake @('--build',$goodBuild,'--config','Release','--target','fuzevpn_native_tests','--parallel','2')
+foreach ($suffix in @('lib','exp','exe')) {
+  if (-not (Test-Path -LiteralPath (Join-Path $goodBuild "native-tests/Release/first.$suffix") -PathType Leaf) -or
+      (Test-Path -LiteralPath (Join-Path $goodBuild "Release/first.$suffix"))) {
+    throw "The exported fixture's .$suffix must remain isolated with the native tests."
+  }
+}
 Invoke-FuzeChecked $tools.CTest @('--test-dir',$goodBuild,'-C','Release','--output-on-failure','--no-tests=error')
 # A newly added raw CTest must fail configuration instead of silently escaping
 # the aggregate and later running a missing or stale executable.

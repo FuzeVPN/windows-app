@@ -78,16 +78,24 @@ This mode is therefore not a zero-footprint or administrator-free application.
 Portable updates download a complete ZIP from the package=portable release
 route. FuzeVPN verifies the archive hash, architecture, version, signatures and
 embedded runtime manifest before asking to close the application and replace
-its folder. The previous folder is retained beside the new one as a backup,
-including any local files you added. Windows user-profile settings are kept.
-If replacement fails, the updater attempts to restore and restart the old
-folder. Unsafe locations or open files can prevent replacement; use manual
-extraction in that case. Cache generations are retained; do not delete an
+its folder. This version keeps the entire previous folder beside the new one
+as .FuzeVPN-backup-<id>, including your added and edited files. Check those
+files before deleting a backup manually. Windows user-profile settings are kept.
+If the new app exits before its first frame, the helper attempts to restore
+and restart the old folder. If startup cannot be confirmed while the app is
+still running, both folders are kept. Close FuzeVPN before recovering files.
+Open files can prevent replacement. Cache generations are retained. Do not delete an
 active cache. A portable version older than 1.0.2 requires one manual update
 to gain this ZIP update flow.
 Automatic folder replacement requires a local volume with persistent ACLs,
 such as NTFS or ReFS. On FAT/exFAT, close FuzeVPN and manually extract the
 complete new package instead.
+
+Upgrading from an earlier portable release that may delete the old folder?
+The helper in your old copy controls this upgrade. Close that copy, save
+personal files outside its folder, and extract the complete new ZIP into
+a separate empty folder. Start the new copy and check it before removing
+the old one. Follow these same manual steps on FAT or exFAT.
 
 $(if ($DevTest) { 'DEVTEST - UNSIGNED LOCAL VALIDATION ONLY. DO NOT PUBLISH OR DISTRIBUTE.' } else { 'Production package: application binaries and the embedded runtime manifest are signed.' })
 Third-party notices and corresponding source are included in this folder.

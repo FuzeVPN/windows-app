@@ -119,28 +119,144 @@ class _Harness {
 
 void main() {
   test(
-    'LOC01 automatic WireGuard to OpenVPN resolves destination before stopping source',
+    'AUDIT-M1 a blocked migration does not consume the next destination',
     () async {
+      const next = Location(
+        id: 'next',
+        city: 'Rome',
+        countryCode: 'IT',
+        displayName: 'Next',
+        supportedProtocols: {VpnProtocol.openVpn},
+      );
+      final h = _Harness();
+      addTearDown(h.dispose);
+      h.api.catalogue = const [_dual, _openVpnOnly, next];
+      h.app.locations = h.api.catalogue;
+      await h.pendingMigration();
+      h.api.pollResults = [
+        _migration(_openVpnOnly.id, status: LocationMigrationStatus.blocked),
+      ];
+      await h.app.pollLocationMigrationNow();
+      expect(h.app.isLocationMigrationActive, isFalse);
+      h.api.startResult = _migration(
+        next.id,
+        status: LocationMigrationStatus.draining,
+      );
+      h.app.protocolPreference = VpnProtocolPreference.openVpn;
+      h.app.vpnProtocol = VpnProtocol.openVpn;
+      await h.app.prepareLocationChange(next);
+      expect(h.app.selectedLocation?.id, next.id);
+      expect(h.app.requiresExplicitDisconnect, isFalse);
+      await h.app.quickConnect();
+      expect(h.api.startCalls, 2);
+      expect(h.store.marker?.targetLocationId, next.id);
+    },
+  );
+
+  test(
+    'AUDIT-M2 automatic fallback also works after confirming a new server',
+    () async {
+      const otherDual = Location(
+        id: 'dual-2',
+        city: 'Amsterdam',
+        countryCode: 'NL',
+        displayName: 'Dual 2',
+        supportedProtocols: {VpnProtocol.wireGuard, VpnProtocol.openVpn},
+      );
       final h = _Harness();
       addTearDown(h.dispose);
       h.connected(VpnProtocol.wireGuard);
-      h.api.startResult = _migration(_openVpnOnly.id);
-      h.api.deviceAfterStart = _device(_openVpnOnly);
-      expect(
-        await h.app.prepareLocationChange(_openVpnOnly),
-        LocationChangePreparation.confirmationRequired,
+      h.api.catalogue = const [_dual, otherDual];
+      h.app.locations = h.api.catalogue;
+      h.wireguard.failPublicKey = true;
+      h.api.startResult = _migration(
+        otherDual.id,
+        status: LocationMigrationStatus.draining,
       );
+      await h.app.prepareLocationChange(otherDual);
       await h.app.confirmPreparedLocationChange();
-      expect(h.app.selectedLocation?.id, _openVpnOnly.id);
-      expect(h.app.activeProtocol, VpnProtocol.openVpn);
-      expect(h.app.vpnStatus, VpnStatus.connected);
-      expect(h.wireguard.suspendCalls, 1);
-      expect(h.wireguard.disconnectCalls, 0);
-      expect(h.wireguard.resetCalls, 0);
-      expect(h.openVpn.importCalls, 1);
+      expect(h.app.selectedLocation?.id, otherDual.id);
       expect(h.api.startCalls, 1);
+      expect(h.app.isLocationMigrationActive, isTrue);
     },
   );
+
+  test('a manual WireGuard move never falls back to OpenVPN', () async {
+    const target = Location(
+      id: 'other',
+      city: 'Rome',
+      countryCode: 'IT',
+      displayName: 'Other',
+      supportedProtocols: {VpnProtocol.wireGuard, VpnProtocol.openVpn},
+    );
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h.connected(VpnProtocol.wireGuard);
+    h.app.protocolPreference = VpnProtocolPreference.wireGuard;
+    h.api.catalogue = const [_dual, target];
+    h.app.locations = h.api.catalogue;
+    h.wireguard.failPublicKey = true;
+    await h.app.prepareLocationChange(target);
+    await h.app.confirmPreparedLocationChange();
+    expect(h.app.selectedLocation?.id, target.id);
+    expect(h.api.startCalls, 0);
+    expect(h.openVpn.importCalls, 0);
+    expect(h.app.isLocationMigrationActive, isFalse);
+    expect(h.app.vpnStatus, isNot(VpnStatus.connected));
+  });
+
+  test('blocked restart waits for a device read before clearing its marker', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h.store.marker = const StoredLocationMigration(
+      migrationId: 'migration-1',
+      deviceId: 'device-1',
+      targetLocationId: 'ovpn-only',
+      userId: 'user-1',
+    );
+    h.api.pollResults = [
+      _migration(_openVpnOnly.id, status: LocationMigrationStatus.blocked),
+    ];
+    h.api.deviceFailure = const ApiException(
+      statusCode: 503,
+      errorCode: 'service_unavailable',
+    );
+    await h.app.resumeLocationMigration();
+    expect(h.app.isLocationMigrationActive, isTrue);
+    expect(h.store.marker, isNotNull);
+    expect(
+      await h.app.prepareLocationChange(_wireGuardOnly),
+      LocationChangePreparation.migrationInProgress,
+    );
+    h.api.deviceFailure = null;
+    await h.app.pollLocationMigrationNow();
+    expect(h.api.pollCalls, 1);
+    expect(h.app.isLocationMigrationActive, isFalse);
+    expect(h.store.marker, isNull);
+    expect(h.app.selectedLocation, _dual);
+    expect(h.openVpn.importCalls, 0);
+  });
+
+  test('LOC01 automatic WireGuard to OpenVPN resolves destination before stopping source', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h.connected(VpnProtocol.wireGuard);
+    h.api.startResult = _migration(_openVpnOnly.id);
+    h.api.deviceAfterStart = _device(_openVpnOnly);
+    expect(
+      await h.app.prepareLocationChange(_openVpnOnly),
+      LocationChangePreparation.confirmationRequired,
+    );
+    await h.app.confirmPreparedLocationChange();
+    expect(h.app.selectedLocation?.id, _openVpnOnly.id);
+    expect(h.app.activeProtocol, VpnProtocol.openVpn);
+    expect(h.app.vpnStatus, VpnStatus.connected);
+    expect(h.wireguard.suspendCalls, 1);
+    expect(h.wireguard.disconnectCalls, 0);
+    expect(h.wireguard.resetCalls, 0);
+    expect(h.openVpn.importCalls, 1);
+    expect(h.api.startCalls, 1);
+  });
 
   test(
     'LOC01 automatic OpenVPN to WireGuard suspends the actual source',
@@ -304,33 +420,7 @@ void main() {
     },
   );
 
-  test(
-    'LOC03 missing migration keeps recovery marker while device state is unavailable',
-    () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
-      await h.pendingMigration();
-      h.api.deviceFailure = const ApiException(
-        statusCode: 503,
-        errorCode: 'service_unavailable',
-      );
-      h.api.currentDevice = _device(null);
-      h.api.pollFailure = const ApiException(
-        statusCode: 404,
-        observedHttpStatus: 404,
-        errorCode: 'not_found',
-      );
-      await h.app.pollLocationMigrationNow();
-      expect(h.app.isLocationMigrationActive, isTrue);
-      expect(h.store.marker, isNotNull);
-      expect(h.app.selectedLocation?.id, _openVpnOnly.id);
-      expect(h.openVpn.disconnectCalls, 0);
-    },
-  );
-
-  testWidgets('LOC03 a migration kept after an unconfirmed 404 is followed again', (
-    tester,
-  ) async {
+  test('LOC03 missing migration keeps recovery marker while device state is unavailable', () async {
     final h = _Harness();
     addTearDown(h.dispose);
     await h.pendingMigration();
@@ -338,6 +428,7 @@ void main() {
       statusCode: 503,
       errorCode: 'service_unavailable',
     );
+    h.api.currentDevice = _device(null);
     h.api.pollFailure = const ApiException(
       statusCode: 404,
       observedHttpStatus: 404,
@@ -345,17 +436,40 @@ void main() {
     );
     await h.app.pollLocationMigrationNow();
     expect(h.app.isLocationMigrationActive, isTrue);
-    final devicesBefore = h.api.deviceCalls;
-    // It still refuses connections, so it is never left without a poll: once
-    // the device list answers, the 404 is reconciled.
-    h.api.deviceFailure = null;
-    await tester.pump(const Duration(seconds: 31));
-    await tester.pump();
-    expect(h.api.deviceCalls, greaterThan(devicesBefore));
-    expect(h.app.locationMigration, isNull);
-    expect(h.store.marker, isNull);
-    expect(h.app.selectedLocation?.id, _dual.id);
+    expect(h.store.marker, isNotNull);
+    expect(h.app.selectedLocation?.id, _openVpnOnly.id);
+    expect(h.openVpn.disconnectCalls, 0);
   });
+
+  testWidgets(
+    'LOC03 a migration kept after an unconfirmed 404 is followed again',
+    (tester) async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      await h.pendingMigration();
+      h.api.deviceFailure = const ApiException(
+        statusCode: 503,
+        errorCode: 'service_unavailable',
+      );
+      h.api.pollFailure = const ApiException(
+        statusCode: 404,
+        observedHttpStatus: 404,
+        errorCode: 'not_found',
+      );
+      await h.app.pollLocationMigrationNow();
+      expect(h.app.isLocationMigrationActive, isTrue);
+      final devicesBefore = h.api.deviceCalls;
+      // It still refuses connections, so it is never left without a poll: once
+      // the device list answers, the 404 is reconciled.
+      h.api.deviceFailure = null;
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pump();
+      expect(h.api.deviceCalls, greaterThan(devicesBefore));
+      expect(h.app.locationMigration, isNull);
+      expect(h.store.marker, isNull);
+      expect(h.app.selectedLocation?.id, _dual.id);
+    },
+  );
 
   test(
     'LOC03 missing migration of a device listed without location ends it',
@@ -582,60 +696,76 @@ void main() {
     },
   );
   // Audit v1.3.1: a failed suspension during a location change.
-  test(
-    'AUD a source tunnel that survives its stop stays connected, never '
-    'orphaned in disconnecting (kill switch off)',
-    () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
-      h.connected(VpnProtocol.openVpn);
-      h.app
-        ..protocolPreference = VpnProtocolPreference.openVpn
-        ..killSwitchEnabled = false;
-      h.openVpn.tunnelSurvivesStop = true;
-      expect(
-        await h.app.prepareLocationChange(_openVpnOnly),
-        LocationChangePreparation.confirmationRequired,
-      );
-      await h.app.startPreparedLocationMigration();
-      expect(h.app.vpnStatus, VpnStatus.connected);
-      expect(h.app.activeProtocol, VpnProtocol.openVpn);
-      expect(h.app.isConnectionBusy, isFalse);
-      expect(h.api.startCalls, 0);
-      expect(h.app.locationMigration, isNull);
-      expect(h.app.locationMigrationMessage, isNull);
-      expect(h.app.locationMigrationError, isNotNull);
-      expect(h.app.errorMessage, isNotNull);
-    },
-  );
+  test('AUD a source tunnel that survives its stop stays connected, never '
+      'orphaned in disconnecting (kill switch off)', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h.connected(VpnProtocol.openVpn);
+    h.app
+      ..protocolPreference = VpnProtocolPreference.openVpn
+      ..killSwitchEnabled = false;
+    h.openVpn.tunnelSurvivesStop = true;
+    expect(
+      await h.app.prepareLocationChange(_openVpnOnly),
+      LocationChangePreparation.confirmationRequired,
+    );
+    await h.app.startPreparedLocationMigration();
+    expect(h.app.vpnStatus, VpnStatus.connected);
+    expect(h.app.activeProtocol, VpnProtocol.openVpn);
+    expect(h.app.isConnectionBusy, isFalse);
+    expect(h.api.startCalls, 0);
+    expect(h.app.locationMigration, isNull);
+    expect(h.app.locationMigrationMessage, isNull);
+    expect(h.app.locationMigrationError, isNotNull);
+    expect(h.app.errorMessage, isNotNull);
+  });
+
+  test('AUD a kill switch that cannot be prepared for a location change leaves '
+      'the working tunnel connected', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h.connected(VpnProtocol.wireGuard);
+    h.wireguard.failPrepare = true;
+    expect(
+      await h.app.prepareLocationChange(_wireGuardOnly),
+      LocationChangePreparation.confirmationRequired,
+    );
+    await h.app.confirmPreparedLocationChange();
+    expect(h.app.vpnStatus, VpnStatus.connected);
+    expect(h.app.activeProtocol, VpnProtocol.wireGuard);
+    expect(h.app.tunnelLocationId, isNot(_wireGuardOnly.id));
+    expect(h.app.retainsBlockingProtection, isFalse);
+    expect(h.app.pendingTargetLocation, isNull);
+    expect(h.app.isConnectionBusy, isFalse);
+    expect(h.wireguard.connected, isTrue);
+    expect(h.wireguard.suspendCalls, 0);
+    expect(h.wireguard.disconnectCalls, 0);
+    expect(h.wireguard.connectCalls, 0);
+    expect(
+      h.app.errorMessage,
+      'Windows n’a pas pu préparer ou finaliser la protection réseau WireGuard.',
+    );
+  });
 
   test(
-    'AUD a kill switch that cannot be prepared for a location change leaves '
-    'the working tunnel connected',
+    'AUDIT-R1 a protocol change cancels only the queued reconnect',
     () async {
       final h = _Harness();
       addTearDown(h.dispose);
-      h.connected(VpnProtocol.wireGuard);
-      h.wireguard.failPrepare = true;
-      expect(
-        await h.app.prepareLocationChange(_wireGuardOnly),
-        LocationChangePreparation.confirmationRequired,
-      );
-      await h.app.confirmPreparedLocationChange();
-      expect(h.app.vpnStatus, VpnStatus.connected);
-      expect(h.app.activeProtocol, VpnProtocol.wireGuard);
-      expect(h.app.tunnelLocationId, isNot(_wireGuardOnly.id));
-      expect(h.app.retainsBlockingProtection, isFalse);
-      expect(h.app.pendingTargetLocation, isNull);
-      expect(h.app.isConnectionBusy, isFalse);
-      expect(h.wireguard.connected, isTrue);
-      expect(h.wireguard.suspendCalls, 0);
-      expect(h.wireguard.disconnectCalls, 0);
-      expect(h.wireguard.connectCalls, 0);
-      expect(
-        h.app.errorMessage,
-        'Windows n’a pas pu préparer ou finaliser la protection réseau WireGuard.',
-      );
+      await h.pendingMigration();
+      h.app.protocolPreference = VpnProtocolPreference.openVpn;
+      await h.app.quickConnect();
+      expect(h.app.vpnStatus, VpnStatus.disconnected);
+      await h.app.setProtocolPreference(VpnProtocolPreference.wireGuard);
+
+      h.api.deviceAfterStart = _device(_openVpnOnly);
+      h.api.pollResults = [_migration(_openVpnOnly.id)];
+      await h.app.pollLocationMigrationNow();
+      expect(h.app.locationMigration, isNull);
+      expect(h.app.selectedLocation?.id, _openVpnOnly.id);
+      expect(h.app.vpnProtocol, VpnProtocol.wireGuard);
+      expect(h.openVpn.importCalls, 0);
+      expect(h.app.vpnStatus, VpnStatus.disconnected);
     },
   );
 
@@ -1054,6 +1184,8 @@ class _Store extends SecureStore {
   }
 
   @override
+  Future<void> saveVpnProtocol(String value) async {}
+  @override
   Future<void> saveSelectedLocation(String id) async {
     final started = selectedWriteStarted;
     if (started != null && !started.isCompleted) started.complete();
@@ -1102,6 +1234,7 @@ class _WireGuard extends WireGuardBridge with NativeProtectionStatusFixture {
     }
     protectionActive = true;
   }
+
   @override
   Future<void> suspendForMigration() async {
     suspendCalls++;

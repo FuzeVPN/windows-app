@@ -40,6 +40,38 @@ Future<void> _select(WidgetTester tester, String name) async {
 }
 
 void main() {
+  testWidgets('AUDIT-U06 - resizing preserves the settings category', (
+    tester,
+  ) async {
+    final app = _SettingsController();
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(app.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 420);
+    await tester.pumpWidget(FuzeVpnApp(controller: app));
+    await tester.pumpAndSettle();
+    await _select(tester, 'connection');
+    final panel = find.byKey(const ValueKey('settings-content-connection'));
+    expect(panel, findsOneWidget);
+    final scroller = find
+        .descendant(of: panel, matching: find.byType(Scrollable))
+        .first;
+    final scroll = tester.state<ScrollableState>(scroller);
+    scroll.position.jumpTo(48);
+    await tester.pumpAndSettle();
+    expect(scroll.position.pixels, 48);
+    tester.view.physicalSize = const Size(1024, 420);
+    await tester.pumpAndSettle();
+    expect(app.section, AppSection.settings);
+    expect(panel, findsOneWidget);
+    expect(tester.widget<ChoiceChip>(_category('connection')).selected, isTrue);
+    expect(tester.state<ScrollableState>(scroller).position.pixels, 48);
+    tester.view.physicalSize = const Size(1280, 420);
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(scroller).position.pixels, 48);
+  });
+
   Future<void> mount(WidgetTester tester, _SettingsController app) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 720);

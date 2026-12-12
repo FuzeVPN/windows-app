@@ -72,7 +72,7 @@
   "msi.WindowsX64": "ይህ መጫኛ Windows {Architecture} ይፈልጋል። ለኮምፒውተርዎ ተስማሚውን ጥቅል ይምረጡ።",
   "msi.Rollback": "FuzeVPN ን በደህና ለመጫን ወይም ለማራገፍ የ Windows Installer መመለስ መንቃት አለበት።",
   "msi.ServiceDisplayName": "FuzeVPN — የ VPN አገልግሎት",
-  "msi.ServiceDescription": "የ FuzeVPN WireGuard እና OpenVPN ዋሻዎችን ብቻ ያስተዳድራል።",
+  "msi.ServiceDescription": "የFuzeVPN ዋሻዎችን ያስተዳድራል።",
   "native.1": "FuzeVPN ተጭኗል፣ ነገር ግን አገልግሎቱ እንደገና መጀመሩን አላረጋገጠም። መተግበሪያውን ለመጠገን መጫኑን እንደገና ያሂዱ።",
   "native.2": "የ Windows ስሪትን ወይም አርክቴክቸርን ማረጋገጥ አልተቻለም። የመጫኛ ምዝግቡን ይመልከቱ",
   "native.3": "FuzeVPN Windows 10 ወይም Windows 11 ይፈልጋል።",

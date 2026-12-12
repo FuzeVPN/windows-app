@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
+import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/secure_store.dart';
 
@@ -18,6 +19,100 @@ const _source = Location(
 );
 
 void main() {
+  test('a previous account refusal cannot sign out a newer account or stop its loading indicator', () async {
+    final older = Completer<DeviceList>();
+    final newer = Completer<DeviceList>();
+    final api = _Api()..deviceGates.addAll([older, newer]);
+    final app = _controller(api: api);
+    addTearDown(app.dispose);
+    final first = app.refreshDevices();
+    await _waitUntil(() => api.deviceCalls == 1);
+    const secondUser = UserProfile(
+      userId: 'other-user',
+      email: 'other@example.invalid',
+      firstName: 'Other',
+      emailVerified: true,
+    );
+    app.profile = secondUser;
+    expect(app.devices, isEmpty);
+    final second = app.refreshDevices();
+    await _waitUntil(() => api.deviceCalls == 2);
+    older.completeError(
+      const ApiException(
+        statusCode: 401,
+        observedHttpStatus: 401,
+        errorCode: 'unauthorized',
+      ),
+    );
+    await first;
+    expect(app.profile, same(secondUser));
+    expect(app.isLoadingDevices, isTrue);
+    newer.complete(const DeviceList(limit: 3, devices: [fixture.device]));
+    await second;
+    expect(app.isLoadingDevices, isFalse);
+    expect(app.deviceLimit, 3);
+  });
+
+  test('a device refresh predating the first OpenVPN connection cannot leave Devices empty', () async {
+    final older = Completer<DeviceList>();
+    final api = _Api()
+      ..accountDevices = []
+      ..deviceGates.add(older);
+    api.onRegister = () {
+      api.accountDevices = [fixture.device];
+    };
+    final app = _controller(api: api, store: _Store()..binding = null)
+      ..protocolPreference = VpnProtocolPreference.openVpn
+      ..vpnProtocol = VpnProtocol.openVpn;
+    addTearDown(app.dispose);
+    app.selectSection(AppSection.devices);
+    final fetching = app.refreshDevices();
+    await _waitUntil(() => api.deviceCalls == 1);
+    await app.quickConnect();
+    expect(app.activeProtocol, VpnProtocol.openVpn);
+    older.complete(const DeviceList(limit: 2, devices: []));
+    await fetching;
+    await pumpEventQueue();
+    expect(app.devices.where(app.isCurrentDevice), hasLength(1));
+    expect(app.deviceLimit - app.devices.length, 1);
+    expect(api.deviceCalls, 2);
+  });
+
+  test(
+    'AUDIT-C02 local read failure must not advertise an empty account',
+    () async {
+      final store = _Store();
+      final api = _Api();
+      final app = _controller(store: store, api: api);
+      addTearDown(app.dispose);
+      await app.refreshDevices();
+      expect(app.devices.single.deviceId, fixture.device.deviceId);
+      expect(app.devicesReachable, isTrue);
+      store.tokenGate = Completer<String?>();
+      final refreshing = app.refreshDevices();
+      store.tokenGate!.completeError(
+        PlatformException(code: 'storage_io_error'),
+      );
+      await refreshing;
+      expect(api.deviceCalls, 1);
+      expect(app.profile, isNotNull);
+      expect(app.currentDeviceId, fixture.device.deviceId);
+      expect(
+        (
+          app.devices.length,
+          app.devicesReachable,
+          app.deviceErrorMessage != null,
+        ),
+        (1, false, true),
+        reason: 'No server answer confirmed the removal of the last device.',
+      );
+      store.tokenGate = null;
+      await app.refreshDevices();
+      expect(app.devicesReachable, isTrue);
+      expect(app.deviceErrorMessage, isNull);
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {

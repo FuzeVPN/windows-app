@@ -8,6 +8,12 @@
     "commit": "c197ca5199e9ee5661e865596c9c07294dfab51c",
     "engine": "89c39edfdfae2949f6806e4a315c0c08522238b7"
   },
+  "tray_manager_upstream": {
+    "name": "tray_manager-0.5.3.tar.gz",
+    "url": "https://pub.dev/api/archives/tray_manager-0.5.3.tar.gz",
+    "algorithm": "SHA256",
+    "hash": "1a659b08baa6e9b91ef8ce16eda37740de398be1c4cf322b8a1ddfef25c68c5a"
+  },
   "vcpkg": {
     "repository": "https://github.com/microsoft/vcpkg.git",
     "commit": "7e43e0768a5af180a9cf75d87d692dce1b9da34f",

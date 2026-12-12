@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Այս տեղադրիչը պահանջում է Windows {Architecture}։ Ընտրեք ձեր համակարգչին համապատասխան փաթեթը։",
   "msi.Rollback": "FuzeVPN-ն անվտանգ տեղադրելու կամ հեռացնելու համար Windows Installer-ի հետարկումը պետք է միացված լինի։",
   "msi.ServiceDisplayName": "FuzeVPN՝ VPN ծառայություն",
-  "msi.ServiceDescription": "Կառավարում է միայն FuzeVPN-ի WireGuard և OpenVPN թունելները։",
+  "msi.ServiceDescription": "Կառավարում է FuzeVPN-ի թունելները։",
   "native.1": "FuzeVPN-ը տեղադրված է, սակայն ծառայությունը չի հաստատել իր վերագործարկումը։ Հավելվածը վերանորոգելու համար կրկին գործարկեք տեղադրումը։",
   "native.2": "Չհաջողվեց ստուգել Windows-ի տարբերակը կամ ճարտարապետությունը։ Տեսեք տեղադրման մատյանը։",
   "native.3": "FuzeVPN-ը պահանջում է Windows 10 կամ Windows 11։",

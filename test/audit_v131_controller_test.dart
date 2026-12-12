@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
@@ -12,6 +13,7 @@ import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
+import 'package:fuzevpn_windows/main.dart' show FuzeVpnApp;
 
 import 'support/audit_fixtures.dart' as f;
 
@@ -225,6 +227,195 @@ class _Fixture {
 }
 
 void main() {
+  test('startup enrollment expiry does not replay a user connection', () async {
+    final h = _Fixture(autoConnect: true);
+    addTearDown(h.app.dispose);
+    h.store.killSwitchSetting = false;
+    var attempts = 0;
+    h.api
+      ..onRegister = () {
+        attempts++;
+      }
+      ..registerError = const ApiException(
+        statusCode: HttpStatus.unauthorized,
+        errorCode: 'unauthorized',
+      );
+    await h.app.initialize();
+    expect(attempts, 1);
+    expect(h.app.profile, isNull);
+    expect(h.app.takeResumeConnectionAfterSignIn(), isFalse);
+    expect(h.app.takeSignInPrompt(), isFalse);
+    expect(h.wireGuard.connectCalls, 0);
+  });
+
+  testWidgets('AUDIT-C01 reauth after opening billing must not start a VPN', (
+    tester,
+  ) async {
+    final h = _Fixture(autoConnect: false);
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    try {
+      await tester.pumpWidget(FuzeVpnApp(controller: h.app));
+      await tester.pumpAndSettle();
+      expect(h.app.profile, isNotNull);
+      expect(h.app.autoConnectOnLaunch, isFalse);
+      expect(h.app.vpnStatus, VpnStatus.disconnected);
+      expect(h.wireGuard.connectCalls, 0);
+      h.api.subscriptionFailure = const ApiException(
+        statusCode: 401,
+        observedHttpStatus: 401,
+        errorCode: 'unauthorized',
+      );
+      await tester.tap(find.byTooltip('Mon compte'));
+      await tester.pumpAndSettle();
+      expect(h.app.profile, isNull);
+      h.api.subscriptionFailure = null;
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.first, f.account.email);
+      await tester.enterText(fields.last, 'synthetic');
+      final submit = find.widgetWithText(FilledButton, 'Se connecter');
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(h.app.profile?.userId, f.account.userId);
+      expect(h.wireGuard.identityPreparations, 1);
+      expect(
+        h.wireGuard.connectCalls,
+        0,
+        reason: 'Opening billing was the only action before reauthentication.',
+      );
+      expect(h.app.vpnStatus, VpnStatus.disconnected);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      h.app.dispose();
+    }
+  });
+
+  test(
+    'local failures and temporary device errors keep the current account',
+    () async {
+      final h = _Fixture();
+      addTearDown(h.app.dispose);
+      h.api.deviceList = const [f.device, _otherDevice1];
+      await h.app.initialize();
+      for (final failure in const [
+        ApiException(
+          statusCode: 503,
+          observedHttpStatus: 503,
+          errorCode: 'unauthorized',
+        ),
+        ApiException(
+          statusCode: 401,
+          observedHttpStatus: 401,
+          errorCode: 'api_error',
+        ),
+        ApiException(
+          statusCode: 401,
+          localErrorCode: 'storage_io_error',
+          errorCode: 'unauthorized',
+        ),
+      ]) {
+        h.api.devicesFailure = failure;
+        await h.app.refreshDevices();
+        expect(h.app.devicesReachable, isFalse);
+        expect(h.app.devices, contains(_otherDevice1));
+        expect(h.app.profile, isNotNull);
+        h.api.revokeFailures[_otherDevice1.deviceId] = failure;
+        expect(
+          await h.app.revokeDevice(_otherDevice1),
+          DeviceRevocationResult.failed,
+        );
+        expect(h.app.profile, isNotNull);
+        expect(h.app.devices, contains(_otherDevice1));
+      }
+      h.api.devicesFailure = null;
+      await h.app.refreshDevices();
+      expect(h.app.devicesReachable, isTrue);
+      expect(h.app.deviceErrorMessage, isNull);
+    },
+  );
+
+  test(
+    'AUDIT-C03a a definitive account refusal on GET devices needs sign-in',
+    () async {
+      final h = _Fixture();
+      addTearDown(h.app.dispose);
+      await h.app.initialize();
+      expect(h.app.profile, isNotNull);
+      expect(h.app.devices, isNotEmpty);
+      h.api.devicesFailure = const ApiException(
+        statusCode: 401,
+        observedHttpStatus: 401,
+        errorCode: 'unauthorized',
+      );
+      await h.app.refreshDevices();
+      expect(
+        h.app.profile,
+        isNull,
+        reason: 'A final account refusal is not a transient service outage.',
+      );
+    },
+  );
+
+  test(
+    'AUDIT-C03b a definitive account refusal on DELETE device needs sign-in',
+    () async {
+      final h = _Fixture();
+      addTearDown(h.app.dispose);
+      h.api.deviceList = const [f.device, _otherDevice1];
+      await h.app.initialize();
+      expect(h.app.profile, isNotNull);
+      expect(h.app.devices, contains(_otherDevice1));
+      h.api.revokeFailures[_otherDevice1.deviceId] = const ApiException(
+        statusCode: 401,
+        observedHttpStatus: 401,
+        errorCode: 'unauthorized',
+      );
+      expect(
+        await h.app.revokeDevice(_otherDevice1),
+        DeviceRevocationResult.failed,
+      );
+      expect(
+        h.app.profile,
+        isNull,
+        reason: 'A final account refusal is not a transient network failure.',
+      );
+    },
+  );
+
+  test(
+    'AUDIT-C05 first connection must be visible when opening Devices',
+    () async {
+      final h = _Fixture();
+      addTearDown(h.app.dispose);
+      h.store.deviceId = null;
+      h.api.deviceList = const [];
+      h.api.onRegister = () {
+        h.api.deviceList = const [f.device];
+      };
+      await h.app.initialize();
+      expect(h.app.devices, isEmpty);
+      expect(h.app.currentDeviceId, isNull);
+      await h.app.quickConnect();
+      expect(h.app.vpnStatus, VpnStatus.connected);
+      expect(h.api.deviceList.single.deviceId, f.device.deviceId);
+      expect(h.app.currentDeviceId, f.device.deviceId);
+      h.app.selectSection(AppSection.devices);
+      await pumpEventQueue();
+      final listedOnEntry = h.app.devices.any(h.app.isCurrentDevice);
+      await h.app.refreshDevices();
+      expect(h.app.devices.any(h.app.isCurrentDevice), isTrue);
+      expect(
+        listedOnEntry,
+        isTrue,
+        reason: 'The current PC appeared only after a manual refresh.',
+      );
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('M2: no account sign-in over a live tunnel', () {

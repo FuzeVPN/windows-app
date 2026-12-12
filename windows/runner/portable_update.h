@@ -46,7 +46,9 @@ bool ValidateBundle(const std::filesystem::path& root,
                     const fuzevpn_update::Version& target,
                     const std::vector<BYTE>& publisher,
                     fuzevpn_update::Failure* failure);
-bool IsPortableTarget(const std::filesystem::path& root);
+bool IsPortableTarget(const std::filesystem::path& root,
+                      fuzevpn_update::Failure* failure = nullptr,
+                      decltype(&GetVolumeInformationW) volume_information = GetVolumeInformationW);
 // Refuses reparse points and unbounded traversal. Used only for a fresh random
 // staging directory owned by this operation, never for the old user folder.
 bool RemoveStaging(const std::filesystem::path& root);
@@ -56,5 +58,16 @@ bool ReplaceDirectory(const std::filesystem::path& target,
                       const std::filesystem::path& candidate,
                       const std::filesystem::path& backup,
                       fuzevpn_update::Failure* failure);
+// The old frontend must exit before any rename. Cancellation wins a tie.
+DWORD WaitForPortableParent(HANDLE parent, HANDLE cancel, DWORD timeout_ms);
+// Called only by the first rendered frame of the restarted frontend.
+bool SignalPortableFirstFrame(std::string_view argument);
+// Commit only after the new UI acknowledges its first frame. Preserve the
+// entire old user folder, including files outside the distribution inventory.
+bool ReplaceAndRestart(const std::filesystem::path& target,
+                       const std::filesystem::path& candidate,
+                       const std::filesystem::path& backup,
+                       fuzevpn_update::Failure* failure,
+                       DWORD startup_timeout_ms = 90000);
 }  // namespace fuzevpn_portable_update
 #endif

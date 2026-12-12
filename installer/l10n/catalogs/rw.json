@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Iyi porogaramu ishyiraho isaba Windows {Architecture}. Hitamo paki ijyanye na mudasobwa yawe.",
   "msi.Rollback": "Uburyo bwa Windows Installer bwo gusubiza uko byari bimeze bugomba gukora kugira ngo ushyireho cyangwa ukureho FuzeVPN mu buryo butekanye.",
   "msi.ServiceDisplayName": "FuzeVPN — serivisi ya VPN",
-  "msi.ServiceDescription": "Icunga gusa imiyoboro ya WireGuard na OpenVPN ya FuzeVPN.",
+  "msi.ServiceDescription": "Icunga imiyoboro ya FuzeVPN.",
   "native.1": "FuzeVPN yashyizweho, ariko serivisi yayo ntiyemeje ko yongeye gutangira. Ongera ukore ishyirwaho kugira ngo usane porogaramu.",
   "native.2": "Ntibyashobotse kugenzura verisiyo cyangwa imiterere ya Windows. Reba inyandiko y'ishyirwaho.",
   "native.3": "FuzeVPN isaba Windows 10 cyangwa Windows 11.",

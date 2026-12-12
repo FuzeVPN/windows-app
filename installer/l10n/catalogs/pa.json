@@ -72,7 +72,7 @@
   "msi.WindowsX64": "ਇਸ ਇੰਸਟਾਲਰ ਲਈ Windows {Architecture} ਲੋੜੀਂਦਾ ਹੈ। ਆਪਣੇ ਕੰਪਿਊਟਰ ਲਈ ਢੁਕਵਾਂ ਪੈਕੇਜ ਚੁਣੋ।",
   "msi.Rollback": "FuzeVPN ਨੂੰ ਸੁਰੱਖਿਅਤ ਢੰਗ ਨਾਲ ਇੰਸਟਾਲ ਜਾਂ ਅਣਇੰਸਟਾਲ ਕਰਨ ਲਈ Windows Installer ਰੋਲਬੈਕ ਚਾਲੂ ਹੋਣਾ ਲਾਜ਼ਮੀ ਹੈ।",
   "msi.ServiceDisplayName": "FuzeVPN — VPN ਸੇਵਾ",
-  "msi.ServiceDescription": "ਸਿਰਫ਼ FuzeVPN ਦੀਆਂ WireGuard ਅਤੇ OpenVPN ਟਨਲਾਂ ਦਾ ਪ੍ਰਬੰਧ ਕਰਦੀ ਹੈ।",
+  "msi.ServiceDescription": "FuzeVPN ਦੀਆਂ ਟਨਲਾਂ ਦਾ ਪ੍ਰਬੰਧ ਕਰਦੀ ਹੈ।",
   "native.1": "FuzeVPN ਇੰਸਟਾਲ ਹੋ ਗਿਆ ਹੈ, ਪਰ ਇਸ ਦੀ ਸੇਵਾ ਨੇ ਮੁੜ ਚਾਲੂ ਹੋਣ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਕੀਤੀ। ਐਪ ਦੀ ਮੁਰੰਮਤ ਲਈ ਇੰਸਟਾਲੇਸ਼ਨ ਦੁਬਾਰਾ ਚਲਾਓ।",
   "native.2": "Windows ਦੇ ਸੰਸਕਰਣ ਜਾਂ ਆਰਕੀਟੈਕਚਰ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਹੋ ਸਕੀ। ਇੰਸਟਾਲੇਸ਼ਨ ਲੌਗ ਵੇਖੋ।",
   "native.3": "FuzeVPN ਲਈ Windows 10 ਜਾਂ Windows 11 ਲੋੜੀਂਦਾ ਹੈ।",

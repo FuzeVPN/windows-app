@@ -40,7 +40,7 @@ int main() {
     decision = FuzeVpnDecideSingleInstanceStartup(second.value, second_error,
         [&]() {
           ++activations;
-          return FuzeVpnTryActivateExistingWindow([&]() -> HWND { ++searches; return nullptr; },
+          return FuzeVpnTryReuseExistingWindow(false, [&]() -> HWND { ++searches; return nullptr; },
               [&](HWND) { ++posts; return true; }, [&]() { ++waits; }, 4);
         }, [&]() { ++errors; });
     Check(decision == FuzeVpnSingleInstanceDecision::unavailable && errors == 1 &&
@@ -50,22 +50,34 @@ int main() {
     const HWND valid_window = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(101));
     decision = FuzeVpnDecideSingleInstanceStartup(second.value, second_error,
         [&]() {
-          return FuzeVpnTryActivateExistingWindow(
+          return FuzeVpnTryReuseExistingWindow(false,
               [&]() -> HWND { return ++searches >= 3 ? valid_window : nullptr; },
               [&](HWND window) { ++posts; return window == valid_window; },
               [&]() { ++waits; }, 4);
         }, [&]() { ++errors; });
-    Check(decision == FuzeVpnSingleInstanceDecision::activated && errors == 1 &&
+    Check(decision == FuzeVpnSingleInstanceDecision::reused && errors == 1 &&
           searches == 3 && waits == 2 && posts == 1,
           "late genuine window must produce successful activation without an error");
     searches = waits = 0;
-    Check(FuzeVpnTryActivateExistingWindow(
+    Check(FuzeVpnTryReuseExistingWindow(false,
         [&]() -> HWND { return ++searches >= 60 ? valid_window : nullptr; },
         [](HWND) { return true; }, [&]() { ++waits; }) && searches == 60 && waits == 59,
         "normal startup window must tolerate initialization beyond the former two seconds");
-    Check(!FuzeVpnTryActivateExistingWindow([&]() { return valid_window; },
+    Check(!FuzeVpnTryReuseExistingWindow(false, [&]() { return valid_window; },
         [](HWND) { return false; }, []() {}, 4),
         "failed activation post must not count as success");
+    const auto relaunch = [&](const std::vector<std::string>& arguments, HWND existing) {
+      return FuzeVpnTryReuseExistingWindow(
+          FuzeVpnStartedMinimized(arguments), [existing]() { return existing; },
+          [&](HWND) { ++posts; return true; }, []() {}, 1);
+    };
+    posts = 0;
+    Check(relaunch({"--minimized"}, valid_window) && posts == 0,
+          "startup must leave a hidden instance hidden");
+    Check(!relaunch({"--minimized"}, nullptr) && posts == 0,
+          "a silent launch still requires a genuine existing window");
+    Check(relaunch({}, valid_window) && posts == 1,
+          "an explicit launch must restore the hidden instance");
     Handle event{CreateEventW(nullptr, TRUE, FALSE, (name + L".Event").c_str())};
     Check(event.value != nullptr, "isolated event failed");
     Handle collision{CreateMutexW(nullptr, TRUE, (name + L".Event").c_str())};

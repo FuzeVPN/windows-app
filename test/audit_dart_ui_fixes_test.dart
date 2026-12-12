@@ -214,7 +214,7 @@ void main() {
       DeviceConfiguration.fromJson(
         _wireGuard(allowedIps: ['0.0.0.0/0', '::/0']),
       ).allowedIps,
-      ['0.0.0.0/0', '::/0'],
+      ['0.0.0.0/0'],
     );
     for (final partial in [
       <String>[],

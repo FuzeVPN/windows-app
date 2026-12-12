@@ -72,7 +72,7 @@
   "msi.WindowsX64": "A telepítő Windows {Architecture} rendszert igényel. Válassza ki a számítógépének megfelelő csomagot.",
   "msi.Rollback": "A FuzeVPN biztonságos telepítéséhez vagy eltávolításához engedélyezni kell a Windows Installer visszaállítását.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN-szolgáltatás",
-  "msi.ServiceDescription": "Csak a FuzeVPN WireGuard- és OpenVPN-alagútjait kezeli.",
+  "msi.ServiceDescription": "A FuzeVPN alagútjait kezeli.",
   "native.1": "A FuzeVPN telepítve van, de a szolgáltatás nem igazolta vissza az újraindulását. Az alkalmazás javításához futtassa újra a telepítőt.",
   "native.2": "A Windows verziója vagy architektúrája nem ellenőrizhető. Tekintse meg a telepítési naplót.",
   "native.3": "A FuzeVPN Windows 10 vagy Windows 11 rendszert igényel.",

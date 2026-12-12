@@ -2,9 +2,16 @@
 part of 'app_shell.dart';
 
 class _LocationsPage extends StatefulWidget {
-  const _LocationsPage({super.key, required this.controller});
+  const _LocationsPage({
+    super.key,
+    required this.controller,
+    required this.searchRequest,
+    required this.onChooseProtocol,
+  });
 
   final AppController controller;
+  final Object? searchRequest;
+  final VoidCallback onChooseProtocol;
 
   @override
   State<_LocationsPage> createState() => _LocationsPageState();
@@ -15,6 +22,8 @@ enum _LocationFilter { all, favorites, p2p }
 
 class _LocationsPageState extends State<_LocationsPage> {
   final _searchController = TextEditingController();
+  final _searchFocus = FocusNode();
+  Object? _handledSearchRequest;
   final _scrollController = ScrollController();
   String _query = '';
   _LocationFilter _filter = _LocationFilter.all;
@@ -40,6 +49,7 @@ class _LocationsPageState extends State<_LocationsPage> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocus.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -58,12 +68,42 @@ class _LocationsPageState extends State<_LocationsPage> {
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
 
-  Location? _candidate(List<Location> locations) => preferredLocationForGroup(
-    locations,
-    selectedLocationId: widget.controller.selectedLocation?.id,
-    protocolPreference: widget.controller.protocolPreference,
-    openVpnRuntimeAvailable: widget.controller.openVpnRuntimeAvailable,
-  );
+  void _focusSearchIfRequested() {
+    final request = widget.searchRequest;
+    if (request == null || request == _handledSearchRequest) return;
+    _handledSearchRequest = request;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          widget.controller.section != AppSection.locations ||
+          request != widget.searchRequest) {
+        return;
+      }
+      _scrollToTop();
+      _searchFocus.requestFocus();
+      _searchController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _searchController.text.length,
+      );
+    });
+  }
+
+  Location? _candidate(List<Location> locations) {
+    final controller = widget.controller;
+    if (!controller.currentDeviceHasAmneziaWgProfile) {
+      return controller.preferredLocation(locations);
+    }
+    return controller.preferredLocation([
+      for (final location in locations)
+        if (!controller.locationLockedByAmneziaWg(location)) location,
+    ]);
+  }
+
+  String _unavailableReason(List<Location> locations) =>
+      locations.every(widget.controller.locationLockedByAmneziaWg)
+      ? context.tr(
+          'Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.',
+        )
+      : context.tr('Aucun serveur compatible avec le protocole choisi.');
 
   VoidCallback? _select(Location? location) =>
       location == null || widget.controller.isConnectionBusy
@@ -78,7 +118,7 @@ class _LocationsPageState extends State<_LocationsPage> {
       location: location,
       title: cityTitle,
       unavailableReason: candidate == null
-          ? context.tr('Aucun serveur compatible avec le protocole choisi.')
+          ? _unavailableReason([location])
           : null,
       selected: location.id == controller.selectedLocation?.id,
       favorite: controller.isFavoriteLocation(location),
@@ -109,7 +149,7 @@ class _LocationsPageState extends State<_LocationsPage> {
       name: name,
       count: count,
       candidateLabel: candidate == null
-          ? context.tr('Aucun serveur compatible avec le protocole choisi.')
+          ? _unavailableReason(locations)
           : context
                 .tr(selected ? 'Sélectionné : {server}' : 'Choisir : {server}')
                 .replaceAll('{server}', candidate.displayName),
@@ -240,6 +280,13 @@ class _LocationsPageState extends State<_LocationsPage> {
     return _PageLayout(
       scrollController: _scrollController,
       title: 'Emplacements',
+      notice: controller.locationMigrationError == null
+          ? null
+          : _NoticeCard(
+              icon: Icons.info_outline,
+              title: 'Changement de serveur',
+              message: controller.locationMigrationError!,
+            ),
       subtitle: controller.isLocationMigrationActive
           ? (controller.locationMigrationMessage ??
                 'Changement de serveur en cours…')
@@ -279,6 +326,16 @@ class _LocationsPageState extends State<_LocationsPage> {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (controller.preferredLocation(ordered) == null) ...[
+                  _NoticeCard(
+                    icon: Icons.tune_outlined,
+                    title: 'Protocole VPN',
+                    message: 'Aucun emplacement compatible n’est disponible pour ce protocole.',
+                    actionLabel: 'Réglages',
+                    onAction: widget.onChooseProtocol,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -288,9 +345,13 @@ class _LocationsPageState extends State<_LocationsPage> {
                   ),
                   child: Builder(
                     builder: (context) {
+                      // Wait until the catalogue is displayed, even if it
+                      // was still loading when Ctrl+F was pressed.
+                      _focusSearchIfRequested();
                       final search = TextField(
                         key: const ValueKey('location-search'),
                         controller: _searchController,
+                        focusNode: _searchFocus,
                         onChanged: (value) {
                           setState(() => _query = value);
                           _scrollToTop();
@@ -369,6 +430,14 @@ class _LocationsPageState extends State<_LocationsPage> {
                   ),
                 ),
                 const SizedBox(height: 24),
+                if (controller.locationSettingsError case final error?) ...[
+                  _NoticeCard(
+                    icon: Icons.error_outline,
+                    title: 'À vérifier',
+                    message: error,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (!filtering && country != null) ...[
                   Wrap(
                     spacing: 4,

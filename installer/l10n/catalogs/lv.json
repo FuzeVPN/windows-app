@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Šim instalētājam nepieciešama Windows {Architecture}. Izvēlieties datoram atbilstošu pakotni.",
   "msi.Rollback": "Lai droši instalētu vai atinstalētu FuzeVPN, jāiespējo Windows Installer atcelšana.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN pakalpojums",
-  "msi.ServiceDescription": "Pārvalda tikai FuzeVPN WireGuard un OpenVPN tuneļus.",
+  "msi.ServiceDescription": "Pārvalda FuzeVPN tuneļus.",
   "native.1": "FuzeVPN ir instalēts, taču tā pakalpojums neapstiprināja restartēšanos. Palaidiet instalēšanu vēlreiz, lai labotu lietotni.",
   "native.2": "Neizdevās pārbaudīt Windows versiju vai arhitektūru. Skatiet instalēšanas žurnālu.",
   "native.3": "FuzeVPN nepieciešama Windows 10 vai Windows 11.",

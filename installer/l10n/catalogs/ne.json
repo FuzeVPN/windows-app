@@ -72,7 +72,7 @@
   "msi.WindowsX64": "यस स्थापनाकर्तालाई Windows {Architecture} आवश्यक पर्छ। आफ्नो कम्प्युटरसँग मिल्ने प्याकेज छान्नुहोस्।",
   "msi.Rollback": "FuzeVPN सुरक्षित रूपमा स्थापना गर्न वा हटाउन Windows Installer rollback सक्षम हुनुपर्छ।",
   "msi.ServiceDisplayName": "FuzeVPN — VPN सेवा",
-  "msi.ServiceDescription": "FuzeVPN का WireGuard र OpenVPN टनेलहरू मात्र व्यवस्थापन गर्छ।",
+  "msi.ServiceDescription": "FuzeVPN का टनेलहरू व्यवस्थापन गर्छ।",
   "native.1": "FuzeVPN स्थापना भयो, तर यसको सेवाले पुनः सुरु भएको पुष्टि गरेन। अनुप्रयोग मर्मत गर्न स्थापना फेरि चलाउनुहोस्।",
   "native.2": "Windows को संस्करण वा आर्किटेक्चर प्रमाणित गर्न सकिएन। स्थापना लग हेर्नुहोस्।",
   "native.3": "FuzeVPN लाई Windows 10 वा Windows 11 आवश्यक पर्छ।",

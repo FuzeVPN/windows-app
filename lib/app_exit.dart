@@ -12,6 +12,8 @@ import 'l10n/app_localizations.dart';
 
 final _pendingExitDialogs = <AppController>{};
 
+enum _ExitDecision { quit }
+
 /// Shared by the account panel, the sign-in dialog, the Windows
 /// notification-area menu and a close request that no notification-area icon
 /// can absorb.
@@ -30,11 +32,11 @@ Future<void> requestAppExit(
   // Normally loaded by the startup update check, which may have failed.
   unawaited(controller.updates.ensureInstallationMode());
   try {
-    final confirmed = await showDialog<bool>(
+    final decision = await showDialog<_ExitDecision>(
       context: context,
       builder: (dialogContext) => _ExitDialog(controller: controller),
     );
-    if (confirmed != true) return;
+    if (decision != _ExitDecision.quit) return;
     try {
       await const WindowBridge().quit();
     } on PlatformException {
@@ -52,8 +54,7 @@ Future<void> requestAppExit(
   }
 }
 
-/// Pops `true` when the application must close now, `false` or nothing when
-/// it stays open. It never calls the native exit itself.
+/// Only an explicit Quit completes this dialog with [_ExitDecision.quit].
 class _ExitDialog extends StatefulWidget {
   const _ExitDialog({required this.controller});
 
@@ -148,7 +149,20 @@ class _ExitDialogState extends State<_ExitDialog> {
     // Dismissed meanwhile: the stop still completes, the application stays.
     if (!mounted) return;
     setState(() => _quitWhenStopped = false);
-    if (confirmed) Navigator.pop(context, true);
+    if (confirmed) _confirmQuit();
+  }
+
+  void _confirmQuit() {
+    // Another dialog can open during the portable stop. Finish only our
+    // own route, and ignore an answer after Cancel, even during its fade.
+    final route = ModalRoute.of<_ExitDecision>(context);
+    if (route == null || !route.isActive) return;
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop(_ExitDecision.quit);
+    } else {
+      navigator.removeRoute(route, _ExitDecision.quit);
+    }
   }
 
   @override
@@ -268,7 +282,7 @@ class _ExitDialogState extends State<_ExitDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context),
             child: Text(context.tr('Annuler')),
           ),
           if (offersDisconnect)
@@ -283,9 +297,7 @@ class _ExitDialogState extends State<_ExitDialog> {
           // not close the window or a kill switch cannot keep the user here.
           FilledButton(
             key: const ValueKey('exit-quit'),
-            onPressed: stopsBeforeQuit
-                ? _stopThenQuit
-                : () => Navigator.pop(context, true),
+            onPressed: stopsBeforeQuit ? _stopThenQuit : _confirmQuit,
             child: Text(
               context.tr(
                 interfaceOnly

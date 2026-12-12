@@ -55,6 +55,11 @@ int main() {
     namespace loc = fuzevpn::installer::l10n;
     for (const auto& catalog : loc::catalogs) {
       const std::wstring localized = loc::Text(catalog, loc::Message::ServiceDescription);
+      Require(localized.find(L"FuzeVPN") != std::wstring::npos &&
+              localized.find(L"WireGuard") == std::wstring::npos &&
+              localized.find(L"OpenVPN") == std::wstring::npos &&
+              localized.find(L"AmneziaWG") == std::wstring::npos,
+              "service description must cover every FuzeVPN tunnel without listing protocols");
       ServiceFixture fixture{localized, {}, 0};
       Require(fixture.Run(), "configure runtime");
       Require(fixture.description == localized, "maintenance must retain the MSI service description");

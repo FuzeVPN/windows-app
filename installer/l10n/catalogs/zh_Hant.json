@@ -72,7 +72,7 @@
   "msi.WindowsX64": "此安裝程式需要 Windows {Architecture}。請選擇與您的電腦相符的安裝套件。",
   "msi.Rollback": "必須啟用 Windows Installer 還原功能，才能安全地安裝或解除安裝 FuzeVPN。",
   "msi.ServiceDisplayName": "FuzeVPN — VPN 服務",
-  "msi.ServiceDescription": "僅管理 FuzeVPN 的 WireGuard 和 OpenVPN 通道。",
+  "msi.ServiceDescription": "管理 FuzeVPN 的通道。",
   "native.1": "FuzeVPN 已安裝，但其服務未確認重新啟動。請重新執行安裝以修復應用程式。",
   "native.2": "無法驗證 Windows 版本或架構。請查看安裝日誌",
   "native.3": "FuzeVPN 需要 Windows 10 或 Windows 11。",

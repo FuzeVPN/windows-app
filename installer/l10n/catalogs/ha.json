@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Wannan mai shigarwa yana buƙatar Windows {Architecture}. Zaɓi kunshin da ya dace da kwamfutarka.",
   "msi.Rollback": "Dole ne a kunna mayar da canje-canje na Windows Installer don shigarwa ko cire FuzeVPN lafiya.",
   "msi.ServiceDisplayName": "FuzeVPN — sabis na VPN",
-  "msi.ServiceDescription": "Yana sarrafa ramukan WireGuard da OpenVPN na FuzeVPN kawai.",
+  "msi.ServiceDescription": "Yana sarrafa ramukan FuzeVPN.",
   "native.1": "An shigar da FuzeVPN, amma sabis ɗinsa bai tabbatar da sake kunnawa ba. Sake shigarwa don gyara manhajar.",
   "native.2": "Ba a iya tabbatar da sigar Windows ko tsarin kwamfutar ba. Duba kundin bayanan shigarwa.",
   "native.3": "FuzeVPN yana buƙatar Windows 10 ko Windows 11.",

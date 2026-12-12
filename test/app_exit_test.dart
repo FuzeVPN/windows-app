@@ -128,8 +128,7 @@ class _Controller extends AppController {
     stopping = false;
     retains = true;
     requiresDisconnect = true;
-    errorMessage =
-        'Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.';
+    errorMessage = 'Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.';
     vpnStatus = VpnStatus.blocked;
     _settle();
   }
@@ -481,6 +480,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(quitCalls, 1);
     expect(controller.stopRequests, 2);
+    await _close(tester, controller);
+  });
+
+  testWidgets('portable: a delayed stop only completes the exit dialog', (
+    tester,
+  ) async {
+    final controller = _Controller(portable: true)..block();
+    await _open(tester, controller);
+    await tester.tap(_quit);
+    await _advance(tester);
+    final topDialog = showDialog<bool>(
+      context: tester.element(find.byType(AlertDialog)),
+      builder: (context) => AlertDialog(
+        title: const Text('Other dialog'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Dismiss'),
+          ),
+        ],
+      ),
+    );
+    await _advance(tester);
+    controller.stopSucceeds();
+    await tester.pumpAndSettle();
+    expect(quitCalls, 1);
+    expect(find.text('Other dialog'), findsOneWidget);
+    expect(_quit, findsNothing);
+    await tester.tap(find.text('Dismiss'));
+    await tester.pumpAndSettle();
+    expect(await topDialog, isFalse);
     await _close(tester, controller);
   });
 

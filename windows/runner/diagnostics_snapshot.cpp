@@ -111,10 +111,11 @@ void RegisterDiagnosticsChannel(flutter::FlutterEngine* engine) {
       engine->messenger(), "com.fuzevpn/windows_diagnostics", &flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler([](const auto& call, auto result) {
     if (call.method_name() == "collectLocalDiagnostics") {
-      if (call.arguments() != nullptr && !std::holds_alternative<std::monostate>(*call.arguments())) {
-        result->Error("invalid_argument", "Local diagnostic collection takes no arguments."); return;
+      const auto* id = std::get_if<std::int32_t>(call.arguments());
+      if (!id || *id <= 0) {
+        result->Error("invalid_argument", "Expected a positive local collection id."); return;
       }
-      result->Success(flutter::EncodableValue(fuzevpn_diagnostics::RequestLocalDiagnostics()));
+      result->Success(flutter::EncodableValue(fuzevpn_diagnostics::RequestLocalDiagnostics(*id)));
       return;
     }
     if (call.method_name() != "collectSnapshot") { result->NotImplemented(); return; }
