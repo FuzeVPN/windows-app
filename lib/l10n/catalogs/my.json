@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG ချိတ်ဆက်မှု မအောင်မြင်ပါ။ ကွန်ရက်ကို စစ်ဆေးပါ သို့မဟုတ် အခြားပရိုတိုကောတစ်ခုကို ရွေးပါ။",
   "Le profil AmneziaWG reçu est invalide.": "လက်ခံရရှိသော AmneziaWG ပရိုဖိုင် မမှန်ကန်ပါ။",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG ထည့်ရန် ဤစက်တွင် လက်ရှိအသုံးပြုနေသော ဆာဗာကို ရွေးပါ။",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "ဤစက်ကို WireGuard ဖြင့် စာရင်းမသွင်းမီ ၎င်း၏ AmneziaWG ပရိုဖိုင်ကို ဖယ်ရှားပါ။"
+  "Sélectionnez le serveur actuel de cet appareil.": "ဤစက်တွင် လက်ရှိအသုံးပြုနေသော ဆာဗာကို ရွေးပါ။",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "ဤစက်တွင် အခြားသော့တစ်ခုနှင့် ချိတ်ဆက်ထားသော WireGuard ပရိုဖိုင် ရှိပြီးသားဖြစ်သည်။",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "ဤစက်တွင် WireGuard ပရိုဖိုင်ကို ထည့်၍မရပါ။",
+  "Cet appareil est géré par une configuration manuelle.": "ဤစက်ကို ကိုယ်တိုင်သတ်မှတ်ထားသော ပြင်ဆင်မှုဖြင့် စီမံထားသည်။",
+  "IPv4 uniquement": "IPv4 သာ",
+  "Bloque l’IPv6 pendant le VPN.": "VPN အသုံးပြုနေစဉ် IPv6 ကို ပိတ်ဆို့သည်။",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 ဆာဗာ သို့မဟုတ် DNS ကို အသုံးမပြုနိုင်ပါ။",
+  "Réglage IPv4 illisible.": "IPv4 ဆက်တင်ကို ဖတ်၍မရပါ။"
 }

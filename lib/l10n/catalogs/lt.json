@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Nepavyko prisijungti per AmneziaWG. Patikrinkite tinklą arba pasirinkite kitą protokolą.",
   "Le profil AmneziaWG reçu est invalide.": "Gautas AmneziaWG profilis netinkamas.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Norėdami pridėti AmneziaWG, pasirinkite dabartinį šio įrenginio serverį.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Prieš registruodami šį įrenginį naudoti su WireGuard, pašalinkite jo AmneziaWG profilį."
+  "Sélectionnez le serveur actuel de cet appareil.": "Pasirinkite dabartinį šio įrenginio serverį.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Šis įrenginys jau turi „WireGuard“ profilį, susietą su kitu raktu.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "„WireGuard“ profilio prie šio įrenginio pridėti negalima.",
+  "Cet appareil est géré par une configuration manuelle.": "Šis įrenginys valdomas naudojant rankinę konfigūraciją.",
+  "IPv4 uniquement": "Tik IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "Blokuoja IPv6, kol VPN aktyvus.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 serveris arba DNS nepasiekiamas.",
+  "Réglage IPv4 illisible.": "Nepavyko perskaityti IPv4 nustatymo."
 }

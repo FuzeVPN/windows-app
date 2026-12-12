@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "ເຊື່ອມຕໍ່ AmneziaWG ບໍ່ສຳເລັດ. ກວດເບິ່ງເຄືອຂ່າຍ ຫຼື ເລືອກໂປຣໂຕຄໍອື່ນ.",
   "Le profil AmneziaWG reçu est invalide.": "ໂປຣໄຟລ໌ AmneziaWG ທີ່ໄດ້ຮັບບໍ່ຖືກຕ້ອງ.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "ເລືອກເຊີບເວີປັດຈຸບັນຂອງອຸປະກອນນີ້ເພື່ອເພີ່ມ AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "ລຶບໂປຣໄຟລ໌ AmneziaWG ຂອງອຸປະກອນນີ້ກ່ອນລົງທະບຽນອຸປະກອນດ້ວຍ WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "ເລືອກເຊີບເວີທີ່ອຸປະກອນນີ້ກຳລັງໃຊ້ຢູ່.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "ອຸປະກອນນີ້ມີໂປຣໄຟລ໌ WireGuard ທີ່ເຊື່ອມກັບກະແຈອື່ນຢູ່ແລ້ວ.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "ບໍ່ສາມາດເພີ່ມໂປຣໄຟລ໌ WireGuard ໃສ່ອຸປະກອນນີ້ໄດ້.",
+  "Cet appareil est géré par une configuration manuelle.": "ອຸປະກອນນີ້ຖືກຈັດການດ້ວຍການຕັ້ງຄ່າດ້ວຍຕົນເອງ.",
+  "IPv4 uniquement": "ສະເພາະ IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "ບລັອກ IPv6 ໃນຂະນະທີ່ VPN ເຮັດວຽກ.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: ເຊີບເວີ IPv4 ຫຼື DNS ບໍ່ພ້ອມໃຊ້ງານ.",
+  "Réglage IPv4 illisible.": "ບໍ່ສາມາດອ່ານການຕັ້ງຄ່າ IPv4 ໄດ້."
 }

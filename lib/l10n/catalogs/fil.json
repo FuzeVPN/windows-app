@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Nabigo ang koneksyon sa AmneziaWG. Suriin ang network o pumili ng ibang protocol.",
   "Le profil AmneziaWG reçu est invalide.": "Hindi wasto ang natanggap na profile ng AmneziaWG.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Piliin ang kasalukuyang server ng device na ito para idagdag ang AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Alisin ang profile ng AmneziaWG sa device na ito bago ito irehistro gamit ang WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Piliin ang kasalukuyang server ng device na ito.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "May WireGuard profile na ang device na ito na nakaugnay sa ibang key.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Hindi maaaring idagdag ang WireGuard profile sa device na ito.",
+  "Cet appareil est géré par une configuration manuelle.": "Pinamamahalaan ang device na ito gamit ang manu-manong configuration.",
+  "IPv4 uniquement": "IPv4 lang",
+  "Bloque l’IPv6 pendant le VPN.": "Bina-block ang IPv6 habang aktibo ang VPN.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Hindi available ang IPv4 server o DNS.",
+  "Réglage IPv4 illisible.": "Hindi mabasa ang setting ng IPv4."
 }

@@ -56,6 +56,7 @@ std::atomic<bool> run_stopped{false};
 Run run = Run::connected;
 std::uint32_t adapter_index = 0;
 std::uint64_t adapter_luid = 0;
+std::uint32_t expected_split_dns_address = 0;
 std::map<std::string, std::string> store;
 std::string key_pem, certificate_pem;
 
@@ -84,6 +85,7 @@ void Reset() {
   cleanup_ok = true;
   run_stopped = false;
   run = Run::connected;
+  expected_split_dns_address = 0;
   store.clear();
 }
 
@@ -268,6 +270,17 @@ openvpn::ClientAPI::Status Client::connect() {
   fixture::Note("run");
   fixture::Check(openvpn::Win::command_control == commands.get(),
       "the worker runs Core under the attempt's command context");
+  FWPM_FILTER_CONDITION0 split_dns_condition{};
+  const bool has_exception = openvpn::TunWin::ExcludeSplitDnsLoopbackAddress(split_dns_condition);
+  fixture::Check(has_exception == (fixture::expected_split_dns_address != 0),
+      "the IPv4 loopback DNS block is narrowed only for domain split tunneling");
+  if (has_exception) {
+    fixture::Check(split_dns_condition.fieldKey == FWPM_CONDITION_IP_REMOTE_ADDRESS &&
+        split_dns_condition.matchType == FWP_MATCH_NOT_EQUAL &&
+        split_dns_condition.conditionValue.type == FWP_UINT32 &&
+        split_dns_condition.conditionValue.uint32 == fixture::expected_split_dns_address,
+        "the block excludes exactly the resolver's host-order IPv4 address");
+  }
   // Like Core's run loop: returns once Stop() (RequestStop) asks it to, or
   // once a refused CONNECTED has made the attempt terminal.
   const auto run_until_stopped = [this] {
@@ -528,6 +541,55 @@ void TestSuccessPromotesProtection() {
       "the disconnect forgets the reconnect session");
   CheckNoForeignOwner();
 }
+
+void TestIpv4OnlyReconnect() {
+  fixture::Reset();
+  fixture::SeedIdentity(false);
+  auto activation = fixture::Activation();
+  activation.ipv6_enabled = true;
+  activation.addresses.push_back("fd00:8::2/128");
+  activation.allowed_ips.push_back("::/0");
+  activation.protection.kill_switch = false;
+  activation.protection.ipv4_only = true;
+
+  Check(Connect(activation) && fixture::armed.ipv4_only && !fixture::armed.kill_switch,
+      "a dual-stack activation applies IPv4-only protection with the kill switch off");
+  bool cache_available = false;
+  Check(OpenVpnCoreReconnect(&cache_available) && cache_available && fixture::armed.ipv4_only,
+      "a legacy reconnect retains the cached IPv4-only protection");
+  Check(OpenVpnCoreReconnect(&cache_available, false) && cache_available && !fixture::armed.ipv4_only,
+      "an explicit reconnect setting replaces the cached IPv4-only protection");
+  Check(OpenVpnCoreReconnect(&cache_available, true) && cache_available && fixture::armed.ipv4_only,
+      "a reconnect can enable IPv4-only protection for the cached profile again");
+  Check(OpenVpnCoreDisconnect() && fixture::CurrentPhase() == Phase::inactive,
+      "disconnect releases IPv4-only protection");
+  CheckNoForeignOwner();
+}
+
+void TestSplitDomainLoopbackDnsFilter() {
+  for (const auto mode : {fuzevpn::SplitTunnelMode::exclude, fuzevpn::SplitTunnelMode::include}) {
+    fixture::Reset();
+    fixture::SeedIdentity(false);
+    auto activation = fixture::Activation();
+    activation.protection.dns_protection = false;
+    activation.protection.split.mode = mode;
+    activation.protection.split.domains = {"example.org"};
+    fixture::expected_split_dns_address = 0x7f412b15;  // 127.65.43.21 in host order.
+    Check(Connect(activation), "a domain split policy reaches the OpenVPN worker");
+    bool cache_available = false;
+    Check(OpenVpnCoreReconnect(&cache_available) && cache_available,
+        "reconnecting preserves the domain split DNS exception");
+    Check(OpenVpnCoreDisconnect(), "disconnect releases the domain split policy");
+  }
+
+  fixture::Reset();
+  fixture::SeedIdentity(false);
+  auto activation = fixture::Activation();
+  activation.protection.split.mode = fuzevpn::SplitTunnelMode::exclude;
+  activation.protection.split.allow_lan = true;
+  Check(Connect(activation), "a split policy without domains reaches the OpenVPN worker");
+  Check(OpenVpnCoreDisconnect(), "disconnect releases the policy without domains");
+}
 }  // namespace
 
 int main() {
@@ -540,6 +602,8 @@ int main() {
     TestConnectionFailureKeepsKillSwitch();
     TestRefusedPromotionKeepsProtection();
     TestSuccessPromotesProtection();
+    TestIpv4OnlyReconnect();
+    TestSplitDomainLoopbackDnsFilter();
   }
   std::cout << "Real OpenVPN connect attempt: " << fixture::failures << " failures\n";
   return fixture::failures == 0 ? 0 : 1;

@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../core/openvpn_bridge.dart';
@@ -37,6 +38,7 @@ class AppPreferences {
   bool killSwitchEnabled = true;
   bool dnsProtectionEnabled = true;
   bool webRtcProtectionEnabled = true;
+  bool ipv4OnlyEnabled = false;
   bool automaticReconnectEnabled = true;
   SplitTunnelSettings splitTunnel = SplitTunnelSettings.disabled;
   bool launchWithWindows = false;
@@ -45,6 +47,7 @@ class AppPreferences {
   Set<String> favoriteLocationIds = <String>{};
   List<String> recentLocationIds = <String>[];
   String? securitySettingsError;
+  String? ipv4OnlySettingsError;
   String? splitTunnelSettingsError;
   String? experienceSettingsError;
 
@@ -77,11 +80,13 @@ class AppPreferences {
       killSwitch: killSwitchEnabled,
       dnsProtection: dnsProtectionEnabled,
       webRtcProtection: webRtcProtectionEnabled,
+      ipv4Only: ipv4OnlyEnabled,
     );
     openVpn.configureNetworkProtection(
       killSwitch: killSwitchEnabled,
       dnsProtection: dnsProtectionEnabled,
       webRtcProtection: webRtcProtectionEnabled,
+      ipv4Only: ipv4OnlyEnabled,
     );
     wireguard.configureSplitTunnel(splitTunnel);
     openVpn.configureSplitTunnel(splitTunnel);
@@ -141,6 +146,16 @@ class AppPreferences {
         code: 'secure_defaults',
       );
       securitySettingsError = 'Les réglages de sécurité enregistrés sont illisibles. Les protections par défaut restent activées.';
+    }
+    try {
+      ipv4OnlyEnabled = await _store.ipv4Only();
+    } catch (error) {
+      traceControllerFailure('startup', 'preferences_ipv4_only', error);
+      if (error is FormatException ||
+          error is PlatformException && error.code.startsWith('storage_')) {
+        ipv4OnlyEnabled = true;
+        ipv4OnlySettingsError = 'Réglage IPv4 illisible.';
+      }
     }
     // Split tunneling fails safe: any unreadable record leaves it off, so
     // every destination keeps using the VPN.
@@ -234,6 +249,7 @@ class AppPreferences {
     bool? killSwitch,
     bool? dnsProtection,
     bool? webRtcProtection,
+    bool? ipv4Only,
     bool? automaticReconnect,
     required bool Function() mayStart,
     required bool Function() mayCommit,
@@ -254,9 +270,17 @@ class AppPreferences {
         );
         securitySettingsError = null;
         _notify();
-        await _store.saveSecuritySettings(next);
+        if (ipv4Only != null) {
+          await _store.saveIpv4Only(ipv4Only);
+        } else {
+          await _store.saveSecuritySettings(next);
+        }
         if (_isDisposed() || !mayCommit()) return;
         applySecuritySettings(next);
+        if (ipv4Only != null) {
+          ipv4OnlyEnabled = ipv4Only;
+          ipv4OnlySettingsError = null;
+        }
         onApplied();
       } catch (_) {
         if (_isDisposed()) return;

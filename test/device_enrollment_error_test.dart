@@ -1779,6 +1779,9 @@ class _DeviceNameWindow extends WindowBridge {
 }
 
 class FakeSecureStore extends SecureStore {
+  @override
+  Future<bool> ipv4Only() async => false;
+
   // Like every store call the controller makes, the renewal marker stays
   // in this fake: an unmocked channel would never answer in a widget test.
   @override

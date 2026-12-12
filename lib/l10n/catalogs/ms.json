@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Sambungan AmneziaWG gagal. Semak rangkaian atau pilih protokol lain.",
   "Le profil AmneziaWG reçu est invalide.": "Profil AmneziaWG yang diterima tidak sah.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Pilih pelayan semasa peranti ini untuk menambahkan AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Alih keluar profil AmneziaWG peranti ini sebelum mendaftarkannya dengan WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Pilih pelayan semasa peranti ini.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Peranti ini sudah mempunyai profil WireGuard yang dipautkan kepada kunci lain.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Profil WireGuard tidak boleh ditambahkan pada peranti ini.",
+  "Cet appareil est géré par une configuration manuelle.": "Peranti ini diurus melalui konfigurasi manual.",
+  "IPv4 uniquement": "IPv4 sahaja",
+  "Bloque l’IPv6 pendant le VPN.": "Sekat IPv6 semasa VPN aktif.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Pelayan IPv4 atau DNS tidak tersedia.",
+  "Réglage IPv4 illisible.": "Tetapan IPv4 tidak dapat dibaca."
 }

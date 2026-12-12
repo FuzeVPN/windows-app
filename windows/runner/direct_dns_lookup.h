@@ -11,9 +11,10 @@ namespace fuzevpn::bootstrap {
 template <typename Clock, typename TransactionId, typename Exchange>
 bool LookupServer(const std::string& host, bool public_only, std::uint64_t deadline,
                   Clock now, TransactionId transaction_id, Exchange exchange,
-                  std::vector<Address>* addresses) {
+                  std::vector<Address>* addresses, bool ipv4_only = false) {
   if (!addresses) return false;
   for (bool ipv6 : {false, true}) {
+    if (ipv6 && ipv4_only) break;
     std::string name = host;
     std::vector<std::string> visited;
     for (unsigned hop = 0; hop < 8 && now() < deadline; ++hop) {

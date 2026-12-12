@@ -554,6 +554,7 @@ class VpnDevice {
     required this.location,
     required this.createdAt,
     this.hasWireGuardProfile,
+    this.hasAmneziaWgProfile = false,
   });
 
   final String deviceId;
@@ -564,6 +565,7 @@ class VpnDevice {
   final Location? location;
   final DateTime? createdAt;
   final bool? hasWireGuardProfile;
+  final bool hasAmneziaWgProfile;
 
   factory VpnDevice.fromJson(Map<String, dynamic> json) {
     final createdAtValue = json['created_at'];
@@ -583,6 +585,14 @@ class VpnDevice {
               (profile) => profile is Map && profile['protocol'] == 'wireguard',
             )
           : null,
+      hasAmneziaWgProfile:
+          profiles is List &&
+          profiles.any(
+            (profile) =>
+                profile is Map &&
+                profile['protocol'] == 'amneziawg' &&
+                profile['status'] == 'active',
+          ),
     );
   }
 }

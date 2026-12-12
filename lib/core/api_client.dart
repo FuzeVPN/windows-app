@@ -855,13 +855,14 @@ class ApiClient {
     }
     final response = await _request(
       'POST',
-      deviceId == null
-          ? '/v1/devices/amneziawg'
-          : _amneziaWgProfilePath(deviceId),
+      deviceId == null ? '/v1/devices' : _amneziaWgProfilePath(deviceId),
       token: token,
       body: {
         if (name != null) 'name': name,
-        if (deviceId == null) 'location_id': locationId,
+        if (deviceId == null) ...{
+          'protocol': 'amneziawg',
+          'location_id': locationId,
+        },
         'public_key': publicKey,
         'protocol_version': amneziaWgProtocolVersion,
         'ip_families': dualStack
@@ -1005,9 +1006,55 @@ class ApiClient {
           'ip_families': ipFamilies.map((family) => family.apiValue).toList(),
       },
     );
+    return _readWireGuardConfiguration(response, ipFamilies: ipFamilies);
+  }
+
+  Future<DeviceConfiguration> attachWireGuardProfile({
+    required String token,
+    required String deviceId,
+    required String publicKey,
+    List<IpFamily>? ipFamilies,
+  }) async {
+    final response = await _request(
+      'POST',
+      '/v1/devices/${Uri.encodeComponent(deviceId)}/profiles/wireguard',
+      token: token,
+      body: {
+        'public_key': publicKey,
+        if (ipFamilies != null)
+          'ip_families': ipFamilies.map((family) => family.apiValue).toList(),
+      },
+    );
+    if ((response.statusCode != HttpStatus.ok &&
+            response.statusCode != HttpStatus.created) ||
+        !_hasNoStore(
+          response.headers[HttpHeaders.cacheControlHeader]?.join(','),
+        )) {
+      await _readResponseBody(response);
+      throw const ApiException(
+        statusCode: HttpStatus.badGateway,
+        errorCode: 'invalid_device_configuration',
+      );
+    }
+    return _readWireGuardConfiguration(
+      response,
+      ipFamilies: ipFamilies,
+      expectedDeviceId: deviceId,
+    );
+  }
+
+  Future<DeviceConfiguration> _readWireGuardConfiguration(
+    HttpClientResponse response, {
+    List<IpFamily>? ipFamilies,
+    String? expectedDeviceId,
+  }) async {
     final body = await _readJsonObject(response);
     try {
       final configuration = DeviceConfiguration.fromJson(body);
+      if (expectedDeviceId != null &&
+          configuration.deviceId != expectedDeviceId) {
+        throw const FormatException('Appareil WireGuard inattendu.');
+      }
       if (ipFamilies?.contains(IpFamily.ipv6) == true &&
           !configuration.supportsIpv6) {
         throw const FormatException('Configuration double pile absente.');
@@ -1619,12 +1666,14 @@ class ApiClient {
     if ((response.statusCode < 200 || response.statusCode >= 300) &&
         !(allowNotModified && response.statusCode == HttpStatus.notModified)) {
       final reading = _readResponseBody(response, cancellation: cancellation);
-      final body = await (cancellation?.wait(reading) ?? reading);
+      final errorBody = await (cancellation?.wait(reading) ?? reading);
       throw ApiException.fromResponse(
         statusCode: response.statusCode,
-        body: body,
+        body: errorBody,
         retryAfterHeader: response.headers.value(HttpHeaders.retryAfterHeader),
-        keepServerRequestId: path.endsWith('/amneziawg'),
+        keepServerRequestId:
+            path.endsWith('/amneziawg') ||
+            (path == '/v1/devices' && body?['protocol'] == 'amneziawg'),
         now: _retryAfterClock(),
       );
     }

@@ -24,6 +24,9 @@ struct NetworkProtectionOptions {
   // and every physical interface stay as for an IPv4 profile. Runtime-only,
   // like the tunnel exception it widens.
   bool amneziawg_ipv6 = false;
+  // Blocks IPv6 on Windows from preparation through the active connection.
+  // The setting does not change the authorized VPN profile.
+  bool ipv4_only = false;
 };
 
 enum class NetworkProtectionOwner { wire_guard, open_vpn };
@@ -190,7 +193,8 @@ NetworkProtectionObservation ObserveNetworkProtection();
 bool IsNetworkProtectionObservationCurrent(const NetworkProtectionObservation& observation);
 // Last successfully promoted tunnel. It may still carry bootstrap traffic
 // during a prepared migration; callers must verify the adapter is still up.
-std::uint64_t NetworkProtectionBootstrapTunnelLuid();
+// Reports whether the active policy requires IPv4-only bootstrap, if requested.
+std::uint64_t NetworkProtectionBootstrapTunnelLuid(bool* ipv4_only = nullptr);
 
 // Read-only view of the durable intent a previous runtime left in BFE, for a
 // process that owns no WFP state: the unprivileged UI when no privileged

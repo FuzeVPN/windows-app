@@ -39,7 +39,9 @@
 #undef FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE
 
 #include "network_protection.h"
+#include "privileged_broker.h"
 #include "split_tunnel_dns.h"
+#include "split_tunnel_domain_diagnostics.h"
 #include "split_tunnel_sockets.h"
 
 #ifndef SIO_UDP_CONNRESET
@@ -52,8 +54,6 @@ namespace {
 // Dedicated loopback address: no other resolver listens there, and a port
 // already held by another process fails the exclusive bind instead of
 // receiving these names.
-constexpr char kResolverAddress[] = "127.65.43.21";
-constexpr wchar_t kResolverAddressText[] = L"127.65.43.21";
 constexpr wchar_t kRulePrefix[] = L"FuzeVPNSplitDomainV1-";
 constexpr wchar_t kPolicyNrptKey[] =
     L"SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient\\DnsPolicyConfig";
@@ -70,6 +70,45 @@ constexpr DWORD kResyncDelayMs = 1500;
 
 using split_dns::Read16;
 using split_dns::Write16;
+
+const char* ModeName(SplitTunnelMode mode) {
+  switch (mode) {
+    case SplitTunnelMode::exclude: return "exclude";
+    case SplitTunnelMode::include: return "include";
+    case SplitTunnelMode::off: return "off";
+  }
+  return "unknown";
+}
+
+class ResolverDiagnostic {
+ public:
+  explicit ResolverDiagnostic(NetworkProtectionOwner owner) : owner_(owner) {}
+
+  explicit ResolverDiagnostic(const SplitTunnelDomainSession& session)
+      : owner_(session.owner), mode_(session.policy.mode),
+        domain_count_(session.policy.domains.size()) {}
+
+  void Record(const char* event, const char* reason = nullptr) const noexcept {
+    try {
+      SYSTEMTIME now{};
+      GetSystemTime(&now);
+      std::string line = FormatNativeDiagnosticTimestamp(now) +
+                         " area=split_tunnel_domains event=" + event;
+      line += owner_ == NetworkProtectionOwner::open_vpn ? " owner=openvpn" : " owner=wireguard";
+      if (mode_)
+        line += std::string(" mode=") + ModeName(*mode_) + " domain_count=" + std::to_string(domain_count_);
+      if (reason) line += std::string(" reason=") + reason;
+      SplitTunnelDomainDiagnostics::Record(line + "\r\n");
+    } catch (...) {
+      // Logging is best effort. Never interrupt the resolver lifecycle.
+    }
+  }
+
+ private:
+  NetworkProtectionOwner owner_;
+  std::optional<SplitTunnelMode> mode_;
+  std::size_t domain_count_ = 0;
+};
 
 struct SocketCloser {
   SOCKET socket;
@@ -321,8 +360,8 @@ bool WriteRule(const std::wstring& name, const std::vector<std::string>& domains
       RegSetValueExW(rule, L"Name", 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(names.data()),
                      static_cast<DWORD>(names.size() * sizeof(wchar_t))) == ERROR_SUCCESS &&
       RegSetValueExW(rule, L"GenericDNSServers", 0, REG_SZ,
-                     reinterpret_cast<const BYTE*>(kResolverAddressText),
-                     static_cast<DWORD>(sizeof(kResolverAddressText))) == ERROR_SUCCESS &&
+                     reinterpret_cast<const BYTE*>(kSplitTunnelResolverAddress),
+                     static_cast<DWORD>(sizeof(kSplitTunnelResolverAddress))) == ERROR_SUCCESS &&
       set_dword(L"ConfigOptions", 0x8) && set_dword(L"Version", 2);
   RegCloseKey(rule);
   if (!written) return false;
@@ -478,7 +517,7 @@ class Router {
     bool attached = false;
   };
 
-  bool StopLocked();
+  bool StopLocked(const char* reason);
   bool StartListeners();
   void StopThreads();
   bool BeginWorker();
@@ -576,7 +615,7 @@ bool Router::StartListeners() {
   SOCKADDR_IN address{};
   address.sin_family = AF_INET;
   address.sin_port = htons(53);
-  if (InetPtonA(AF_INET, kResolverAddress, &address.sin_addr) != 1) return false;
+  if (InetPtonW(AF_INET, kSplitTunnelResolverAddress, &address.sin_addr) != 1) return false;
   const auto open = [&](int type, int protocol) {
     // Shared with the worker threads and closed from the stopping thread.
     SOCKET socket = OpenSplitTunnelSocket(AF_INET, type, protocol);
@@ -938,7 +977,7 @@ bool Router::Apply(std::uint64_t generation, const std::vector<IpPrefix>& addres
   return success;
 }
 
-bool Router::StopLocked() {
+bool Router::StopLocked(const char* reason) {
   bool was_active = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -948,8 +987,13 @@ bool Router::StopLocked() {
     attached_ = false;
   }
   if (!was_active && !udp_thread_.joinable()) return true;
+  // An administrator can release another user's runtime. Stop records only
+  // need the protocol and the cleanup step, not the previous policy details.
+  const ResolverDiagnostic diagnostic(session_.owner);
+  diagnostic.Record("stop_started", reason);
   StopThreads();
   bool success = true;
+  const char* rule_event = nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto& [key, entry] : learned_) success = RemoveRouteLocked(&entry.route) && success;
@@ -958,8 +1002,10 @@ bool Router::StopLocked() {
       if (DeleteRules(&rule_name_, false)) {
         rule_written_ = false;
         rule_domains_.clear();
+        rule_event = "nrpt_cleanup_succeeded";
       } else {
         success = false;
+        rule_event = "nrpt_cleanup_failed";
       }
     }
     session_ = {};
@@ -967,15 +1013,26 @@ bool Router::StopLocked() {
     vpn_dns_.clear();
     endpoints_.clear();
   }
+  if (rule_event) diagnostic.Record(rule_event);
   ClearSplitTunnelDomainAddresses();
   FlushResolverCache();
+  diagnostic.Record(success ? "stop_succeeded" : "stop_failed", reason);
   return success;
 }
 
 bool Router::Attach(const SplitTunnelDomainSession& session) {
+  const ResolverDiagnostic diagnostic(session);
+  diagnostic.Record("attach_started");
   std::lock_guard<std::mutex> control(control_mutex_);
-  if (session.policy.domains.empty() || !session.policy.active()) return StopLocked();
-  if (session.tunnel_luid == 0) return false;
+  if (session.policy.domains.empty() || !session.policy.active()) {
+    const char* reason = session.policy.domains.empty() ? "no_domains" : "inactive_policy";
+    diagnostic.Record("attach_skipped", reason);
+    return StopLocked(reason);
+  }
+  if (session.tunnel_luid == 0) {
+    diagnostic.Record("attach_failed", "no_tunnel_interface");
+    return false;
+  }
   std::vector<SOCKADDR_INET> servers;
   for (const auto& prefix : SplitTunnelHostPrefixes(session.vpn_dns)) {
     SOCKADDR_INET server{};
@@ -984,7 +1041,10 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
     else server.Ipv4.sin_port = htons(53);
     servers.push_back(server);
   }
-  if (servers.empty()) return false;
+  if (servers.empty()) {
+    diagnostic.Record("attach_failed", "no_upstream_dns");
+    return false;
+  }
   bool restart = false;
   bool start = false;
   {
@@ -992,7 +1052,7 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
     restart = running_ && !SameSplitTunnelPolicy(session_.policy, session.policy);
   }
   // A changed policy forgets everything learned for the previous one.
-  if (restart) StopLocked();
+  if (restart) StopLocked("policy_changed");
   {
     std::lock_guard<std::mutex> lock(mutex_);
     start = !running_;
@@ -1000,11 +1060,17 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
   if (start) {
     if (rule_name_.empty()) rule_name_ = RuleName();
     if (!StartListeners()) {
+      diagnostic.Record("listeners_failed");
+      diagnostic.Record("stop_started", "listener_start_failed");
       StopThreads();
+      diagnostic.Record("stop_succeeded", "listener_start_failed");
+      diagnostic.Record("attach_failed", "listener_start_failed");
       return false;
     }
+    diagnostic.Record("listeners_started");
   }
   bool success = true;
+  const char* rule_event = "nrpt_reused";
   {
     std::lock_guard<std::mutex> lock(mutex_);
     session_ = session;
@@ -1017,10 +1083,12 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
       if (WriteRule(rule_name_, session.policy.domains)) {
         rule_written_ = true;
         rule_domains_ = session.policy.domains;
+        rule_event = "nrpt_written";
       } else {
         // A partially written key may exist: it is removed with the stop.
         rule_written_ = true;
         success = false;
+        rule_event = "nrpt_write_failed";
       }
     }
     if (success) {
@@ -1029,12 +1097,16 @@ bool Router::Attach(const SplitTunnelDomainSession& session) {
       ReapplyLocked();
     }
   }
+  diagnostic.Record(rule_event);
   if (!success) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       running_ = true;
     }
-    StopLocked();
+    StopLocked("nrpt_write_failed");
+    diagnostic.Record("attach_failed", "nrpt_write_failed");
+  } else {
+    diagnostic.Record("attach_succeeded");
   }
   return success;
 }
@@ -1056,7 +1128,7 @@ bool Router::Stop(NetworkProtectionOwner owner) {
     std::lock_guard<std::mutex> lock(mutex_);
     if ((running_ || rule_written_) && session_.owner != owner) return true;
   }
-  return StopLocked();
+  return StopLocked("requested");
 }
 
 }  // namespace
@@ -1065,6 +1137,7 @@ bool AttachSplitTunnelDomains(const SplitTunnelDomainSession& session) {
   try {
     return TheRouter().Attach(session);
   } catch (...) {
+    ResolverDiagnostic(session).Record("attach_failed", "exception");
     return false;
   }
 }

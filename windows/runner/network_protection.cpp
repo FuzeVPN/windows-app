@@ -20,6 +20,7 @@
 #include <array>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <map>
 #include <set>
@@ -154,13 +155,19 @@ void CloseEngine(HANDLE* handle) {
 
 VOID CALLBACK TunnelWatchTick(PTP_CALLBACK_INSTANCE, PVOID, PTP_TIMER);
 
-// Arms the tunnel watch exactly while a kill-switch-off policy exists. Called
-// under protection_mutex after every change of the published policy.
+bool GuardingPreparationLocked(NetworkProtectionOwner owner) {
+  const auto& options = protection_lifecycle.options();
+  return transient_engine_handle && !protection_lifecycle.IsTunnel(owner) &&
+         (options.amneziawg || options.ipv4_only);
+}
+
+// Poll a kill-switch-off policy while it owns a tunnel or needs cleanup.
+// A prepared guard remains until the owner stops it or attempts again.
 void UpdateTunnelWatchLocked() {
-  const bool preparing_amneziawg = protection_intent.amneziawg &&
-      transient_engine_handle && !protection_lifecycle.IsTunnel(NetworkProtectionOwner::wire_guard);
+  const auto owner = protection_intent.wireguard ? NetworkProtectionOwner::wire_guard
+                                                : NetworkProtectionOwner::open_vpn;
   const bool wanted = engine_handle != nullptr && !protection_intent.kill_switch &&
-      !preparing_amneziawg;
+      !GuardingPreparationLocked(owner);
   if (!wanted) tunnel_down_checks = 0;
   if (wanted == tunnel_watch.armed) return;
   if (wanted && !tunnel_watch.timer) {
@@ -193,7 +200,7 @@ bool CloseEngineLocked() {
     protection_lifecycle.ActivatePrepared(
         protection_intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn,
         {protection_intent.kill_switch, protection_intent.dns, protection_intent.web_rtc,
-         {}, protection_intent.amneziawg});
+         {}, protection_intent.amneziawg, false, protection_intent.ipv4_only});
     protected_tunnel_luid = 0;
   }
   if (engine_handle != nullptr) {
@@ -282,8 +289,11 @@ std::vector<UINT64> HostInternalInterfaces(UINT64 tunnel_luid) {
       facts, tunnel_luid, fuzevpn_host_services::ParseScopeAddress(configured ? scope : nullptr));
 }
 
-// Releases a kill-switch-off policy whose tunnel went away without a
-// Disconnect (tunnel service crash, adapter removed, fatal OpenVPN event).
+bool PrepareAfterTunnelLossLocked(NetworkProtectionOwner owner);
+
+// Removes the tunnel exception from a kill-switch-off policy whose tunnel
+// went away without a Disconnect (service crash, adapter removed, fatal
+// OpenVPN event).
 // `periodic` is the timer tick: only it may count link-down checks or retry a
 // failed release; a status query releases only a removed interface. A
 // kill-switch policy is never touched: blocking after a drop is its purpose.
@@ -299,7 +309,9 @@ bool ReleaseVanishedTunnelLocked(bool periodic) {
     }
     if (presence == TunnelPresence::link_down &&
         (!periodic || ++tunnel_down_checks < kTunnelDownChecks)) return false;
-  } else if (!periodic || (protection_intent.amneziawg && transient_engine_handle)) {
+    if (protection_lifecycle.options().ipv4_only)
+      return PrepareAfterTunnelLossLocked(owner);
+  } else if (!periodic || GuardingPreparationLocked(owner)) {
     return false;
   }
   // Also the retry of an earlier failed release: without the kill switch a
@@ -1167,6 +1179,54 @@ bool AddConfinementBlocks(HANDLE engine, const GUID& sublayer,
   return true;
 }
 
+bool AddIpv6Blocks(HANDLE engine, const GUID& sublayer,
+                   FWPM_FILTER_CONDITION0 not_loopback) {
+  // The maximum explicit weight wins over all runtime and split-tunnel permits.
+  UINT64 highest_weight = (std::numeric_limits<UINT64>::max)();
+  FWPM_FILTER0 filter{};
+  filter.subLayerKey = sublayer;
+  filter.displayData.name = const_cast<wchar_t*>(L"FuzeVPN — blocage IPv6");
+  filter.action.type = FWP_ACTION_BLOCK;
+  filter.weight.type = FWP_UINT64;
+  filter.weight.uint64 = &highest_weight;
+
+  // Dual-stack sockets can present IPv4 flows at ALE_V6, mapped into this
+  // prefix. Preserve the existing IPv4 policy for those flows.
+  FWP_BYTE_ARRAY16 first_mapped{};
+  first_mapped.byteArray16[10] = first_mapped.byteArray16[11] = 0xff;
+  FWP_BYTE_ARRAY16 last_mapped = first_mapped;
+  std::fill_n(last_mapped.byteArray16 + 12, 4, static_cast<UINT8>(0xff));
+  FWPM_FILTER_CONDITION0 ale_conditions[]{not_loopback, {}};
+  auto& address = ale_conditions[1];
+  address.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+  address.conditionValue.type = FWP_BYTE_ARRAY16_TYPE;
+  filter.numFilterConditions = static_cast<UINT32>(std::size(ale_conditions));
+  filter.filterCondition = ale_conditions;
+  for (const GUID& layer : {FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6}) {
+    filter.layerKey = layer;
+    address.matchType = FWP_MATCH_LESS;
+    address.conditionValue.byteArray16 = &first_mapped;
+    if (!AddFilter(engine, filter)) return false;
+    address.matchType = FWP_MATCH_GREATER;
+    address.conditionValue.byteArray16 = &last_mapped;
+    if (!AddFilter(engine, filter)) return false;
+  }
+
+  // Packet layers see native IPv6 packets, including control traffic that
+  // does not originate from an application socket.
+  filter.numFilterConditions = 1;
+  filter.filterCondition = &not_loopback;
+  for (const GUID& layer : {FWPM_LAYER_INBOUND_IPPACKET_V6, FWPM_LAYER_OUTBOUND_IPPACKET_V6}) {
+    filter.layerKey = layer;
+    if (!AddFilter(engine, filter)) return false;
+  }
+
+  filter.layerKey = FWPM_LAYER_IPFORWARD_V6;
+  filter.numFilterConditions = 0;
+  filter.filterCondition = nullptr;
+  return AddFilter(engine, filter);
+}
+
 // Audit M1: boot-time blocks of all forwarded traffic, so that the interval
 // between TCP/IP start and BFE loading the persistent IPFORWARD blocks is
 // covered as well (the boot-time IP packet blocks are not documented to see
@@ -1217,8 +1277,9 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   *installed_engine = nullptr;
   *installed_transient = nullptr;
   // Without the kill switch all filters live in the dynamic session.
-  // AmneziaWG also confines traffic during setup of its interface.
-  if (!plan.persistent_baseline && (!enable_transient || (prepared && !options.amneziawg)))
+  // AmneziaWG and IPv4-only connections also protect the setup phase.
+  if (!plan.persistent_baseline && (!enable_transient ||
+      (prepared && !options.amneziawg && !options.ipv4_only)))
     return false;
   if (options.amneziawg &&
       (owner != NetworkProtectionOwner::wire_guard || options.split.active())) return false;
@@ -1240,6 +1301,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   auto intent = protection_intent;
   intent.wireguard = owner == NetworkProtectionOwner::wire_guard;
   intent.amneziawg = options.amneziawg;
+  intent.ipv4_only = options.ipv4_only;
   intent.kill_switch = options.kill_switch;
   intent.dns = options.dns_protection;
   intent.web_rtc = options.web_rtc_protection;
@@ -1408,7 +1470,8 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
     }
     if (plan.permit_engine && !AddEnginePermits(engine, sublayer, app_id.get(), options.amneziawg))
       return false;
-    return AddConfinementBlocks(engine, sublayer, plan, options, not_loopback);
+    return AddConfinementBlocks(engine, sublayer, plan, options, not_loopback) &&
+           (!plan.block_all_ipv6 || AddIpv6Blocks(engine, sublayer, not_loopback));
   };
 
   if (!transient_only) {
@@ -1511,6 +1574,52 @@ void SwapTransientLocked(HANDLE candidate_transient) {
   CloseEngine(&previous_transient);
 }
 
+void SwapPersistentLocked(HANDLE candidate_engine) {
+  HANDLE previous_engine = engine_handle;
+  engine_handle = candidate_engine;
+  ++protection_generation;
+  CloseEngine(&previous_engine);
+}
+
+bool KeepIpv4OnlySessionLocked(HANDLE candidate_engine, NetworkProtectionOwner owner,
+                               const NetworkProtectionOptions& options,
+                               const fuzevpn_network_persistence::Intent& previous_intent) {
+  if (!candidate_engine || !engine_handle || !transient_engine_handle ||
+      !protection_lifecycle.options().ipv4_only || !options.ipv4_only) return false;
+  if (!options.kill_switch && !previous_intent.kill_switch) {
+    // Both persistent baselines are empty. Keep the previous attempt's live
+    // dynamic policy and owner, including across protocol fallback.
+    CloseEngine(&candidate_engine);
+    protection_intent = previous_intent;
+    return true;
+  }
+  if (options.kill_switch && previous_intent.kill_switch &&
+      protection_lifecycle.IsActive(owner) &&
+      fuzevpn::SameNetworkProtectionOptions(protection_lifecycle.options(), options)) {
+    // The failed dynamic candidate never replaced the previous guard. Its
+    // persistent baseline was committed already, so update the tracked IDs.
+    SwapPersistentLocked(candidate_engine);
+    return true;
+  }
+  return false;
+}
+
+bool PrepareAfterTunnelLossLocked(NetworkProtectionOwner owner) {
+  // Revoke the vanished adapter's exceptions without a gap in IPv6 blocking.
+  // A failed transaction leaves the previous filters in place for the retry.
+  const auto options = protection_lifecycle.options();
+  HANDLE unused = nullptr;
+  HANDLE prepared = nullptr;
+  NET_LUID none{};
+  if (!InstallFiltersLocked(true, none, owner, options, &unused, &prepared,
+                            false, true, false, true)) return false;
+  SwapTransientLocked(prepared);
+  protection_lifecycle.ActivatePrepared(owner, options);
+  protected_tunnel_luid = 0;
+  UpdateTunnelWatchLocked();
+  return true;
+}
+
 // Audit M6: rewrites the persistent part of a live tunnel policy so that its
 // record names the owner as established, keeping the committed dynamic
 // session (the tunnel's exceptions) as it is. Only called once those
@@ -1523,10 +1632,7 @@ bool RecordEstablishedLocked(NetworkProtectionOwner owner, const NetworkProtecti
   HANDLE unused = nullptr;
   if (!InstallFiltersLocked(false, interface_luid, owner, options, &candidate_engine, &unused, true, false))
     return false;
-  HANDLE previous_engine = engine_handle;
-  engine_handle = candidate_engine;
-  ++protection_generation;
-  CloseEngine(&previous_engine);
+  SwapPersistentLocked(candidate_engine);
   return true;
 }
 
@@ -1654,7 +1760,8 @@ bool RestoreNetworkProtection(std::string* recovered_user) {
     return fuzevpn_network_persistence::RemoveForMaintenance() == ERROR_SUCCESS;
   }
   protection_intent = intent;
-  NetworkProtectionOptions options{intent.kill_switch, intent.dns, intent.web_rtc, {}, intent.amneziawg};
+  NetworkProtectionOptions options{intent.kill_switch, intent.dns, intent.web_rtc, {},
+                                   intent.amneziawg, false, intent.ipv4_only};
   const auto owner = intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn;
   HANDLE restored = nullptr;
   NET_LUID none{};
@@ -1685,7 +1792,8 @@ bool PrepareNetworkProtectionForInternalStop() {
       protection_lifecycle.Status(retained_owner).phase == NetworkProtectionStatus::Phase::prepared)
     return VerifyFiltersLocked();
   NetworkProtectionOptions options{protection_intent.kill_switch, protection_intent.dns,
-                                   protection_intent.web_rtc, {}, protection_intent.amneziawg};
+                                   protection_intent.web_rtc, {}, protection_intent.amneziawg, false,
+                                   protection_intent.ipv4_only};
   const auto owner = protection_intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn;
   HANDLE prepared = nullptr;
   NET_LUID none{};
@@ -1724,7 +1832,7 @@ void ClearAuthenticatedBrokerUiPath() {
 bool PrepareNetworkProtection(NetworkProtectionOwner owner,
                               const NetworkProtectionOptions& options) {
   fuzevpn_network_failure::Clear();
-  if (!options.kill_switch && !options.amneziawg) {
+  if (!options.kill_switch && !options.amneziawg && !options.ipv4_only) {
     // Nothing protects a connection attempt without the kill switch. The
     // attempt replaces the tunnel a previous kill-switch-off policy of this
     // owner confined; release that policy rather than leave its confinement
@@ -1746,6 +1854,7 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
   }
   std::lock_guard<std::mutex> lock(protection_mutex);
   // W-EnginePermit: this attempt admits the transport its request declared.
+  const auto previous_transport = attempt_transport;
   BeginTransportAttemptLocked(owner, options.amneziawg);
   // The attempt belongs to the account the broker bound for this request,
   // even though that account is persisted only once the tunnel is up.
@@ -1758,12 +1867,15 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
   NET_LUID no_interface{};
   HANDLE candidate_engine = nullptr;
   HANDLE candidate_transient = nullptr;
+  const auto previous_intent = protection_intent;
   if (!InstallFiltersLocked(true, no_interface, owner, options, &candidate_engine, &candidate_transient,
                             false)) {
-    if (candidate_engine) {
-      SwapProtectionLocked(candidate_engine, nullptr, owner, options, true, 0);
-      if (!options.kill_switch) CloseEngineLocked();
+    if (KeepIpv4OnlySessionLocked(candidate_engine, owner, options, previous_intent) || !candidate_engine) {
+      attempt_transport = previous_transport;
+      return false;
     }
+    SwapProtectionLocked(candidate_engine, nullptr, owner, options, true, 0);
+    if (!options.kill_switch) CloseEngineLocked();
     return false;
   }
   SwapProtectionLocked(candidate_engine, candidate_transient, owner, options, true, 0);
@@ -1788,9 +1900,10 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
   if (options.amneziawg && (!attempt_transport.Matches(owner, true) ||
       !IsAmneziaWgTransport(owner, attempt_transport.endpoints))) return false;
   if ((engine_handle == nullptr || !VerifyFiltersLocked()) &&
-      (options.kill_switch || options.amneziawg)) {
+      (options.kill_switch || options.amneziawg || options.ipv4_only)) {
     return false;
   }
+  if (options.ipv4_only && !transient_engine_handle) return false;
   if (!protection_lifecycle.CanPromote(owner, options)) {
     return false;
   }
@@ -1803,9 +1916,11 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
   // A pending attempt names its owner as established only once the tunnel's
   // exceptions are committed (RecordEstablishedLocked below), so a promotion
   // that fails half-way never leaves a durable owner without a tunnel.
-  const bool was_established = protection_intent.established;
+  const auto previous_intent = protection_intent;
+  const bool was_established = previous_intent.established;
   if (!InstallFiltersLocked(false, interface_luid, owner, options,
                             &candidate_engine, &candidate_transient, was_established)) {
+    if (KeepIpv4OnlySessionLocked(candidate_engine, owner, options, previous_intent)) return false;
     if (candidate_engine && options.amneziawg && !options.kill_switch) {
       // The old dynamic preparation is still enforcing confinement. Keep it
       // until the unverified adapter has stopped, then let its owner release it.
@@ -2010,8 +2125,9 @@ NetworkProtectionObservation ObserveNetworkProtection() {
   return observation;
 }
 
-std::uint64_t NetworkProtectionBootstrapTunnelLuid() {
+std::uint64_t NetworkProtectionBootstrapTunnelLuid(bool* ipv4_only) {
   std::lock_guard<std::mutex> lock(protection_mutex);
+  if (ipv4_only) *ipv4_only = engine_handle && protection_lifecycle.options().ipv4_only;
   return VerifyFiltersLocked() ? protected_tunnel_luid : 0;
 }
 

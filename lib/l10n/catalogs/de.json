@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Die AmneziaWG-Verbindung ist fehlgeschlagen. Prüfe das Netzwerk oder wähle ein anderes Protokoll.",
   "Le profil AmneziaWG reçu est invalide.": "Das empfangene AmneziaWG-Profil ist ungültig.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Wähle den aktuellen Server dieses Geräts aus, um AmneziaWG hinzuzufügen.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Entferne das AmneziaWG-Profil von diesem Gerät, bevor du es mit WireGuard registrierst."
+  "Sélectionnez le serveur actuel de cet appareil.": "Wählen Sie den aktuellen Server dieses Geräts aus.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Dieses Gerät hat bereits ein WireGuard-Profil, das mit einem anderen Schlüssel verknüpft ist.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Das WireGuard-Profil kann diesem Gerät nicht hinzugefügt werden.",
+  "Cet appareil est géré par une configuration manuelle.": "Dieses Gerät wird über eine manuelle Konfiguration verwaltet.",
+  "IPv4 uniquement": "Nur IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "Blockiert IPv6, solange das VPN aktiv ist.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-Server oder DNS nicht verfügbar.",
+  "Réglage IPv4 illisible.": "IPv4-Einstellung kann nicht gelesen werden."
 }

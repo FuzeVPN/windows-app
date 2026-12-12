@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Njikọ AmneziaWG ekweghị. Lelee netwọkụ ma ọ bụ họrọ usoro ọzọ.",
   "Le profil AmneziaWG reçu est invalide.": "Profaịlụ AmneziaWG enwetara ezighi ezi.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Họrọ ihe nkesa ngwaọrụ a na-eji ugbu a iji tinye AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Wepụ profaịlụ AmneziaWG nke ngwaọrụ a tupu ị debanye ngwaọrụ ahụ aha na WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Họrọ sava ngwaọrụ a na-eji ugbu a.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Ngwaọrụ a enweelarị profaịlụ WireGuard jikọtara na igodo ọzọ.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Enweghị ike itinye profaịlụ WireGuard na ngwaọrụ a.",
+  "Cet appareil est géré par une configuration manuelle.": "A na-ejikwa nhazi e ji aka mee na-achịkwa ngwaọrụ a.",
+  "IPv4 uniquement": "Naanị IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "Na-egbochi IPv6 mgbe VPN na-arụ ọrụ.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Sava IPv4 ma ọ bụ DNS adịghị.",
+  "Réglage IPv4 illisible.": "Enweghị ike ịgụ ntọala IPv4."
 }

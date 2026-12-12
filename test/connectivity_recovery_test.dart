@@ -1282,6 +1282,9 @@ class _ConnectivityWindow extends WindowBridge {
 }
 
 class _RecoveryStore extends SecureStore {
+  @override
+  Future<bool> ipv4Only() async => false;
+
   _RecoveryStore({
     required this.protocol,
     bool automaticReconnect = true,
@@ -1684,11 +1687,13 @@ class _RecoveryOpenVpn extends OpenVpnBridge
     required bool killSwitch,
     required bool dnsProtection,
     required bool webRtcProtection,
+    bool ipv4Only = false,
   }) {
     super.configureNetworkProtection(
       killSwitch: killSwitch,
       dnsProtection: dnsProtection,
       webRtcProtection: webRtcProtection,
+      ipv4Only: ipv4Only,
     );
     appliedKillSwitch = killSwitch;
   }

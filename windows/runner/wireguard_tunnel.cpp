@@ -93,6 +93,7 @@ enum class TunnelFailure {
   kNetworkProtectionFailure,
   kHandshakeFailure,
   kEndpointResolutionFailure,
+  kIpv4Unavailable,
   // An identity reset was refused because a tunnel, a reconnectable session
   // or a WireGuard WFP policy is active (or its state cannot be read).
   kTunnelActive,
@@ -739,8 +740,9 @@ fuzevpn::SplitTunnelDomainSession SplitDomainSession(const TunnelConfiguration& 
   fuzevpn::WireGuardEndpoint endpoint;
   if (fuzevpn::ParseWireGuardEndpoint(resolved.endpoint, &endpoint) && endpoint.numeric)
     session.endpoints.push_back(endpoint.host);
-  session.tunnel_ipv6 = std::any_of(resolved.addresses.begin(), resolved.addresses.end(),
-      [](const std::string& address) { return address.find(':') != std::string::npos; });
+  session.tunnel_ipv6 = !resolved.protection.ipv4_only &&
+      std::any_of(resolved.addresses.begin(), resolved.addresses.end(),
+          [](const std::string& address) { return address.find(':') != std::string::npos; });
   session.tunnel_luid = interface_luid;
   session.admit_in_tunnel = [key = resolved.server_public_key](
       const std::vector<fuzevpn::IpPrefix>& prefixes) {
@@ -1335,6 +1337,7 @@ std::optional<std::filesystem::path> AmneziaWgExecutable() {
 }
 
 bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
+                      const NetworkProtectionOptions& protection,
                       const std::string& private_key,
                       const std::function<bool()>& remember_profile, TunnelFailure* failure) {
   const auto executable = AmneziaWgExecutable();
@@ -1353,20 +1356,20 @@ bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
   struct EndpointScope {
     ~EndpointScope() { WithdrawNetworkProtectionEngineEndpoints(); }
   } endpoint_scope;
-  if (!PrepareNetworkProtection(kWireGuardOwner, configuration.protection)) {
+  if (!PrepareNetworkProtection(kWireGuardOwner, protection)) {
     *failure = TunnelFailure::kNetworkProtectionFailure;
     return false;
   }
 
   const auto fail = [&](TunnelFailure primary) {
-    // Narrow the provisional tunnel exception back to the prepared block
-    // before tearing down the adapter. Dynamic confinement remains until
-    // the helper stops, even when the user has disabled the kill switch.
+    // Narrow the provisional tunnel exception before tearing down the adapter.
+    // Keep an explicit IPv6 block across retries until Disconnect releases it.
+    const bool retain_protection = protection.kill_switch || protection.ipv4_only;
     bool protected_again = true;
-    if (configuration.protection.kill_switch)
-      protected_again = PrepareNetworkProtection(kWireGuardOwner, configuration.protection);
+    if (retain_protection)
+      protected_again = PrepareNetworkProtection(kWireGuardOwner, protection);
     const bool stopped = StopAmneziaWgTunnel();
-    if (stopped && !configuration.protection.kill_switch)
+    if (stopped && !retain_protection)
       protected_again = DisableNetworkProtection(kWireGuardOwner);
     *failure = !protected_again ? TunnelFailure::kNetworkProtectionFailure :
         !stopped ? TunnelFailure::kServiceFailure : primary;
@@ -1430,7 +1433,7 @@ bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
       NET_LUID actual{};
       if (ConvertInterfaceAliasToLuid(fuzevpn_awg::kAdapter, &actual) != NO_ERROR ||
           actual.Value != state.luid) return fail(TunnelFailure::kServiceFailure);
-      if (!PromoteNetworkProtection(kWireGuardOwner, actual.Value, configuration.protection, false))
+      if (!PromoteNetworkProtection(kWireGuardOwner, actual.Value, protection, false))
         return fail(TunnelFailure::kNetworkProtectionFailure);
       promoted_luid = actual.Value;
     }
@@ -1480,13 +1483,27 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
     *failure = TunnelFailure::kInvalidConfiguration;
     return false;
   }
+  // Select runtime resolvers only after the broker has authorized the profile.
+  // Reconnect keeps the original list, so turning the option off restores it.
+  auto effective_dns = configuration.dns;
+  if (configuration.protection.ipv4_only) {
+    std::erase_if(effective_dns, [](const std::string& address) {
+      return address.find(':') != std::string::npos;
+    });
+    if (effective_dns.empty()) {
+      SecureErase(&private_key);
+      *failure = TunnelFailure::kIpv4Unavailable;
+      return false;
+    }
+  }
   if (!BrokerReadyForTunnel(failure)) {
     SecureErase(&private_key);
     return false;
   }
-  // With kill switch off, legacy Prepare removes the previous dynamic
-  // policy. Keep AWG's IPv6 confinement until its adapter has stopped.
-  if (!configuration.protection.kill_switch && !StopAmneziaWgTunnel()) {
+  // With both protections disabled, Prepare removes the previous dynamic
+  // policy. Keep AWG's confinement until its adapter has stopped.
+  if (!configuration.protection.kill_switch && !configuration.protection.ipv4_only &&
+      !StopAmneziaWgTunnel()) {
     SecureErase(&private_key);
     *failure = TunnelFailure::kServiceFailure;
     return false;
@@ -1521,7 +1538,7 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
         if (fuzevpn_cancel::ConnectCancellationRequested()) return false;
         return ResolveWireGuardEndpointAddresses(host, connection_deadline, addresses) &&
                !fuzevpn_cancel::ConnectCancellationRequested();
-      }, &numeric_endpoints);
+      }, &numeric_endpoints, configuration.protection.ipv4_only);
   if (endpoint_result != fuzevpn::WireGuardEndpointResult::ready) {
     SecureErase(&private_key);
     if (endpoint_result != fuzevpn::WireGuardEndpointResult::protection_failed &&
@@ -1537,6 +1554,8 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
         *failure = TunnelFailure::kNetworkProtectionFailure; break;
       case fuzevpn::WireGuardEndpointResult::stop_failed:
         *failure = stop_failure; break;
+      case fuzevpn::WireGuardEndpointResult::ipv4_unavailable:
+        *failure = TunnelFailure::kIpv4Unavailable; break;
       default:
         *failure = TunnelFailure::kEndpointResolutionFailure; break;
     }
@@ -1594,6 +1613,7 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
         };
         TunnelConfiguration resolved = configuration;
         resolved.endpoint = endpoint;
+        resolved.dns = effective_dns;
         // L-Cancel: no next candidate (and no key on disk) once the owner
         // cancelled the connect.
         const bool cancelled_before = fuzevpn_cancel::ConnectCancellationRequested();
@@ -1634,7 +1654,7 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
         if (TunnelRuntime::AdapterLuid(&interface_luid, attempt_deadline)) {
           snapshot.stage = Stage::peer_ready;
           const auto wait_started = GetTickCount64();
-          authenticated = WaitForAuthenticatedPeer(configuration, interface_luid, &stats,
+          authenticated = WaitForAuthenticatedPeer(resolved, interface_luid, &stats,
               &snapshot.stats_reads, attempt_deadline,
               fuzevpn::WireGuardHandshakeWindow(candidate_index, numeric_endpoints.size()));
           snapshot.handshake_wait_ms = GetTickCount64() - wait_started;
@@ -1670,7 +1690,7 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
             diagnostic_network = fuzevpn_diagnostics::NetworkExpectation{
                 interface_luid, index, configuration.addresses,
                 TunnelRoutes(resolved),
-                configuration.dns, {}};
+                resolved.dns, {}};
           } else diagnostic_network.reset();
           diagnostic_user = user;
           diagnostic_connected_at = GetTickCount64();
@@ -1842,6 +1862,15 @@ bool BoolArgument(const flutter::EncodableMap& arguments, const char* name,
   return value == nullptr ? default_value : *value;
 }
 
+bool DecodeProtectionOptions(const flutter::EncodableMap& arguments,
+                             NetworkProtectionOptions* protection) {
+  protection->kill_switch = BoolArgument(arguments, "killSwitch", true);
+  protection->dns_protection = BoolArgument(arguments, "dnsProtection", true);
+  protection->web_rtc_protection = BoolArgument(arguments, "webRtcProtection", true);
+  protection->ipv4_only = BoolArgument(arguments, "ipv4Only", false);
+  return fuzevpn::DecodeSplitTunnelArguments(arguments, &protection->split);
+}
+
 bool DecodeConfiguration(const flutter::EncodableValue& argument,
                           TunnelConfiguration* configuration) {
   const auto* arguments = std::get_if<flutter::EncodableMap>(&argument);
@@ -1868,28 +1897,7 @@ bool DecodeConfiguration(const flutter::EncodableValue& argument,
   }
   configuration->server_public_key = *server_public_key;
   configuration->endpoint = *endpoint;
-  configuration->protection.kill_switch =
-      BoolArgument(*arguments, "killSwitch", true);
-  configuration->protection.dns_protection =
-      BoolArgument(*arguments, "dnsProtection", true);
-  configuration->protection.web_rtc_protection =
-      BoolArgument(*arguments, "webRtcProtection", true);
-  return fuzevpn::DecodeSplitTunnelArguments(*arguments,
-                                             &configuration->protection.split);
-}
-
-bool DecodeProtectionOptions(const flutter::EncodableValue& argument,
-                             NetworkProtectionOptions* protection) {
-  const auto* arguments = std::get_if<flutter::EncodableMap>(&argument);
-  if (arguments == nullptr) {
-    return false;
-  }
-  protection->kill_switch = BoolArgument(*arguments, "killSwitch", true);
-  protection->dns_protection =
-      BoolArgument(*arguments, "dnsProtection", true);
-  protection->web_rtc_protection =
-      BoolArgument(*arguments, "webRtcProtection", true);
-  return fuzevpn::DecodeSplitTunnelArguments(*arguments, &protection->split);
+  return DecodeProtectionOptions(*arguments, &configuration->protection);
 }
 
 std::optional<std::int64_t> IntegerArgument(const flutter::EncodableMap& arguments,
@@ -1984,7 +1992,7 @@ bool DecodeAmneziaWgConfiguration(const flutter::EncodableValue& argument,
   configuration->server_public_key = *server;
   configuration->header_protection_key = *header_key;
   configuration->persistent_keepalive = static_cast<std::uint64_t>(*keepalive);
-  if (!DecodeProtectionOptions(argument, &configuration->protection) ||
+  if (!DecodeProtectionOptions(*arguments, &configuration->protection) ||
       configuration->protection.split.active()) return false;
   configuration->protection.amneziawg = true;
   configuration->protection.amneziawg_ipv6 = dual_stack;
@@ -2076,6 +2084,9 @@ std::pair<const char*, const char*> PublicFailure(TunnelFailure failure) {
     case TunnelFailure::kEndpointResolutionFailure:
       return {"endpoint_resolution_failed",
               "Le nom du serveur WireGuard n’a pas pu être résolu. Réessayez lorsque le réseau est disponible."};
+    case TunnelFailure::kIpv4Unavailable:
+      return {"wireguard_ipv4_unavailable",
+              "Le serveur WireGuard nécessite IPv6 pour la connexion ou le DNS. Choisissez un autre serveur ou autorisez IPv6."};
     case TunnelFailure::kTunnelActive:
       // Stable code mapped by Dart to its localized "disconnect first" text.
       return {"tunnel_active",
@@ -2221,8 +2232,8 @@ void HandleWireGuardPrivilegedCall(
   if (call.method_name() == "prepareConnection" || call.method_name() == "prepareAmneziaWgConnection") {
     NetworkProtectionOptions protection;
     protection.amneziawg = call.method_name() == "prepareAmneziaWgConnection";
-    const auto* arguments = call.arguments();
-    if (arguments == nullptr ||
+    const auto* arguments = std::get_if<flutter::EncodableMap>(call.arguments());
+    if (!arguments ||
         !DecodeProtectionOptions(*arguments, &protection) ||
         (protection.amneziawg && protection.split.active())) {
       const auto [code, message] =
@@ -2332,11 +2343,13 @@ void HandleWireGuardPrivilegedCall(
     }
     return;
   }
-  if (call.method_name() == "reconnect" && !amneziawg_cache)
+  const bool reconnecting = call.method_name() == "reconnect";
+  const auto* reconnect_arguments = reconnecting
+      ? std::get_if<flutter::EncodableMap>(call.arguments()) : nullptr;
+  if (reconnecting && !amneziawg_cache)
     amneziawg_cache = ReadAmneziaWgReconnectProfile();
   if (call.method_name() == "connectAmneziaWg" ||
-      (call.method_name() == "reconnect" && amneziawg_cache)) {
-    const bool reconnecting = call.method_name() == "reconnect";
+      (reconnecting && amneziawg_cache)) {
     std::unique_ptr<AmneziaWgConfiguration> received;
     if (!reconnecting) {
       received = std::make_unique<AmneziaWgConfiguration>();
@@ -2348,6 +2361,9 @@ void HandleWireGuardPrivilegedCall(
       }
     }
     const auto& configuration = reconnecting ? *amneziawg_cache->configuration : *received;
+    auto protection = configuration.protection;
+    if (reconnect_arguments)
+      protection.ipv4_only = BoolArgument(*reconnect_arguments, "ipv4Only", protection.ipv4_only);
     const auto user = ProtectedStoreUserId();
     std::string public_key;
     std::string private_key;
@@ -2372,9 +2388,11 @@ void HandleWireGuardPrivilegedCall(
           std::make_unique<flutter::EncodableValue>(*call.arguments()));
       return RememberAmneziaWgProfile(saved_call, user, public_key);
     };
-    if (ConnectAmneziaWg(configuration, private_key, remember, &failure)) {
-      if (reconnecting) result->Success(flutter::EncodableValue(true));
-      else {
+    if (ConnectAmneziaWg(configuration, protection, private_key, remember, &failure)) {
+      if (reconnecting) {
+        amneziawg_cache->configuration->protection.ipv4_only = protection.ipv4_only;
+        result->Success(flutter::EncodableValue(true));
+      } else {
         amneziawg_cache = AmneziaWgReconnectCache{std::move(received), binding};
         result->Success();
       }
@@ -2418,7 +2436,7 @@ void HandleWireGuardPrivilegedCall(
     }
     return;
   }
-  if (call.method_name() == "reconnect") {
+  if (reconnecting) {
     const std::string user = ProtectedStoreUserId();
     std::string current_public_key;
     std::string current_account;
@@ -2430,7 +2448,10 @@ void HandleWireGuardPrivilegedCall(
       result->Success(flutter::EncodableValue(false));
       return;
     }
-    const TunnelConfiguration configuration = reconnect_cache->configuration;
+    auto configuration = reconnect_cache->configuration;
+    if (reconnect_arguments)
+      configuration.protection.ipv4_only = BoolArgument(
+          *reconnect_arguments, "ipv4Only", configuration.protection.ipv4_only);
     TunnelFailure failure = TunnelFailure::kNone;
     fuzevpn_installation::RuntimeStorageFailure storage_failure;
     if (ConnectTunnel(configuration, &failure, &storage_failure)) {

@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Muunganisho wa AmneziaWG umeshindwa. Kagua mtandao au chagua itifaki nyingine.",
   "Le profil AmneziaWG reçu est invalide.": "Wasifu wa AmneziaWG uliopokelewa si halali.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Chagua seva inayotumiwa na kifaa hiki ili kuongeza AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Ondoa wasifu wa AmneziaWG kwenye kifaa hiki kabla ya kukisajili kwa WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Chagua seva inayotumiwa sasa na kifaa hiki.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Kifaa hiki tayari kina wasifu wa WireGuard unaohusishwa na ufunguo mwingine.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Wasifu wa WireGuard hauwezi kuongezwa kwenye kifaa hiki.",
+  "Cet appareil est géré par une configuration manuelle.": "Kifaa hiki kinasimamiwa kwa usanidi uliowekwa mwenyewe.",
+  "IPv4 uniquement": "IPv4 pekee",
+  "Bloque l’IPv6 pendant le VPN.": "Huzuia IPv6 wakati VPN inatumika.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Seva ya IPv4 au DNS haipatikani.",
+  "Réglage IPv4 illisible.": "Mpangilio wa IPv4 hauwezi kusomwa."
 }

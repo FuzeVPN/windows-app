@@ -10,9 +10,11 @@ import 'package:fuzevpn_windows/core/models.dart';
 const _deviceId = 'dev-test-01';
 const _locationId = 'test-01';
 const _path = '/v1/devices/$_deviceId/profiles/amneziawg';
+const _wireGuardPath = '/v1/devices/$_deviceId/profiles/wireguard';
 const _publicKey = 'hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=';
 const _serverKey = '3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=';
 final _headerKey = base64Encode(List.filled(32, 99));
+final _wireGuardPublicKey = base64Encode(List.filled(32, 123));
 
 const _privateIpv6 = 'fd0d:295d:995b:1234::2/128';
 
@@ -49,6 +51,17 @@ Map<String, dynamic> amneziaWgProfileJson({
       'DisableCookies': false,
     },
   },
+};
+
+Map<String, dynamic> _wireGuardConfiguration({String deviceId = _deviceId}) => {
+  'device_id': deviceId,
+  'address': '10.10.0.2/24',
+  'addresses': ['10.10.0.2/24', 'fd42::2/128'],
+  'dns': ['10.10.0.1'],
+  'server_public_key': _serverKey,
+  'endpoint': '192.0.2.10:51820',
+  'allowed_ips': ['0.0.0.0/0', '::/0'],
+  'ip_families': ['ipv4', 'ipv6'],
 };
 
 Future<ApiClient> _serve(Future<void> Function(HttpRequest) handler) async {
@@ -178,8 +191,9 @@ void main() {
       switch (++calls) {
         case 1:
           expect(request.method, 'POST');
-          expect(request.uri.path, '/v1/devices/amneziawg');
+          expect(request.uri.path, '/v1/devices');
           expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+            'protocol': 'amneziawg',
             'name': 'Windows test',
             'location_id': _locationId,
             ...requestBody,
@@ -248,6 +262,93 @@ void main() {
     await api.revokeAmneziaWgProfile(token: 'session', deviceId: _deviceId);
     expect(calls, 4);
   });
+
+  test(
+    'attaches and reuses WireGuard on an existing AmneziaWG device',
+    () async {
+      var calls = 0;
+      final api = await _serve((request) async {
+        expect(request.method, 'POST');
+        expect(request.uri.path, _wireGuardPath);
+        expect(
+          request.headers.value(HttpHeaders.authorizationHeader),
+          'Bearer session',
+        );
+        final creating = ++calls == 1;
+        expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+          'public_key': _wireGuardPublicKey,
+          if (creating) 'ip_families': ['ipv4', 'ipv6'],
+        });
+        request.response
+          ..statusCode = creating ? HttpStatus.created : HttpStatus.ok
+          ..write(jsonEncode(_wireGuardConfiguration()));
+      });
+
+      for (final ipFamilies in [dualStackIpFamilies, null]) {
+        final profile = await api.attachWireGuardProfile(
+          token: 'session',
+          deviceId: _deviceId,
+          publicKey: _wireGuardPublicKey,
+          ipFamilies: ipFamilies,
+        );
+        expect(profile.deviceId, _deviceId);
+        expect(profile.supportsIpv6, isTrue);
+      }
+      expect(calls, 2);
+    },
+  );
+
+  test('rejects a WireGuard attachment issued for another device', () async {
+    final api = await _serve((request) async {
+      request.response
+        ..statusCode = HttpStatus.created
+        ..write(jsonEncode(_wireGuardConfiguration(deviceId: 'other-device')));
+    });
+
+    await expectLater(
+      api.attachWireGuardProfile(
+        token: 'session',
+        deviceId: _deviceId,
+        publicKey: _wireGuardPublicKey,
+      ),
+      throwsA(
+        isA<ApiException>().having(
+          (error) => error.errorCode,
+          'code',
+          'invalid_device_configuration',
+        ),
+      ),
+    );
+  });
+
+  test(
+    'propagates a conflicting WireGuard public key without a fallback',
+    () async {
+      final requests = <String>[];
+      final api = await _serve((request) async {
+        requests.add('${request.method} ${request.uri.path}');
+        request.response
+          ..statusCode = HttpStatus.conflict
+          ..write(jsonEncode({'error': 'wireguard_profile_exists'}));
+      });
+
+      await expectLater(
+        api.attachWireGuardProfile(
+          token: 'session',
+          deviceId: _deviceId,
+          publicKey: _wireGuardPublicKey,
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.errorCode,
+            'code',
+            'wireguard_profile_exists',
+          ),
+        ),
+      );
+      expect(requests, ['POST $_wireGuardPath']);
+    },
+  );
 
   test('a dual-stack request returns both families of the tunnel', () async {
     final api = await _serve((request) async {

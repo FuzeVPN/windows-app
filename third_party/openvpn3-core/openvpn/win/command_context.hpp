@@ -68,6 +68,9 @@ inline constexpr unsigned kMaximumCleanupFailureCount = 1000000;
 inline constexpr std::uint64_t kCleanupBudgetMs = 15000;
 struct CommandControl {
     ActivationNetworkContract activation_network;
+    // Host-order address of the active policy's local split DNS resolver.
+    // Zero retains the unmodified OpenVPN loopback DNS block.
+    std::uint32_t split_dns_loopback_ipv4 = 0;
     std::atomic<bool> cancelled{false};
     std::atomic<bool> command_failed{false};
     std::atomic<DiagnosticAction> first_failed_action{DiagnosticAction::none};

@@ -950,6 +950,7 @@ void TestProtocolValidation() {
   const flutter::EncodableValue protection(flutter::EncodableMap{
       {flutter::EncodableValue("killSwitch"), flutter::EncodableValue(true)},
       {flutter::EncodableValue("dnsProtection"), flutter::EncodableValue(false)},
+      {flutter::EncodableValue("ipv4Only"), flutter::EncodableValue(true)},
   });
   const auto valid = EncodedCall("wireguard.prepareConnection", &protection);
   Check(accepted(valid), "valid typed options accepted before decoding");
@@ -969,6 +970,14 @@ void TestProtocolValidation() {
                            flutter::EncodableValue(std::to_string(index)));
   }
   using Value = flutter::EncodableValue;
+  const Value ipv4_only(flutter::EncodableMap{{Value("ipv4Only"), Value(true)}});
+  const Value invalid_ipv4_only(flutter::EncodableMap{{Value("ipv4Only"), Value("true")}});
+  for (const auto* method : {"wireguard.reconnect", "openvpn.reconnect"}) {
+    Check(accepted(EncodedCall(method, &ipv4_only)) &&
+          accepted(EncodedCall(method)) &&
+          !accepted(EncodedCall(method, &invalid_ipv4_only)),
+          "cached reconnect accepts a typed IPv4-only override or legacy null arguments");
+  }
   auto awg = flutter::EncodableMap{
       {Value("accountId"), Value("account-a")}, {Value("deviceId"), Value("device-a")},
       {Value("addresses"), Value(flutter::EncodableList{Value("10.240.0.2/32")})},
@@ -977,6 +986,7 @@ void TestProtocolValidation() {
       {Value("serverPublicKey"), Value("fixture")}, {Value("endpoint"), Value("192.0.2.10:51821")},
       {Value("mtu"), Value(int32_t{1280})}, {Value("persistentKeepaliveSeconds"), Value(int32_t{25})},
       {Value("parameters"), Value(awg_parameters)},
+      {Value("ipv4Only"), Value(true)},
   };
   const Value valid_awg(awg);
   Check(accepted(EncodedCall("wireguard.connectAmneziaWg", &valid_awg)),

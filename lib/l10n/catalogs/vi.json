@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Kết nối AmneziaWG không thành công. Hãy kiểm tra mạng hoặc chọn giao thức khác.",
   "Le profil AmneziaWG reçu est invalide.": "Hồ sơ AmneziaWG nhận được không hợp lệ.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Chọn máy chủ hiện tại của thiết bị này để thêm AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Xóa hồ sơ AmneziaWG khỏi thiết bị này trước khi đăng ký thiết bị với WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Chọn máy chủ hiện tại của thiết bị này.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Thiết bị này đã có một hồ sơ WireGuard liên kết với khóa khác.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Không thể thêm hồ sơ WireGuard vào thiết bị này.",
+  "Cet appareil est géré par une configuration manuelle.": "Thiết bị này được quản lý bằng cấu hình thủ công.",
+  "IPv4 uniquement": "Chỉ dùng IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "Chặn IPv6 khi VPN đang hoạt động.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Không có máy chủ hoặc DNS IPv4.",
+  "Réglage IPv4 illisible.": "Không thể đọc tùy chọn IPv4."
 }

@@ -35,6 +35,13 @@ confinement au tunnel sans kill switch, contrôle des serveurs par le service
 Windows, libération sur poste partagé et dépendances mises à jour. Voir
 [l’état des corrections](docs/audit-1.3.1-remediation.md).
 
+Les sources actuelles incluent aussi le tunnel fractionné par domaine pour
+WireGuard et OpenVPN, et le mode **IPv4 uniquement** pour les trois protocoles
+Windows. Sur un emplacement proposant AmneziaWG, le client peut passer
+d’AmneziaWG à WireGuard et revenir sur le même appareil, en conservant sa place
+dans le quota. Voir la [protection réseau](docs/network-protection-recovery.md)
+et la [qualification AmneziaWG](docs/development.md#amneziawg-windows-qualification).
+
 La version 1.0.6 constitue le premier état public des sources ; ses paquets
 signés sont publiés sans modification. Toutes les versions publiées n’ont pas
 de tag de sources : [LICENSING.md](LICENSING.md) en donne la liste. Les sources

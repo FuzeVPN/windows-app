@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "የAmneziaWG ግንኙነት አልተሳካም። አውታረ መረቡን ይፈትሹ ወይም ሌላ ፕሮቶኮል ይምረጡ።",
   "Le profil AmneziaWG reçu est invalide.": "የተቀበሉት የAmneziaWG መገለጫ የሚሰራ አይደለም።",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWGን ለማከል ይህ መሣሪያ አሁን የሚጠቀምበትን አገልጋይ ይምረጡ።",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "ይህን መሣሪያ በWireGuard ከመመዝገብዎ በፊት የAmneziaWG መገለጫውን ያስወግዱ።"
+  "Sélectionnez le serveur actuel de cet appareil.": "የዚህን መሣሪያ አሁን ያለውን አገልጋይ ይምረጡ።",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "ይህ መሣሪያ ከሌላ ቁልፍ ጋር የተያያዘ የWireGuard መገለጫ አስቀድሞ አለው።",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "የWireGuard መገለጫውን ወደዚህ መሣሪያ ማከል አይቻልም።",
+  "Cet appareil est géré par une configuration manuelle.": "ይህ መሣሪያ በእጅ በተዘጋጀ ውቅር ይተዳደራል።",
+  "IPv4 uniquement": "IPv4 ብቻ",
+  "Bloque l’IPv6 pendant le VPN.": "VPN ንቁ ሲሆን IPv6ን ያግዳል።",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard፦ የIPv4 አገልጋይ ወይም DNS አይገኝም።",
+  "Réglage IPv4 illisible.": "የIPv4 ቅንብር ሊነበብ አይችልም።"
 }

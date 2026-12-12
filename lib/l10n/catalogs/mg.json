@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Tsy tafapetraka ny fifandraisana AmneziaWG. Jereo ny tambajotra na mifidiana protokola hafa.",
   "Le profil AmneziaWG reçu est invalide.": "Tsy manan-kery ny mombamomba AmneziaWG voaray.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Safidio ny mpizara ampiasain’ity fitaovana ity izao mba hanampiana AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Esory ny mombamomba AmneziaWG an’ity fitaovana ity alohan’ny hanoratana azy amin’ny WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Safidio ny lohamilina ampiasain’ity fitaovana ity amin’izao fotoana izao.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Efa manana mombamomba WireGuard mifandray amin’ny lakile hafa ity fitaovana ity.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Tsy afaka ampiana amin’ity fitaovana ity ny mombamomba WireGuard.",
+  "Cet appareil est géré par une configuration manuelle.": "Fikirakirana natao an-tanana no ampiasaina hitantanana ity fitaovana ity.",
+  "IPv4 uniquement": "IPv4 ihany",
+  "Bloque l’IPv6 pendant le VPN.": "Manakana ny IPv6 raha mbola miasa ny VPN.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Tsy misy ny mpizara IPv4 na DNS.",
+  "Réglage IPv4 illisible.": "Tsy azo vakina ny fikirana IPv4."
 }

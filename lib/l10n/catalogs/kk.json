@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG арқылы қосылу сәтсіз аяқталды. Желіні тексеріңіз немесе басқа протоколды таңдаңыз.",
   "Le profil AmneziaWG reçu est invalide.": "Алынған AmneziaWG профилі жарамсыз.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG қосу үшін осы құрылғының қазіргі серверін таңдаңыз.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Осы құрылғыны WireGuard арқылы тіркемес бұрын оның AmneziaWG профилін жойыңыз."
+  "Sélectionnez le serveur actuel de cet appareil.": "Осы құрылғының ағымдағы серверін таңдаңыз.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Бұл құрылғыда басқа кілтпен байланыстырылған WireGuard профилі бар.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Бұл құрылғыға WireGuard профилін қосу мүмкін емес.",
+  "Cet appareil est géré par une configuration manuelle.": "Бұл құрылғы қолмен орнатылған конфигурация арқылы басқарылады.",
+  "IPv4 uniquement": "Тек IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "VPN белсенді кезде IPv6-ны бұғаттайды.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 сервері немесе DNS қолжетімді емес.",
+  "Réglage IPv4 illisible.": "IPv4 параметрін оқу мүмкін емес."
 }

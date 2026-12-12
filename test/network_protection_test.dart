@@ -33,6 +33,7 @@ void main() {
         killSwitch: false,
         dnsProtection: true,
         webRtcProtection: true,
+        ipv4Only: true,
       );
     await bridge.connect(
       const DeviceConfiguration(
@@ -54,9 +55,10 @@ void main() {
     expect(arguments.containsKey('ipv6Protection'), isFalse);
     expect(arguments['addresses'], ['10.10.0.2/24', 'fd00::2/128']);
     expect(arguments['webRtcProtection'], isTrue);
+    expect(arguments['ipv4Only'], isTrue);
   });
 
-  test('prépare WireGuard avec uniquement les trois protections', () async {
+  test('prépare WireGuard avec les protections sélectionnées', () async {
     const channel = MethodChannel('com.fuzevpn/windows_wireguard');
     MethodCall? received;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -82,6 +84,7 @@ void main() {
       'killSwitch': true,
       'dnsProtection': false,
       'webRtcProtection': true,
+      'ipv4Only': false,
     });
   });
 
@@ -103,6 +106,7 @@ void main() {
         killSwitch: false,
         dnsProtection: true,
         webRtcProtection: false,
+        ipv4Only: true,
       )
       ..configureSplitTunnel(
         SplitTunnelSettings.disabled.copyWith(
@@ -117,6 +121,7 @@ void main() {
       'killSwitch': false,
       'dnsProtection': true,
       'webRtcProtection': false,
+      'ipv4Only': true,
     });
   });
 
@@ -157,6 +162,7 @@ void main() {
         killSwitch: true,
         dnsProtection: false,
         webRtcProtection: false,
+        ipv4Only: true,
       );
     await bridge.importAndConnect(
       OpenVpnActivation(
@@ -186,9 +192,10 @@ void main() {
     expect(arguments['ipv6Enabled'], isTrue);
     expect(arguments['addresses'], ['10.10.0.2/24', 'fd00::2/128']);
     expect(arguments['webRtcProtection'], isFalse);
+    expect(arguments['ipv4Only'], isTrue);
   });
 
-  test('prépare OpenVPN avec uniquement les trois protections', () async {
+  test('prépare OpenVPN avec les protections sélectionnées', () async {
     const channel = MethodChannel('com.fuzevpn/windows_openvpn');
     MethodCall? received;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -214,7 +221,39 @@ void main() {
       'killSwitch': true,
       'dnsProtection': true,
       'webRtcProtection': false,
+      'ipv4Only': false,
     });
+  });
+
+  test('transmet le mode IPv4 à la reconnexion native', () async {
+    const wireGuardChannel = MethodChannel('com.fuzevpn/windows_wireguard');
+    const openVpnChannel = MethodChannel('com.fuzevpn/windows_openvpn');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final received = <MethodCall>[];
+    for (final channel in [wireGuardChannel, openVpnChannel]) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        received.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+
+    final wireGuard = WireGuardBridge()
+      ..configureNetworkProtection(
+        killSwitch: false,
+        dnsProtection: true,
+        webRtcProtection: true,
+        ipv4Only: true,
+      );
+    expect(await wireGuard.reconnect(), isTrue);
+    expect(await OpenVpnBridge().reconnect(), isTrue);
+
+    expect(received.map((call) => call.method), ['reconnect', 'reconnect']);
+    expect(received.map((call) => call.arguments), [
+      {'ipv4Only': true},
+      {'ipv4Only': false},
+    ]);
   });
 
   test('les moteurs natifs conservent les protections par défaut', () {
@@ -231,7 +270,7 @@ void main() {
     expect(openVpn, contains('FlagOrDefault(args, "webRtcProtection", true)'));
     expect(
       wireGuard,
-      contains('BoolArgument(*arguments, "webRtcProtection", true)'),
+      contains('BoolArgument(arguments, "webRtcProtection", true)'),
     );
     expect(options, contains('bool web_rtc_protection = true;'));
     expect(options, isNot(contains('ipv6_protection')));

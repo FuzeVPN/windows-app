@@ -56,6 +56,8 @@ struct Intent {
   // Whether its profile is dual stack is not persisted: a restored policy
   // holds no tunnel exception, and the next attempt names its own families.
   bool amneziawg = false;
+  // With the kill switch, retained IPv6 blocking also survives the runtime.
+  bool ipv4_only = false;
 };
 
 // Option bit of a policy whose tunnel never came up (no persisted owner).
@@ -63,6 +65,7 @@ struct Intent {
 // (unknown, fail closed): only a downgrade during a connection attempt meets it.
 inline constexpr UINT8 kPendingFlag = 8;
 inline constexpr UINT8 kAmneziaWgFlag = 16;
+inline constexpr UINT8 kIpv4OnlyFlag = 32;
 
 inline bool ValidUser(const std::string& user) {
   if (user.size() < 5 || user.size() > 184 || user.rfind("S-1-", 0) != 0) return false;
@@ -87,7 +90,8 @@ inline std::vector<UINT8> Encode(const Intent& intent) {
       static_cast<UINT8>((intent.kill_switch ? 1 : 0) |
           (intent.dns ? 2 : 0) | (intent.web_rtc ? 4 : 0) |
           (intent.established ? 0 : kPendingFlag) |
-          (intent.amneziawg ? kAmneziaWgFlag : 0)),
+          (intent.amneziawg ? kAmneziaWgFlag : 0) |
+          (intent.ipv4_only ? kIpv4OnlyFlag : 0)),
       static_cast<UINT8>(owner.size())};
   bytes.insert(bytes.end(), owner.begin(), owner.end());
   return bytes;
@@ -97,7 +101,7 @@ inline bool Decode(const FWP_BYTE_BLOB& blob, Intent* intent) {
   if (!blob.data || blob.size < 8 || blob.size > 192 ||
       blob.data[0] != 'F' || blob.data[1] != 'Z' || blob.data[2] != 'N' ||
       blob.data[3] != 'P' || blob.data[4] != 1 || blob.data[5] > 1 ||
-      (blob.data[6] & ~(15U | kAmneziaWgFlag)) ||
+      (blob.data[6] & ~(15U | kAmneziaWgFlag | kIpv4OnlyFlag)) ||
       blob.size != 8U + blob.data[7]) return false;
   Intent candidate;
   candidate.wireguard = blob.data[5] == 0;
@@ -106,6 +110,7 @@ inline bool Decode(const FWP_BYTE_BLOB& blob, Intent* intent) {
   candidate.web_rtc = (blob.data[6] & 4) != 0;
   candidate.established = (blob.data[6] & kPendingFlag) == 0;
   candidate.amneziawg = (blob.data[6] & kAmneziaWgFlag) != 0;
+  candidate.ipv4_only = (blob.data[6] & kIpv4OnlyFlag) != 0;
   if (candidate.amneziawg && !candidate.wireguard) return false;
   candidate.user.assign(reinterpret_cast<const char*>(blob.data + 8), blob.data[7]);
   // A pending record names nobody; an established one names a valid account.

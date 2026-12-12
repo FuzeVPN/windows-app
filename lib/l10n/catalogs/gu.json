@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG જોડાણ નિષ્ફળ ગયું. નેટવર્ક તપાસો અથવા બીજો પ્રોટોકોલ પસંદ કરો.",
   "Le profil AmneziaWG reçu est invalide.": "મળેલી AmneziaWG પ્રોફાઇલ અમાન્ય છે.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG ઉમેરવા માટે આ ઉપકરણનું વર્તમાન સર્વર પસંદ કરો.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "આ ઉપકરણને WireGuard સાથે નોંધાવતાં પહેલાં તેની AmneziaWG પ્રોફાઇલ દૂર કરો."
+  "Sélectionnez le serveur actuel de cet appareil.": "આ ઉપકરણનું વર્તમાન સર્વર પસંદ કરો.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "આ ઉપકરણમાં પહેલેથી જ બીજી કી સાથે જોડાયેલી WireGuard પ્રોફાઇલ છે.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "આ ઉપકરણમાં WireGuard પ્રોફાઇલ ઉમેરી શકાતી નથી.",
+  "Cet appareil est géré par une configuration manuelle.": "આ ઉપકરણનું સંચાલન મેન્યુઅલ ગોઠવણી દ્વારા થાય છે.",
+  "IPv4 uniquement": "માત્ર IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "VPN સક્રિય હોય ત્યારે IPv6ને અવરોધે છે.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 સર્વર અથવા DNS ઉપલબ્ધ નથી.",
+  "Réglage IPv4 illisible.": "IPv4 સેટિંગ વાંચી શકાતું નથી."
 }

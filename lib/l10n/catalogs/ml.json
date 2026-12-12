@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG കണക്ഷൻ പരാജയപ്പെട്ടു. നെറ്റ്‌വർക്ക് പരിശോധിക്കുകയോ മറ്റൊരു പ്രോട്ടോക്കോൾ തിരഞ്ഞെടുക്കുകയോ ചെയ്യുക.",
   "Le profil AmneziaWG reçu est invalide.": "ലഭിച്ച AmneziaWG പ്രൊഫൈൽ അസാധുവാണ്.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "AmneziaWG ചേർക്കാൻ ഈ ഉപകരണത്തിന്റെ നിലവിലെ സെർവർ തിരഞ്ഞെടുക്കുക.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "ഈ ഉപകരണം WireGuard ഉപയോഗിച്ച് രജിസ്റ്റർ ചെയ്യുന്നതിന് മുമ്പ് അതിന്റെ AmneziaWG പ്രൊഫൈൽ നീക്കം ചെയ്യുക."
+  "Sélectionnez le serveur actuel de cet appareil.": "ഈ ഉപകരണത്തിന്റെ നിലവിലെ സെർവർ തിരഞ്ഞെടുക്കുക.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "ഈ ഉപകരണത്തിൽ മറ്റൊരു കീയുമായി ബന്ധിപ്പിച്ച WireGuard പ്രൊഫൈൽ ഇതിനകം ഉണ്ട്.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "ഈ ഉപകരണത്തിലേക്ക് WireGuard പ്രൊഫൈൽ ചേർക്കാൻ കഴിയില്ല.",
+  "Cet appareil est géré par une configuration manuelle.": "സ്വമേധയാ ക്രമീകരിച്ച കോൺഫിഗറേഷനാണ് ഈ ഉപകരണത്തിന്റെ നിയന്ത്രണത്തിനായി ഉപയോഗിക്കുന്നത്.",
+  "IPv4 uniquement": "IPv4 മാത്രം",
+  "Bloque l’IPv6 pendant le VPN.": "VPN സജീവമായിരിക്കുമ്പോൾ IPv6 തടയുന്നു.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 സെർവറോ DNS-ഓ ലഭ്യമല്ല.",
+  "Réglage IPv4 illisible.": "IPv4 ക്രമീകരണം വായിക്കാനാവുന്നില്ല."
 }

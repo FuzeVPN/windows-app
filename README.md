@@ -32,6 +32,13 @@ kill switch, server checks in the Windows service, shared-PC release and
 updated dependencies. See
 [the remediation status](docs/audit-1.3.1-remediation.md).
 
+The current source also includes domain-based split tunnelling for WireGuard
+and OpenVPN, and an **IPv4 only** setting for all three Windows VPN protocols.
+On a location offering AmneziaWG, the client can switch between AmneziaWG and
+WireGuard on the same device without using another device slot. See
+[network protection](docs/network-protection-recovery.md) and
+[AmneziaWG qualification](docs/development.md#amneziawg-windows-qualification).
+
 Version 1.0.6 was the initial public source snapshot; its original signed
 packages are published unchanged. Not every published version has a source
 tag; [LICENSING.md](LICENSING.md) lists them. Third-party corresponding

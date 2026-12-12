@@ -16,6 +16,11 @@ import 'support/audit_fixtures.dart' as audit;
 
 const _deviceId = 'device-test';
 const _publicKey = 'synthetic-amneziawg-public-key';
+const _revokedWireGuardKey = ApiException(
+  statusCode: HttpStatus.conflict,
+  observedHttpStatus: HttpStatus.conflict,
+  errorCode: 'device_identity_revoked',
+);
 const _legacy = {VpnProtocol.wireGuard, VpnProtocol.openVpn};
 const _advertised = {..._legacy, VpnProtocol.amneziaWg};
 const _source = Location(
@@ -275,6 +280,200 @@ void main() {
     },
   );
 
+  test('switches protocols on the same device at the account limit', () async {
+    final api = _AmneziaApi()
+      ..amneziaProfile = true
+      ..includeProfileMetadata = false
+      ..additionalDevices = 4;
+    final store = _AmneziaStore()..deviceId = _deviceId;
+    final bridge = _AmneziaWireGuard();
+    final app = await _initialize(api, bridge, store);
+    expect(app.devices, hasLength(app.deviceLimit));
+
+    await app.quickConnect();
+    expect(app.activeProtocol, VpnProtocol.wireGuard);
+    expect(bridge.wireGuardDeviceIds, [_deviceId]);
+
+    await app.disconnectVpn();
+    await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+    await app.quickConnect();
+    expect(app.activeProtocol, VpnProtocol.amneziaWg);
+    expect(api.attachCalls, 1);
+
+    await app.disconnectVpn();
+    await app.setProtocolPreference(VpnProtocolPreference.wireGuard);
+    await app.quickConnect();
+    expect(app.activeProtocol, VpnProtocol.wireGuard);
+    expect(bridge.wireGuardDeviceIds, [_deviceId, _deviceId]);
+    expect(api.wireGuardAttachments.map((call) => call.deviceId), [
+      _deviceId,
+      _deviceId,
+    ]);
+    expect(api.wireGuardRegistrations, 0);
+    expect(api.createCalls, 0);
+    expect(api.revokeProfileCalls, 0);
+    expect(api.revoked, isFalse);
+    expect(api.amneziaProfile, isTrue);
+    expect(app.currentDeviceHasAmneziaWgProfile, isTrue);
+    expect(app.currentDeviceId, _deviceId);
+    expect(store.deviceId, _deviceId);
+  });
+
+  test('detects an AmneziaWG profile from the device catalogue', () async {
+    final api = _AmneziaApi()..amneziaProfile = true;
+    final bridge = _AmneziaWireGuard()..available = false;
+    final app = await _initialize(
+      api,
+      bridge,
+      _AmneziaStore()..deviceId = _deviceId,
+    );
+    expect(api.profileReads, 0);
+
+    await app.quickConnect();
+
+    expect(app.activeProtocol, VpnProtocol.wireGuard);
+    expect(api.wireGuardAttachments.single.deviceId, _deviceId);
+    expect(api.wireGuardRegistrations, 0);
+    expect(api.revokeProfileCalls, 0);
+  });
+
+  test('WireGuard attachment uses the current device location', () async {
+    final api = _AmneziaApi()..amneziaProfile = true;
+    final bridge = _AmneziaWireGuard();
+    final app = await _initialize(
+      api,
+      bridge,
+      _AmneziaStore()..deviceId = _deviceId,
+    );
+    await app.selectLocation(audit.target);
+    expect(app.selectedLocation?.id, audit.target.id);
+
+    await app.quickConnect();
+
+    expect(app.vpnStatus, isNot(VpnStatus.connected));
+    expect(app.errorMessage, 'Sélectionnez le serveur actuel de cet appareil.');
+    expect(bridge.prepareCalls, 0);
+    expect(bridge.connectCalls, 0);
+    expect(api.wireGuardAttachments, isEmpty);
+    expect(api.wireGuardRegistrations, 0);
+    expect(api.revokeProfileCalls, 0);
+    expect(app.currentDeviceId, _deviceId);
+  });
+
+  for (final (status, code, message) in [
+    (
+      HttpStatus.notFound,
+      'not_found',
+      'Le profil WireGuard ne peut pas être ajouté à cet appareil.',
+    ),
+    (
+      HttpStatus.conflict,
+      'wireguard_profile_exists',
+      'Cet appareil possède déjà un profil WireGuard associé à une autre clé.',
+    ),
+    (
+      HttpStatus.conflict,
+      'device_location_locked',
+      'Le changement de serveur est en cours. Réessayez dans quelques instants.',
+    ),
+    (
+      HttpStatus.conflict,
+      'location_migration_pending',
+      'Le changement de serveur est en cours. Réessayez dans quelques instants.',
+    ),
+  ]) {
+    test('an attachment failure preserves the device ($code)', () async {
+      final api = _AmneziaApi()..amneziaProfile = true;
+      api.attachmentErrors.add(
+        ApiException(
+          statusCode: status,
+          observedHttpStatus: status,
+          errorCode: code,
+        ),
+      );
+      final bridge = _AmneziaWireGuard();
+      final store = _AmneziaStore()..deviceId = _deviceId;
+      final app = await _initialize(api, bridge, store);
+
+      await app.quickConnect();
+
+      expect(app.vpnStatus, isNot(VpnStatus.connected));
+      expect(app.deviceEnrollmentIssue?.message, message);
+      expect(api.wireGuardAttachments.single.deviceId, _deviceId);
+      expect(api.wireGuardRegistrations, 0);
+      expect(api.revokeProfileCalls, 0);
+      expect(api.revokeOpenVpnCalls, 0);
+      expect(api.revoked, isFalse);
+      expect(api.amneziaProfile, isTrue);
+      expect(bridge.wireGuardResets, 0);
+      expect(bridge.amneziaResets, 0);
+      expect(bridge.connectCalls, 0);
+      expect(store.deviceId, _deviceId);
+      expect(app.currentDeviceId, _deviceId);
+    });
+  }
+
+  test('a revoked WireGuard key retries the same attachment once', () async {
+    final api = _AmneziaApi()..amneziaProfile = true;
+    api.attachmentErrors.add(_revokedWireGuardKey);
+    final bridge = _AmneziaWireGuard();
+    final store = _AmneziaStore()..deviceId = _deviceId;
+    final app = await _initialize(api, bridge, store);
+
+    await app.quickConnect();
+
+    expect(app.activeProtocol, VpnProtocol.wireGuard);
+    expect(api.wireGuardAttachments.map((call) => call.deviceId), [
+      _deviceId,
+      _deviceId,
+    ]);
+    expect(
+      api.wireGuardAttachments.first.publicKey,
+      isNot(api.wireGuardAttachments.last.publicKey),
+    );
+    expect(api.wireGuardRegistrations, 0);
+    expect(api.revokeProfileCalls, 0);
+    expect(api.revoked, isFalse);
+    expect(bridge.wireGuardResets, 1);
+    expect(bridge.amneziaResets, 0);
+    expect(store.deviceId, _deviceId);
+  });
+
+  test('a second refused key ends the attachment attempt', () async {
+    final api = _AmneziaApi()..amneziaProfile = true;
+    api.attachmentErrors.addAll([
+      _revokedWireGuardKey,
+      _revokedWireGuardKey,
+    ]);
+    final bridge = _AmneziaWireGuard();
+    final store = _AmneziaStore()..deviceId = _deviceId;
+    final app = await _initialize(api, bridge, store);
+
+    await app.quickConnect();
+
+    expect(app.vpnStatus, isNot(VpnStatus.connected));
+    expect(api.wireGuardAttachments, hasLength(2));
+    expect(api.wireGuardRegistrations, 0);
+    expect(bridge.wireGuardResets, 1);
+    expect(bridge.connectCalls, 0);
+    expect(store.deviceId, _deviceId);
+  });
+
+  test('a WireGuard-only device keeps using the registration path', () async {
+    final api = _AmneziaApi()..legacyProfile = true;
+    final app = await _initialize(
+      api,
+      _AmneziaWireGuard(),
+      _AmneziaStore()..deviceId = _deviceId,
+    );
+
+    await app.quickConnect();
+
+    expect(app.activeProtocol, VpnProtocol.wireGuard);
+    expect(api.wireGuardRegistrations, 1);
+    expect(api.wireGuardAttachments, isEmpty);
+  });
+
   test(
     'a failed AmneziaWG connection can switch while protection is armed',
     () async {
@@ -455,6 +654,7 @@ class _AmneziaApi extends audit.ProbeApi {
   bool pendingOnCreation = false;
   bool legacyProfile = false;
   bool amneziaProfile = false;
+  bool includeProfileMetadata = true;
   // The catalogue announces IPv6 for AmneziaWG at the source.
   bool dualStackAnnounced = false;
   // The node has no IPv6 exit: dual-stack requests are refused.
@@ -467,7 +667,12 @@ class _AmneziaApi extends audit.ProbeApi {
   int attachCalls = 0;
   int profileReads = 0;
   int revokeProfileCalls = 0;
+  int revokeOpenVpnCalls = 0;
   int locationReads = 0;
+  int additionalDevices = 0;
+  int wireGuardRegistrations = 0;
+  final wireGuardAttachments = <({String deviceId, String publicKey})>[];
+  final attachmentErrors = <ApiException>[];
   final dualStackRequests = <bool>[];
   void Function()? onGet;
 
@@ -521,15 +726,78 @@ class _AmneziaApi extends audit.ProbeApi {
     limit: 5,
     devices: [
       if (legacyProfile || amneziaProfile)
+        VpnDevice.fromJson({
+          'device_id': _deviceId,
+          'name': 'FuzeVPN — Windows',
+          'location': {
+            'id': _source.id,
+            'city': _source.city,
+            'country_code': _source.countryCode,
+            'display_name': _source.displayName,
+          },
+          if (includeProfileMetadata)
+            'profiles': [
+              if (legacyProfile) {'protocol': 'wireguard', 'status': 'active'},
+              if (amneziaProfile) {'protocol': 'amneziawg', 'status': 'active'},
+            ],
+        }),
+      for (var index = 0; index < additionalDevices; index++)
         VpnDevice(
-          deviceId: _deviceId,
-          name: 'FuzeVPN — Windows',
+          deviceId: 'other-device-$index',
+          name: 'Other device',
           location: _source,
           createdAt: null,
-          hasWireGuardProfile: legacyProfile,
         ),
     ],
   );
+
+  @override
+  Future<DeviceConfiguration> registerDevice({
+    required String token,
+    required String name,
+    required String publicKey,
+    required String locationId,
+    List<IpFamily>? ipFamilies,
+  }) {
+    wireGuardRegistrations++;
+    return super.registerDevice(
+      token: token,
+      name: name,
+      publicKey: publicKey,
+      locationId: locationId,
+      ipFamilies: ipFamilies,
+    );
+  }
+
+  @override
+  Future<DeviceConfiguration> attachWireGuardProfile({
+    required String token,
+    required String deviceId,
+    required String publicKey,
+    List<IpFamily>? ipFamilies,
+  }) async {
+    wireGuardAttachments.add((deviceId: deviceId, publicKey: publicKey));
+    expect(deviceId, _deviceId);
+    expect(ipFamilies, isNull);
+    if (attachmentErrors.isNotEmpty) throw attachmentErrors.removeAt(0);
+    legacyProfile = true;
+    return const DeviceConfiguration(
+      deviceId: _deviceId,
+      address: '10.0.0.2/32',
+      dns: ['10.0.0.1'],
+      serverPublicKey: 'synthetic-wireguard-server-key',
+      endpoint: '192.0.2.1:51820',
+      allowedIps: ['0.0.0.0/0'],
+    );
+  }
+
+  @override
+  Future<void> revokeOpenVpnProfile({
+    required String token,
+    required String deviceId,
+  }) async {
+    revokeOpenVpnCalls++;
+  }
 
   @override
   Future<AmneziaWgProfile> createAmneziaWgDevice({
@@ -643,6 +911,8 @@ class _AmneziaWireGuard extends audit.ProbeWireGuard {
   bool failAmnezia = false;
   int amneziaConnects = 0;
   int amneziaResets = 0;
+  int wireGuardResets = 0;
+  final wireGuardDeviceIds = <String>[];
   final dualStackConnects = <bool>[];
   VpnProtocol? _active;
 
@@ -651,6 +921,23 @@ class _AmneziaWireGuard extends audit.ProbeWireGuard {
 
   @override
   Future<VpnProtocol?> activeProtocol() async => _active;
+
+  @override
+  Future<String> getOrCreatePublicKey({required String accountId}) async =>
+      'synthetic-wireguard-public-key-$wireGuardResets';
+
+  @override
+  Future<void> recreateIdentityForAccount(String accountId) async {
+    expect(accountId, audit.account.userId);
+    wireGuardResets++;
+  }
+
+  @override
+  Future<void> connect(DeviceConfiguration configuration) async {
+    await super.connect(configuration);
+    wireGuardDeviceIds.add(configuration.deviceId);
+    _active = VpnProtocol.wireGuard;
+  }
 
   @override
   Future<String> getOrCreateAmneziaWgPublicKey(String accountId) async {

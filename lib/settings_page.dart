@@ -240,6 +240,16 @@ class _SettingsPageState extends State<_SettingsPage> {
                   ),
                 ),
               ),
+              const Divider(height: 1),
+              SwitchListTile(
+                secondary: const Icon(Icons.block_outlined),
+                title: Text(context.tr('IPv4 uniquement')),
+                subtitle: Text(context.tr('Bloque l’IPv6 pendant le VPN.')),
+                value: controller.ipv4OnlyEnabled,
+                onChanged: controller.canChangeNetworkProtection
+                    ? controller.setIpv4Only
+                    : null,
+              ),
               if (!controller.canChangeNetworkProtection)
                 Padding(
                   padding: const EdgeInsets.all(20),

@@ -115,6 +115,67 @@ void main() {
     );
   });
 
+  test(
+    'libère le blocage IPv6 après un échec avant le démarrage VPN',
+    () async {
+      final wireGuard = AutomaticWireGuard()..appliedKillSwitch = false;
+      wireGuard.onPrepare = () => wireGuard.protectionActive = true;
+      final api = AutomaticApi()
+        ..registerError = const ApiException(
+          statusCode: 403,
+          errorCode: 'email_verification_required',
+        )
+        ..onRegister = () => expect(wireGuard.protectionActive, isTrue);
+      final controller = makeController(
+        api: api,
+        wireGuard: wireGuard,
+        openVpn: AutomaticOpenVpn(),
+      )..killSwitchEnabled = false;
+      addTearDown(controller.dispose);
+      await controller.setIpv4Only(true);
+
+      await controller.quickConnect();
+
+      expect(wireGuard.connectCalls, 0);
+      expect(wireGuard.disconnectCalls, 1);
+      expect(wireGuard.protectionActive, isFalse);
+      expect(controller.requiresExplicitDisconnect, isFalse);
+      expect(
+        controller.deviceEnrollmentIssue?.kind,
+        DeviceEnrollmentIssueKind.emailVerificationRequired,
+      );
+    },
+  );
+
+  test('conserve le blocage IPv6 pendant le repli OpenVPN', () async {
+    final wireGuard = AutomaticWireGuard()
+      ..appliedKillSwitch = false
+      ..failConnect = true;
+    wireGuard.onPrepare = () => wireGuard.protectionActive = true;
+    final openVpn = AutomaticOpenVpn()..appliedKillSwitch = false;
+    var transferred = false;
+    openVpn.onPrepare = () {
+      expect(wireGuard.protectionActive, isTrue);
+      openVpn.protectionActive = true;
+      wireGuard.protectionActive = false;
+      transferred = true;
+    };
+    final controller = makeController(
+      api: AutomaticApi(),
+      wireGuard: wireGuard,
+      openVpn: openVpn,
+    )..killSwitchEnabled = false;
+    addTearDown(controller.dispose);
+    await controller.setIpv4Only(true);
+
+    await controller.quickConnect();
+
+    expect(transferred, isTrue);
+    expect(wireGuard.disconnectCalls, 0);
+    expect(controller.activeProtocol, VpnProtocol.openVpn);
+    expect(openVpn.protectionActive, isTrue);
+  });
+
   test('connexion rapide choisit le premier emplacement compatible', () async {
     final api = AutomaticApi();
     final openVpn = AutomaticOpenVpn();
@@ -436,6 +497,7 @@ final _activation = OpenVpnActivation(
 
 class AutomaticApi extends ApiClient {
   ApiException? registerError;
+  void Function()? onRegister;
 
   @override
   Future<Subscription> subscription(String token) async => const Subscription(
@@ -453,6 +515,7 @@ class AutomaticApi extends ApiClient {
     required String locationId,
     List<IpFamily>? ipFamilies,
   }) async {
+    onRegister?.call();
     if (registerError case final error?) throw error;
     return _configuration;
   }
@@ -486,6 +549,9 @@ class AutomaticApi extends ApiClient {
 }
 
 class AutomaticStore extends SecureStore {
+  @override
+  Future<void> saveIpv4Only(bool value) async {}
+
   // Like every store call the controller makes, the renewal marker stays
   // in this fake: an unmocked channel would never answer in a widget test.
   @override
@@ -548,9 +614,10 @@ class AutomaticWireGuard extends WireGuardBridge
   int disconnectCalls = 0;
   int suspendCalls = 0;
   Completer<void>? connectGate;
+  void Function()? onPrepare;
 
   @override
-  Future<void> prepareNetworkProtection() async {}
+  Future<void> prepareNetworkProtection() async => onPrepare?.call();
 
   @override
   Future<void> suspendForMigration() async {
@@ -615,9 +682,10 @@ class AutomaticOpenVpn extends OpenVpnBridge
   bool loseDisconnectAcknowledgement = false;
   int importCalls = 0;
   int disconnectCalls = 0;
+  void Function()? onPrepare;
 
   @override
-  Future<void> prepareNetworkProtection() async {}
+  Future<void> prepareNetworkProtection() async => onPrepare?.call();
 
   @override
   Future<bool> reconnect() async => false;

@@ -45,7 +45,10 @@ bool IsAutomaticIpv6DnsPlaceholder(const IN6_ADDR& address) {
       address.u.Byte[15] >= 1 && address.u.Byte[15] <= 3;
 }
 
-std::vector<Server> Servers() {
+std::vector<Server> Servers(bool* ipv4_only_out = nullptr) {
+  bool ipv4_only = false;
+  const auto preferred_luid = NetworkProtectionBootstrapTunnelLuid(&ipv4_only);
+  if (ipv4_only_out) *ipv4_only_out = ipv4_only;
   ULONG size = 15 * 1024;
   std::vector<BYTE> buffer;
   ULONG status = ERROR_BUFFER_OVERFLOW;
@@ -59,7 +62,6 @@ std::vector<Server> Servers() {
   if (status != NO_ERROR) return {};
   std::vector<Server> servers;
   const auto* const adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
-  const auto preferred_luid = NetworkProtectionBootstrapTunnelLuid();
   // While the protected tunnel adapter is up, its DNS servers are the only
   // ones queried. A slow or silent tunnel resolver must not send the lookup
   // in clear through another adapter's DNS: resolution fails closed instead.
@@ -94,7 +96,7 @@ std::vector<Server> Servers() {
         ipv4->sin_port = htons(53);
         server.length = sizeof(*ipv4);
         server.interface_index = adapter->IfIndex;
-      } else if (source->sa_family == AF_INET6 &&
+      } else if (!ipv4_only && source->sa_family == AF_INET6 &&
                  dns->Address.iSockaddrLength >= static_cast<int>(sizeof(SOCKADDR_IN6))) {
         auto* ipv6 = reinterpret_cast<SOCKADDR_IN6*>(&server.address);
         *ipv6 = *reinterpret_cast<const SOCKADDR_IN6*>(source);
@@ -217,7 +219,8 @@ bool ResolveDirectAddresses(const std::string& host, bool public_only,
     ~CryptoCleanup() { CryptReleaseContext(provider, 0); }
   } crypto_cleanup{provider};
   std::vector<fuzevpn::bootstrap::Address> resolved;
-  for (const auto& server : Servers()) {
+  bool ipv4_only = false;
+  for (const auto& server : Servers(&ipv4_only)) {
     if (!fuzevpn::bootstrap::LookupServer(canonical_host, public_only, deadline,
         []() -> std::uint64_t { return GetTickCount64(); },
         [provider](std::uint16_t* id) {
@@ -226,7 +229,7 @@ bool ResolveDirectAddresses(const std::string& host, bool public_only,
         [&server](const std::vector<std::uint8_t>& query, bool tcp,
                   std::uint64_t attempt_deadline, std::vector<std::uint8_t>* response) {
           return Exchange(server, query, tcp, attempt_deadline, response);
-        }, &resolved)) return false;
+        }, &resolved, ipv4_only && public_only)) return false;
     if (!resolved.empty() || GetTickCount64() >= deadline) break;
   }
   for (const auto& address : resolved) {

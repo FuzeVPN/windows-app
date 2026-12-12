@@ -176,6 +176,13 @@ its public exit IPv6: the application then requests a dual-stack profile.
    attachment to a device with an existing profile. Verify that attachment
    preserves the device ID and quota, and that activation finishes before the
    native connection attempt.
+   For a new device, Windows enrolls with `POST /v1/devices` and
+   `protocol: amneziawg`. To add WireGuard to an AmneziaWG device, Windows
+   calls `POST /v1/devices/{device_id}/profiles/wireguard` at the device's
+   current location. At the account limit, connect with WireGuard and then
+   return to AmneziaWG. Check that the device ID, quota and AmneziaWG profile
+   are preserved. A server change remains subject to the location migration
+   rules.
 2. Verify a fresh authenticated peer handshake, increasing transmit and
    receive counters, and a successful HTTPS request through the tunnel.
    Compare the IPv4 seen by the witness with the expected exit IPv4. Repeat
@@ -190,9 +197,9 @@ its public exit IPv6: the application then requests a dual-stack profile.
 4. Remove the AmneziaWG profile and verify the node's withdrawal confirmation
    and that the previous configuration cannot pass traffic after a restart.
    On a mixed device, verify that its other profiles continue to work.
-5. With a dual-stack profile, run a separate IPv6 trial: the `FuzeAWG`
-   interface holds the private `/128` and the IPv6 default route, a request
-   to an IPv6 literal or an IPv6-only name leaves with the node's exit IPv6,
+5. With a dual-stack profile and **IPv4 only** off, run a separate IPv6 trial.
+   The `FuzeAWG` interface holds the private `/128` and the IPv6 default route.
+   A request to an IPv6 literal or an IPv6-only name leaves with the node's exit IPv6,
    and AAAA records resolve through the IPv4 resolver. Windows prefers IPv4
    for dual-stack names while its only IPv6 address is private, so a
    dual-stack name does not exercise this path. Withdraw the node's IPv6 exit

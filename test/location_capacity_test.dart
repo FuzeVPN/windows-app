@@ -559,6 +559,8 @@ class _CapacityStore extends AutomaticStore {
   Future<SecuritySettings> securitySettings() async =>
       SecuritySettings.secureDefaults;
   @override
+  Future<bool> ipv4Only() async => false;
+  @override
   Future<String?> autoConnectOnLaunch() async => 'false';
   @override
   Future<String?> windowsNotifications() async => 'false';

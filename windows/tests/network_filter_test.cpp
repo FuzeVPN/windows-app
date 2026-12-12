@@ -19,6 +19,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -40,7 +41,7 @@ struct Condition {
 struct Filter {
   GUID layer;
   FWP_ACTION_TYPE action;
-  int weight;  // FWP_UINT8 weight range, or -1 for an automatic (range 0) weight
+  int weight;  // UINT8 range, 16 for max UINT64, or -1 for an automatic weight
   std::vector<Condition> conditions;
   UINT64 id = 0;
   UINT32 flags = 0;
@@ -417,8 +418,14 @@ DWORD WINAPI FakeFwpmFilterAdd0(HANDLE engine, const FWPM_FILTER0* filter,
   if (capture::refuse_boot_forwarding && (filter->flags & FWPM_FILTER_FLAG_BOOTTIME) &&
       (filter->layerKey == FWPM_LAYER_IPFORWARD_V4 || filter->layerKey == FWPM_LAYER_IPFORWARD_V6))
     return static_cast<DWORD>(FWP_E_INVALID_FLAGS);
-  capture::Filter copy{filter->layerKey, filter->action.type,
-                       filter->weight.type == FWP_UINT8 ? int(filter->weight.uint8) : -1, {}};
+  int weight = -1;
+  if (filter->weight.type == FWP_UINT8) weight = static_cast<int>(filter->weight.uint8);
+  if (filter->weight.type == FWP_UINT64) {
+    capture::Check(*filter->weight.uint64 == (std::numeric_limits<UINT64>::max)(),
+                   "only maximum explicit filter weight is modelled");
+    weight = 16;
+  }
+  capture::Filter copy{filter->layerKey, filter->action.type, weight, {}};
   copy.id = ++capture::next_filter_id;
   copy.flags = filter->flags;
   copy.key = filter->filterKey;
@@ -591,6 +598,8 @@ struct Flow {
   UINT64 arrival_luid = 0, nexthop_luid = 0;
 };
 bool AddressMatches(const std::array<UINT8, 16>& address, const Condition& condition) {
+  if (condition.match == FWP_MATCH_LESS) return address < condition.address;
+  if (condition.match == FWP_MATCH_GREATER) return address > condition.address;
   for (unsigned bit = 0; bit < condition.prefix; ++bit) {
     const UINT8 mask = static_cast<UINT8>(0x80 >> (bit % 8));
     if ((address[bit / 8] & mask) != (condition.address[bit / 8] & mask)) return false;
@@ -601,7 +610,7 @@ bool Permitted(const Flow& flow) {
   // This models only our own sublayer's priority and conditions. It does not
   // claim to emulate Windows packet classification or other providers.
     // Highest weight range first; automatic weights (range 0) last.
-    for (int weight = 15; weight >= -1; --weight) {
+    for (int weight = 16; weight >= -1; --weight) {
       for (const auto& [id, filter] : active_filters) {
         (void)id;
         if (filter.weight != weight || filter.layer != flow.layer) continue;
@@ -1267,6 +1276,117 @@ void TunnelLifetime() {
         !Permitted(ordinary), "the kill switch keeps blocking after its tunnel is gone");
   links.clear();
   Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(), "kill-switch fixture removed");
+}
+
+void Ipv4OnlyPolicy() {
+  const std::string user = "S-1-5-21-123-456-789-1001";
+  auto options = SplitOptions(false, "exclude", {"203.0.113.0/24", "2001:db8::/32"}, true);
+  options.ipv4_only = true;
+  options.split.domains = {"example.test"};
+  const auto ordinary_v4 = To("198.51.100.1", 443);
+  const auto excluded_v4 = To("203.0.113.10", 443);
+  const auto excluded_v6 = To("2001:db8::10", 443);
+  const auto learned_v6 = To("2001:db9::10", 443);
+  auto tunnel_v4 = ordinary_v4;
+  tunnel_v4.luid = kTunnel;
+  auto tunnel_v6 = To("2001:4860::1", 443, IPPROTO_TCP, true);
+  tunnel_v6.luid = kTunnel;
+  auto ipv6_packet = tunnel_v6;
+  ipv6_packet.layer = FWPM_LAYER_OUTBOUND_IPPACKET_V6;
+  auto forwarded_v6 = Forwarded("fd00::10", "2001:db8::10", kVirtualSwitch, kTunnel);
+  forwarded_v6.flags = FWP_CONDITION_FLAG_IS_OUTBOUND_PASS_THRU;
+  const auto forwarded_v4 = Forwarded("192.168.137.10", "198.51.100.1", kVirtualSwitch, kTunnel);
+  auto loopback = To("::1", 443);
+  loopback.loopback = true;
+
+  for (const auto owner : {NetworkProtectionOwner::wire_guard, NetworkProtectionOwner::open_vpn}) {
+    Check(SetNetworkProtectionUser(user) && !PromoteNetworkProtection(owner, kTunnel, options) &&
+          PrepareNetworkProtection(owner, options),
+          "IPv4-only requires a prepared policy even without a kill switch");
+    bool bootstrap_ipv4_only = false;
+    Check(NetworkProtectionBootstrapTunnelLuid(&bootstrap_ipv4_only) == 0 && bootstrap_ipv4_only &&
+          !AnyPersistentFilter() && !timer_armed && Permitted(ordinary_v4) && !Permitted(excluded_v6),
+          "IPv4-only preparation confines just IPv6 and never persists without a kill switch");
+    Check(Permitted(To("::ffff:0:0", 443)) && Permitted(To("::ffff:ffff:ffff", 443, IPPROTO_TCP, true)) &&
+          !Permitted(To("::fffe:ffff:ffff", 443)) && !Permitted(To("::1:0:0:0", 443)),
+          "ALE blocks both sides of the mapped IPv4 address range and preserves its edges");
+    Check(Permitted(loopback) && !Permitted(To("fe80::1", 5353, IPPROTO_UDP)) &&
+          !Permitted(From(kInstalledUi, excluded_v6)) && !Permitted(forwarded_v6),
+          "IPv6 blocking overrides bootstrap, LAN and forwarding exceptions and preserves loopback");
+    for (const GUID& layer : {FWPM_LAYER_INBOUND_IPPACKET_V6, FWPM_LAYER_OUTBOUND_IPPACKET_V6}) {
+      auto packet = excluded_v6;
+      packet.layer = layer;
+      Check(!Permitted(packet), "native IPv6 packets are blocked at the IP packet layers");
+      packet.loopback = true;
+      Check(Permitted(packet), "local loopback is unaffected at the IP packet layers");
+    }
+    Check(AddSplitTunnelDomainAddresses(options.split, {fuzevpn::MakeIpPrefix("2001:db9::10")}) &&
+          !Permitted(learned_v6), "a learned domain exclusion cannot open IPv6");
+    const auto other_owner = owner == NetworkProtectionOwner::wire_guard
+        ? NetworkProtectionOwner::open_vpn : NetworkProtectionOwner::wire_guard;
+    fail_commit_after = 1;
+    Check(!PrepareNetworkProtection(other_owner, options) && IsNetworkProtectionActive(owner) &&
+          !IsNetworkProtectionActive(other_owner) && !Permitted(ipv6_packet),
+          "a failed protocol handoff without the kill switch retains the previous strict guard");
+    fail_commit_after = 1;
+    Check(!PromoteNetworkProtection(owner, kTunnel, options) && IsNetworkProtectionActive(owner) &&
+          !IsTunnelNetworkProtectionActive(owner) && !Permitted(excluded_v6),
+          "failure of the dynamic promotion keeps IPv6 blocked for the next attempt");
+    fail_commit_after = -1;
+    Check(PromoteNetworkProtection(owner, kTunnel, options) && timer_armed &&
+          Permitted(tunnel_v4) && Permitted(excluded_v4) && Permitted(forwarded_v4) &&
+          !Permitted(tunnel_v6) && !Permitted(forwarded_v6) && !Permitted(learned_v6),
+          "IPv6 blocking overrides promoted tunnel permits without altering IPv4 split traffic");
+
+    links[kTunnel] = Link::removed;
+    fail_commit = true;
+    TunnelWatchTick();
+    Check(timer_armed && !Permitted(excluded_v6), "failed tunnel-loss replacement keeps the strict block");
+    fail_commit = false;
+    TunnelWatchTick();
+    Check(GetNetworkProtectionStatus(owner).phase == NetworkProtectionStatus::Phase::prepared &&
+          !timer_armed && Permitted(ordinary_v4) && !Permitted(excluded_v6),
+          "tunnel loss returns to IPv4-only preparation for retries");
+    links.clear();
+    Check(PromoteNetworkProtection(owner, kTunnel + 1, options) && !Permitted(excluded_v6) &&
+          DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty() &&
+          Permitted(excluded_v6), "reconnection retains the block until explicit Disconnect");
+  }
+
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  auto included = SplitOptions(false, "include", {"198.51.100.0/24"}, false);
+  included.ipv4_only = true;
+  Check(PrepareNetworkProtection(owner, included) && PromoteNetworkProtection(owner, kTunnel, included) &&
+        Permitted(excluded_v4) && !Permitted(excluded_v6) && DisableNetworkProtection(owner),
+        "IPv6 blocking also overrides the broad split inclusion bypass");
+
+  NetworkProtectionOptions amneziawg;
+  amneziawg.amneziawg = true;
+  amneziawg.amneziawg_ipv6 = true;
+  amneziawg.ipv4_only = true;
+  const wchar_t helper[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-amneziawg.exe";
+  const auto transport = From(helper, To("198.51.100.7", 51821, IPPROTO_UDP));
+  Check(DeclareNetworkProtectionEngineEndpoints(owner, {"198.51.100.7:51821"}, true) &&
+        PrepareNetworkProtection(owner, amneziawg) && PromoteNetworkProtection(owner, kTunnel, amneziawg) &&
+        Permitted(transport) && Permitted(tunnel_v4) && !Permitted(tunnel_v6),
+        "a dual-stack AmneziaWG profile uses its unchanged IPv4 endpoint and a blocked IPv6 tunnel");
+  SimulateCrash();
+  std::string restored_user;
+  bool bootstrap_ipv4_only = false;
+  Check(!Permitted(ipv6_packet) && RestoreNetworkProtection(&restored_user) && restored_user == user &&
+        NetworkProtectionBootstrapTunnelLuid(&bootstrap_ipv4_only) == 0 && bootstrap_ipv4_only &&
+        !Permitted(ipv6_packet) && !Permitted(ordinary_v4),
+        "the kill switch retains strict IPv6 packet filtering across runtime recovery");
+  auto next = NetworkProtectionOptions{};
+  next.ipv4_only = true;
+  const auto openvpn = NetworkProtectionOwner::open_vpn;
+  fail_commit_after = 1;
+  Check(!PrepareNetworkProtection(openvpn, next) && IsNetworkProtectionActive(openvpn) &&
+        !Permitted(ipv6_packet) && !Permitted(ordinary_v4),
+        "a failed kill-switch protocol handoff retains the strict persistent baseline");
+  fail_commit_after = -1;
+  Check(DisableNetworkProtection(openvpn) && active_filters.empty(),
+        "disconnect removes a retained IPv4-only policy");
 }
 
 // Per-application exceptions admit only what each process sends outside the
@@ -2416,6 +2536,7 @@ int main() {
   ForwardedTraffic();
   KillSwitchOffConfinement();
   TunnelLifetime();
+  Ipv4OnlyPolicy();
   ApplicationExceptions();
   WireGuardTunnelHost();
   DescriptorScope();

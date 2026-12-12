@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Haɗin AmneziaWG ya gaza. Duba hanyar sadarwa ko zaɓi wata ƙa’idar haɗi.",
   "Le profil AmneziaWG reçu est invalide.": "Bayanan haɗin AmneziaWG da aka karɓa ba su inganta ba.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Zaɓi uwar garken da wannan na’urar ke amfani da ita yanzu don ƙara AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Cire bayanan haɗin AmneziaWG na wannan na’urar kafin ka yi mata rajista da WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Zaɓi sabar da wannan na’urar ke amfani da ita a yanzu.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Wannan na’urar tana da bayanin martabar WireGuard da aka riga aka haɗa da wani maɓalli dabam.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Ba za a iya ƙara bayanin martabar WireGuard a kan wannan na’urar ba.",
+  "Cet appareil est géré par une configuration manuelle.": "Ana sarrafa wannan na’urar ta hanyar saitin da aka yi da hannu.",
+  "IPv4 uniquement": "IPv4 kawai",
+  "Bloque l’IPv6 pendant le VPN.": "Yana toshe IPv6 yayin da VPN ke aiki.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Babu uwar garken IPv4 ko DNS.",
+  "Réglage IPv4 illisible.": "Ba a iya karanta saitin IPv4."
 }

@@ -8,10 +8,10 @@ nouvelle connexion ou une déconnexion explicite. Il ne réutilise aucune
 ancienne exception d’interface tunnel. Le compte Windows propriétaire n’est
 restauré que si son tunnel avait été établi (voir « Poste partagé »).
 
-Sans kill switch, rien n’est persistant : la politique n’existe que pendant
-qu’un tunnel est établi, dans la session WFP dynamique du moteur, et
-disparaît avec ce tunnel ou avec le moteur (voir « Kill switch désactivé »).
-Un redémarrage ou un plantage ne laisse alors aucun blocage.
+Sans kill switch, la politique vit dans la session WFP dynamique du moteur.
+Le mode **IPv4 uniquement** peut bloquer l’IPv6 dès la préparation de la
+connexion (voir plus bas). Un redémarrage ou un plantage du moteur ne laisse
+alors aucun blocage.
 
 Pour rétablir l’accès réseau sans VPN, ouvrir FuzeVPN avec le même compte
 Windows et choisir **Déconnecter**. Fermer la fenêtre, quitter l’interface
@@ -22,10 +22,10 @@ doit être validée sur les versions Windows prises en charge.
 
 ## Déconnecter et quitter
 
-Seule une déconnexion explicite retire la protection : ni une erreur, ni un
-délai dépassé, ni une annulation qui échoue, ni la fermeture de la fenêtre ne
-le font. **Déconnecter** reste disponible pendant une connexion, une
-reconnexion automatique ou un renouvellement de certificat : l’opération en
+Avec le kill switch, la protection persiste après une erreur, un délai dépassé,
+une annulation qui échoue ou la fermeture de la fenêtre. **Déconnecter** reste
+disponible pendant une connexion, une reconnexion automatique ou un
+renouvellement de certificat. L’opération en
 cours est annulée, puis le tunnel est arrêté et la protection retirée.
 L’interface envoie d’abord `cancelConnect` au moteur par un canal séparé, que
 seul le compte propriétaire de la connexion (ou un administrateur élevé) peut
@@ -284,7 +284,7 @@ tunnel est établi, la politique est la même avec ou sans kill switch :
   bloquaient hors du tunnel l’est désormais. Elles n’installent plus de filtre
   propre.
 
-Sans kill switch :
+Sans kill switch et sans le mode **IPv4 uniquement** :
 
 - la préparation d’une connexion n’installe rien : le trafic sort sans VPN
   pendant la connexion et la reconnexion ;
@@ -311,6 +311,20 @@ Sans kill switch :
   suivant, le moteur retire cette ancienne politique avant d’accepter une
   requête ; un échec de ce retrait conserve le blocage et empêche le
   démarrage, comme toute restauration en échec.
+
+### IPv4 uniquement
+
+Le réglage **Paramètres → Sécurité → IPv4 uniquement** est désactivé par
+défaut et se modifie une fois déconnecté. Il s’applique à WireGuard, OpenVPN et
+AmneziaWG. Dès la préparation et pendant les reconnexions, WFP bloque l’IPv6
+y compris sur le tunnel, le réseau local, les exclusions du tunnel fractionné
+et le trafic transféré. Le blocage s’applique aussi sans kill switch.
+**Déconnecter** retire le filtre. Les destinations accessibles uniquement en
+IPv6 deviennent injoignables.
+
+WireGuard choisit un point de terminaison et des DNS IPv4 parmi ceux du profil
+et signale leur absence. OpenVPN et AmneziaWG utilisent déjà l’IPv4 pour le
+transport et les DNS.
 
 ## Trafic transféré : WSL2, Hyper-V, Docker, partage de connexion
 
@@ -543,6 +557,12 @@ Aucun pilote n’est nécessaire ; tout se fait dans le runtime privilégié
   avant l’écriture de la règle : un autre processus ne peut pas recevoir ces
   noms. La règle rejoint les règles de stratégie de groupe si elles existent,
   comme celles d’OpenVPN.
+- Les sockets du résolveur sont ouverts avec `WSA_FLAG_OVERLAPPED`. Le
+  résolveur peut répondre pendant que le fil d’écoute attend la requête
+  suivante. L’arrêt annule les opérations en attente afin que la déconnexion
+  aboutisse. Lorsque la politique par domaine est active, l’exception au
+  blocage DNS de boucle locale d’OpenVPN se limite au résolveur FuzeVPN à
+  `127.65.43.21:53`.
 - Le résolveur transmet la question aux serveurs DNS du VPN, par le tunnel,
   avec un identifiant aléatoire. Seules les adresses (A, AAAA, indications
   des enregistrements HTTPS/SVCB) du nom demandé ou de sa chaîne CNAME sont
@@ -567,6 +587,10 @@ Aucun pilote n’est nécessaire ; tout se fait dans le runtime privilégié
   Après un crash, le runtime suivant supprime la règle et les routes d’un
   propriétaire disparu (journal volatile ci-dessous). Un redémarrage de
   Windows efface la règle.
+
+Le journal natif consigne les étapes d’attachement du résolveur, d’écriture de
+la règle NRPT et d’arrêt. Les noms de domaine et le contenu des requêtes DNS
+sont exclus du journal.
 
 Limites :
 - Le routage reste par adresse IP : un site hébergé sur la même adresse qu’un
@@ -618,6 +642,15 @@ question suivante, et que l’arrêt met fin aux attentes en cours : des sockets
 ouverts sans `WSA_FLAG_OVERLAPPED` laissaient le résolveur sans réponse et
 empêchaient la déconnexion d’aboutir. Les règles NRPT, routes et filtres réels
 du résolveur relèvent de la validation en machine virtuelle.
+
+Sur la version DevTest 1.4.4 déjà essayée sur Insider, l’inclusion et
+l’exclusion de domaines ont fonctionné avec WireGuard. Les essais OpenVPN ont
+confirmé le blocage DNS de boucle locale dans les deux modes et le nettoyage
+à la déconnexion. La correction OpenVPN et le mode **IPv4 uniquement** sont
+encore à vérifier sur une machine virtuelle double pile. Pour **IPv4
+uniquement**, couvrir les trois protocoles, avec et sans kill switch, et
+vérifier l’accès IPv4, le blocage IPv6 pendant une reconnexion et le retour
+de l’IPv6 après **Déconnecter**.
 
 Les tests `network_filters`, `native_security` et `runtime_network_recovery`
 utilisent des adaptateurs Windows simulés. Ils couvrent la persistance après

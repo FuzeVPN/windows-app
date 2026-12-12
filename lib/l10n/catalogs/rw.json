@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Kwihuza na AmneziaWG byarananiranye. Reba niba umuyoboro ukora cyangwa uhitemo indi porotokole.",
   "Le profil AmneziaWG reçu est invalide.": "Umwirondoro wa AmneziaWG wakiriwe ntiwemewe.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Hitamo seriveri iki gikoresho gikoresha ubu kugira ngo wongereho AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Kuraho umwirondoro wa AmneziaWG w’iki gikoresho mbere yo kukandikisha kuri WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Hitamo seriveri iki gikoresho gikoresha ubu.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Iki gikoresho gisanzwe gifite umwirondoro wa WireGuard uhujwe n’urundi rufunguzo.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Umwirondoro wa WireGuard ntushobora kongerwa kuri iki gikoresho.",
+  "Cet appareil est géré par une configuration manuelle.": "Iki gikoresho gicungwa hifashishijwe igenamiterere ryakozwe n’intoki.",
+  "IPv4 uniquement": "IPv4 gusa",
+  "Bloque l’IPv6 pendant le VPN.": "Ihagarika IPv6 igihe VPN ikora.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Seriveri ya IPv4 cyangwa DNS ntiboneka.",
+  "Réglage IPv4 illisible.": "Igenamiterere rya IPv4 ntirishobora gusomwa."
 }

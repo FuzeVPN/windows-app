@@ -7,6 +7,7 @@
 #include "openvpn_connection_state.h"
 #include "openvpn_worker_completion.h"
 #include "openvpn_diagnostic_state.h"
+#include "split_tunnel_domain_diagnostics.h"
 #include "vpn_reconnect_binding.h"
 
 #include <algorithm>
@@ -652,8 +653,18 @@ class Client final : public openvpn::ClientAPI::OpenVPNClient,
   bool WorkerFailed() const noexcept { return worker_completion_.failed(); }
   template <typename Work>
   void RunWorker(Work&& work) noexcept {
+    fuzevpn::SplitTunnelDomainDiagnostics::Scope split_domain_scope(split_domain_diagnostics_);
     worker_completion_.Run(mutex_, condition_, std::forward<Work>(work),
         [this](const openvpn::ClientAPI::Status& status) { Complete(status); });
+  }
+  void FlushSplitDomainDiagnostics() noexcept {
+    try {
+      // An administrative release can stop another user's OpenVPN worker.
+      if (!diagnostic_user.empty() && ProtectedStoreUserId() == diagnostic_user)
+        split_domain_diagnostics_.Flush();
+    } catch (...) {
+      // Diagnostics cannot change the connection or cleanup result.
+    }
   }
 #ifdef FUZEVPN_OPENVPN_CORE_TEST_RUN_LOOP
   // Native test seam, defined only by windows/tests/openvpn_core_connect_test.cpp
@@ -682,6 +693,7 @@ class Client final : public openvpn::ClientAPI::OpenVPNClient,
   fuzevpn::OpenVpnConnectionState connection_;
   NetworkProtectionOptions protection_;
   fuzevpn::SplitTunnelDomainSession split_domains_;
+  fuzevpn::SplitTunnelDomainDiagnostics split_domain_diagnostics_;
   std::uint64_t interface_luid_ = 0;
   fuzevpn::OpenVpnWorkerCompletion worker_completion_;
 };
@@ -692,6 +704,7 @@ std::shared_ptr<openvpn::Win::CommandControl> pending_cleanup;
 
 bool Stop() {
   ++diagnostic_generation;
+  if (client) client->FlushSplitDomainDiagnostics();
   // Every stop, including a failed attempt's, takes the resolver off the
   // adapter first: inclusion routes left on it would block its reuse.
   fuzevpn::DetachSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
@@ -701,6 +714,7 @@ bool Stop() {
     // A native/driver call can ignore cooperative cancellation. Preserve the
     // worker and Client until completion; never detach a user of Client memory.
     if (!client || !client->WaitForCompletion(std::chrono::seconds(20))) {
+      if (client) client->FlushSplitDomainDiagnostics();
       diagnostic_cleanup_failed = true;
       SetFailure("openvpn_stop_timeout");
       return false;
@@ -709,6 +723,7 @@ bool Stop() {
   }
   // Destruction and retries share one cleanup budget. A later Stop call gets a
   // fresh bounded attempt while failed actions continue to retain protection.
+  if (client) client->FlushSplitDomainDiagnostics();
   const auto cleanup_started = GetTickCount64();
   openvpn::Win::ScopedCommandControl command_scope(commands.get());
   openvpn::Win::ScopedCommandCleanup cleanup_scope;
@@ -789,7 +804,7 @@ fuzevpn::SplitTunnelDomainSession SplitDomainSession(const OpenVpnActivationInpu
   session.policy = a.protection.split;
   session.vpn_dns = a.dns;
   session.endpoints = {a.endpoint};
-  session.tunnel_ipv6 = a.ipv6_enabled;
+  session.tunnel_ipv6 = a.ipv6_enabled && !a.protection.ipv4_only;
   return session;
 }
 
@@ -821,6 +836,7 @@ class CoreConnectAttempt final {
   bool WaitConnected(bool* cancelled) {
     const bool connected = client->Wait(cancelled);
     engine_connect_ms_ = GetTickCount64() - engine_started_;
+    client->FlushSplitDomainDiagnostics();
     return connected;
   }
   bool WorkerFailed() { return client->WorkerFailed(); }
@@ -1020,6 +1036,15 @@ bool CoreConnectAttempt::StartAttempt() {
   Erase(&config.content);
   if (eval.error || !eval.autologin) { client.reset(); return false; }
   Client* const connecting_client = client.get();
+  const auto& split = a_.protection.split;
+  if (split.active() && !split.domains.empty()) {
+    IN_ADDR resolver{};
+    if (InetPtonW(AF_INET, fuzevpn::kSplitTunnelResolverAddress, &resolver) != 1) {
+      client.reset();
+      return false;
+    }
+    connecting_client->commands->split_dns_loopback_ipv4 = ntohl(resolver.s_addr);
+  }
   connecting_client->commands->activation_network = std::move(network_contract_);
   connecting_client->commands->connection_deadline = GetTickCount64() + 25000;
   // Engine timing includes transport, tunnel setup and WFP promotion, but not
@@ -1062,7 +1087,7 @@ bool OpenVpnCoreConnect(const OpenVpnActivationInput& activation) {
   std::lock_guard<std::mutex> lock(core_mutex);
   return ConnectLocked(activation);
 }
-bool OpenVpnCoreReconnect(bool* cache_available) {
+bool OpenVpnCoreReconnect(bool* cache_available, std::optional<bool> ipv4_only) {
   std::lock_guard<std::mutex> lock(core_mutex);
   *cache_available = false;
   Identity identity;
@@ -1079,6 +1104,7 @@ bool OpenVpnCoreReconnect(bool* cache_available) {
   *cache_available = true;
   // Copy before ConnectLocked replaces the cache after successful connection.
   ReconnectCache candidate = *reconnect_cache;
+  if (ipv4_only.has_value()) candidate.activation.protection.ipv4_only = *ipv4_only;
   return ConnectLocked(candidate.activation);
 }
 std::string OpenVpnCoreFailureCode() { std::lock_guard<std::mutex> lock(failure_mutex); return failure_code; }

@@ -89,6 +89,7 @@ class SecureStore {
   static const _favoriteLocations = 'favorite_locations';
   static const _recentLocations = 'recent_locations';
   static const _securitySettings = 'security_settings';
+  static const _ipv4Only = 'ipv4_only';
   static const _splitTunnelSettings = 'split_tunnel_settings';
   static const _currentDeviceId = 'current_device_id';
   static const _migrationId = 'location_migration_id';
@@ -210,6 +211,15 @@ class SecureStore {
 
   Future<void> saveSecuritySettings(SecuritySettings value) =>
       _write(_securitySettings, value.toStorageValue());
+
+  Future<bool> ipv4Only() async => switch (await _read(_ipv4Only)) {
+    'true' => true,
+    null || 'false' => false,
+    _ => throw const FormatException('Réglage IPv4 illisible.'),
+  };
+
+  Future<void> saveIpv4Only(bool value) =>
+      _write(_ipv4Only, value ? 'true' : 'false');
 
   /// Absent means never configured: split tunneling stays off. A present
   /// but unreadable record is an error, never silently replaced.

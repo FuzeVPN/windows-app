@@ -294,6 +294,9 @@ class _CancelApi extends ApiClient {
 }
 
 class _CancelStore extends SecureStore {
+  @override
+  Future<bool> ipv4Only() async => false;
+
   _CancelStore({
     required this.protocol,
     required this.killSwitchSetting,

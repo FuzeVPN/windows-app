@@ -13,15 +13,18 @@ class WireGuardBridge {
   bool _killSwitch = true;
   bool _dnsProtection = true;
   bool _webRtcProtection = true;
+  bool _ipv4Only = false;
 
   void configureNetworkProtection({
     required bool killSwitch,
     required bool dnsProtection,
     required bool webRtcProtection,
+    bool ipv4Only = false,
   }) {
     _killSwitch = killSwitch;
     _dnsProtection = dnsProtection;
     _webRtcProtection = webRtcProtection;
+    _ipv4Only = ipv4Only;
   }
 
   /// Split-tunnel arguments sent with both prepare and connect calls.
@@ -116,6 +119,7 @@ class WireGuardBridge {
         'killSwitch': _killSwitch,
         'dnsProtection': _dnsProtection,
         'webRtcProtection': _webRtcProtection,
+        'ipv4Only': _ipv4Only,
         ..._splitTunnel,
       });
 
@@ -124,12 +128,14 @@ class WireGuardBridge {
         'killSwitch': _killSwitch,
         'dnsProtection': _dnsProtection,
         'webRtcProtection': _webRtcProtection,
+        'ipv4Only': _ipv4Only,
       });
 
   /// Reuses the last native configuration without a control-plane request.
   /// False means no configuration is available; failures remain exceptions.
   Future<bool> reconnect() async =>
-      await _channel.invokeMethod<bool>('reconnect') ?? false;
+      await _channel.invokeMethod<bool>('reconnect', {'ipv4Only': _ipv4Only}) ??
+      false;
 
   /// Included split-tunnel ranges the last successful [connect] could not
   /// route (no IPv6 in the tunnel, M9): the service keeps them blocked
@@ -149,6 +155,7 @@ class WireGuardBridge {
       'killSwitch': _killSwitch,
       'dnsProtection': _dnsProtection,
       'webRtcProtection': _webRtcProtection,
+      'ipv4Only': _ipv4Only,
       ..._splitTunnel,
       ...?configuration.serverAuthorization?.channelArguments,
     });
@@ -164,6 +171,7 @@ class WireGuardBridge {
     'killSwitch': _killSwitch,
     'dnsProtection': _dnsProtection,
     'webRtcProtection': _webRtcProtection,
+    'ipv4Only': _ipv4Only,
   });
 
   Future<void> disconnect() => _channel.invokeMethod('disconnect');

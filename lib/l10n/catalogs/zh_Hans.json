@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "AmneziaWG 连接失败。请检查网络或选择其他协议。",
   "Le profil AmneziaWG reçu est invalide.": "收到的 AmneziaWG 配置文件无效。",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "选择此设备当前使用的服务器以添加 AmneziaWG。",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "请先移除此设备的 AmneziaWG 配置文件，再用 WireGuard 注册此设备。"
+  "Sélectionnez le serveur actuel de cet appareil.": "请选择此设备当前使用的服务器。",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "此设备已有一个与其他密钥关联的 WireGuard 配置文件。",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "无法将 WireGuard 配置文件添加到此设备。",
+  "Cet appareil est géré par une configuration manuelle.": "此设备通过手动配置进行管理。",
+  "IPv4 uniquement": "仅使用 IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "在 VPN 运行期间阻止 IPv6 流量。",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard：IPv4 服务器或 DNS 不可用。",
+  "Réglage IPv4 illisible.": "无法读取 IPv4 设置。"
 }

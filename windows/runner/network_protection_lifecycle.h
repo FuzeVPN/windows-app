@@ -16,6 +16,7 @@ inline bool SameNetworkProtectionOptions(
          left.web_rtc_protection == right.web_rtc_protection &&
          left.amneziawg == right.amneziawg &&
          left.amneziawg_ipv6 == right.amneziawg_ipv6 &&
+         left.ipv4_only == right.ipv4_only &&
          fuzevpn::SameSplitTunnelPolicy(left.split, right.split);
 }
 
@@ -28,8 +29,10 @@ inline bool SameNetworkProtectionOptions(
 //   dynamic session, normally starts once a tunnel is promoted and disappears
 //   with that session (runtime exit or crash) or with the tunnel (Disconnect,
 //   the next connection attempt, or the tunnel interface removed or its link
-//   down: network_protection.cpp watches it). AmneziaWG starts this dynamic
-//   policy during preparation to contain IPv6 before setting up its routes.
+//   down: network_protection.cpp watches it). AmneziaWG and IPv4-only
+//   connections start their dynamic policy during preparation. IPv4-only
+//   connections return to a prepared policy if the interface disappears so
+//   IPv6 stays blocked through retries, until the policy is released.
 //   This policy never cuts the network after a reboot or runtime crash.
 // While a tunnel is up, IPv4, IPv6 and forwarded traffic are confined to the
 // tunnel whatever the kill switch (TunnelVision, DHCP option 121, on-link
@@ -45,6 +48,7 @@ struct NetworkProtectionFilterPlan {
   bool permit_tunnel;
   bool block_ipv4;
   bool block_ipv6;
+  bool block_all_ipv6;
   bool block_forwarding;
   bool boot_time_blocks;
 };
@@ -59,7 +63,8 @@ inline NetworkProtectionFilterPlan BuildNetworkProtectionFilterPlan(
       false,
       !prepared,
       confine,
-      true,
+      confine || !options.ipv4_only,
+      options.ipv4_only,
       confine,
       options.kill_switch,
   };
@@ -78,7 +83,8 @@ class NetworkProtectionLifecycle {
 
   bool CanPromote(NetworkProtectionOwner owner,
                   const NetworkProtectionOptions& options) const {
-    return (!options.kill_switch && !options.amneziawg) ||
+    return (!options.kill_switch && !options.amneziawg && !options.ipv4_only &&
+            !options_.ipv4_only) ||
            (phase_ != NetworkProtectionPhase::inactive && owner_ == owner &&
             SameNetworkProtectionOptions(options_, options));
   }

@@ -165,6 +165,7 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
   using Kind = ProtocolReader::FieldKind;
   constexpr Field protection[] = {
       {"killSwitch", Kind::boolean, false, 0},
+      {"ipv4Only", Kind::boolean, false, 0},
       {"dnsProtection", Kind::boolean, false, 0},
       {"webRtcProtection", Kind::boolean, false, 0},
       {"splitTunnelMode", Kind::text, false, 16},
@@ -176,6 +177,7 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
   constexpr Field optional_account[] = {{"accountId", Kind::text, false, 128}};
   constexpr Field amneziawg_protection[] = {
       {"killSwitch", Kind::boolean, false, 0},
+      {"ipv4Only", Kind::boolean, false, 0},
       {"dnsProtection", Kind::boolean, false, 0},
       {"webRtcProtection", Kind::boolean, false, 0},
   };
@@ -192,6 +194,7 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"persistentKeepaliveSeconds", Kind::integer, true, 0},
       {"parameters", Kind::amneziawg_parameters, true, 0},
       {"killSwitch", Kind::boolean, false, 0},
+      {"ipv4Only", Kind::boolean, false, 0},
       {"dnsProtection", Kind::boolean, false, 0},
       {"webRtcProtection", Kind::boolean, false, 0},
   };
@@ -208,6 +211,7 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"dns", Kind::text_list, true, 128, 16},
       {"allowedIps", Kind::text_list, true, 128, 256},
       {"killSwitch", Kind::boolean, false, 0},
+      {"ipv4Only", Kind::boolean, false, 0},
       {"dnsProtection", Kind::boolean, false, 0},
       {"webRtcProtection", Kind::boolean, false, 0},
       {"splitTunnelMode", Kind::text, false, 16},
@@ -233,6 +237,7 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"ciphers", Kind::text_list, true, 128, 16},
       {"ipv6Enabled", Kind::boolean, false, 0},
       {"killSwitch", Kind::boolean, false, 0},
+      {"ipv4Only", Kind::boolean, false, 0},
       {"dnsProtection", Kind::boolean, false, 0},
       {"webRtcProtection", Kind::boolean, false, 0},
       {"splitTunnelMode", Kind::text, false, 16},
@@ -266,6 +271,12 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
     valid = reader.Arguments(wireguard, std::size(wireguard));
   } else if (method == "openvpn.importAndConnect") {
     valid = reader.Arguments(openvpn, std::size(openvpn));
+  } else if (method == "wireguard.reconnect" || method == "openvpn.reconnect") {
+    constexpr Field reconnect[] = {{"ipv4Only", Kind::boolean, false, 0}};
+    auto without_arguments = reader;
+    valid = without_arguments.Null();
+    if (valid) reader = without_arguments;
+    else valid = reader.Arguments(reconnect, std::size(reconnect));
   } else if (method == "broker.shutdown" || method == "diagnostics.collectSnapshot" ||
              // Stop-only: disconnects both protocols and releases ownership.
              method == "broker.releaseRuntime" ||
@@ -280,7 +291,6 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
              method == "wireguard.trafficStatistics" ||
              method == "openvpn.trafficStatistics" ||
              method == "wireguard.resolveApiAddresses" ||
-             method == "wireguard.reconnect" || method == "openvpn.reconnect" ||
              method == "wireguard.disconnect" || method == "openvpn.disconnect" ||
              method == "wireguard.suspendForMigration" ||
              method == "openvpn.suspendForMigration" ||

@@ -391,6 +391,9 @@ class AppController extends ChangeNotifier {
   bool get webRtcProtectionEnabled => _preferences.webRtcProtectionEnabled;
   set webRtcProtectionEnabled(bool value) =>
       _preferences.webRtcProtectionEnabled = value;
+  bool get ipv4OnlyEnabled => _preferences.ipv4OnlyEnabled;
+  bool get _preparesConnectionNetworkProtection =>
+      killSwitchEnabled || ipv4OnlyEnabled;
   bool get automaticReconnectEnabled => _preferences.automaticReconnectEnabled;
   set automaticReconnectEnabled(bool value) =>
       _preferences.automaticReconnectEnabled = value;
@@ -412,7 +415,8 @@ class AppController extends ChangeNotifier {
   List<String> get recentLocationIds => _preferences.recentLocationIds;
   set recentLocationIds(List<String> value) =>
       _preferences.recentLocationIds = value;
-  String? get securitySettingsError => _preferences.securitySettingsError;
+  String? get securitySettingsError =>
+      _preferences.securitySettingsError ?? _preferences.ipv4OnlySettingsError;
   set securitySettingsError(String? value) =>
       _preferences.securitySettingsError = value;
   String? get splitTunnelSettingsError => _preferences.splitTunnelSettingsError;
@@ -872,7 +876,11 @@ class AppController extends ChangeNotifier {
     Completer<void> completion,
   ) async {
     try {
-      await action(operationId);
+      try {
+        await action(operationId);
+      } finally {
+        await _releaseIdleIpv4OnlyProtection(operationId: operationId);
+      }
       if (!completion.isCompleted) completion.complete();
     } catch (error, stackTrace) {
       if (!completion.isCompleted) completion.completeError(error, stackTrace);
@@ -892,6 +900,44 @@ class AppController extends ChangeNotifier {
         }
       }
       if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> _releaseIdleIpv4OnlyProtection({
+    required int operationId,
+  }) async {
+    final owner = _retainedProtectionProtocol;
+    if (owner == null ||
+        !ipv4OnlyEnabled ||
+        killSwitchEnabled ||
+        vpnStatus == VpnStatus.connected ||
+        _retainedProtectionBlocksTraffic ||
+        _retainedProtectionRuntimeAbsent ||
+        runtimeOwnedByAnotherUser ||
+        _disconnectUnconfirmed ||
+        _stopRequest != null ||
+        _automaticReconnectTimer != null ||
+        _migration.reconnectProtocol != null ||
+        !_acceptConnectionOperation(operationId)) {
+      return;
+    }
+    // Keep the prepared filter across protocol fallback and retries. Only a
+    // completed command with no pending replacement can release it here.
+    final cancelled = _connectCancelled(operationId);
+    final partialMessage = errorMessage == _partialProtectionMessage;
+    try {
+      await _disconnectActiveTunnel();
+      if (!_acceptConnectionOperation(operationId)) return;
+      if (cancelled) {
+        _markNativeDisconnected(operationId: operationId);
+      } else if (partialMessage) {
+        errorMessage = 'La connexion VPN s’est interrompue.';
+      }
+    } catch (_) {
+      if (!_acceptConnectionOperation(operationId)) return;
+      _retainedProtectionProtocol = owner;
+      _disconnectUnconfirmed = true;
+      errorMessage = _unknownProtectionMessage;
     }
   }
 
@@ -1463,6 +1509,8 @@ class AppController extends ChangeNotifier {
         ? _otherSessionMessage
         : fullyBlocked
         ? message ?? 'La connexion VPN a échoué. Le kill switch bloque toujours le trafic réseau.'
+        : ipv4OnlyEnabled && !killSwitchEnabled && errorMessage != null
+        ? errorMessage
         : _partialProtectionMessage;
     if (endpointResolutionFailed && !runtimeOwnedByAnotherUser) {
       errorMessage = fullyBlocked
@@ -1479,6 +1527,11 @@ class AppController extends ChangeNotifier {
         failure?.operationId == operationId &&
         failure?.code == connectionCancelledCode) {
       errorMessage = connectionCancelledBlockedMessage;
+    }
+    if (!runtimeOwnedByAnotherUser &&
+        failure?.operationId == operationId &&
+        failure?.code == 'wireguard_ipv4_unavailable') {
+      errorMessage = _wireGuardPlatformErrorMessage(failure!.code);
     }
     if (!runtimeOwnedByAnotherUser &&
         failure?.operationId == operationId &&
@@ -2800,7 +2853,7 @@ class AppController extends ChangeNotifier {
     VpnProtocol protocol, {
     int? operationId,
   }) async {
-    if (!killSwitchEnabled) return true;
+    if (!_preparesConnectionNetworkProtection) return true;
     final area = protocol.diagnosticArea;
     await DiagnosticLog.record(
       area: area,
@@ -2813,9 +2866,7 @@ class AppController extends ChangeNotifier {
         VpnProtocol.amneziaWg => _wireguard.prepareAmneziaWgConnection(),
       };
       if (!_acceptConnectionOperation(operationId)) return false;
-      if (killSwitchEnabled) {
-        _retainedProtectionProtocol = protocol;
-      }
+      _retainedProtectionProtocol = protocol;
       await DiagnosticLog.record(
         area: area,
         event: 'network_protection_prepare_succeeded',
@@ -2857,8 +2908,11 @@ class AppController extends ChangeNotifier {
         stage: 'network_protection_prepare',
         error: error,
       );
-      const failure =
-          'Windows n’a pas pu préparer le kill switch avant la connexion VPN.';
+      final failure = killSwitchEnabled
+          ? 'Windows n’a pas pu préparer le kill switch avant la connexion VPN.'
+          : protocol.nativeOwner == VpnProtocol.wireGuard
+          ? 'Windows n’a pas pu préparer ou finaliser la protection réseau WireGuard.'
+          : 'Windows n’a pas pu préparer ou finaliser la protection réseau OpenVPN.';
       errorMessage = failure;
       final retained = await _restoreRetainedNetworkProtection(
         operationId: operationId,
@@ -2888,6 +2942,7 @@ class AppController extends ChangeNotifier {
     bool? killSwitch,
     bool? dnsProtection,
     bool? webRtcProtection,
+    bool? ipv4Only,
     bool? automaticReconnect,
     bool requiresDisconnectedTunnel = false,
   }) {
@@ -2896,6 +2951,7 @@ class AppController extends ChangeNotifier {
       killSwitch: killSwitch,
       dnsProtection: dnsProtection,
       webRtcProtection: webRtcProtection,
+      ipv4Only: ipv4Only,
       automaticReconnect: automaticReconnect,
       mayStart: () => _canWritePreferences,
       mayCommit: () =>
@@ -2922,6 +2978,11 @@ class AppController extends ChangeNotifier {
         webRtcProtection: value,
         requiresDisconnectedTunnel: true,
       );
+
+  Future<void> setIpv4Only(bool value) => _persistSecuritySettingsChange(
+    ipv4Only: value,
+    requiresDisconnectedTunnel: true,
+  );
 
   Future<void> setAutomaticReconnect(bool value) =>
       _persistSecuritySettingsChange(automaticReconnect: value);
@@ -3161,7 +3222,19 @@ class AppController extends ChangeNotifier {
         } else {
           final protectionNow = await _networkProtectionOwner();
           if (!_acceptConnectionOperation(operationId)) return;
-          if (protectionBeforeReconnect != null || protectionNow != null) {
+          final protectionStatus =
+              _nativeProtectionStates[protectionNow?.nativeOwner];
+          final ipv4OnlyPrepared =
+              ipv4OnlyEnabled &&
+              !killSwitchEnabled &&
+              protectionNow?.nativeOwner == protocol.nativeOwner &&
+              protectionStatus != null &&
+              protectionStatus.active &&
+              !protectionStatus.killSwitch &&
+              !protectionStatus.runtimeAbsent &&
+              protectionStatus.phase == 'prepared';
+          if (!ipv4OnlyPrepared &&
+              (protectionBeforeReconnect != null || protectionNow != null)) {
             _retainedProtectionProtocol =
                 protectionNow ?? protectionBeforeReconnect;
             _transitionConnection(
@@ -3178,17 +3251,20 @@ class AppController extends ChangeNotifier {
                 : _partialProtectionMessage;
             return;
           }
-          // Missing/failed status reads are not permission to send API traffic.
-          final protectionStates = await Future.wait([
-            _safe<bool>(_wireguard.isNetworkProtectionActive()),
-            _safe<bool>(_openVpn.isNetworkProtectionActive()),
-          ]);
-          if (!_acceptConnectionOperation(operationId)) return;
-          if (protectionStates.any((active) => active != false)) {
-            _disconnectUnconfirmed = true;
-            _transitionConnection(operationId, VpnStatus.error);
-            errorMessage = 'L’état de la protection réseau ne peut pas être confirmé. Déconnectez-vous avant de réessayer.';
-            return;
+          // A verified IPv4-only preparation can remain in place while the
+          // control plane supplies a replacement for the missing cache.
+          if (!ipv4OnlyPrepared) {
+            final protectionStates = await Future.wait([
+              _safe<bool>(_wireguard.isNetworkProtectionActive()),
+              _safe<bool>(_openVpn.isNetworkProtectionActive()),
+            ]);
+            if (!_acceptConnectionOperation(operationId)) return;
+            if (protectionStates.any((active) => active != false)) {
+              _disconnectUnconfirmed = true;
+              _transitionConnection(operationId, VpnStatus.error);
+              errorMessage = _unknownProtectionMessage;
+              return;
+            }
           }
           _transitionConnection(operationId, VpnStatus.disconnected);
           _transitionConnection(operationId, VpnStatus.preparing);
@@ -3281,6 +3357,12 @@ class AppController extends ChangeNotifier {
       if (vpnStatus == VpnStatus.connected) {
         _automaticReconnectIntent = null;
         errorMessage = null;
+      } else if (error is PlatformException &&
+          error.code == 'wireguard_ipv4_unavailable') {
+        if (vpnStatus != VpnStatus.blocked) {
+          _transitionConnection(operationId, VpnStatus.error);
+        }
+        errorMessage = _wireGuardPlatformErrorMessage(error.code);
       } else if (vpnStatus == VpnStatus.blocked) {
         errorMessage = 'La reconnexion automatique a échoué. Le kill switch bloque toujours le trafic réseau.';
       } else {
@@ -4295,19 +4377,26 @@ class AppController extends ChangeNotifier {
       );
       return;
     }
-    if (vpnProtocol == VpnProtocol.wireGuard &&
-        currentDeviceHasAmneziaWgProfile &&
-        _deviceRegistry.current?.hasWireGuardProfile != true) {
-      await refreshDevices();
-      if (!_acceptConnectionOperation(operationId)) return;
-      if (currentDeviceHasAmneziaWgProfile &&
-          _deviceRegistry.current?.hasWireGuardProfile != true) {
+    final device = _deviceRegistry.current;
+    final wireGuardAttachmentDeviceId =
+        vpnProtocol == VpnProtocol.wireGuard &&
+            (currentDeviceHasAmneziaWgProfile ||
+                device?.hasAmneziaWgProfile == true)
+        ? currentDeviceId
+        : null;
+    if (wireGuardAttachmentDeviceId != null) {
+      final deviceLocation = device?.location ?? realDeviceLocation;
+      if (deviceLocation?.id != _requestedLocation!.id) {
+        final message = deviceLocation == null
+            ? 'Impossible de vérifier l’emplacement de cet appareil.'
+            : 'Sélectionnez le serveur actuel de cet appareil.';
         _transitionConnection(operationId, VpnStatus.error);
-        errorMessage = 'Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.';
         await _restoreRetainedNetworkProtection(
           operationId: operationId,
-          message: errorMessage,
+          message: message,
         );
+        if (!_acceptConnectionOperation(operationId)) return;
+        errorMessage = message;
         notifyListeners();
         return;
       }
@@ -4378,6 +4467,7 @@ class AppController extends ChangeNotifier {
         await _enrollAndConnect(
           token,
           identityWasReset: identityWasReset,
+          attachmentDeviceId: wireGuardAttachmentDeviceId,
           operationId: operationId,
         );
         if (automaticAttempt &&
@@ -4442,7 +4532,12 @@ class AppController extends ChangeNotifier {
           vpnStatus != VpnStatus.connected) {
         await _restoreRetainedNetworkProtection(
           operationId: operationId,
-          message: vpnProtocol == VpnProtocol.amneziaWg ? errorMessage : null,
+          message:
+              vpnProtocol == VpnProtocol.amneziaWg ||
+                  (vpnProtocol == VpnProtocol.wireGuard &&
+                      wireGuardAttachmentDeviceId != null)
+              ? errorMessage
+              : null,
         );
       }
     } on PlatformException catch (error) {
@@ -4503,6 +4598,7 @@ class AppController extends ChangeNotifier {
   Future<void> _enrollAndConnect(
     String token, {
     required bool identityWasReset,
+    String? attachmentDeviceId,
     bool allowOpenVpnProfileRelease = true,
     int? operationId,
   }) async {
@@ -4530,6 +4626,7 @@ class AppController extends ChangeNotifier {
       final registration = await _registerDevice(
         token: token,
         publicKey: publicKey,
+        attachmentDeviceId: attachmentDeviceId,
         operationId: operationId,
       );
       if (registration == null) return;
@@ -4581,7 +4678,8 @@ class AppController extends ChangeNotifier {
       );
     } on ApiException catch (error) {
       if (!_acceptConnectionOperation(operationId)) return;
-      if (allowOpenVpnProfileRelease &&
+      if (attachmentDeviceId == null &&
+          allowOpenVpnProfileRelease &&
           error.statusCode == HttpStatus.conflict &&
           error.errorCode == 'device_location_locked') {
         await _refreshCurrentAmneziaWgProfile(token);
@@ -4621,10 +4719,12 @@ class AppController extends ChangeNotifier {
           !identityWasReset) {
         if (await _recreateWireGuardIdentityForRecovery(
           operationId: operationId,
+          preserveDeviceBinding: attachmentDeviceId != null,
         )) {
           await _enrollAndConnect(
             token,
             identityWasReset: true,
+            attachmentDeviceId: attachmentDeviceId,
             operationId: operationId,
           );
           return;
@@ -4634,6 +4734,7 @@ class AppController extends ChangeNotifier {
       await _handleDeviceEnrollmentError(
         error,
         identityWasReset: identityWasReset,
+        attachingWireGuardProfile: attachmentDeviceId != null,
         operationId: operationId,
       );
     } on PlatformException catch (error) {
@@ -4669,7 +4770,7 @@ class AppController extends ChangeNotifier {
           error.code != 'runtime_owned_by_another_user';
       _transitionConnection(operationId, VpnStatus.error);
       errorMessage = _wireGuardPlatformErrorMessage(error.code);
-      if (error.code == 'key_unavailable') {
+      if (error.code == 'key_unavailable' && attachmentDeviceId == null) {
         deviceEnrollmentIssue = _localIdentityUnavailableIssue;
       }
     } catch (_) {
@@ -4697,7 +4798,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> _recreateWireGuardIdentityForRecovery({int? operationId}) async {
+  Future<bool> _recreateWireGuardIdentityForRecovery({
+    int? operationId,
+    bool preserveDeviceBinding = false,
+  }) async {
     if (!_acceptConnectionOperation(operationId) || profile == null) {
       return false;
     }
@@ -4709,7 +4813,7 @@ class AppController extends ChangeNotifier {
     try {
       await _wireguard.recreateIdentityForAccount(profile!.userId);
       if (!_acceptConnectionOperation(operationId)) return false;
-      await _forgetCurrentDeviceBinding();
+      if (!preserveDeviceBinding) await _forgetCurrentDeviceBinding();
       await DiagnosticLog.record(
         area: 'wireguard',
         event: 'identity_reset_completed',
@@ -4791,6 +4895,7 @@ class AppController extends ChangeNotifier {
   _registerDevice({
     required String token,
     required String publicKey,
+    String? attachmentDeviceId,
     int? operationId,
   }) async {
     final epoch = _session.epoch;
@@ -4799,6 +4904,27 @@ class AppController extends ChangeNotifier {
         _isCurrentSession(epoch, userId) &&
         _acceptConnectionOperation(operationId);
     if (!current()) return null;
+    if (attachmentDeviceId != null) {
+      void verifyDeviceBinding() {
+        if (currentDeviceId != attachmentDeviceId) {
+          throw const ApiException(
+            statusCode: HttpStatus.notFound,
+            errorCode: 'not_found',
+          );
+        }
+      }
+
+      verifyDeviceBinding();
+      // The server holds the location and IP families of this device.
+      final configuration = await _api.attachWireGuardProfile(
+        token: token,
+        deviceId: attachmentDeviceId,
+        publicKey: publicKey,
+      );
+      if (!current()) return null;
+      verifyDeviceBinding();
+      return (configuration: configuration, requestedDualStack: false);
+    }
     final target = _requestedLocation!;
     final requestDualStack =
         (currentDeviceId == null || currentDeviceId!.isEmpty) &&
@@ -4966,7 +5092,7 @@ class AppController extends ChangeNotifier {
     // Automatic WireGuard fallback changes the WFP owner before any OpenVPN
     // control-plane request. The native swap keeps all non-FuzeVPN traffic
     // blocked while this process obtains the replacement activation profile.
-    if (killSwitchEnabled &&
+    if (_preparesConnectionNetworkProtection &&
         _retainedProtectionProtocol != VpnProtocol.openVpn &&
         !await _prepareConnectionNetworkProtection(
           VpnProtocol.openVpn,
@@ -5768,7 +5894,7 @@ class AppController extends ChangeNotifier {
     )) {
       return false;
     }
-    if (killSwitchEnabled) {
+    if (_preparesConnectionNetworkProtection) {
       if (protocolToStop?.nativeOwner == VpnProtocol.wireGuard) {
         await _disconnectProtocol(protocolToStop!);
       } else if (protocolToStop == VpnProtocol.openVpn) {
@@ -6073,6 +6199,7 @@ class AppController extends ChangeNotifier {
   Future<void> _handleDeviceEnrollmentError(
     ApiException error, {
     required bool identityWasReset,
+    bool attachingWireGuardProfile = false,
     int? operationId,
   }) async {
     if (!_transitionConnection(operationId, VpnStatus.error)) return;
@@ -6089,6 +6216,30 @@ class AppController extends ChangeNotifier {
       deviceEnrollmentIssue = null;
       errorMessage = localMessage;
       return;
+    }
+    if (attachingWireGuardProfile) {
+      final message = switch (error.errorCode) {
+        'wireguard_profile_exists' => 'Cet appareil possède déjà un profil WireGuard associé à une autre clé.',
+        'device_location_locked' || 'location_migration_pending' => 'Le changement de serveur est en cours. Réessayez dans quelques instants.',
+        'manual_configuration_managed' =>
+          'Cet appareil est géré par une configuration manuelle.',
+        'device_identity_revoked' => _wireGuardPlatformErrorMessage(
+          'key_unavailable',
+        ),
+        'not_found' || 'device_limit' =>
+          'Le profil WireGuard ne peut pas être ajouté à cet appareil.',
+        _ when error.observedHttpStatus == HttpStatus.notFound =>
+          'Le profil WireGuard ne peut pas être ajouté à cet appareil.',
+        _ => null,
+      };
+      if (message != null) {
+        deviceEnrollmentIssue = DeviceEnrollmentIssue(
+          kind: DeviceEnrollmentIssueKind.unknown,
+          title: 'Connexion impossible',
+          message: message,
+        );
+        return;
+      }
     }
     final capacityIssue = _locationCapacityIssue(error);
     if (capacityIssue != null) {

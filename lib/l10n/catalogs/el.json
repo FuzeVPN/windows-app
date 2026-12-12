@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "Η σύνδεση AmneziaWG απέτυχε. Ελέγξτε το δίκτυο ή επιλέξτε άλλο πρωτόκολλο.",
   "Le profil AmneziaWG reçu est invalide.": "Το προφίλ AmneziaWG που ελήφθη δεν είναι έγκυρο.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Επιλέξτε τον διακομιστή που χρησιμοποιεί τώρα η συσκευή για να προσθέσετε το AmneziaWG.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Αφαιρέστε το προφίλ AmneziaWG της συσκευής προτού την καταχωρίσετε με το WireGuard."
+  "Sélectionnez le serveur actuel de cet appareil.": "Επιλέξτε τον τρέχοντα διακομιστή αυτής της συσκευής.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Αυτή η συσκευή έχει ήδη ένα προφίλ WireGuard που συσχετίζεται με άλλο κλειδί.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Δεν είναι δυνατή η προσθήκη του προφίλ WireGuard σε αυτή τη συσκευή.",
+  "Cet appareil est géré par une configuration manuelle.": "Η διαχείριση αυτής της συσκευής γίνεται μέσω μη αυτόματης διαμόρφωσης.",
+  "IPv4 uniquement": "Μόνο IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "Αποκλείει το IPv6 όσο είναι ενεργό το VPN.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Ο διακομιστής IPv4 ή το DNS δεν είναι διαθέσιμο.",
+  "Réglage IPv4 illisible.": "Δεν ήταν δυνατή η ανάγνωση της ρύθμισης IPv4."
 }

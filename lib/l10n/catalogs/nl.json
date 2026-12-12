@@ -939,5 +939,12 @@
   "La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.": "De AmneziaWG-verbinding is mislukt. Controleer het netwerk of kies een ander protocol.",
   "Le profil AmneziaWG reçu est invalide.": "Het ontvangen AmneziaWG-profiel is ongeldig.",
   "Sélectionnez le serveur actuel de cet appareil pour ajouter AmneziaWG.": "Selecteer de huidige server van dit apparaat om AmneziaWG toe te voegen.",
-  "Retirez le profil AmneziaWG de cet appareil avant de l’inscrire avec WireGuard.": "Verwijder het AmneziaWG-profiel van dit apparaat voordat je het bij WireGuard registreert."
+  "Sélectionnez le serveur actuel de cet appareil.": "Selecteer de huidige server van dit apparaat.",
+  "Cet appareil possède déjà un profil WireGuard associé à une autre clé.": "Dit apparaat heeft al een WireGuard-profiel dat aan een andere sleutel is gekoppeld.",
+  "Le profil WireGuard ne peut pas être ajouté à cet appareil.": "Het WireGuard-profiel kan niet aan dit apparaat worden toegevoegd.",
+  "Cet appareil est géré par une configuration manuelle.": "Dit apparaat wordt beheerd via een handmatige configuratie.",
+  "IPv4 uniquement": "Alleen IPv4",
+  "Bloque l’IPv6 pendant le VPN.": "Blokkeert IPv6 zolang de VPN actief is.",
+  "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-server of -DNS niet beschikbaar.",
+  "Réglage IPv4 illisible.": "Kan de IPv4-instelling niet lezen."
 }

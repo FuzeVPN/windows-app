@@ -94,7 +94,7 @@ extension LocationMigrationFlow on AppController {
     int? operationId,
   }) async {
     try {
-      if (killSwitchEnabled) {
+      if (_preparesConnectionNetworkProtection) {
         // Suspend under the source owner's prepared policy. The destination
         // prepares its own policy before enrollment, transferring it
         // natively. A failed preparation settles the state itself.

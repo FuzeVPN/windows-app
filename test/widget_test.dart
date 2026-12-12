@@ -466,7 +466,7 @@ void main() {
     expect(find.textContaining('WireGuard est prioritaire'), findsOneWidget);
   });
 
-  testWidgets('active les protections réseau et masque le réglage IPv6', (
+  testWidgets('active les protections réseau et le mode IPv4 uniquement', (
     tester,
   ) async {
     final controller = TestController()
@@ -479,6 +479,7 @@ void main() {
     expect(controller.killSwitchEnabled, isTrue);
     expect(controller.dnsProtectionEnabled, isTrue);
     expect(controller.webRtcProtectionEnabled, isTrue);
+    expect(controller.ipv4OnlyEnabled, isFalse);
     expect(controller.automaticReconnectEnabled, isTrue);
     await tester.tap(find.byKey(const ValueKey('settings-category-privacy')));
     await tester.pumpAndSettle();
@@ -494,6 +495,12 @@ void main() {
     await tester.tap(webRtc);
     await tester.pump();
     expect(controller.webRtcProtectionEnabled, isFalse);
+
+    final ipv4Only = find.widgetWithText(SwitchListTile, 'IPv4 uniquement');
+    await tester.ensureVisible(ipv4Only);
+    await tester.tap(ipv4Only);
+    await tester.pump();
+    expect(controller.ipv4OnlyEnabled, isTrue);
 
     await tester.tap(
       find.byKey(const ValueKey('settings-category-connection')),
@@ -537,6 +544,10 @@ void main() {
       find.widgetWithText(SwitchListTile, 'Protection WebRTC'),
     );
     expect(webRtcTile.onChanged, isNull);
+    final ipv4Only = tester.widget<SwitchListTile>(
+      find.widgetWithText(SwitchListTile, 'IPv4 uniquement'),
+    );
+    expect(ipv4Only.onChanged, isNull);
     final splitTile = tester.widget<SwitchListTile>(
       find.byKey(const ValueKey('split-tunnel-enabled')),
     );
@@ -882,6 +893,16 @@ class TestController extends AppController {
   @override
   Future<void> setDnsProtection(bool value) async {
     dnsProtectionEnabled = value;
+    notifyListeners();
+  }
+
+  @override
+  bool get ipv4OnlyEnabled => _ipv4Only;
+  bool _ipv4Only = false;
+
+  @override
+  Future<void> setIpv4Only(bool value) async {
+    _ipv4Only = value;
     notifyListeners();
   }
 

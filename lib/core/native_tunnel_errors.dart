@@ -88,6 +88,8 @@ String wireGuardPlatformErrorMessage(String code) =>
       'invalid_configuration' =>
         'La configuration WireGuard reçue de l’API est invalide.',
       'endpoint_resolution_failed' => 'Le nom du serveur WireGuard n’a pas pu être résolu. Réessayez lorsque le réseau est disponible.',
+      'wireguard_ipv4_unavailable' =>
+        'WireGuard : serveur ou DNS IPv4 indisponible.',
       'network_protection_failed' => 'Windows n’a pas pu préparer ou finaliser la protection réseau WireGuard.',
       'tunnel_handshake_timeout' =>
         'Le serveur WireGuard n’a pas confirmé la connexion sécurisée.',

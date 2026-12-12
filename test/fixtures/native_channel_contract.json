@@ -73,7 +73,8 @@
         "storage_failure",
         "tunnel_active",
         "tunnel_failure",
-        "tunnel_handshake_timeout"
+        "tunnel_handshake_timeout",
+        "wireguard_ipv4_unavailable"
       ],
       "dartErrorMapping": "wireguard",
       "handledElsewhere": {
