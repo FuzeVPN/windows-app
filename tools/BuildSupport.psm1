@@ -558,8 +558,11 @@ function Initialize-FuzeGitDependency {
     if ($Offline) { throw "Offline bootstrap is missing source checkout $Directory." }
     if (Test-Path -LiteralPath $Directory) { throw "Dependency folder already exists without Git metadata: $Directory" }
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Directory))
-    $arguments = @('-c','credential.helper=','-c','core.longpaths=true','clone','--filter=blob:none')
+    $arguments = @('-c','credential.helper=','-c','core.longpaths=true','clone')
+    # A shallow tagged checkout needs every file at that tag. Fetch them
+    # with the commit so checkout needs no second request to the remote.
     if ($Tag) { $arguments += @('--depth','1','--branch',$Tag) }
+    else { $arguments += '--filter=blob:none' }
     $arguments += @($Repository,$Directory)
     Invoke-FuzeChecked $git $arguments
     Invoke-FuzeChecked $git @('-C',$Directory,'config','--local','core.longpaths','true')

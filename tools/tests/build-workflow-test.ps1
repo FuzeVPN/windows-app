@@ -32,6 +32,33 @@ Copy-Item -LiteralPath (Join-Path $root 'tools/BuildSupport.psm1') -Destination 
 Import-Module (Join-Path $fixtureTools 'BuildSupport.psm1') -Prefix Fixture -Force
 if ((Get-FixtureFuzeProjectRoot) -ine $fixture) { throw 'Fixture does not have an isolated root.' }
 
+# A file URL makes Git exercise its normal transport without a network.
+# A partial clone would defer the files to another request during checkout.
+$git = (Get-Command git.exe -ErrorAction Stop).Source
+$upstream = Join-Path $fixture 'tagged-upstream'
+$checkout = Join-Path $fixture 'tagged-checkout'
+Invoke-FuzeChecked $git @('init','--quiet',$upstream)
+Invoke-FuzeChecked $git @('-C',$upstream,'config','uploadpack.allowFilter','true')
+[IO.File]::WriteAllText((Join-Path $upstream 'sdk.txt'),'fixture')
+Invoke-FuzeChecked $git @('-C',$upstream,'add','sdk.txt')
+Invoke-FuzeChecked $git @('-C',$upstream,'-c','user.name=Build fixture','-c','user.email=build@example.invalid',
+  'commit','--no-gpg-sign','--quiet','-m','Fixture')
+Invoke-FuzeChecked $git @('-C',$upstream,'tag','--no-sign','fixture')
+$tagged = @{
+  Repository = ([Uri]::new($upstream)).AbsoluteUri
+  Directory = $checkout
+  Tag = 'fixture'
+  Commit = (& $git -C $upstream rev-parse HEAD).Trim()
+}
+Initialize-FixtureFuzeGitDependency @tagged
+$partial = & $git -C $checkout config --local --get remote.origin.promisor
+if ($LASTEXITCODE -ne 1 -or $partial -or [IO.File]::ReadAllText((Join-Path $checkout 'sdk.txt')) -cne 'fixture') {
+  throw 'A tagged SDK must contain its files without a promisor remote.'
+}
+$tagged.Repository = ([Uri]::new((Join-Path $fixture 'missing-upstream'))).AbsoluteUri
+Invoke-FuzeChecked $git @('-C',$checkout,'remote','set-url','origin',$tagged.Repository)
+Initialize-FixtureFuzeGitDependency @tagged -Offline
+
 $pin = $pins.tray_manager_upstream
 $missing = $false
 try { [void](Get-FixtureFuzePinnedDownload -Pin $pin -Offline) }
@@ -80,4 +107,4 @@ if (@(Get-ChildItem -LiteralPath $backups -Directory).Count -ne 2 -or
     @(Get-ChildItem -LiteralPath $published -Directory).Count -ne 2) {
   throw 'There must be one publication and one backup per architecture, with no staging residue.'
 }
-Write-Host 'Build workflow passed for target selection, offline fork comparison and bounded triplet rollback.'
+Write-Host 'Build workflow passed for target selection, tagged SDK checkout, offline fork comparison and bounded triplet rollback.'

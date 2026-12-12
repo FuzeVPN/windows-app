@@ -11,8 +11,10 @@ not support an ARM64 host.
 
 The dependency versions and integrity pins are recorded in
 `tools/dependency-pins.json`, `pubspec.yaml`, `pubspec.lock` and the vendored
-OpenVPN build definitions. Bootstrap uses official upstream sources and checks
-their pinned identities. It does not require a FuzeVPN account, signing secrets
+OpenVPN build definitions. Bootstrap fetches the complete file tree for the
+pinned Flutter tag in a shallow clone and checks the commit before use.
+Existing dependency checkouts must match the pinned revision and have no
+changes to tracked files. Bootstrap does not require a FuzeVPN account, signing secrets
 or a VPN connection. Besides the source dependencies, the pins cover
 `vcpkg.exe`, every Flutter engine and Dart SDK archive and the expected digest
 of each extracted Flutter cache tree, the WireGuard DLL hashes and publisher,
