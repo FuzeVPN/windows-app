@@ -261,6 +261,14 @@ class ProtoStackBase
         return ssl_->auth_cert();
     }
 
+    /**
+     * @brief See SSLAPI::set_sni_hint()
+     */
+    void set_sni_hint(std::string hint)
+    {
+        ssl_->set_sni_hint(std::move(hint));
+    }
+
   private:
     // Parent methods -- derived class must define these methods
 
@@ -486,7 +494,7 @@ class ProtoStackBase
                 }
                 catch (const ExceptionCode &ec)
                 {
-                    if (ec.is_tls_alert())
+                    if (ec.flush_pending_ciphertext())
                     {
                         // The SSL library may have generated a TLS alert in case of error: send it out now.
                         // Use the nothrow() version of the function, since this best-effort only, and we

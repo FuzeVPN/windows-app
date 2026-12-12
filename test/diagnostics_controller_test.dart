@@ -171,32 +171,29 @@ void main() {
       expect(fixture.store.entries, isEmpty);
     },
   );
-  test(
-    'session switch invalidates a delayed token read without blocking new account',
-    () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      final token = Completer<String?>();
-      await fixture.controller.sessionChanged(
-        accountId: 'a',
-        tokenProvider: () => token.future,
-      );
-      final old = fixture.controller.prepareManualReport()!;
-      final sending = fixture.controller.sendPreparedReport(old);
-      await _settle();
-      await fixture.bind('b');
-      expect(await sending, false);
-      token.complete('old-token');
-      expect(
-        await fixture.controller.sendPreparedReport(
-          fixture.controller.prepareManualReport()!,
-        ),
-        true,
-      );
-      expect(fixture.api.tokens, ['token-b']);
-      expect(fixture.store.account, 'b');
-    },
-  );
+  test('session switch invalidates a delayed token read without blocking new account', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final token = Completer<String?>();
+    await fixture.controller.sessionChanged(
+      accountId: 'a',
+      tokenProvider: () => token.future,
+    );
+    final old = fixture.controller.prepareManualReport()!;
+    final sending = fixture.controller.sendPreparedReport(old);
+    await _settle();
+    await fixture.bind('b');
+    expect(await sending, false);
+    token.complete('old-token');
+    expect(
+      await fixture.controller.sendPreparedReport(
+        fixture.controller.prepareManualReport()!,
+      ),
+      true,
+    );
+    expect(fixture.api.tokens, ['token-b']);
+    expect(fixture.store.account, 'b');
+  });
   test(
     'success arriving after logout cannot add a receipt or restart delivery',
     () async {
@@ -519,31 +516,28 @@ void main() {
       );
     },
   );
-  test(
-    'event ring uses monotonic 10-minute window and accounts for dropped events',
-    () {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      for (var i = 0; i < 2001; i++) {
-        fixture.controller.recordEvent(
-          DiagnosticEvent(stage: 'handshake', event: 'info'),
-        );
-      }
-      final first = fixture.controller.prepareManualReport()!;
-      expect((first.json['events'] as List).length, 2000);
-      expect(first.json['dropped_events'], 1);
-      fixture.monotonic = const Duration(minutes: 11);
-      fixture.now = fixture.now.subtract(const Duration(days: 1));
+  test('event ring uses monotonic 10-minute window and accounts for dropped events', () {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    for (var i = 0; i < 2001; i++) {
       fixture.controller.recordEvent(
-        DiagnosticEvent(stage: 'cleanup', event: 'end'),
+        DiagnosticEvent(stage: 'handshake', event: 'info'),
       );
-      final later = fixture.controller.prepareManualReport()!;
-      expect((later.json['events'] as List).length, 1);
-      expect((later.json['events'] as List).single['offset_ms'], 600000);
-      expect(later.json['dropped_events'], 2001);
-      expect(later.json['truncated'], true);
-    },
-  );
+    }
+    final first = fixture.controller.prepareManualReport()!;
+    expect((first.json['events'] as List).length, 2000);
+    expect(first.json['dropped_events'], 1);
+    fixture.monotonic = const Duration(minutes: 11);
+    fixture.now = fixture.now.subtract(const Duration(days: 1));
+    fixture.controller.recordEvent(
+      DiagnosticEvent(stage: 'cleanup', event: 'end'),
+    );
+    final later = fixture.controller.prepareManualReport()!;
+    expect((later.json['events'] as List).length, 1);
+    expect(((later.json['events'] as List).single as Map)['offset_ms'], 600000);
+    expect(later.json['dropped_events'], 2001);
+    expect(later.json['truncated'], true);
+  });
 }
 
 Future<void> _settle() async {

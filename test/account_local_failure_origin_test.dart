@@ -241,7 +241,7 @@ void main() {
         expect(store.clears, 0);
       },
     );
-    for (final protocol in VpnProtocol.values) {
+    for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
       test(
         '${protocol.name} enrollment preserves ${cause.code} and Windows code',
         () async {
@@ -281,7 +281,7 @@ void main() {
       );
     }
   }
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     test(
       '${protocol.name} real server 503 remains an HTTP API failure',
       () async {

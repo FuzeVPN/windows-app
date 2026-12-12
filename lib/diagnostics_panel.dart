@@ -146,7 +146,7 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
             children: [
               Text(
                 context.tr(
-                  'Le bouton Diagnostic collecte les vérifications, l’état du service et les journaux techniques. Si l’envoi automatique est activé, ils sont transmis à l’assistance FuzeVPN ; sinon, seulement lorsque vous appuyez sur « Envoyer ». Les secrets et l’historique de navigation sont exclus. Conservation sur le serveur : 30 jours.',
+                  'Le bouton Diagnostic collecte les vérifications, l’état du service, les compteurs de trafic et les journaux techniques sur cet appareil. Ils ne sont transmis à l’assistance FuzeVPN que lorsque vous appuyez sur « Envoyer ». Les secrets et l’historique de navigation sont exclus. Conservation sur le serveur : 30 jours.',
                 ),
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,

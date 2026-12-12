@@ -158,8 +158,13 @@ DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
   PinnedFile self, gui, source_service;
   Manifest manifest;
   DWORD error = ERROR_SUCCESS;
-  if (!self.Open(self_path, true) || !gui.Open(gui_path, true) ||
-      !ReadEmbeddedManifest(self_path, &manifest, &error) ||
+  // The portable folder is user-writable: fuzevpn-runtime.exe can be renamed
+  // away and replaced after UAC approved this image. The authorization comes
+  // only from the running image: its own in-memory manifest, and its own file
+  // (proved by file id) as the publisher every other executable must match.
+  if (!self.Open(self_path, true) || !IsRunningImage(self, &error) ||
+      !gui.Open(gui_path, true) ||
+      !ReadModuleManifest(GetModuleHandleW(nullptr), &manifest, &error) ||
       !ValidatePublisherPair(self, gui, manifest.version, &error) ||
       !source_service.Open(self_path.parent_path() / L"fuzevpn-service.exe", true) ||
       !ValidatePublisherPair(self, source_service, manifest.version, &error)) return error ? error : ERROR_ACCESS_DENIED;

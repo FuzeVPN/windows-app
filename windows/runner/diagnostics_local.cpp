@@ -55,7 +55,8 @@ bool Event(std::string_view area, std::string_view value) {
   if (area == "runtime") return Is(value, {"runtime_detection_failed", "runtime_status_unavailable"});
   if (area != "wireguard" && area != "openvpn") return false;
   if (value == "native_error" || value == "connection_attempt_snapshot" ||
-      (area == "openvpn" && value == "cleanup_snapshot")) return true;
+      (area == "openvpn" && value == "cleanup_snapshot") ||
+      (area == "wireguard" && value == "config_removal_failed")) return true;
   for (const char* operation : {"connect", "prepareConnection", "disconnect",
       "prepareIdentityForAccount", "recreateIdentityForAccount", "resetIdentity",
       "importAndConnect", "suspendForMigration"}) {
@@ -71,7 +72,8 @@ bool ErrorCode(std::string_view value) {
       "invalid_configuration", "tunnel_failure", "tunnel_handshake_timeout",
       "endpoint_resolution_failed", "api_bootstrap_unavailable", "openvpn_signer_unavailable",
       "maintenance_in_progress", "runtime_owned_by_another_user", "service_configuration_mismatch",
-      "service_install_failed", "network_protection_release_failed"});
+      "service_install_failed", "network_protection_release_failed", "tunnel_active",
+      "connection_cancelled"});
 }
 bool Action(std::string_view value) {
   return Is(value, {"none", "unknown", "command_other", "command_route_add", "command_route_delete",
@@ -308,6 +310,7 @@ Map ObserveEnvironment() {
     environment[Value("win32_error")] = Value(static_cast<int64_t>(mode_error));
   if (!application_version.empty()) environment[Value("binary_version")] = Value(application_version);
   for (const auto& sibling : {std::pair{L"fuzevpn-service.exe", "service_executable_present"},
+                             std::pair{L"fuzevpn-tunnel.exe", "tunnel_executable_present"},
                              std::pair{L"fuzevpn-runtime.exe", "runtime_executable_present"}}) {
     const auto attributes = image.empty() ? INVALID_FILE_ATTRIBUTES :
         GetFileAttributesW((image.parent_path() / sibling.first).c_str());

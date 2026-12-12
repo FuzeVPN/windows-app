@@ -3,7 +3,8 @@ Set-StrictMode -Version Latest
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 function Assert([bool]$condition, [string]$message) { if (-not $condition) { throw $message } }
 & (Join-Path $root 'l10n\generate.ps1') -Check
-$locales = @(Get-Content (Join-Path $root 'l10n\locales.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+# Windows PowerShell 5.1 emits a JSON array as one object; unroll it.
+$locales = @(Get-Content (Join-Path $root 'l10n\locales.json') -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
 Assert ($locales.Count -eq 70) 'Installer must expose all 70 languages.'
 [xml]$theme = Get-Content (Join-Path $root 'FuzeVpnTheme.xml') -Raw -Encoding UTF8
 # Measure authored button text at the theme's 96-DPI, 12-pixel font size.

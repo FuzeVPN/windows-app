@@ -67,6 +67,10 @@ class VpnConnectionStateMachine {
       },
       VpnStatus.preparing => {
         VpnStatus.connecting,
+        // An attempt that fails before its native connect (protection,
+        // suspension, renewal) over a tunnel the runtime still reports up
+        // shows that tunnel, never a failure or a block over it.
+        VpnStatus.connected,
         VpnStatus.disconnecting,
         VpnStatus.disconnected,
         VpnStatus.blocked,

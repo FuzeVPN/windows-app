@@ -44,6 +44,39 @@ class _Window extends WindowBridge {
       availability.add(available);
 }
 
+class _AmneziaWgController extends _Controller {
+  bool supportsAmneziaWg = false;
+  bool hasAmneziaWgProfile = false;
+  int profileRevocations = 0;
+  int deviceRevocations = 0;
+
+  @override
+  bool get amneziaWgAvailable => supportsAmneziaWg;
+
+  @override
+  bool get currentDeviceHasAmneziaWgProfile => hasAmneziaWgProfile;
+
+  @override
+  Future<void> setProtocolPreference(VpnProtocolPreference value) async {
+    protocolPreference = value;
+    notifyListeners();
+  }
+
+  @override
+  Future<DeviceRevocationResult> revokeCurrentAmneziaWgProfile() async {
+    profileRevocations++;
+    hasAmneziaWgProfile = false;
+    notifyListeners();
+    return DeviceRevocationResult.revoked;
+  }
+
+  @override
+  Future<DeviceRevocationResult> revokeDevice(VpnDevice device) async {
+    deviceRevocations++;
+    return DeviceRevocationResult.revoked;
+  }
+}
+
 class _OtherSessionController extends _Controller {
   @override
   bool get runtimeOwnedByAnotherUser => true;
@@ -96,6 +129,140 @@ Future<void> _submitFailingSignIn(
 }
 
 void main() {
+  testWidgets(
+    'a saved AmneziaWG choice can recover when availability changes',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = _AmneziaWgController()
+        ..section = AppSection.settings
+        ..protocolPreference = VpnProtocolPreference.amneziaWg;
+      await tester.pumpWidget(FuzeVpnApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('settings-category-connection')),
+      );
+      await tester.pumpAndSettle();
+
+      final protocols = find.byType(SegmentedButton<VpnProtocolPreference>);
+      expect(
+        tester
+            .widget<SegmentedButton<VpnProtocolPreference>>(protocols)
+            .selected,
+        isEmpty,
+      );
+      expect(find.text('AmneziaWG'), findsNothing);
+      expect(find.text('WireGuard'), findsOneWidget);
+
+      controller.supportsAmneziaWg = true;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('AmneziaWG'), findsOneWidget);
+      expect(
+        tester
+            .widget<SegmentedButton<VpnProtocolPreference>>(protocols)
+            .selected,
+        {VpnProtocolPreference.amneziaWg},
+      );
+
+      await tester.tap(find.text('WireGuard'));
+      await tester.pumpAndSettle();
+      expect(controller.protocolPreference, VpnProtocolPreference.wireGuard);
+      await tester.tap(find.text('AmneziaWG'));
+      await tester.pumpAndSettle();
+      expect(controller.protocolPreference, VpnProtocolPreference.amneziaWg);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    },
+  );
+
+  testWidgets('AmneziaWG profile removal is confirmed and scoped to this PC', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = _AmneziaWgController()
+      ..section = AppSection.devices
+      ..currentDeviceId = 'current-device'
+      ..hasAmneziaWgProfile = true
+      ..devices = const [
+        VpnDevice(
+          deviceId: 'current-device',
+          name: 'Current PC',
+          location: null,
+          createdAt: null,
+        ),
+        VpnDevice(
+          deviceId: 'other-device',
+          name: 'Other PC',
+          location: null,
+          createdAt: null,
+        ),
+      ];
+    await tester.pumpWidget(FuzeVpnApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    final action = find.byKey(
+      const ValueKey('device-remove-amneziawg-profile'),
+    );
+    final current = find.byKey(const ValueKey('device-row-current-device'));
+    expect(find.descendant(of: current, matching: action), findsOneWidget);
+    expect(action, findsOneWidget);
+
+    final strings = AppStrings.forLanguage(controller.language);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(strings.text('Annuler')));
+    await tester.pumpAndSettle();
+    expect(controller.profileRevocations, 0);
+
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(strings.text('Retirer')));
+    await tester.pumpAndSettle();
+    expect(controller.profileRevocations, 1);
+    expect(controller.deviceRevocations, 0);
+    expect(action, findsNothing);
+    expect(current, findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  testWidgets('an AmneziaWG failure offers a supported alternative', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = _AmneziaWgController()
+      ..protocolPreference = VpnProtocolPreference.amneziaWg
+      ..vpnProtocol = VpnProtocol.amneziaWg
+      ..vpnStatus = VpnStatus.error
+      ..errorMessage =
+          'La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.';
+    await tester.pumpWidget(FuzeVpnApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    final action = find.widgetWithText(OutlinedButton, 'VPN protocol');
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SimpleDialogOption, 'OpenVPN'), findsNothing);
+    await tester.tap(find.widgetWithText(SimpleDialogOption, 'WireGuard'));
+    await tester.pumpAndSettle();
+    expect(controller.protocolPreference, VpnProtocolPreference.wireGuard);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   test(
     'a late successful tray menu cannot revive an invalidated icon',
     () async {

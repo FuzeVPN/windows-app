@@ -97,6 +97,38 @@ void main() {
     expect(store.savedAutoConnect, isTrue);
     expect(store.savedNotifications, isFalse);
   });
+
+  test('mémorise et restaure le mode IPv4 uniquement', () async {
+    final store = _ExperienceStore();
+    final controller = _controller(store: store);
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    expect(controller.ipv4OnlyEnabled, isFalse);
+
+    await controller.setIpv4Only(true);
+    expect(store.savedIpv4Only, isTrue);
+    final restarted = _controller(store: store);
+    addTearDown(restarted.dispose);
+    await restarted.initialize();
+    expect(restarted.ipv4OnlyEnabled, isTrue);
+
+    restarted.vpnStatus = VpnStatus.connected;
+    await restarted.setIpv4Only(false);
+    expect(store.savedIpv4Only, isTrue);
+  });
+
+  test('un réglage IPv4 illisible conserve le blocage', () async {
+    final store = _ExperienceStore()..invalidIpv4Only = true;
+    final controller = _controller(store: store);
+    addTearDown(controller.dispose);
+    await controller.initialize();
+
+    expect(controller.ipv4OnlyEnabled, isTrue);
+    expect(controller.securitySettingsError, 'Réglage IPv4 illisible.');
+    await controller.setIpv4Only(false);
+    expect(controller.ipv4OnlyEnabled, isFalse);
+    expect(controller.securitySettingsError, isNull);
+  });
 }
 
 AppController _controller({
@@ -138,6 +170,8 @@ class _ExperienceStore extends SecureStore {
   List<String> savedRecents = [];
   bool? savedAutoConnect;
   bool? savedNotifications;
+  bool? savedIpv4Only;
+  bool invalidIpv4Only = false;
 
   @override
   Future<String?> token() async => 'session-not-logged';
@@ -154,6 +188,18 @@ class _ExperienceStore extends SecureStore {
   @override
   Future<SecuritySettings> securitySettings() async =>
       SecuritySettings.secureDefaults;
+  @override
+  Future<bool> ipv4Only() async {
+    if (invalidIpv4Only) throw const FormatException();
+    return savedIpv4Only ?? false;
+  }
+
+  @override
+  Future<void> saveIpv4Only(bool value) async {
+    savedIpv4Only = value;
+    invalidIpv4Only = false;
+  }
+
   @override
   Future<SplitTunnelSettings> splitTunnelSettings() async =>
       SplitTunnelSettings.disabled;
@@ -239,6 +285,14 @@ class _ExperienceApi extends ApiClient {
 
 class _ExperienceWireGuard extends WireGuardBridge
     with NativeProtectionStatusFixture {
+  @override
+  Future<bool> isAmneziaWgAvailable() async => false;
+
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   bool connected = false;
   int connectCalls = 0;
 
@@ -264,6 +318,11 @@ class _ExperienceWireGuard extends WireGuardBridge
 
 class _ExperienceOpenVpn extends OpenVpnBridge
     with NativeProtectionStatusFixture {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   @override
   Future<void> prepareNetworkProtection() async {}
 

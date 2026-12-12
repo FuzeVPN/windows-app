@@ -1,0 +1,55 @@
+{
+  "Version": "2.8.15",
+  "SourceCommit": "a9e9f5d546c2beebb07b29867e42692b6241eeb5",
+  "Release": "https://github.com/OpenVPN/ovpn-dco-win/releases/tag/2.8.15",
+  "Files": [
+    {
+      "Path": "amd64/win10/ovpn-dco.cat",
+      "Sha256": "1f9b2edb4ed8eb6419ac192334970cd0a4eb50d41fa5e1bc1f1a64889a90bacf"
+    },
+    {
+      "Path": "amd64/win10/ovpn-dco.inf",
+      "Sha256": "866994a81f5b953154f090159722ab3ca0061180751c804ca0e0a65d413ac022"
+    },
+    {
+      "Path": "amd64/win10/ovpn-dco.sys",
+      "Sha256": "3038ddc342fed1e71ab50a50dd9d96465ec4b116d567d9a67a054f782d253d63"
+    },
+    {
+      "Path": "amd64/win11/ovpn-dco.cat",
+      "Sha256": "0b9a174e90ad2cd365669b4ee129c61ef6126717e38cb7f6626d91154b069fbb"
+    },
+    {
+      "Path": "amd64/win11/ovpn-dco.inf",
+      "Sha256": "866994a81f5b953154f090159722ab3ca0061180751c804ca0e0a65d413ac022"
+    },
+    {
+      "Path": "amd64/win11/ovpn-dco.sys",
+      "Sha256": "fa51f612e982b7f9849af936636d2058398be06ab598668646d26311ef6a108b"
+    },
+    {
+      "Path": "arm64/win10/ovpn-dco.cat",
+      "Sha256": "6032f151fa45d86cbe9ad196685c628e38a5d2b253dfa0d272bbd77db1769220"
+    },
+    {
+      "Path": "arm64/win10/ovpn-dco.inf",
+      "Sha256": "a488f29c1daa3dcddc17d413bfaade5d5eab06ae845da4e3235f24cc4fcfccab"
+    },
+    {
+      "Path": "arm64/win10/ovpn-dco.sys",
+      "Sha256": "ff37051820b9ff414c28904136e1aec9be0f92d3f590ba80fe815c515e95bb7f"
+    },
+    {
+      "Path": "arm64/win11/ovpn-dco.cat",
+      "Sha256": "3364960b0a68637e3a1529e953381e708bba1d28d2b4c80f5d50955a561ec4b9"
+    },
+    {
+      "Path": "arm64/win11/ovpn-dco.inf",
+      "Sha256": "a488f29c1daa3dcddc17d413bfaade5d5eab06ae845da4e3235f24cc4fcfccab"
+    },
+    {
+      "Path": "arm64/win11/ovpn-dco.sys",
+      "Sha256": "3f7d57e810f833090d5f4a81b9463e475c6be93f48995d2ce926719a98e148f4"
+    }
+  ]
+}

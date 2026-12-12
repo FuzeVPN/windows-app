@@ -163,6 +163,11 @@ int ApplyPortable(const std::filesystem::path& source, const std::string& hash,
         fuzevpn::l10n::PortableUpdateFailureText(catalog, error));
   }
   RemoveStaging(candidate); // fails harmlessly if it was renamed into place
+  // The new version restarted from the target: the previous version's folder
+  // is no longer needed. Removed by handle, never following a link or a
+  // hard-linked file; whatever cannot be removed stays. Kept on failure, when
+  // it may still be the only complete copy.
+  if (applied) RemoveStaging(backup);
   DeleteFileW(source.c_str());
   return applied ? ERROR_SUCCESS : static_cast<int>(error);
 }

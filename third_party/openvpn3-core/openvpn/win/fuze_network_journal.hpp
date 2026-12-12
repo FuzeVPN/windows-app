@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0 OR AGPL-3.0-only WITH openvpn3-openssl-exception
+// FuzeVPN addition to the OpenVPN 3 Core tree; not part of upstream OpenVPN 3.
+// Inventory: fuzevpn-patches/FUZEVPN-LOCAL-CHANGES.md
 #pragma once
 
 #include <winsock2.h>
@@ -227,6 +229,38 @@ inline NrptProcessState ProbeJournalOwner(const JournalOwner& owner) {
                                                                : NrptProcessState::matching_live;
 }
 
+// True only when the owner of a journal entry is proven gone. Every
+// translation unit that includes this header must first define
+// FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE(pid, created), a bool expression that
+// also identifies an owner whose PID was reused by a process it cannot open:
+// the creation time is then read from the kernel's process list, which needs
+// no handle (windows/runner/openvpn_nrpt_owner.h, the probe used for NRPT
+// rules). The handle probe above cannot judge such an owner, so an orphaned
+// DCO adapter would never be reclaimed; there is deliberately no silent
+// fallback to it. The current process is never gone.
+#ifndef FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE
+#error "Define FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE(pid, created) before including OpenVPN 3 Core (see windows/runner/openvpn_dco_reclaim.h)"
+#endif
+inline bool JournalOwnerGone(const JournalOwner& owner) {
+    if (owner == CurrentJournalOwner()) return false;
+    return FUZEVPN_OPENVPN_JOURNAL_OWNER_GONE(owner.pid, owner.created);
+}
+
+// The entries that claim the adapter `luid`, provided `owner_gone` proves
+// every one of their owners gone. A single live, unknown or unprovable claim
+// empties the result: the adapter is then neither cleaned nor reused.
+template <typename OwnerGone>
+std::vector<JournalEntry> ReclaimableAdapterClaims(std::vector<JournalEntry> entries,
+                                                   std::uint64_t luid, OwnerGone&& owner_gone) {
+    std::vector<JournalEntry> claims;
+    for (auto& entry : entries) {
+        if (!entry.adapter || *entry.adapter != luid) continue;
+        if (!owner_gone(entry.owner)) return {};
+        claims.push_back(std::move(entry));
+    }
+    return claims;
+}
+
 // Deletes the exact routes an orphaned owner created. A route already gone,
 // for instance with its interface, is not an error.
 inline bool RemoveJournalRoutes(const JournalEntry& entry) {
@@ -267,7 +301,7 @@ inline void RecoverOrphanedRoutes() noexcept {
         std::vector<JournalEntry> entries;
         if (!ReadNetworkJournal(&entries)) return;
         for (auto& entry : entries) {
-            if (ProbeJournalOwner(entry.owner) != NrptProcessState::orphaned) continue;
+            if (!JournalOwnerGone(entry.owner)) continue;
             if (!RemoveJournalRoutes(entry)) continue;
             // An adapter that is gone or already clean leaves nothing to
             // reclaim: the entry would otherwise remain until Windows restarts.
@@ -284,18 +318,17 @@ inline void RecoverOrphanedRoutes() noexcept {
 
 // Called while this process holds the adapter's exclusive handle. Its
 // leftover configuration is removed only when every claim on it comes from a
-// FuzeVPN process that is gone; unknown or live state is never touched.
+// FuzeVPN process that is proven gone (JournalOwnerGone, which also covers a
+// PID reused by an inaccessible process); unknown or live state is never
+// touched.
 inline bool ReclaimOrphanedDcoAdapter(ULONG index) noexcept {
     try {
         NET_LUID luid{};
         if (ConvertInterfaceIndexToLuid(index, &luid) != NO_ERROR || !luid.Value) return false;
-        std::vector<JournalEntry> entries, orphaned;
+        std::vector<JournalEntry> entries;
         if (!ReadNetworkJournal(&entries)) return false;
-        for (auto& entry : entries) {
-            if (entry.adapter != luid.Value) continue;
-            if (ProbeJournalOwner(entry.owner) != NrptProcessState::orphaned) return false;
-            orphaned.push_back(std::move(entry));
-        }
+        const auto orphaned = ReclaimableAdapterClaims(
+            std::move(entries), luid.Value, [](const JournalOwner& owner) { return JournalOwnerGone(owner); });
         if (orphaned.empty()) return false;
         for (const auto& entry : orphaned) RemoveJournalRoutes(entry);
 

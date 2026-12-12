@@ -12,6 +12,8 @@
 
 namespace fuzevpn {
 
+inline constexpr wchar_t kSplitTunnelResolverAddress[] = L"127.65.43.21";
+
 // Split tunneling by domain name, without a driver. While a policy with
 // domains is attached, one Name Resolution Policy Table rule sends the DNS
 // client's queries for those domains (and their subdomains) to a resolver of

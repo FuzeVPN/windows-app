@@ -252,6 +252,19 @@ void main() {
       expect(_choose([unsupported]), isNull);
     });
 
+    test('AmneziaWG requires an explicit compatible selection', () {
+      final amneziaWg = _location('awg', protocols: {VpnProtocol.amneziaWg});
+      expect(
+        _choose(
+          [wireGuard, amneziaWg],
+          selected: wireGuard.id,
+          preference: VpnProtocolPreference.amneziaWg,
+        ),
+        same(amneziaWg),
+      );
+      expect(_choose([amneziaWg]), isNull);
+    });
+
     test('empty group has no preferred server', () {
       expect(_choose([], selected: wireGuard.id), isNull);
     });

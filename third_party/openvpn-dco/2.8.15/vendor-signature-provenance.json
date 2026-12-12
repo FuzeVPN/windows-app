@@ -1,0 +1,90 @@
+[
+  {
+    "RelativePath": "amd64/win10/ovpn-dco.sys",
+    "Version": "2.8.15",
+    "Sha256": "3038ddc342fed1e71ab50a50dd9d96465ec4b116d567d9a67a054f782d253d63",
+    "SignatureStatus": "Valid",
+    "Publisher": "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "SignerThumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+    "Timestamped": true,
+    "TimestampPublisher": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:591A-05E0-D947, OU=Microsoft Ireland Operations Limited, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "Machine": "0x8664"
+  },
+  {
+    "RelativePath": "amd64/win10/ovpn-dco.cat",
+    "Version": null,
+    "Sha256": "1f9b2edb4ed8eb6419ac192334970cd0a4eb50d41fa5e1bc1f1a64889a90bacf",
+    "SignatureStatus": "Valid",
+    "Publisher": "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "SignerThumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+    "Timestamped": true,
+    "TimestampPublisher": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:551A-05E0-D947, OU=Microsoft Ireland Operations Limited, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "Machine": null
+  },
+  {
+    "RelativePath": "amd64/win11/ovpn-dco.sys",
+    "Version": "2.8.15",
+    "Sha256": "fa51f612e982b7f9849af936636d2058398be06ab598668646d26311ef6a108b",
+    "SignatureStatus": "Valid",
+    "Publisher": "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "SignerThumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+    "Timestamped": true,
+    "TimestampPublisher": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:551A-05E0-D947, OU=Microsoft Ireland Operations Limited, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "Machine": "0x8664"
+  },
+  {
+    "RelativePath": "amd64/win11/ovpn-dco.cat",
+    "Version": null,
+    "Sha256": "0b9a174e90ad2cd365669b4ee129c61ef6126717e38cb7f6626d91154b069fbb",
+    "SignatureStatus": "Valid",
+    "Publisher": "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "SignerThumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+    "Timestamped": true,
+    "TimestampPublisher": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:401A-05E0-D947, OU=Microsoft Ireland Operations Limited, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "Machine": null
+  },
+  {
+    "RelativePath": "arm64/win10/ovpn-dco.sys",
+    "Version": "2.8.15",
+    "Sha256": "ff37051820b9ff414c28904136e1aec9be0f92d3f590ba80fe815c515e95bb7f",
+    "SignatureStatus": "Valid",
+    "Publisher": "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "SignerThumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+    "Timestamped": true,
+    "TimestampPublisher": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:2D1A-05E0-D947, OU=Microsoft Ireland Operations Limited, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "Machine": "0xAA64"
+  },
+  {
+    "RelativePath": "arm64/win10/ovpn-dco.cat",
+    "Version": null,
+    "Sha256": "6032f151fa45d86cbe9ad196685c628e38a5d2b253dfa0d272bbd77db1769220",
+    "SignatureStatus": "Valid",
+    "Publisher": "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "SignerThumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+    "Timestamped": true,
+    "TimestampPublisher": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:651A-05E0-D947, OU=Microsoft Ireland Operations Limited, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "Machine": null
+  },
+  {
+    "RelativePath": "arm64/win11/ovpn-dco.sys",
+    "Version": "2.8.15",
+    "Sha256": "3f7d57e810f833090d5f4a81b9463e475c6be93f48995d2ce926719a98e148f4",
+    "SignatureStatus": "Valid",
+    "Publisher": "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "SignerThumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+    "Timestamped": true,
+    "TimestampPublisher": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:431A-05E0-D947, OU=Microsoft Ireland Operations Limited, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "Machine": "0xAA64"
+  },
+  {
+    "RelativePath": "arm64/win11/ovpn-dco.cat",
+    "Version": null,
+    "Sha256": "3364960b0a68637e3a1529e953381e708bba1d28d2b4c80f5d50955a561ec4b9",
+    "SignatureStatus": "Valid",
+    "Publisher": "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "SignerThumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+    "Timestamped": true,
+    "TimestampPublisher": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:521A-05E0-D947, OU=Microsoft Ireland Operations Limited, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "Machine": null
+  }
+]

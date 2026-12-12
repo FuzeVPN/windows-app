@@ -1,5 +1,10 @@
 # Windows qualification fixes
 
+This is a historical record of the 1.0.x qualification campaigns of October
+2026. It is not updated for later versions: the current behaviour is
+described in the other guides, and the 1.3.1 security review and its
+remediation are tracked in [audit-1.3.1-remediation.md](audit-1.3.1-remediation.md).
+
 Release 1.0.11 includes all source corrections below, including storage and
 collection diagnostics and cleanup before updating from a disconnected UI.
 The precise historical filesystem cause of the supplied 1.0.8 diagnostic remains
@@ -32,9 +37,9 @@ from code and timing; no dump or exit code was captured.
 The GUI, service and portable engine now generate the key pair in-process
 (`wireguard_keypair.h`): `BCryptGenRandom`, WireGuard clamping and OpenSSL
 X25519, byte-identical to the Go export, with RFC 7748 known-answer tests.
-Stored identities are unchanged. Only the dedicated
-`--fuzevpn-wireguard-service` process still loads `tunnel.dll`; it is pinned
-and never freed. `libcrypto` is linked explicitly into the GUI, service and
+Stored identities are unchanged. Only `fuzevpn-tunnel.exe`, the WireGuard
+tunnel service image (started with `--fuzevpn-wireguard-service`), still loads
+`tunnel.dll`; it is pinned and never freed. `libcrypto` is linked explicitly into the GUI, service and
 identity tests.
 
 ### Device binding `storage_error` (Tiny11 portable)
@@ -89,7 +94,8 @@ Retest on the VMs:
 - the WireGuard FR/DE OFF cells;
 - an `openvpn_operation_pending` retry from the blocked state.
 
-`tunnel.dll` must not be mapped in `fuzevpn_windows.exe` or `FuzeVPNService`.
+`tunnel.dll` must not be mapped in `fuzevpn_windows.exe` or `FuzeVPNService`;
+it runs only in `fuzevpn-tunnel.exe` (the `WireGuardTunnel$FuzeVPN` service).
 
 ## Actionable storage and partial-collection diagnostics (17 October 2026)
 

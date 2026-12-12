@@ -6,7 +6,13 @@
            Scope="perMachine" InstallerVersion="500" Language="1033" Codepage="65001">
     <SummaryInformation Description="$(var.PackageDescription)" Manufacturer="FuzeVPN" />
     <MajorUpgrade DowngradeErrorMessage="[FUZEVPN_DOWNGRADE]" IgnoreLanguage="yes"
+                  AllowSameVersionUpgrades="$(var.AllowSameVersionUpgrades)"
                   Schedule="afterInstallExecute" />
+    <?if $(var.AllowSameVersionUpgrades) = yes ?>
+    <!-- The old files are still present at InstallFiles. Replace them even
+         when their PE versions match or MSI considers them user-modified. -->
+    <Property Id="REINSTALLMODE" Value="amus" Secure="yes" />
+    <?endif?>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Launch Condition="VersionNT64" Message="[FUZEVPN_WINDOWS_X64]" />
     <Launch Condition="NOT RollbackDisabled" Message="[FUZEVPN_ROLLBACK]" />
@@ -35,6 +41,9 @@
     <Property Id="BeginMaintenance" Hidden="yes" />
     <Property Id="CommitMaintenance" Hidden="yes" />
     <Property Id="RollbackMaintenance" Hidden="yes" />
+    <Property Id="PrepareMachineData" Hidden="yes" />
+    <Property Id="RemoveMachineData" Hidden="yes" />
+    <Property Id="UpgradeDcoDriver" Hidden="yes" />
     <Icon Id="FuzeVpnIcon" SourceFile="$(var.ReleaseDir)\fuzevpn_tray.ico" />
     <Binary Id="InstallerActions" SourceFile="$(var.CustomActionDll)" />
     <CustomAction Id="InitializeDesktopShortcut" BinaryRef="InstallerActions" DllEntry="InitializeDesktopShortcut" Execute="immediate" Return="check" />
@@ -44,6 +53,28 @@
     <CustomAction Id="RollbackMaintenance" BinaryRef="InstallerActions" DllEntry="RollbackMaintenance" Execute="rollback" Impersonate="no" Return="check" HideTarget="yes" />
     <CustomAction Id="BeginMaintenance" BinaryRef="InstallerActions" DllEntry="BeginMaintenance" Execute="deferred" Impersonate="no" Return="check" HideTarget="yes" />
     <CustomAction Id="CommitMaintenance" BinaryRef="InstallerActions" DllEntry="CommitMaintenance" Execute="commit" Impersonate="no" Return="check" HideTarget="yes" />
+    <!-- Machine data roots (%ProgramData%\FuzeVPN, FuzeVPN-Updates): created
+         by handle with the runtime's protected DACL; untrusted pre-existing
+         objects are renamed aside first (installer/protected_data_directories.h).
+         No MSI table touches these paths by name (no CreateFolder/PermissionEx,
+         which would follow a junction), so a root another account holds open
+         cannot be made dangerous: it is logged and left to the runtime, which
+         re-validates owner and DACL by handle on every use and repairs or
+         refuses it. Best effort on purpose: a standard user holding a handle
+         must not be able to block installs and security updates. -->
+    <CustomAction Id="PrepareMachineData" BinaryRef="InstallerActions" DllEntry="PrepareMachineData" Execute="deferred" Impersonate="no" Return="ignore" HideTarget="yes" />
+    <!-- Full uninstall only: ovpn-dco adapters/driver packages FuzeVPN owns,
+         protected machine data and the portable-engine cache. Commit phase:
+         rollback could not restore them; failures are logged, never fatal. -->
+    <CustomAction Id="RemoveMachineData" BinaryRef="InstallerActions" DllEntry="RemoveMachineData" Execute="commit" Impersonate="no" Return="ignore" HideTarget="yes" />
+    <!-- Commit actions cannot call MsiSetMode: a restart the ovpn-dco removal
+         needs is recorded by RemoveMachineData and reported here (3010). -->
+    <CustomAction Id="ReportUninstallRestart" BinaryRef="InstallerActions" DllEntry="ReportUninstallRestart" Execute="immediate" Return="ignore" />
+    <!-- Audit M3: once the new files are installed, an ovpn-dco adapter still
+         bound to an older same-ABI package moves to the bundled one, without
+         waiting for the (on-demand) service or an OpenVPN connection. Best
+         effort: the service repeats it at its next start. -->
+    <CustomAction Id="UpgradeDcoDriver" BinaryRef="InstallerActions" DllEntry="UpgradeDcoDriver" Execute="deferred" Impersonate="no" Return="ignore" HideTarget="yes" />
     <InstallExecuteSequence>
       <Custom Action="InitializeLocalization" Before="LaunchConditions" />
       <Custom Action="RestoreInstallFolder" Before="CostFinalize" Condition="PREVIOUS_INSTALLFOLDER" />
@@ -52,6 +83,10 @@
       <Custom Action="RollbackMaintenance" After="InstallInitialize" Condition="NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="BeginMaintenance" After="RollbackMaintenance" Condition="NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="CommitMaintenance" Before="InstallFinalize" Condition="NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="PrepareMachineData" Before="CreateFolders" Condition="NOT UPGRADINGPRODUCTCODE AND NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="RemoveMachineData" After="CommitMaintenance" Condition="NOT UPGRADINGPRODUCTCODE AND REMOVE=&quot;ALL&quot;" />
+      <Custom Action="ReportUninstallRestart" After="InstallFinalize" Condition="NOT UPGRADINGPRODUCTCODE AND REMOVE=&quot;ALL&quot;" />
+      <Custom Action="UpgradeDcoDriver" After="InstallFiles" Condition="NOT UPGRADINGPRODUCTCODE AND NOT (REMOVE=&quot;ALL&quot;)" />
     </InstallExecuteSequence>
     <InstallUISequence>
       <Custom Action="InitializeLocalization" Before="LaunchConditions" />

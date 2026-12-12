@@ -4,6 +4,54 @@
 #include "installation_security.h"
 
 namespace fuzevpn_installation {
+// A WireGuard configuration contains the device's private key. Overwrite it
+// with zeros before unlinking it so that the deleted file does not leave the
+// key in its former MFT record or clusters (best effort: copy-on-write media
+// may still remap the blocks). Only a plain, single-link file is overwritten.
+// Readers that share write and delete access (scanners, indexers) do not block
+// the overwrite. With require_overwrite, a plain file that could not be opened
+// or fully overwritten is left in place (false) so that the caller can retry
+// the overwrite; otherwise the unlink is attempted in every case. Returns true
+// once the file is gone.
+inline bool ScrubAndDeleteWireGuardConfiguration(const std::filesystem::path& path,
+                                                 bool require_overwrite = false) {
+  HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH, nullptr);
+  bool overwrite_incomplete = false;
+  if (file == INVALID_HANDLE_VALUE) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return true;
+    overwrite_incomplete = true;
+  } else {
+    BY_HANDLE_FILE_INFORMATION information{};
+    const bool described = GetFileInformationByHandle(file, &information) != FALSE;
+    overwrite_incomplete = !described;
+    if (described &&
+        (information.dwFileAttributes &
+         (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0 &&
+        information.nNumberOfLinks == 1 && information.nFileSizeHigh == 0 &&
+        information.nFileSizeLow <= 1024 * 1024) {
+      static constexpr char kZeros[4096] = {};
+      DWORD remaining = information.nFileSizeLow;
+      while (remaining != 0) {
+        const DWORD chunk = remaining < sizeof(kZeros) ? remaining
+                                                       : static_cast<DWORD>(sizeof(kZeros));
+        DWORD written = 0;
+        if (!WriteFile(file, kZeros, chunk, &written, nullptr) || written != chunk) break;
+        remaining -= chunk;
+      }
+      const bool flushed = FlushFileBuffers(file) != FALSE;
+      overwrite_incomplete = remaining != 0 || !flushed;
+    }
+    CloseHandle(file);
+  }
+  if (require_overwrite && overwrite_incomplete) return false;
+  if (DeleteFileW(path.c_str())) return true;
+  const DWORD error = GetLastError();
+  return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+}
+
 inline bool WriteWireGuardConfiguration(const std::string& configuration,
                                        RuntimeStorageFailure* failure) {
   *failure = {};
@@ -16,7 +64,7 @@ inline bool WriteWireGuardConfiguration(const std::string& configuration,
   struct TemporaryCleanup {
     const std::filesystem::path& path;
     bool created = false;
-    ~TemporaryCleanup() { if (created) DeleteFileW(path.c_str()); }
+    ~TemporaryCleanup() { if (created) ScrubAndDeleteWireGuardConfiguration(path); }
   } temporary_cleanup{temporary};
   PSECURITY_DESCRIPTOR private_descriptor = nullptr;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(

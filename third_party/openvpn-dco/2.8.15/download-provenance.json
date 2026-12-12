@@ -1,0 +1,18 @@
+[
+  {
+    "Name": "ovpn-dco-win-2.8.15-amd64.zip",
+    "Source": "https://github.com/OpenVPN/ovpn-dco-win/releases/download/2.8.15/ovpn-dco-win-2.8.15-amd64.zip",
+    "Sha256": "a12f690000b6d9232fa929f2e8a9a3a1f07aa99f29b821aac9d36e08528d5701",
+    "VendorDigestVerified": true,
+    "DigestSource": "https://api.github.com/repos/OpenVPN/ovpn-dco-win/releases/443172265",
+    "Bytes": 168927
+  },
+  {
+    "Name": "ovpn-dco-win-2.8.15-arm64.zip",
+    "Source": "https://github.com/OpenVPN/ovpn-dco-win/releases/download/2.8.15/ovpn-dco-win-2.8.15-arm64.zip",
+    "Sha256": "9744d199718814ff39696d3cfb93bfe041fccd0ffcb8e996cf772ab90f725ee0",
+    "VendorDigestVerified": true,
+    "DigestSource": "https://api.github.com/repos/OpenVPN/ovpn-dco-win/releases/443172265",
+    "Bytes": 153175
+  }
+]

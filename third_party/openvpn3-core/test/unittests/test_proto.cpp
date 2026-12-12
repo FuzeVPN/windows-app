@@ -17,6 +17,7 @@
 #include "test_common.hpp"
 
 #include <iostream>
+#include <set>
 #include <string>
 #include <sstream>
 #include <deque>
@@ -24,6 +25,7 @@
 #include <cstring>
 #include <limits>
 #include <thread>
+#include <vector>
 
 #include <gmock/gmock.h>
 #include <openvpn/common/platform.hpp>
@@ -162,26 +164,26 @@
 #define COMP_METH CompressContext::LZO_STUB
 #endif
 
+#include <filesystem>
+
 #include <openvpn/common/exception.hpp>
 #include <openvpn/common/file.hpp>
+#include <openvpn/common/hexstr.hpp>
 #include <openvpn/common/count.hpp>
 #include <openvpn/time/time.hpp>
 #include <openvpn/random/mtrandapi.hpp>
 #include <openvpn/frame/frame.hpp>
 #include <openvpn/ssl/proto.hpp>
+#include <openvpn/ssl/sni_handler.hpp>
 #include <openvpn/init/initprocess.hpp>
 
 #include <openvpn/crypto/cryptodcsel.hpp>
 
-#ifdef USE_MBEDTLS_APPLE_HYBRID
-#define USE_MBEDTLS
+#if !(defined(USE_OPENSSL) || defined(USE_MBEDTLS))
+#error Must define one or more of USE_OPENSSL, USE_MBEDTLS.
 #endif
 
-#if !(defined(USE_OPENSSL) || defined(USE_MBEDTLS) || defined(USE_APPLE_SSL))
-#error Must define one or more of USE_OPENSSL, USE_MBEDTLS, USE_APPLE_SSL.
-#endif
-
-#if defined(USE_OPENSSL) && (defined(USE_MBEDTLS) || defined(USE_APPLE_SSL))
+#if defined(USE_OPENSSL) && defined(USE_MBEDTLS)
 #undef USE_OPENSSL
 #define USE_OPENSSL_SERVER
 #elif !defined(USE_OPENSSL) && defined(USE_MBEDTLS)
@@ -196,12 +198,6 @@
 #include <openvpn/openssl/crypto/api.hpp>
 #include <openvpn/openssl/ssl/sslctx.hpp>
 #include <openvpn/openssl/util/rand.hpp>
-#endif
-
-#if defined(USE_APPLE_SSL) || defined(USE_MBEDTLS_APPLE_HYBRID)
-#include <openvpn/applecrypto/crypto/api.hpp>
-#include <openvpn/applecrypto/ssl/sslctx.hpp>
-#include <openvpn/applecrypto/util/rand.hpp>
 #endif
 
 #if defined(USE_MBEDTLS) || defined(USE_MBEDTLS_SERVER)
@@ -228,19 +224,11 @@ using ServerRandomAPI = OpenSSLRandom;
 #error No server SSL implementation defined
 #endif
 
-// client SSL implementation can be OpenSSL, Apple SSL, or MbedTLS
+// client SSL implementation can be OpenSSL or MbedTLS
 #ifdef USE_MBEDTLS
-#if defined(USE_MBEDTLS_APPLE_HYBRID)
-typedef AppleCryptoAPI ClientCryptoAPI;
-#else
 typedef MbedTLSCryptoAPI ClientCryptoAPI;
-#endif
 typedef MbedTLSContext ClientSSLAPI;
 typedef MbedTLSRandom ClientRandomAPI;
-#elif defined(USE_APPLE_SSL)
-typedef AppleCryptoAPI ClientCryptoAPI;
-typedef AppleSSLContext ClientSSLAPI;
-typedef AppleRandom ClientRandomAPI;
 #elif defined(USE_OPENSSL)
 using ClientCryptoAPI = OpenSSLCryptoAPI;
 using ClientSSLAPI = OpenSSLContext;
@@ -903,13 +891,9 @@ static auto create_client_ssl_config(Frame::Ptr frame, ClientRandomAPI::Ptr rng,
     cc->set_mode(Mode(Mode::CLIENT));
     cc->set_frame(frame);
     cc->set_rng(rng);
-#ifdef USE_APPLE_SSL
-    cc->load_identity("etest");
-#else
     cc->load_ca(ca_crt, true);
     cc->load_cert(client_crt);
     cc->load_private_key(client_key);
-#endif
     if (tls_version_mismatch)
         cc->set_tls_version_max(TLSVersion::Type::V1_2);
     else
@@ -926,12 +910,14 @@ static auto create_client_proto_context(ClientSSLAPI::Config::Ptr cc,
                                         MySessionStats::Ptr cli_stats,
                                         Time &time,
                                         const std::string &tls_crypt_v2_key_fn = "",
-                                        bool tls_auth_only = false)
+                                        bool tls_auth_only = false,
+                                        bool use_dynamic_tls_crypt = false,
+                                        const std::string &tls_crypt_v2_dir = TEST_KEYCERT_DIR)
 {
     const std::string tls_auth_key = read_text(TEST_KEYCERT_DIR "tls-auth.key");
     const std::string tls_crypt_v2_client_key = tls_crypt_v2_key_fn.empty()
                                                     ? read_text(TEST_KEYCERT_DIR "tls-crypt-v2-client.key")
-                                                    : read_text(TEST_KEYCERT_DIR + tls_crypt_v2_key_fn);
+                                                    : read_text(tls_crypt_v2_dir + tls_crypt_v2_key_fn);
 
     // client ProtoContext config
     using ClientProtoContext = ProtoContext;
@@ -988,6 +974,8 @@ static auto create_client_proto_context(ClientSSLAPI::Config::Ptr cc,
         }
         cp->tls_crypt_ = ProtoContext::ProtoConfig::TLSCrypt::V2;
     }
+    if (use_dynamic_tls_crypt)
+        cp->enable_dynamic_tls_crypt();
 #endif
 #ifdef HANDSHAKE_WINDOW
     cp->handshake_window = Time::Duration::seconds(HANDSHAKE_WINDOW);
@@ -1020,23 +1008,123 @@ static auto create_client_proto_context(ClientSSLAPI::Config::Ptr cc,
     return cp;
 }
 
+/**
+ * @brief Server SNI handler that records every name it is asked about
+ *
+ * Answers with a fresh factory, as PG's does, so that the SSL_CTX swap runs.
+ */
+struct SniProbe : public SNI::HandlerBase
+{
+    /**
+     * @brief Records @p sni_name and answers it if it is in @c known
+     *
+     * @return a new factory from @p default_config, or null for an unknown name
+     */
+    SSLFactoryAPI::Ptr sni_hello(const std::string &sni_name,
+                                 SNI::Metadata::UPtr &sni_metadata,
+                                 SSLConfigAPI::Ptr default_config) const override
+    {
+        asked.push_back(sni_name);
+        if (known.count(sni_name) == 0)
+            return {};
+        return default_config->new_factory();
+    }
+
+    /**
+     * @brief Returns @c by_sni
+     */
+    bool select_by_sni() const override
+    {
+        return by_sni;
+    }
+
+    std::set<std::string> known;            ///< names it recognizes
+    mutable std::vector<std::string> asked; ///< in order
+    bool by_sni = true;                     ///< whether the ClientHello SNI may select
+};
+
+/**
+ * @brief Metadata hook that accepts every WKc and offers a fixed SNI hint
+ */
+struct HintingMetadata : public TLSCryptMetadata
+{
+    /**
+     * @brief Offers @p hint for every session
+     */
+    explicit HintingMetadata(std::string hint)
+        : hint_(std::move(hint))
+    {
+    }
+
+    /**
+     * @brief The fixed hint
+     */
+    std::string sni_hint() const override
+    {
+        return hint_;
+    }
+
+  private:
+    std::string hint_;
+};
+
+/**
+ * @brief Factory for HintingMetadata
+ */
+struct HintingMetadataFactory : public TLSCryptMetadataFactory
+{
+    /**
+     * @brief Makes hooks that offer @p hint
+     */
+    explicit HintingMetadataFactory(std::string hint)
+        : hint_(std::move(hint))
+    {
+    }
+
+    /**
+     * @brief A HintingMetadata for one session
+     */
+    TLSCryptMetadata::Ptr new_obj() override
+    {
+        return new HintingMetadata(hint_);
+    }
+
+  private:
+    std::string hint_;
+};
+
 // Configures one specific test run */
 struct proto_test
 {
     bool use_tls_ekm = false;
     bool tls_version_mismatch = false;
     const std::string &tls_crypt_v2_key_fn = "";
+    //! Where the client key named above and the server keys it names by K_id are
+    //! read from. A test minting its own keys points this at them.
+    const std::string &tls_crypt_v2_dir = TEST_KEYCERT_DIR;
     bool use_tls_auth_with_tls_crypt_v2 = false;
     bool client_tls_auth_only = false;
     bool spoof_hard_reset_v3 = false;
     bool force_resend_wkc = false;
+    bool use_dynamic_tls_crypt = false;
     size_t control_payload = 378;
     size_t mssfix_ctrl = 0;
+    //! When set, installed as the server's SNI handler.
+    SniProbe *sni_probe = nullptr;
+    //! What the server's tls-crypt-v2 metadata hook offers as SNI hint.
+    std::string sni_hint;
+    //! SNI the client puts in its ClientHello.
+    std::string client_sni;
+    //! Message loop length; one renegotiation takes about RENEG * 10 iterations.
+    int iterations = ITER;
 };
 
 // execute the unit test in one thread
 int test(const struct proto_test &t)
 {
+    if (t.sni_probe)
+        t.sni_probe->asked.clear();
+
     try
     {
         // frame
@@ -1068,9 +1156,11 @@ int test(const struct proto_test &t)
 
         // client config
         ClientSSLAPI::Config::Ptr cc = create_client_ssl_config(frame, prng_cli, t.tls_version_mismatch);
+        if (!t.client_sni.empty())
+            cc->set_sni_name(t.client_sni);
         MySessionStats::Ptr cli_stats(new MySessionStats);
 
-        auto cp = create_client_proto_context(std::move(cc), frame, prng_cli, cli_stats, time, t.tls_crypt_v2_key_fn, t.client_tls_auth_only);
+        auto cp = create_client_proto_context(std::move(cc), frame, prng_cli, cli_stats, time, t.tls_crypt_v2_key_fn, t.client_tls_auth_only, t.use_dynamic_tls_crypt, t.tls_crypt_v2_dir);
         if (t.use_tls_ekm)
             cp->dc.set_key_derivation(CryptoAlgs::KeyDerivation::TLS_EKM);
         if (t.mssfix_ctrl)
@@ -1088,6 +1178,8 @@ int test(const struct proto_test &t)
         sc->load_private_key(server_key);
         sc->load_dh(dh_pem);
         sc->set_tls_version_min(t.tls_version_mismatch ? TLSVersion::Type::V1_3 : TLS_VER_MIN);
+        if (t.sni_probe)
+            sc->set_sni_handler(t.sni_probe);
 #ifdef VERBOSE
         sc->set_debug_level(1);
 #endif
@@ -1136,10 +1228,16 @@ int test(const struct proto_test &t)
         }
 
         sp->set_tls_crypt_algs();
-        sp->tls_crypt_metadata_factory.reset(new CryptoTLSCryptMetadataFactory());
+        if (t.sni_hint.empty())
+            sp->tls_crypt_metadata_factory.reset(new CryptoTLSCryptMetadataFactory());
+        else
+            sp->tls_crypt_metadata_factory.reset(new HintingMetadataFactory(t.sni_hint));
         sp->tls_crypt_ = ProtoContext::ProtoConfig::TLSCrypt::V2;
         sp->tls_crypt_v2_serverkey_id = !t.tls_crypt_v2_key_fn.empty();
-        sp->tls_crypt_v2_serverkey_dir = TEST_KEYCERT_DIR;
+        sp->tls_crypt_v2_serverkey_dir = t.tls_crypt_v2_dir;
+
+        if (t.use_dynamic_tls_crypt)
+            sp->enable_dynamic_tls_crypt();
 
         if (t.use_tls_auth_with_tls_crypt_v2)
         {
@@ -1235,18 +1333,23 @@ int test(const struct proto_test &t)
                     // Pretend the server asked the client to resend the
                     // tls-crypt-v2 WKc on the first control packet, so the
                     // client's ClientHello is emitted as CONTROL_WKC_V1 with
-                    // the WKc appended.  Drive only enough rounds for the
-                    // client to emit it, then verify it fits the control-channel
-                    // frame.  The handshake won't complete (a plain ProtoContext
-                    // server doesn't expect a WKc on a mid-handshake
-                    // CONTROL_WKC_V1), which is irrelevant to this check.
+                    // the WKc appended -- as is every retransmission of that
+                    // packet, which the noisy wire below produces plenty of.
+                    // The server has to take the WKc off each of them, so the
+                    // handshake completes like any other.
                     cli_proto.proto_context.force_resend_wkc();
-                    for (int k = 0; k < 60; ++k)
-                    {
-                        client_to_server.xfer(cli_proto, serv_proto);
-                        server_to_client.xfer(serv_proto, cli_proto);
-                        time += time_step;
-                    }
+                }
+
+                // message loop
+                for (j = 0; j < t.iterations; ++j)
+                {
+                    client_to_server.xfer(cli_proto, serv_proto);
+                    server_to_client.xfer(serv_proto, cli_proto);
+                    time += time_step;
+                }
+
+                if (t.force_resend_wkc)
+                {
                     // Frame control context above is Context(128, control_payload, ...).
                     // Even the WKc-bearing packet must stay within headroom +
                     // payload; without the reservation fix it overflows by
@@ -1262,15 +1365,6 @@ int test(const struct proto_test &t)
                                   << " > " << t.mssfix_ctrl << '\n';
                         return 1;
                     }
-                    return 0;
-                }
-
-                // message loop
-                for (j = 0; j < ITER; ++j)
-                {
-                    client_to_server.xfer(cli_proto, serv_proto);
-                    server_to_client.xfer(serv_proto, cli_proto);
-                    time += time_step;
                 }
             }
             catch (const std::exception &e)
@@ -1299,6 +1393,18 @@ int test(const struct proto_test &t)
                   << " SH=" << cli_proto.proto_context.slowest_handshake().raw() << '/' << serv_proto.proto_context.slowest_handshake().raw()
                   << " HE=" << cli_stats->get_error_count(Error::HANDSHAKE_TIMEOUT) << '/' << serv_stats->get_error_count(Error::HANDSHAKE_TIMEOUT)
                   << '\n';
+
+        if (t.use_dynamic_tls_crypt)
+        {
+            // The rekey is the first thing to use the derived key, and it is a control
+            // channel handshake like any other: if the two ends derived different keys,
+            // nothing either sends can authenticate and neither gets past its first one.
+            if (cli_proto.proto_context.negotiations() < 2 || serv_proto.proto_context.negotiations() < 2)
+            {
+                std::cerr << "dynamic tls-crypt: no rekey completed\n";
+                return 1;
+            }
+        }
 
 #ifdef STATS
         std::cerr << "-------- CLIENT STATS --------\n";
@@ -1413,6 +1519,78 @@ TEST_F(ProtoUnitTest, BaseSingleThreadTlsCryptV2WithTlsAuthAlsoActive)
     EXPECT_EQ(ret, 0);
 }
 
+/**
+ * @brief Mint a tls-crypt-v2 key pair the way the deployment tooling does.
+ *
+ * @param dir        Directory to write both keys to; created if absent.
+ * @param client_fn  Basename for the client key file.
+ * @param k_id       Server key ID to name the server key by.
+ * @param metadata   Metadata to embed in the client key's WKc.
+ */
+static void write_generated_tls_crypt_v2_keys(const std::string &dir,
+                                              const std::string &client_fn,
+                                              const std::uint32_t k_id,
+                                              const std::string &metadata)
+{
+    ServerRandomAPI::Ptr rng(new ServerRandomAPI());
+
+    TLSCryptV2ServerKey server_key;
+    server_key.generate(*rng);
+
+    // <NN>/<KID8>.key, NN being the first two digits of the uppercase hex K_id:
+    // the path unwrap_tls_crypt_wkc() composes from the K_id on the wire.
+    const std::string k_id_hex = render_hex_number(k_id, true);
+    const std::string key_dir = dir + k_id_hex.substr(0, 2);
+    std::filesystem::create_directories(key_dir);
+    write_string(key_dir + "/" + k_id_hex + ".key", server_key.render());
+
+    TLSCryptFactory::Ptr tls_crypt_factory(new CryptoTLSCryptFactory<ServerCryptoAPI>());
+    TLSCryptContext::Ptr tls_crypt_context = tls_crypt_factory->new_obj(nullptr,
+                                                                        CryptoAlgs::lookup("SHA256"),
+                                                                        CryptoAlgs::lookup("AES-256-CTR"));
+    TLSCryptV2ClientKey client_key(tls_crypt_context);
+    client_key.generate(*rng, server_key, metadata, 0x00, k_id);
+    write_string(dir + client_fn, client_key.render());
+}
+
+// Everything the generator feeds (the SCT's client cohort, the KVM test's client) is only
+// as good as its wire format, so mint a pair here and run the full handshake against it,
+// through the same server-key-ID path the checked-in fixtures exercise. Fails if the tag
+// stops covering the length prefix or K_id, if the CTR IV drifts from the tag, or if K_id
+// lands anywhere but between the ciphertext and the trailing length.
+TEST_F(ProtoUnitTest, BaseSingleThreadTlsCryptV2WithGeneratedKeys)
+{
+    const std::string dir = getTempDirPath("ovpn3-tls-crypt-v2-generated/");
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    write_generated_tls_crypt_v2_keys(dir, "client.key", 0x1A2B3C4D, "v=1,type=connector,tenant=SCT-01");
+
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "client.key", .tls_crypt_v2_dir = dir});
+    EXPECT_EQ(ret, 0);
+
+    std::filesystem::remove_all(dir);
+}
+
+// The same, against a server that also holds a tls-auth key: the mixed shape the SCT
+// runs, where a tls-crypt-v2 client converts a session the server started in TLS_AUTH mode.
+TEST_F(ProtoUnitTest, BaseSingleThreadTlsCryptV2WithGeneratedKeysAndTlsAuth)
+{
+    const std::string dir = getTempDirPath("ovpn3-tls-crypt-v2-generated-ta/");
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    write_generated_tls_crypt_v2_keys(dir, "client.key", 0x00FF0011, "v=1,type=connector,tenant=SCT-02");
+
+    int ret = test_retry(N_RETRIES,
+                         {.tls_crypt_v2_key_fn = "client.key",
+                          .tls_crypt_v2_dir = dir,
+                          .use_tls_auth_with_tls_crypt_v2 = true});
+    EXPECT_EQ(ret, 0);
+
+    std::filesystem::remove_all(dir);
+}
+
 // A server holding both keys becomes a tls-crypt-v2 one on the say-so of an opcode, which
 // costs an off-path attacker one forged datagram. Here the client is a plain tls-auth one,
 // so the session must stay in TLS_AUTH mode however loudly the forgery asks otherwise:
@@ -1425,6 +1603,61 @@ TEST_F(ProtoUnitTest, TlsAuthSessionSurvivesSpoofedTlsCryptV2Opcode)
                           .use_tls_auth_with_tls_crypt_v2 = true,
                           .client_tls_auth_only = true,
                           .spoof_hard_reset_v3 = true});
+    EXPECT_EQ(ret, 0);
+}
+
+// Dynamic tls-crypt rekeys the control channel with a key each end derives from the TLS
+// session -- so it needs keying material export, which our mbed TLS does not have -- and
+// mixes its own tls-crypt key into. A tls-crypt-v2 server's ProtoConfig holds
+// the server key it unwraps WKc's with, not the Kc inside them, so mixing that in derived a
+// key the client could not match and the rekey never completed. Both server key modes are
+// covered: with a server key in the config the server mixed in the wrong key, and with
+// serverkey_id it had none to mix in and skipped the step the client had taken.
+TEST_F(ProtoUnitTest, DynamicTlsCryptRekeysTlsCryptV2WithServerkeyInConfig)
+{
+    if (!openvpn::SSLLib::SSLAPI::support_key_material_export())
+        GTEST_SKIP_("our mbed TLS implementation does not support TLS EKM");
+
+    int ret = test_retry(N_RETRIES, {.use_dynamic_tls_crypt = true});
+    EXPECT_EQ(ret, 0);
+}
+
+TEST_F(ProtoUnitTest, DynamicTlsCryptRekeysTlsCryptV2WithServerkeyId)
+{
+    if (!openvpn::SSLLib::SSLAPI::support_key_material_export())
+        GTEST_SKIP_("our mbed TLS implementation does not support TLS EKM");
+
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .use_dynamic_tls_crypt = true});
+    EXPECT_EQ(ret, 0);
+}
+
+// The two above run tls-crypt-v2-only servers, where the config the key is picked from and
+// the mode the session is in cannot disagree. A server holding a tls-auth key as well --
+// what PG deploys -- is the case that can: reset_tls_wrap_mode() prefers TLS_AUTH, so such a
+// session starts as tls-auth and only decapsulate() converts it once the client's WKc
+// arrives. Picking the key to mix from the config then had the server mix tls_auth_key while
+// its tls-crypt-v2 client mixed Kc; the handshake came up fine and the session died at the
+// first rekey, hours in. Both server key modes, as above.
+TEST_F(ProtoUnitTest, DynamicTlsCryptRekeysTlsCryptV2OnTlsAuthServerWithServerkeyInConfig)
+{
+    if (!openvpn::SSLLib::SSLAPI::support_key_material_export())
+        GTEST_SKIP_("our mbed TLS implementation does not support TLS EKM");
+
+    int ret = test_retry(N_RETRIES,
+                         {.use_tls_auth_with_tls_crypt_v2 = true,
+                          .use_dynamic_tls_crypt = true});
+    EXPECT_EQ(ret, 0);
+}
+
+TEST_F(ProtoUnitTest, DynamicTlsCryptRekeysTlsCryptV2OnTlsAuthServerWithServerkeyId)
+{
+    if (!openvpn::SSLLib::SSLAPI::support_key_material_export())
+        GTEST_SKIP_("our mbed TLS implementation does not support TLS EKM");
+
+    int ret = test_retry(N_RETRIES,
+                         {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key",
+                          .use_tls_auth_with_tls_crypt_v2 = true,
+                          .use_dynamic_tls_crypt = true});
     EXPECT_EQ(ret, 0);
 }
 
@@ -1461,6 +1694,102 @@ TEST_F(ProtoUnitTest, TlsCryptV2ControlPacketCapHonored)
     int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .force_resend_wkc = true, .mssfix_ctrl = 420});
     EXPECT_EQ(ret, 0);
 }
+
+#if defined(USE_TLS_CRYPT_V2) && defined(USE_OPENSSL_SERVER)
+// About five renegotiations: enough to see the hint on keys past the first,
+// at a twentieth of the full run's cost.
+static constexpr int SNI_HINT_ITER = 50000;
+
+// The hint reaches the SNI handler on every key, though only the first comes with a WKc.
+TEST_F(ProtoUnitTest, TlsCryptV2SniHintSelectsContextOnEveryKey)
+{
+    SniProbe probe;
+    probe.known = {"acme"};
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .sni_probe = &probe, .sni_hint = "acme", .iterations = SNI_HINT_ITER});
+    EXPECT_EQ(ret, 0);
+    EXPECT_GE(probe.asked.size(), 2u);
+    EXPECT_THAT(probe.asked, testing::Each(testing::Eq("acme")));
+}
+
+// A recognized hint wins over a ClientHello SNI the handler would also recognize.
+TEST_F(ProtoUnitTest, TlsCryptV2SniHintOutranksClientSni)
+{
+    SniProbe probe;
+    probe.known = {"acme", "other"};
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .sni_probe = &probe, .sni_hint = "acme", .client_sni = "other", .iterations = SNI_HINT_ITER});
+    EXPECT_EQ(ret, 0);
+    EXPECT_GE(probe.asked.size(), 2u);
+    EXPECT_THAT(probe.asked, testing::Each(testing::Eq("acme")));
+}
+
+// An unrecognized hint keeps the default context, even when the handler would
+// recognize the ClientHello SNI.
+TEST_F(ProtoUnitTest, TlsCryptV2UnknownSniHintIgnoresClientSni)
+{
+    SniProbe probe;
+    probe.known = {"acme"};
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .sni_probe = &probe, .sni_hint = "nope", .client_sni = "acme", .iterations = SNI_HINT_ITER});
+    EXPECT_EQ(ret, 0);
+    EXPECT_GE(probe.asked.size(), 2u);
+    EXPECT_THAT(probe.asked, testing::Each(testing::Eq("nope")));
+}
+
+// Without a hint, the ClientHello SNI still selects.
+TEST_F(ProtoUnitTest, TlsCryptV2WithoutSniHintUsesClientSni)
+{
+    SniProbe probe;
+    probe.known = {"acme"};
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .sni_probe = &probe, .client_sni = "acme", .iterations = SNI_HINT_ITER});
+    EXPECT_EQ(ret, 0);
+    EXPECT_GE(probe.asked.size(), 2u);
+    EXPECT_THAT(probe.asked, testing::Each(testing::Eq("acme")));
+}
+
+// A tls-auth client has no WKc to hint from, so its SNI selects.
+TEST_F(ProtoUnitTest, TlsAuthClientSniSelectsContext)
+{
+    SniProbe probe;
+    probe.known = {"acme"};
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .use_tls_auth_with_tls_crypt_v2 = true, .client_tls_auth_only = true, .sni_probe = &probe, .client_sni = "acme", .iterations = SNI_HINT_ITER});
+    EXPECT_EQ(ret, 0);
+    EXPECT_GE(probe.asked.size(), 2u);
+    EXPECT_THAT(probe.asked, testing::Each(testing::Eq("acme")));
+}
+
+// Unless the handler refuses the SNI: the client cannot name its way into a context.
+TEST_F(ProtoUnitTest, TlsAuthClientSniIgnoredWithoutSelectBySni)
+{
+    SniProbe probe;
+    probe.known = {"acme"};
+    probe.by_sni = false;
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .use_tls_auth_with_tls_crypt_v2 = true, .client_tls_auth_only = true, .sni_probe = &probe, .client_sni = "acme", .iterations = SNI_HINT_ITER});
+    EXPECT_EQ(ret, 0);
+    EXPECT_THAT(probe.asked, testing::IsEmpty());
+}
+
+// Nor can a tls-crypt-v2 client whose key offers no hint.
+TEST_F(ProtoUnitTest, TlsCryptV2WithoutSniHintIgnoresClientSniWithoutSelectBySni)
+{
+    SniProbe probe;
+    probe.known = {"acme"};
+    probe.by_sni = false;
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .sni_probe = &probe, .client_sni = "acme", .iterations = SNI_HINT_ITER});
+    EXPECT_EQ(ret, 0);
+    EXPECT_THAT(probe.asked, testing::IsEmpty());
+}
+
+// Refusing the SNI leaves the hint selecting, on every key.
+TEST_F(ProtoUnitTest, TlsCryptV2SniHintSelectsWithoutSelectBySni)
+{
+    SniProbe probe;
+    probe.known = {"acme", "other"};
+    probe.by_sni = false;
+    int ret = test_retry(N_RETRIES, {.tls_crypt_v2_key_fn = "tls-crypt-v2-client-with-serverkey.key", .sni_probe = &probe, .sni_hint = "acme", .client_sni = "other", .iterations = SNI_HINT_ITER});
+    EXPECT_EQ(ret, 0);
+    EXPECT_GE(probe.asked.size(), 2u);
+    EXPECT_THAT(probe.asked, testing::Each(testing::Eq("acme")));
+}
+#endif
 
 // Security regression test: unwrap_tls_crypt_wkc() reads the 16-bit WKc length
 // (wkc_len) from the last two bytes of the received packet. For CONTROL_WKC_V1
@@ -1515,6 +1844,20 @@ class TlsCryptV2WkcUnwrapTest : public testing::Test
         std::memcpy(buf.data() + size - sizeof(net_wkc_len), &net_wkc_len, sizeof(net_wkc_len));
         return buf;
     }
+
+    //! Smallest tls-crypt frame a WKc can follow, from the code under test
+    size_t frame_size() const
+    {
+        return ProtoContext::KeyContext::tls_crypt_frame_size(*pcfg);
+    }
+
+    //! Smallest WKc strip_resent_wkc() accepts, from the code under test: everything a
+    //! WKc carries besides the key, plus the key it wraps
+    uint16_t min_wkc_len() const
+    {
+        return static_cast<uint16_t>(ProtoContext::KeyContext::wkc_overhead(*pcfg)
+                                     + OpenVPNStaticKey::KEY_SIZE);
+    }
 };
 
 // wkc_len far larger than the packet: pre-fix this underflowed wkc_raw into a
@@ -1522,8 +1865,10 @@ class TlsCryptV2WkcUnwrapTest : public testing::Test
 TEST_F(TlsCryptV2WkcUnwrapTest, RejectsWkcLenLargerThanPacket)
 {
     BufferAllocated buf = make_wkc_v1_packet(200, 60000);
-    EXPECT_EQ(ProtoContext::KeyContext::unwrap_tls_crypt_wkc(buf, *pcfg, *tls_crypt_server),
+    ProtoContext::KeyContext::UnwrappedWkc unwrapped;
+    EXPECT_EQ(ProtoContext::KeyContext::unwrap_tls_crypt_wkc(buf, *pcfg, *tls_crypt_server, unwrapped),
               Error::CC_ERROR);
+    EXPECT_FALSE(unwrapped.client_key.defined());
 }
 
 // wkc_len smaller than the auth tag: pre-fix the decrypt ciphertext length
@@ -1531,8 +1876,96 @@ TEST_F(TlsCryptV2WkcUnwrapTest, RejectsWkcLenLargerThanPacket)
 TEST_F(TlsCryptV2WkcUnwrapTest, RejectsWkcLenSmallerThanAuthTag)
 {
     BufferAllocated buf = make_wkc_v1_packet(200, 4);
-    EXPECT_EQ(ProtoContext::KeyContext::unwrap_tls_crypt_wkc(buf, *pcfg, *tls_crypt_server),
+    ProtoContext::KeyContext::UnwrappedWkc unwrapped;
+    EXPECT_EQ(ProtoContext::KeyContext::unwrap_tls_crypt_wkc(buf, *pcfg, *tls_crypt_server, unwrapped),
               Error::CC_ERROR);
+    EXPECT_FALSE(unwrapped.client_key.defined());
+}
+
+// strip_resent_wkc() takes the WKc off a retransmitted CONTROL_WKC_V1 without
+// unwrapping it again.  It reads the same attacker-controlled trailing length
+// field as the unwrap above and needs the same guards, so exercise them here
+// too: a length that survives validation is used to trim the packet, and one
+// that doesn't must leave the packet alone and drop it.
+
+// A WKc's K_id names a file and the K_id is whatever the packet says it is, so a client whose
+// key we never had -- or a forgery -- points at a file that is not there. read_text() throws
+// open_file_error for it, which is not a BufferException, so it sailed past the only catch in
+// decapsulate() and out of the psid cookie layer's intercept(), from a path reached before
+// anything about the packet has been authenticated.
+TEST_F(TlsCryptV2WkcUnwrapTest, UnknownServerKeyIdIsAnErrorAndNotAnException)
+{
+    pcfg->tls_crypt_v2_serverkey_id = true;
+    pcfg->tls_crypt_v2_serverkey_dir = TEST_KEYCERT_DIR;
+
+    // room for a WKc behind a tls-crypt frame; the buffer is zero filled, so the K_id it
+    // carries is 0 and names <dir>/00/00000000.key
+    const uint16_t wkc_len = min_wkc_len();
+    BufferAllocated buf = make_wkc_v1_packet(frame_size() + wkc_len, wkc_len);
+
+    ProtoContext::KeyContext::UnwrappedWkc unwrapped;
+    Error::Type ret = Error::SUCCESS;
+    EXPECT_NO_THROW(
+        ret = ProtoContext::KeyContext::unwrap_tls_crypt_wkc(buf, *pcfg, *tls_crypt_server, unwrapped));
+    EXPECT_EQ(ret, Error::DECRYPT_ERROR);
+    EXPECT_FALSE(unwrapped.client_key.defined());
+}
+
+TEST_F(TlsCryptV2WkcUnwrapTest, StripsResentWkc)
+{
+    BufferAllocated buf = make_wkc_v1_packet(frame_size() + 300, 300);
+    EXPECT_TRUE(ProtoContext::KeyContext::strip_resent_wkc(buf, *pcfg));
+    // what is left is the frame the tls-crypt auth tag actually covers
+    EXPECT_EQ(buf.size(), frame_size());
+}
+
+TEST_F(TlsCryptV2WkcUnwrapTest, StripRejectsWkcLenLargerThanPacket)
+{
+    BufferAllocated buf = make_wkc_v1_packet(400, 60000);
+    EXPECT_FALSE(ProtoContext::KeyContext::strip_resent_wkc(buf, *pcfg));
+    EXPECT_EQ(buf.size(), 400u);
+}
+
+// a WKc too small to even hold the client key it is supposed to wrap
+TEST_F(TlsCryptV2WkcUnwrapTest, StripRejectsWkcLenSmallerThanClientKey)
+{
+    BufferAllocated buf = make_wkc_v1_packet(400, min_wkc_len() - 1);
+    EXPECT_FALSE(ProtoContext::KeyContext::strip_resent_wkc(buf, *pcfg));
+    EXPECT_EQ(buf.size(), 400u);
+}
+
+// one byte more than the packet can spare: trimming it would leave less than a
+// tls-crypt frame in front of the WKc
+TEST_F(TlsCryptV2WkcUnwrapTest, StripRejectsWkcLeavingNoTlsCryptFrame)
+{
+    BufferAllocated buf = make_wkc_v1_packet(400, static_cast<uint16_t>(400 - frame_size() + 1));
+    EXPECT_FALSE(ProtoContext::KeyContext::strip_resent_wkc(buf, *pcfg));
+    EXPECT_EQ(buf.size(), 400u);
+}
+
+// too short to hold a frame plus the trailing length field at all; the length
+// read itself must not happen
+TEST_F(TlsCryptV2WkcUnwrapTest, StripRejectsPacketShorterThanAFrame)
+{
+    BufferAllocated buf = make_wkc_v1_packet(frame_size() + 1, 300);
+    EXPECT_FALSE(ProtoContext::KeyContext::strip_resent_wkc(buf, *pcfg));
+}
+
+// with server key IDs in use -- how PG deploys tls-crypt-v2 -- the WKc carries a
+// 4 byte K_id as well, so the minimum grows by that much
+TEST_F(TlsCryptV2WkcUnwrapTest, StripAccountsForServerKeyId)
+{
+    pcfg->tls_crypt_v2_serverkey_id = true;
+    // the one place the number is spelled out rather than asked for: length field, a
+    // SHA-256 tag, K_id and the client key
+    ASSERT_EQ(min_wkc_len(), sizeof(uint16_t) + 32 + sizeof(uint32_t) + OpenVPNStaticKey::KEY_SIZE);
+
+    BufferAllocated too_small = make_wkc_v1_packet(400, min_wkc_len() - 1);
+    EXPECT_FALSE(ProtoContext::KeyContext::strip_resent_wkc(too_small, *pcfg));
+
+    BufferAllocated ok = make_wkc_v1_packet(400, min_wkc_len());
+    EXPECT_TRUE(ProtoContext::KeyContext::strip_resent_wkc(ok, *pcfg));
+    EXPECT_EQ(ok.size(), 400u - min_wkc_len());
 }
 #endif
 

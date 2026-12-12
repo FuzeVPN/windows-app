@@ -28,6 +28,10 @@
 #include <iphlpapi.h>
 #include <wchar.h>
 
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+#include <openvpn/win/command_context.hpp>
+#endif
+
 #ifdef __MINGW32__
 
 #include <initguid.h>
@@ -134,6 +138,20 @@ DEFINE_GUID(
 #endif
 
 namespace openvpn::TunWin {
+
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+inline bool ExcludeSplitDnsLoopbackAddress(FWPM_FILTER_CONDITION0 &condition)
+{
+    const auto *control = Win::command_control;
+    if (!control || !control->split_dns_loopback_ipv4)
+        return false;
+    condition.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+    condition.matchType = FWP_MATCH_NOT_EQUAL;
+    condition.conditionValue.type = FWP_UINT32;
+    condition.conditionValue.uint32 = control->split_dns_loopback_ipv4;
+    return true;
+}
+#endif
 
 /**
  * @brief Add WFP rules to block traffic from escaping the VPN
@@ -292,7 +310,7 @@ class WFP : public RC<thread_unsafe_refcount>
     {
         // WFP filter/conditions
         FWPM_FILTER0 filter = {};
-        FWPM_FILTER_CONDITION0 condition[2] = {};
+        FWPM_FILTER_CONDITION0 condition[3] = {};
         FWPM_FILTER_CONDITION0 match_openvpn = {};
         FWPM_FILTER_CONDITION0 match_port_53 = {};
         FWPM_FILTER_CONDITION0 match_interface = {};
@@ -415,12 +433,18 @@ class WFP : public RC<thread_unsafe_refcount>
             filter.numFilterConditions = 2;
             condition[0] = match_loopback;
             condition[1] = match_port_53;
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+            // NRPT directs domain queries to this IPv4 loopback resolver.
+            if (ExcludeSplitDnsLoopbackAddress(condition[2]))
+                filter.numFilterConditions = 3;
+#endif
             add_filter(&filter, NULL, &filterid);
             log << "block IPv4 DNS requests to loopback from other apps\n";
 
 
             // Filter #8 -- block IPv6 DNS requests to loopback from other apps
             filter.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
+            filter.numFilterConditions = 2;
             add_filter(&filter, NULL, &filterid);
             log << "block IPv6 DNS requests to loopback from other apps\n";
         }

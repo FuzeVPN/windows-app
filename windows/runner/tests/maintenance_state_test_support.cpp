@@ -491,7 +491,9 @@ bool TestMaintenanceRecovery() {
       VpnFilterName(L"OpenVPN") && VpnFilterName(L"OpenVPN DNS block") &&
       !VpnFilterName(L"Corporate firewall") &&
       FuzeExecutable(L"\\device\\harddiskvolume3\\program files\\FuzeVPN\\FUzeVPN-service.exe") &&
+      FuzeExecutable(L"\\device\\harddiskvolume3\\program files\\FuzeVPN\\fuzevpn-TUNNEL.exe") &&
       !FuzeExecutable(L"\\device\\fuzevpn-service.exe.backup") &&
+      !FuzeExecutable(L"\\device\\fuzevpn-tunnel.exe.old") &&
       VpnNrptRule(L"FuzeVPNDNSRoutingV1-123-456-0") &&
       VpnNrptRule(L"OpenVPNDNSRouting-123") && !VpnNrptRule(L"CorporateDNS"),
       "network ownership matching covers current and legacy rules")) return false;

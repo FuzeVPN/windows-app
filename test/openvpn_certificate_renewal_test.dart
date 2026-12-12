@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -366,7 +367,7 @@ void main() {
   var marks = 0;
   String markTrace() {
     final marker = 'renewal_mark_${marks++}';
-    DiagnosticLog.record(area: 'trace_test', event: marker);
+    unawaited(DiagnosticLog.record(area: 'trace_test', event: marker));
     return marker;
   }
 
@@ -379,10 +380,11 @@ void main() {
     return lines.skip(index + 1).toList();
   }
 
-  List<String> renewalTrace(String marker, String event) => since(marker)
-      .where((line) => line.split(' ').contains('event=$event'))
-      .where((line) => line.contains(' area=openvpn '))
-      .toList();
+  List<String> renewalTrace(String marker, String event) =>
+      since(marker)
+          .where((line) => line.split(' ').contains('event=$event'))
+          .where((line) => line.contains(' area=openvpn '))
+          .toList();
 
   void expectNoCertificateMaterial(Iterable<String> lines) {
     final text = lines.join('\n');

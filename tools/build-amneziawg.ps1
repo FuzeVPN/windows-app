@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: MPL-2.0
+[CmdletBinding(DefaultParameterSetName='Build')]
+param(
+  [Parameter(Mandatory, ParameterSetName='Bootstrap')][switch]$Initialize,
+  [Parameter(ParameterSetName='Bootstrap')][switch]$Offline,
+  [Parameter(ParameterSetName='Bootstrap')][string[]]$DownloadSeeds = @(),
+  [Parameter(Mandatory, ParameterSetName='Build')][ValidateSet('x64','arm64')][string]$Architecture,
+  [Parameter(Mandatory, ParameterSetName='Build')][string]$BundleDirectory
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'BuildSupport.psm1') -Force
+
+$root = Get-FuzeProjectRoot
+$pins = Get-FuzeDependencyPins
+$toolchain = Join-Path $root '.toolchain'
+$goRoot = Join-Path $toolchain ("go-" + $pins.go.version)
+$go = Join-Path $goRoot 'bin/go.exe'
+$wintunRoot = Join-Path $toolchain ("wintun-" + $pins.wintun.version)
+$module = Join-Path $root 'windows/amneziawg'
+
+if ($Initialize) {
+  $goZip = Get-FuzePinnedDownload -Pin $pins.go -Offline:$Offline -DownloadSeeds $DownloadSeeds
+  if (-not (Test-Path -LiteralPath $go -PathType Leaf)) {
+    Expand-FuzeZip -Archive $goZip -Destination $goRoot -Prefix 'go/'
+  }
+  $wintunZip = Get-FuzePinnedDownload -Pin $pins.wintun -Offline:$Offline -DownloadSeeds $DownloadSeeds
+  Expand-FuzeZip -Archive $wintunZip -Destination $wintunRoot -Prefix 'wintun/'
+}
+if (-not (Test-Path -LiteralPath $go -PathType Leaf)) {
+  throw 'Run tools/bootstrap-windows.ps1 to prepare the pinned AmneziaWG toolchain.'
+}
+
+# Do not inherit machine-specific Go settings or download from a build step.
+$environment = @{
+  CGO_ENABLED='0'; GOOS='windows'; GOARCH=$(if ($Architecture -eq 'arm64') { 'arm64' } else { 'amd64' });
+  GOAMD64='v1'; GOARM64='v8.0'; GOROOT=$goRoot; GOENV='off'; GOFLAGS=$null; GOEXPERIMENT=$null;
+  GOWORK='off'; GOTOOLCHAIN='local'; GOPATH=(Join-Path $toolchain 'go'); GOMODCACHE=(Join-Path $toolchain 'go-modules');
+  GOCACHE=(Join-Path $toolchain 'go-build-cache'); GOPRIVATE=$null; GONOPROXY='none'; GONOSUMDB='none';
+  GOPROXY=$(if ($Initialize -and -not $Offline) { 'https://proxy.golang.org' } else { 'off' }); GOSUMDB='sum.golang.org'
+}
+$saved = @{}
+Push-Location $module
+try {
+  foreach ($name in $environment.Keys) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    [Environment]::SetEnvironmentVariable($name, $environment[$name], 'Process')
+  }
+  if ((& $go version) -cne "go version go$($pins.go.version) windows/amd64" -or $LASTEXITCODE -ne 0) {
+    throw 'The AmneziaWG compiler does not match the pinned Go SDK.'
+  }
+  if ($Initialize) {
+    # Resolve the locked graph for both Windows targets. -mod=readonly keeps
+    # dependency changes explicit in go.mod and go.sum.
+    foreach ($arch in @('amd64', 'arm64')) {
+      $env:GOARCH = $arch
+      Invoke-FuzeChecked $go @('list', '-deps', '-mod=readonly', '.') | Out-Null
+    }
+  }
+  Invoke-FuzeChecked $go @('mod', 'verify')
+  if ($Initialize) { return }
+
+  $wintunDll = Join-Path $wintunRoot "bin/$env:GOARCH/wintun.dll"
+  $wintunLicense = Join-Path $wintunRoot 'LICENSE.txt'
+  $wintunReadme = Join-Path $wintunRoot 'README.md'
+  $dllHash = if ($Architecture -eq 'arm64') { $pins.wintun.payload_hashes.arm64 } else { $pins.wintun.payload_hashes.amd64 }
+  Assert-FuzeHash -Path $wintunDll -Hash $dllHash
+  Assert-FuzeHash -Path $wintunLicense -Hash $pins.wintun.payload_hashes.license
+  Assert-FuzeHash -Path $wintunReadme -Hash $pins.wintun.payload_hashes.readme
+
+  $bundle = [IO.Path]::GetFullPath($BundleDirectory)
+  $licenses = Join-Path $bundle 'licenses'
+  [void][IO.Directory]::CreateDirectory($licenses)
+  $modules = @(& $go list -deps -mod=readonly -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}|{{.Dir}}{{end}}{{end}}' .)
+  if ($LASTEXITCODE -ne 0) { throw 'Could not list linked AmneziaWG dependencies.' }
+  $notices = [Collections.Generic.List[string]]::new()
+  $notices.Add("Go $($pins.go.version)`n")
+  $notices.Add([IO.File]::ReadAllText((Join-Path $goRoot 'LICENSE')))
+  foreach ($entry in @($modules | Where-Object { $_ } | Sort-Object -Unique)) {
+    $name, $directory = $entry -split '\|', 2
+    $files = @(Get-ChildItem -LiteralPath $directory -File | Where-Object { $_.Name -match '^(LICENSE|COPYING|NOTICE|PATENTS|COPYRIGHT)(\..*)?$' } | Sort-Object Name)
+    # This upstream Windows module publishes its MIT text in the readme.
+    if ($name.StartsWith('github.com/amnezia-vpn/amneziawg-windows/v3@', [StringComparison]::Ordinal)) {
+      $files += Get-Item -LiteralPath (Join-Path $directory 'README.md')
+    }
+    if ($files.Count -eq 0) { throw "Missing license for linked Go module $name." }
+    foreach ($file in $files) {
+      $notices.Add("`n$name / $($file.Name)`n")
+      $notices.Add([IO.File]::ReadAllText($file.FullName))
+    }
+  }
+  [IO.File]::WriteAllText((Join-Path $licenses 'AmneziaWG-NOTICES.txt'), ($notices -join "`n"))
+  Copy-Item -LiteralPath $wintunDll -Destination (Join-Path $bundle 'wintun.dll') -Force
+  Copy-Item -LiteralPath $wintunLicense -Destination (Join-Path $licenses 'Wintun-LICENSE.txt') -Force
+  Copy-Item -LiteralPath $wintunReadme -Destination (Join-Path $licenses 'Wintun-README.md') -Force
+  Invoke-FuzeChecked $go @('build', '-trimpath', '-buildvcs=false', '-mod=readonly', '-ldflags=-H=windowsgui', '-o', (Join-Path $bundle 'fuzevpn-amneziawg.exe'), '.')
+} finally {
+  foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+  Pop-Location
+}

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0 OR AGPL-3.0-only WITH openvpn3-openssl-exception
+// FuzeVPN addition to the OpenVPN 3 Core tree; not part of upstream OpenVPN 3.
+// Inventory: fuzevpn-patches/FUZEVPN-LOCAL-CHANGES.md
 #pragma once
 #include <algorithm>
 #include <string>

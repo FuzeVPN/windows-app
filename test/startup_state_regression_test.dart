@@ -496,7 +496,7 @@ void main() {
     },
   );
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     for (final unavailableTunnel in [false, true]) {
       test('startup ${protocol.name} unknown filters waits for verification '
           '(tunnel unavailable $unavailableTunnel)', () async {

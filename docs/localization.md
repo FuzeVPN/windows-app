@@ -30,6 +30,8 @@ Translation contributions follow the licensing and review rules in
 The same generator also writes `windows/runner/generated_native_catalogs.h`
 for startup and portable-update error dialogs. These dialogs use the saved app
 language, or the Windows UI language when the setting follows the system.
+Other native code returns stable error codes, which the Dart layer maps to
+catalog messages.
 
 Punjabi uses Gurmukhi, Azerbaijani and Uzbek use Latin, and Serbian uses
 Cyrillic. Hebrew and Pashto use right-to-left layout alongside Arabic, Persian
@@ -40,3 +42,8 @@ Windows has no fixed LANGID for Malagasy. Its installer catalog is available
 by the explicit MSI property `FUZEVPN_LANGUAGE=mg`; it is not assigned a fake
 LANGID or the shared custom-locale ID 4096. Automatic Burn theme selection
 continues to use Windows UI language IDs for the other supported catalogs.
+
+The MSI keeps the selected catalog code, not a LANGID, in `FUZEVPN_LANGUAGE`
+between its evaluations, so `mg` is no longer replaced by English on the
+second evaluation (`installer/language_selection.h`, covered for all catalogs
+by `installer_localization_test.cpp`).

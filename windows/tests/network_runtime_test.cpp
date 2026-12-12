@@ -165,8 +165,10 @@ void NetworkProtectionPolicy() {
   Check(prepared.permit_engine && prepared.permit_ui &&
             !prepared.permit_system_dns && !prepared.permit_tunnel,
         "prepared policy never permits the shared system DNS proxy");
-  Check(prepared.block_ipv4 && prepared.block_ipv6,
-        "prepared policy blocks IPv4 and IPv6");
+  Check(prepared.block_ipv4 && prepared.block_ipv6 && prepared.block_forwarding,
+        "prepared policy blocks IPv4, IPv6 and forwarded traffic");
+  Check(prepared.persistent_baseline && prepared.boot_time_blocks,
+        "the kill switch baseline persists and covers the boot");
 
   const auto tunnel =
       fuzevpn::BuildNetworkProtectionFilterPlan(false, options);
@@ -178,10 +180,36 @@ void NetworkProtectionPolicy() {
   selective.kill_switch = false;
   const auto selective_tunnel =
       fuzevpn::BuildNetworkProtectionFilterPlan(false, selective);
-  Check(!selective_tunnel.permit_system_dns &&
-            !selective_tunnel.block_ipv4 && selective_tunnel.block_dns &&
-            selective_tunnel.block_udp && selective_tunnel.block_ipv6,
-        "kill switch off keeps final DNS WebRTC and IPv6 protections");
+  // TunnelVision: a tunnel confines IPv4, IPv6 and forwarded traffic whatever
+  // the kill switch; without it nothing persists or survives the runtime.
+  Check(!selective_tunnel.permit_system_dns && selective_tunnel.permit_tunnel &&
+            selective_tunnel.block_ipv4 && selective_tunnel.block_ipv6 &&
+            selective_tunnel.block_forwarding,
+        "kill switch off still confines the tunnel phase");
+  Check(!selective_tunnel.persistent_baseline && !selective_tunnel.boot_time_blocks,
+        "kill switch off persists nothing");
+  const auto selective_prepared =
+      fuzevpn::BuildNetworkProtectionFilterPlan(true, selective);
+  Check(!selective_prepared.block_ipv4 && !selective_prepared.block_forwarding &&
+            !selective_prepared.persistent_baseline && !selective_prepared.block_all_ipv6,
+        "kill switch off guards no connection attempt");
+
+  auto ipv4_only = selective;
+  ipv4_only.ipv4_only = true;
+  const auto ipv4_prepared = fuzevpn::BuildNetworkProtectionFilterPlan(true, ipv4_only);
+  const auto ipv4_tunnel = fuzevpn::BuildNetworkProtectionFilterPlan(false, ipv4_only);
+  Check(ipv4_prepared.block_all_ipv6 && !ipv4_prepared.block_ipv4 &&
+            !ipv4_prepared.persistent_baseline && ipv4_tunnel.block_all_ipv6 &&
+            ipv4_tunnel.block_ipv4 && ipv4_tunnel.permit_tunnel,
+        "IPv4-only protection begins in preparation and stays on through the tunnel phase");
+  fuzevpn::NetworkProtectionLifecycle ipv4_lifecycle;
+  const auto openvpn = NetworkProtectionOwner::open_vpn;
+  Check(!ipv4_lifecycle.CanPromote(openvpn, ipv4_only),
+        "IPv4-only promotion requires prior preparation without the kill switch");
+  ipv4_lifecycle.ActivatePrepared(openvpn, ipv4_only);
+  Check(ipv4_lifecycle.CanPromote(openvpn, ipv4_only) && !ipv4_lifecycle.CanPromote(openvpn, selective) &&
+            !ipv4_lifecycle.CanPromote(NetworkProtectionOwner::wire_guard, ipv4_only),
+        "a promotion cannot bypass the prepared IPv4-only policy or change its owner");
 
   fuzevpn::NetworkProtectionLifecycle selective_lifecycle;
   selective_lifecycle.ActivateTunnel(NetworkProtectionOwner::open_vpn, selective);
@@ -445,6 +473,24 @@ void WireGuardEndpointResolution() {
           output->push_back("2001:db8::9"); return true;
         }, &numeric) == WireGuardEndpointResult::ready && numeric == "[2001:db8::9]:51820",
         "AAAA-only endpoint is serialized with brackets and original port");
+
+  std::vector<std::string> candidates;
+  Check(PrepareWireGuardEndpoints(original, prepare, stop,
+        [](const std::string&, std::vector<std::string>* output) {
+          *output = {"2001:db8::9", "192.0.2.3", "192.0.2.8"};
+          return true;
+        }, &candidates, true) == WireGuardEndpointResult::ready &&
+        candidates == std::vector<std::string>{"192.0.2.3:51820", "192.0.2.8:51820"},
+        "IPv4-only transport keeps all IPv4 candidates in order");
+  Check(PrepareWireGuardEndpoints(original, prepare, stop,
+        [](const std::string&, std::vector<std::string>* output) {
+          output->push_back("2001:db8::9");
+          return true;
+        }, &candidates, true) == WireGuardEndpointResult::ipv4_unavailable && candidates.empty(),
+        "IPv4-only transport rejects an AAAA-only hostname");
+  Check(PrepareWireGuardEndpoints("[2001:db8::1]:51820", prepare, stop, resolve, &candidates,
+        true) == WireGuardEndpointResult::ipv4_unavailable && candidates.empty() && resolutions == 2,
+        "IPv4-only transport rejects a numeric IPv6 endpoint without a DNS lookup");
 
   unsigned dns_calls = 0;
   Check(PrepareWireGuardEndpoint(original, []() { return false; }, stop,

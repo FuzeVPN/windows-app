@@ -27,6 +27,19 @@ index 6891ef2..a9a4292 100644
    <PropertyGroup>
      <LangVersion Condition=" '$(TargetFrameworkVersion)'=='' ">13.0</LangVersion>
      <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+diff --git a/src/internal/SetBuildNumber/global.json.pp b/src/internal/SetBuildNumber/global.json.pp
+index b1acc71..f7d5be7 100644
+--- a/src/internal/SetBuildNumber/global.json.pp
++++ b/src/internal/SetBuildNumber/global.json.pp
+@@ -6,7 +6,7 @@
+     "WixToolset.Sdk": "{packageversion}"
+   },
+   "sdk": {
+-    "version": "9.0.300",
++    "version": "10.0.300",
+     "rollForward": "latestFeature"
+   }
+ }
 diff --git a/src/internal/targets/CheckLicenseAcceptance.targets b/src/internal/targets/CheckLicenseAcceptance.targets
 index 6115582..9a30240 100644
 --- a/src/internal/targets/CheckLicenseAcceptance.targets

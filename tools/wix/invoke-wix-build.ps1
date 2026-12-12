@@ -11,8 +11,14 @@ $ErrorActionPreference = 'Stop'
 $taskRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $sourceRoot = Join-Path $taskRoot '.toolchain\wix-source'
 $runtime = Join-Path $taskRoot '.toolchain\installer-runtime'
-$dependencyPins = Get-Content -LiteralPath (Join-Path $taskRoot 'tools/dependency-pins.json') -Raw | ConvertFrom-Json
-$dotnetRoot = Join-Path $taskRoot ('.toolchain/dotnet-sdk-' + $dependencyPins.dotnet.version)
+$pinsPath = Join-Path $taskRoot 'tools/dependency-pins.json'
+# Inside the FuzeVPN checkout the SDK version always comes from the pins. The
+# standalone corresponding-source archive has no pins file; there the caller
+# names the SDK documented in third_party/wix/WIX-SOURCE-BUILD.md.
+if (Test-Path -LiteralPath $pinsPath -PathType Leaf) { $dotnetVersion = [string](Get-Content -LiteralPath $pinsPath -Raw | ConvertFrom-Json).dotnet.version }
+else { $dotnetVersion = [string]$env:FUZE_WIX_DOTNET_VERSION }
+if ($dotnetVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'The .NET SDK version is unknown: no tools/dependency-pins.json and FUZE_WIX_DOTNET_VERSION is not a valid version.' }
+$dotnetRoot = Join-Path $taskRoot ('.toolchain/dotnet-sdk-' + $dotnetVersion)
 $dotnet = Join-Path $dotnetRoot 'dotnet.exe'
 if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf)) { throw "Local .NET SDK missing: $dotnet" }
 if (-not (Test-Path -LiteralPath $sourceRoot -PathType Container)) { throw "WiX source directory missing: $sourceRoot" }

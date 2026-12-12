@@ -64,6 +64,10 @@ inline void OpenVpnCoreEventClassificationTests() {
   classify("CERT_VERIFY_FAIL", read + "error:0A000086:SSL routines::certificate verify failed"
       " [certificate has expired] [certificate expired]",
       "openvpn_certificate_validation_failed", "an expired SERVER certificate is never reported as ours");
+  classify("SSL_CA_MD_TOO_WEAK", "", "openvpn_certificate_validation_failed",
+      "a too-weak CA signature digest is a certificate validation failure");
+  classify("SSL_CA_KEY_TOO_SMALL", "", "openvpn_certificate_validation_failed",
+      "a too-small CA key is a certificate validation failure");
   // Terminal status names come from Error::name and must classify identically.
   using openvpn::Error::Type;
   for (const auto& [code, expected] : {
@@ -74,6 +78,8 @@ inline void OpenVpnCoreEventClassificationTests() {
       std::pair<Type, std::string_view>{openvpn::Error::TLS_ALERT_UNKNOWN_CA, "openvpn_client_certificate_rejected"},
       std::pair<Type, std::string_view>{openvpn::Error::TLS_ALERT_UNSUPPORTED_CERTIFICATE, "openvpn_client_certificate_rejected"},
       std::pair<Type, std::string_view>{openvpn::Error::CERT_VERIFY_FAIL, "openvpn_certificate_validation_failed"},
+      std::pair<Type, std::string_view>{openvpn::Error::SSL_CA_MD_TOO_WEAK, "openvpn_certificate_validation_failed"},
+      std::pair<Type, std::string_view>{openvpn::Error::SSL_CA_KEY_TOO_SMALL, "openvpn_certificate_validation_failed"},
       std::pair<Type, std::string_view>{openvpn::Error::TLS_ALERT_HANDSHAKE_FAILURE, "openvpn_tls_handshake_failed"}}) {
     classify(openvpn::Error::name(code), "", expected, "Core status names match event names");
   }

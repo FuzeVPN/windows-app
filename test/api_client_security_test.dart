@@ -151,7 +151,7 @@ void main() {
           ..headers.set(HttpHeaders.locationHeader, '/redirected')
           ..write('redirected');
       }
-      request.response.close();
+      unawaited(request.response.close());
     });
     final api = ApiClient(
       baseUri: Uri.parse('http://${server.address.address}:${server.port}/'),

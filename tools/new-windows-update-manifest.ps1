@@ -51,7 +51,7 @@ if ($PackageKind -eq 'portable') {
   $policy = [pscustomobject]@{ Mode='artifact-signing'; CertificateThumbprint=''; ExpectedPublisherSubject=$publisher }
   $peFiles = @(Get-ReleasePeFiles $staging $projectRoot)
   [void]@(Get-ReleasePeSigningEvidence $policy $peFiles $report.architecture)
-  foreach ($name in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe')) {
+  foreach ($name in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe')) {
     $executable = Join-Path $staging $name
     [void](Assert-SignedFile $executable -ExpectedPublisherSubject $publisher -TimestampRequired)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($executable)

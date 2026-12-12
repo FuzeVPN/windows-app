@@ -19,6 +19,7 @@ DWORD route_error = ERROR_SUCCESS;
 DWORD adapter_error = ERROR_SUCCESS;
 LSTATUS nrpt_error = ERROR_SUCCESS;
 bool runtime_process = false;
+const wchar_t* runtime_process_name = L"fuzevpn-service.exe";
 bool filter_present = false;
 bool layer_present = false;
 bool app_condition = false;
@@ -47,7 +48,7 @@ HANDLE WINAPI ProofSnapshot(DWORD, DWORD) {
 }
 BOOL WINAPI ProofProcessFirst(HANDLE, LPPROCESSENTRY32W process) {
   if (!runtime_process) { SetLastError(ERROR_NO_MORE_FILES); return FALSE; }
-  wcscpy_s(process->szExeFile, L"fuzevpn-service.exe"); return TRUE;
+  wcscpy_s(process->szExeFile, runtime_process_name); return TRUE;
 }
 BOOL WINAPI ProofProcessNext(HANDLE, LPPROCESSENTRY32W) { SetLastError(ERROR_NO_MORE_FILES); return FALSE; }
 BOOL WINAPI ProofCloseHandle(HANDLE) { return TRUE; }
@@ -106,6 +107,7 @@ void ResetProof() {
   process_error = wfp_error = filter_error = route_error = adapter_error = ERROR_SUCCESS;
   nrpt_error = ERROR_SUCCESS;
   runtime_process = filter_present = layer_present = app_condition = false;
+  runtime_process_name = L"fuzevpn-service.exe";
   adapter_up = adapter_addresses = adapter_routes = nrpt_present = false;
   filter_name = L"Corporate firewall"; layer_name = L"Corporate firewall";
   adapter_name = L"FuzeVPN"; adapter_description = L"WireGuard Tunnel";
@@ -153,6 +155,8 @@ bool TestMaintenanceNetworkRecovery() {
   if (!VerifyProof(proof() && registry_reads == 2, "absence is proven across both NRPT paths")) return false;
   ResetProof(); runtime_process = true;
   if (!VerifyProof(!proof() && error == ERROR_BUSY, "surviving Fuze runtime is blocking")) return false;
+  ResetProof(); runtime_process = true; runtime_process_name = L"FUZEVPN-TUNNEL.EXE";
+  if (!VerifyProof(!proof() && error == ERROR_BUSY, "surviving WireGuard tunnel host is blocking")) return false;
   ResetProof(); process_error = ERROR_ACCESS_DENIED;
   if (!VerifyProof(!proof() && error == ERROR_ACCESS_DENIED, "inaccessible process snapshot is blocking")) return false;
   ResetProof(); wfp_error = ERROR_ACCESS_DENIED;

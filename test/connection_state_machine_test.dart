@@ -51,4 +51,14 @@ void main() {
     machine.finish(disconnect);
     expect(machine.state, VpnStatus.disconnected);
   });
+
+  test('montre un tunnel encore actif après une préparation échouée', () {
+    final machine = VpnConnectionStateMachine()
+      ..restore(VpnStatus.connected);
+    final reconnect = machine.begin(VpnStatus.preparing);
+    // The attempt failed before its native connect; the runtime still
+    // reports the previous tunnel up.
+    expect(machine.transition(reconnect, VpnStatus.connected), isTrue);
+    expect(machine.state, VpnStatus.connected);
+  });
 }

@@ -8,6 +8,8 @@
 namespace fuzevpn_handoff {
 namespace {
 constexpr wchar_t kService[] = L"FuzeVPNService";
+// Upper bound for the yielded service to settle after the helper deadline.
+constexpr ULONGLONG kRestoreWaitMs = 120000;
 bool Fail(DWORD value, DWORD* error) { if (error) *error = value; return false; }
 bool ReadConfiguration(SC_HANDLE service, std::wstring* command, DWORD* error) {
   DWORD bytes = 0;
@@ -114,12 +116,19 @@ bool InstalledServiceLease::Recover(DWORD* error) {
   }
   if (journal_->ProcessState(record_->service, error) != LeaseProcessState::dead)
     return Fail(ERROR_BUSY, error);
-  if (command_ != record_->command) return Fail(ERROR_BAD_CONFIGURATION, error);
-  if (!SameConfiguration(error)) return false;
   SERVICE_STATUS_PROCESS state{};
   if (!Query(&state, error)) return false;
+  // Already restored independently (the yielded process is dead, so this is
+  // a new one); never restart it again. Checked before the configuration:
+  // a record that can only lead to a restart is moot while the service runs.
   if (state.dwCurrentState == SERVICE_RUNNING || state.dwCurrentState == SERVICE_START_PENDING)
-    return ClearRecord(error);  // Already restored independently; never restart it again.
+    return ClearRecord(error);
+  // A restart would actually be issued below: only for the same service.
+  if (command_ != record_->command) return Fail(ERROR_BAD_CONFIGURATION, error);
+  if (!SameConfiguration(error)) return false;
+  if (!Query(&state, error)) return false;
+  if (state.dwCurrentState == SERVICE_RUNNING || state.dwCurrentState == SERVICE_START_PENDING)
+    return ClearRecord(error);
   if (state.dwCurrentState != SERVICE_STOPPED || state.dwProcessId) return Fail(ERROR_BUSY, error);
   if (record_->phase == LeasePhase::restoring) return Fail(ERROR_RETRY, error);
   return StartAndComplete(error);
@@ -208,11 +217,16 @@ bool InstalledServiceLease::Restore(DWORD* error) {
   if (!record_) return Fail(ERROR_INVALID_STATE, error);
   SERVICE_STATUS_PROCESS state{};
   bool accepted = record_->phase != LeasePhase::requested;
+  // Every wait is bounded. On timeout the durable record stays for the next
+  // helper's crash recovery, which never restarts over a later user stop.
+  const ULONGLONG now = GetTickCount64();
+  const ULONGLONG limit = (deadline_ > now ? deadline_ : now) + kRestoreWaitMs;
   // Wait past the service request's TTL even on a cancelled bootstrap. An
   // early RUNNING snapshot is not proof that a queued yield was rejected.
   do {
     if (!Query(&state, error)) {
       if (!accepted && GetTickCount64() >= deadline_) return false;
+      if (GetTickCount64() >= limit) { requested_ = false; return false; }
       Sleep(50);
       continue;
     }
@@ -220,15 +234,27 @@ bool InstalledServiceLease::Restore(DWORD* error) {
       if (!journal_->Read(&record_, error) || !record_) return false;
       accepted = record_->phase != LeasePhase::requested;
     }
-    if (state.dwCurrentState == SERVICE_STOPPED && state.dwProcessId == 0 &&
-        WaitForSingleObject(old_process_, 0) == WAIT_OBJECT_0) {
+    const bool old_exited = WaitForSingleObject(old_process_, 0) == WAIT_OBJECT_0;
+    if (state.dwCurrentState == SERVICE_STOPPED && state.dwProcessId == 0 && old_exited) {
       if (!accepted) { requested_ = false; return ClearRecord(error); }
       break;
+    }
+    // The yielded process is gone and a new one already runs: the user, SCM
+    // recovery or an installer restarted the service during the portable
+    // session. Restoration is done; never start it again. The record can
+    // only ever lead to a restart, so it is cleared even if the service
+    // command or executable changed meanwhile (a kept record would block
+    // every later portable start with nothing left to restore).
+    if (accepted && old_exited && state.dwProcessId != 0 &&
+        (state.dwCurrentState == SERVICE_RUNNING || state.dwCurrentState == SERVICE_START_PENDING)) {
+      requested_ = false;
+      return ClearRecord(error);
     }
     if (!accepted && GetTickCount64() >= deadline_) {
       if (state.dwCurrentState == SERVICE_RUNNING) { requested_ = false; return ClearRecord(error); }
       return Fail(ERROR_BUSY, error);
     }
+    if (GetTickCount64() >= limit) { requested_ = false; return Fail(ERROR_TIMEOUT, error); }
     Sleep(50);
   } while (true);
   return StartAndComplete(error);

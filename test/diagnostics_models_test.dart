@@ -184,9 +184,9 @@ void main() {
         (r) => r['dropped_events'] = 1,
       ];
       for (final mutate in mutations) {
-        final json =
-            jsonDecode(utf8.decode(syntheticReport(full: true).bytes))
-                as Map<String, dynamic>;
+        final json = jsonDecode(
+          utf8.decode(syntheticReport(full: true).bytes),
+        ) as Map<String, dynamic>;
         mutate(json);
         expect(
           () => FrozenDiagnosticReport.fromBytes(
@@ -197,40 +197,34 @@ void main() {
       }
     },
   );
-  test(
-    'simple excludes even empty full-only fields and full forbids automatic consent',
-    () {
+  test('simple excludes even empty full-only fields and full forbids automatic consent', () {
+    expect(
+      () => syntheticReport(fragments: {'snapshot': <String, Object?>{}}),
+      throwsFormatException,
+    );
+    expect(
+      () => syntheticReport(full: true, manual: false),
+      throwsFormatException,
+    );
+  });
+  test('duplicate keys and non-canonical queued data cannot silently change retry content', () {
+    final body = utf8.decode(syntheticReport().bytes);
+    for (final changed in [
+      ' $body',
+      body.replaceFirst('{', '{"state":"connected",'),
+    ]) {
       expect(
-        () => syntheticReport(fragments: {'snapshot': <String, Object?>{}}),
+        () => FrozenDiagnosticReport.fromBytes(
+          Uint8List.fromList(utf8.encode(changed)),
+        ),
         throwsFormatException,
       );
-      expect(
-        () => syntheticReport(full: true, manual: false),
-        throwsFormatException,
-      );
-    },
-  );
-  test(
-    'duplicate keys and non-canonical queued data cannot silently change retry content',
-    () {
-      final body = utf8.decode(syntheticReport().bytes);
-      for (final changed in [
-        ' $body',
-        body.replaceFirst('{', '{"state":"connected",'),
-      ]) {
-        expect(
-          () => FrozenDiagnosticReport.fromBytes(
-            Uint8List.fromList(utf8.encode(changed)),
-          ),
-          throwsFormatException,
-        );
-      }
-      expect(
-        () => FrozenDiagnosticReport.fromBytes(Uint8List(2 * 1024 * 1024 + 1)),
-        throwsFormatException,
-      );
-    },
-  );
+    }
+    expect(
+      () => FrozenDiagnosticReport.fromBytes(Uint8List(2 * 1024 * 1024 + 1)),
+      throwsFormatException,
+    );
+  });
   test('full keeps false and zero observations separate from absent/null', () {
     final report = syntheticReport(
       full: true,
@@ -280,7 +274,10 @@ void main() {
       full: true,
       fragments: snapshot.reportFragments,
     );
-    expect((report.json['checks'] as List).single['code'], 'unknown_error');
+    expect(
+      ((report.json['checks'] as List).single as Map)['code'],
+      'unknown_error',
+    );
     expect((report.json['windows'] as Map)['first_error'], 'unknown_error');
     expect((report.json['windows'] as Map)['last_error'], 'cleanup_failed');
   });

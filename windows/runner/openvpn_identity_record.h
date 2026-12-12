@@ -9,6 +9,9 @@
 
 namespace fuzevpn {
 inline void EraseSecret(std::string& value) {
+  // Cover bytes left past size() by an earlier shrink too: resize() to the
+  // existing capacity never reallocates.
+  value.resize(value.capacity());
   volatile char* bytes = value.empty() ? nullptr : value.data();
   for (size_t i = 0; i < value.size(); ++i) bytes[i] = 0;
   value.clear();
@@ -30,7 +33,13 @@ struct OpenVpnIdentityRecord {
   }
 
   std::string Encode() const {
-    std::string result = "OVI1";
+    // Reserved once: growing the buffer would free an unwiped partial copy of
+    // the private key (the caller wipes the returned record).
+    std::size_t total = 4;
+    for (const auto* field : {&key, &csr, &account, &device}) total += 4 + field->size();
+    std::string result;
+    result.reserve(total);
+    result = "OVI1";
     for (const auto* field : {&key, &csr, &account, &device}) {
       const auto length = static_cast<std::uint32_t>(field->size());
       for (unsigned shift = 0; shift < 32; shift += 8)

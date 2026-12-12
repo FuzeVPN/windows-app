@@ -1,0 +1,9 @@
+{
+  "Name": "source-2.8.15.zip",
+  "Repository": "OpenVPN/ovpn-dco-win",
+  "Commit": "a9e9f5d546c2beebb07b29867e42692b6241eeb5",
+  "Source": "https://codeload.github.com/OpenVPN/ovpn-dco-win/zip/a9e9f5d546c2beebb07b29867e42692b6241eeb5",
+  "Sha256": "0218267982427f0a557957b45c557470ce65532361220d1f008c26a17f1dfc8a",
+  "DigestSource": "Computed locally from the official commit archive; no independently published source ZIP digest",
+  "Bytes": 291538
+}

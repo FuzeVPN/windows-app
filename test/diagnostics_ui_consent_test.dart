@@ -32,6 +32,8 @@ class _Diagnostics extends DiagnosticsController {
   Completer<void>? sendGate;
   int runCount = 0;
   final sent = <String>[];
+  // The consent mode each sent report carries (true: manual).
+  final sentManual = <bool>[];
   final queued = <QueuedDiagnosticReport>[];
   final cancelled = <String>[];
   final retried = <String>[];
@@ -66,6 +68,7 @@ class _Diagnostics extends DiagnosticsController {
   @override
   Future<bool> sendPreparedReport(FrozenDiagnosticReport report) async {
     sent.add(report.reportId);
+    sentManual.add(report.manual);
     await sendGate?.future;
     queued.add(
       QueuedDiagnosticReport(
@@ -232,7 +235,7 @@ void main() {
       );
       expect(
         find.textContaining(
-          'Si l’envoi automatique est activé, ils sont transmis à l’assistance FuzeVPN ; sinon, seulement lorsque vous appuyez sur « Envoyer ».',
+          'les compteurs de trafic et les journaux techniques sur cet appareil. Ils ne sont transmis à l’assistance FuzeVPN que lorsque vous appuyez sur « Envoyer ».',
         ),
         findsOneWidget,
       );
@@ -302,7 +305,7 @@ void main() {
   });
 
   testWidgets(
-    'with automatic consent one click queues its diagnostic and permits cancelling delivery',
+    'with automatic consent the complete diagnostic still waits for Envoyer, tagged manual, and delivery can be cancelled',
     (tester) async {
       final diagnostics = _Diagnostics()..consent = true;
       final app = _UiController(diagnostics);
@@ -321,8 +324,20 @@ void main() {
       });
       await tester.pumpAndSettle();
       final created = app.preparedDiagnosticReport!.reportId;
+      // The automatic setting covers only short error reports: the complete
+      // report (logs, traffic counters) is never sent without Envoyer.
+      expect(diagnostics.sent, isEmpty);
+      expect(diagnostics.queued, isEmpty);
+      expect(find.text(_localOnly), findsOneWidget);
+      expect(find.byKey(_copyKey), findsOneWidget);
+      final send = find.byKey(_sendKey);
+      expect(send, findsOneWidget);
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      // Sent by the user's explicit action: "manual" is then accurate.
       expect(diagnostics.sent, [created]);
-      expect(diagnostics.queued, hasLength(1));
+      expect(diagnostics.sentManual, [true]);
       expect(diagnostics.queued.single.reportId, created);
       expect(
         find.text('Diagnostic complet conservé, en attente d’envoi.'),
@@ -330,8 +345,6 @@ void main() {
       );
       expect(find.text('Rapport en attente d’envoi.'), findsOneWidget);
       expect(find.text('Diagnostic complet'), findsOneWidget);
-      // Already sent automatically: copy remains, no explicit send is offered.
-      expect(find.byKey(_copyKey), findsOneWidget);
       expect(find.byKey(_sendKey), findsNothing);
       final cancel = find.widgetWithText(TextButton, 'Annuler l’envoi');
       await tester.ensureVisible(cancel);
@@ -371,7 +384,9 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(diagnostics.runCount, 1);
-    expect(diagnostics.queued, hasLength(1));
+    // Collected once and kept on this device until Envoyer.
+    expect(diagnostics.queued, isEmpty);
+    expect(find.byKey(_sendKey), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Diagnostic'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });

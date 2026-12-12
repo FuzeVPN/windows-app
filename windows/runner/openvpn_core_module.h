@@ -3,6 +3,7 @@
 #define RUNNER_OPENVPN_CORE_MODULE_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,9 @@ bool OpenVpnCoreGetCsr(const std::string& account_id, const std::string& device_
 bool OpenVpnCoreAvailable();
 bool OpenVpnCoreConnect(const OpenVpnActivationInput& activation);
 // false with cache_available=false means there is no matching local session.
-bool OpenVpnCoreReconnect(bool* cache_available);
+// A caller that omits ipv4_only resumes the cached network policy.
+bool OpenVpnCoreReconnect(bool* cache_available,
+                         std::optional<bool> ipv4_only = std::nullopt);
 // Returns only a bounded category. It never contains profile material, keys,
 // certificates, endpoints, or server-provided error text.
 std::string OpenVpnCoreFailureCode();

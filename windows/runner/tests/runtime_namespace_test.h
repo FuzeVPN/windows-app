@@ -223,6 +223,35 @@ inline bool TestRuntimeNamespace() {
     }
   }
   if (public_collision != nullptr) { ReleaseMutex(public_collision); CloseHandle(public_collision); }
+
+  // Per-account namespace (diagnostics queue): bound with the caller's own
+  // SID as boundary, independent of a squatted public name, and exclusive.
+  const std::wstring user_alias = unique + L"User";
+  HANDLE user_collision = CreateMutexW(nullptr, TRUE, (L"Global\\" + user_alias).c_str());
+  passed &= Check(user_collision != nullptr, "create an isolated per-account public-name collision");
+  {
+    RuntimeNamespaceBinding<fuzevpn_ipc::detail::CurrentUserNamespaceApi> binding;
+    const bool bound = binding.Bind((unique + L"UserBoundary").c_str(), user_alias.c_str());
+    passed &= Check(bound, "per-account private namespace binds for the current user");
+    passed &= Check(binding.Bind((unique + L"UserBoundary").c_str(), user_alias.c_str()),
+        "per-account binding is idempotent");
+    if (bound) {
+      const std::wstring name = user_alias + L"\\Queue";
+      fuzevpn_ipc::ExclusiveRuntimeLock first;
+      passed &= Check(first.Acquire(name.c_str(), nullptr), "reserve the per-account queue mutex");
+      bool contender_acquired = true;
+      DWORD contender_error = ERROR_SUCCESS;
+      std::thread contender([&]() {
+        fuzevpn_ipc::ExclusiveRuntimeLock second;
+        contender_acquired = second.Acquire(name.c_str(), nullptr);
+        contender_error = GetLastError();
+      });
+      contender.join();
+      passed &= Check(!contender_acquired && contender_error == ERROR_BUSY,
+          "the per-account queue mutex stays exclusive");
+    }
+  }
+  if (user_collision != nullptr) { ReleaseMutex(user_collision); CloseHandle(user_collision); }
   return passed;
 }
 

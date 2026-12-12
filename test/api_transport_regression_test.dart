@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
@@ -62,6 +63,8 @@ void main() {
           const SocketException('synthetic'),
           const ApiException(statusCode: 502, errorCode: 'synthetic_failure'),
         ]) {
+          // The client under test closes or aborts it; the test checks which.
+          // ignore: close_sinks
           final request = _FailingRequest(stage, error);
           final api = ApiClient(
             client: _FailingClient(request),
@@ -120,6 +123,91 @@ void main() {
       await peerClosed.future.timeout(const Duration(seconds: 1));
       expect(bytesSeen, 0);
       expect(await api.locations(), isEmpty);
+    },
+  );
+
+  test('a read repeats once when its kept connection was closed', () async {
+    final fixture = await _closingServer();
+    addTearDown(fixture.close);
+    expect(await fixture.api.locations(), isEmpty);
+    // The kept connection dies under this request; another one answers it.
+    expect(await fixture.api.locations(), isEmpty);
+    expect(fixture.connections(), 2);
+    expect(fixture.requests(), 3);
+  });
+
+  test('a request that changes state is never sent twice', () async {
+    final fixture = await _closingServer();
+    addTearDown(fixture.close);
+    expect(await fixture.api.locations(), isEmpty);
+    await expectLater(
+      fixture.api.login(email: 'synthetic@example.invalid', password: 's'),
+      throwsA(isA<HttpException>()),
+    );
+    expect(fixture.connections(), 1);
+    expect(fixture.requests(), 2);
+  });
+}
+
+/// Every connection answers its first request and keeps the connection, then
+/// closes it without a reply when a second request arrives on it.
+Future<
+  ({
+    ApiClient api,
+    int Function() connections,
+    int Function() requests,
+    Future<void> Function() close,
+  })
+>
+_closingServer() async {
+  final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final sockets = <Socket>[];
+  var connections = 0;
+  var requests = 0;
+  server.listen((socket) {
+    sockets.add(socket);
+    connections++;
+    var answered = false;
+    final pending = BytesBuilder(copy: false);
+    socket.listen((data) {
+      pending.add(data);
+      final text = latin1.decode(pending.toBytes());
+      final end = text.indexOf('\r\n\r\n');
+      if (end < 0) return;
+      final length = RegExp(
+        r'content-length: (\d+)',
+        caseSensitive: false,
+      ).firstMatch(text.substring(0, end));
+      final bodyLength = length == null ? 0 : int.parse(length.group(1)!);
+      if (pending.length < end + 4 + bodyLength) return;
+      pending.clear();
+      requests++;
+      if (answered) {
+        socket.destroy();
+        return;
+      }
+      answered = true;
+      const body = '{"locations":[]}';
+      socket.write(
+        'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+        'Content-Length: ${body.length}\r\n\r\n$body',
+      );
+    }, onError: (Object _) {});
+  });
+  final api = ApiClient(
+    baseUri: Uri.parse('http://127.0.0.1:${server.port}'),
+    requestTimeout: const Duration(seconds: 5),
+  );
+  return (
+    api: api,
+    connections: () => connections,
+    requests: () => requests,
+    close: () async {
+      api.close();
+      for (final socket in sockets) {
+        socket.destroy();
+      }
+      await server.close();
     },
   );
 }

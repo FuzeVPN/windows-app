@@ -16,8 +16,19 @@ flutter test --no-pub
 
 Redirect the test profile as described in the development guide before testing
 on a workstation. For native changes, also run the relevant C++ tests and state
-which Windows architecture you tested. CI checks Dart analysis, catalogs and
-Flutter tests; it does not sign packages or establish a live VPN connection.
+which Windows architecture you tested. Register every new native test with
+`fuzevpn_add_native_test` so that CI builds and runs it. A change to a
+security boundary (service authorization, network protection, update or
+installer checks) needs a test that executes the code, not only a search of
+its source text.
+
+CI checks Dart analysis, catalogs and Flutter tests; builds the native code for
+x64 and ARM64 and runs the native tests on both; builds the x64 production
+policy without signing; runs CodeQL on the C/C++ code and the workflows; and
+replays the fuzzing corpus with a short fuzzing run. Longer fuzzing and the
+AddressSanitizer native tests run nightly
+(see [windows/fuzz/README.md](windows/fuzz/README.md)). CI does not sign
+packages, install a driver or a service, or establish a live VPN connection.
 
 Keep existing third-party notices and generated-file conventions. Update JSON
 translation catalogs before regenerating Dart constants. If a contribution

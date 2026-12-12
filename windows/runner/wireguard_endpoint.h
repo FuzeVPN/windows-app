@@ -80,13 +80,16 @@ inline std::uint64_t WireGuardWaitDeadline(std::uint64_t now, std::uint64_t maxi
   return connection_deadline ? std::min(local, connection_deadline) : local;
 }
 
-enum class WireGuardEndpointResult { ready, invalid, protection_failed, stop_failed, resolution_failed };
+enum class WireGuardEndpointResult {
+  ready, invalid, protection_failed, stop_failed, resolution_failed, ipv4_unavailable
+};
 
 // This is the actual preparation sequence used by ConnectTunnel. There is no
 // cleanup/unfilter callback: every failure keeps the prepared policy and owner.
 template <typename Prepare, typename Stop, typename Resolve>
 WireGuardEndpointResult PrepareWireGuardEndpoints(const std::string& original,
-    Prepare prepare, Stop stop, Resolve resolve, std::vector<std::string>* numeric_endpoints) {
+    Prepare prepare, Stop stop, Resolve resolve, std::vector<std::string>* numeric_endpoints,
+    bool ipv4_only = false) {
   if (!numeric_endpoints) return WireGuardEndpointResult::invalid;
   numeric_endpoints->clear();
   WireGuardEndpoint endpoint;
@@ -94,6 +97,7 @@ WireGuardEndpointResult PrepareWireGuardEndpoints(const std::string& original,
   if (!prepare()) return WireGuardEndpointResult::protection_failed;
   if (!stop()) return WireGuardEndpointResult::stop_failed;
   if (endpoint.numeric) {
+    if (ipv4_only && endpoint.ipv6) return WireGuardEndpointResult::ipv4_unavailable;
     numeric_endpoints->push_back(original);
     return WireGuardEndpointResult::ready;
   }
@@ -106,11 +110,13 @@ WireGuardEndpointResult PrepareWireGuardEndpoints(const std::string& original,
       numeric_endpoints->clear();
       return WireGuardEndpointResult::resolution_failed;
     }
+    if (ipv4_only && ipv6) continue;
     const auto candidate = (ipv6 ? "[" + address + "]" : address) + ":" + endpoint.port;
     if (std::find(numeric_endpoints->begin(), numeric_endpoints->end(), candidate) == numeric_endpoints->end())
       numeric_endpoints->push_back(candidate);
   }
-  return WireGuardEndpointResult::ready;
+  return numeric_endpoints->empty()
+      ? WireGuardEndpointResult::ipv4_unavailable : WireGuardEndpointResult::ready;
 }
 
 // Compatibility for callers needing a single formatted address. Connections

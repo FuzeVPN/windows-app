@@ -215,6 +215,11 @@ class _ExitDialogState extends State<_ExitDialog> {
       // A press while that stop runs, or after it failed, closes at once.
       final stopsBeforeQuit =
           portable && !_quitWhenStopped && !failed && (engaged || stopping);
+      // Portable: Quit now closes without a confirmed stop (it failed, or
+      // Quit is pressed again while it runs). The engine ends with this
+      // window and nothing is left to release a kill switch it holds.
+      final quitLeavesProtection =
+          portable && !stopsBeforeQuit && (failed || stopping || engaged);
       return AlertDialog(
         scrollable: true,
         icon: Align(
@@ -243,6 +248,18 @@ class _ExitDialogState extends State<_ExitDialog> {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+            if (quitLeavesProtection) ...[
+              const SizedBox(height: 12),
+              Text(
+                context.tr(
+                  'Si vous quittez maintenant, le kill switch peut continuer à bloquer Internet après la fermeture. Relancez FuzeVPN et choisissez Déconnecter pour le retirer.',
+                ),
+                key: const ValueKey('exit-protection-persists'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ],
             if (stopping || otherBusy) ...[
               const SizedBox(height: 20),
               const LinearProgressIndicator(),

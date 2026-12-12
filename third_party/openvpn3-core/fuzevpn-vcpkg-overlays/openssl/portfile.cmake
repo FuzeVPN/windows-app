@@ -8,9 +8,9 @@ if(VCPKG_TARGET_IS_EMSCRIPTEN)
 endif()
 
 vcpkg_download_distfile(OPENSSL_SOURCE_ARCHIVE
-    URLS "https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz"
-    FILENAME "openssl-3.6.5.tar.gz"
-    SHA512 1243d8ef75be54d38233251a06609eef1f1f1085999bfd85d509cc298498d2820956465eed7bba094d940f08c0f7cf9c5247eca78bb978d12a3c3ea16f2afa4e
+    URLS "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz"
+    FILENAME "openssl-3.5.10.tar.gz"
+    SHA512 49493c3a39e46275140dba404d6f0130a5c9a55523284ac2982954fb4797eeb04ae5bccd01efc86f97444cff2416b3a1f684a664be8d7ca098455d9a741987dd
 )
 
 vcpkg_extract_source_archive(SOURCE_PATH
@@ -72,9 +72,9 @@ if(DEFINED OPENSSL_USE_NOPINSHARED)
     vcpkg_list(APPEND CONFIGURE_OPTIONS no-pinshared)
 endif()
 
-if(OPENSSL_NO_AUTOLOAD_CONFIG)
-    vcpkg_list(APPEND CONFIGURE_OPTIONS no-autoload-config)
-endif()
+# FuzeVPN: OpenSSL runs inside the SYSTEM service. Never auto-load a
+# system-wide openssl.cnf from OPENSSLDIR or OPENSSL_CONF.
+vcpkg_list(APPEND CONFIGURE_OPTIONS no-autoload-config)
 
 if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
     include("${CMAKE_CURRENT_LIST_DIR}/windows/portfile.cmake")

@@ -864,6 +864,9 @@ class _CapacityRejectionWireGuard extends MigrationWireGuard {
 }
 
 class MigrationStore extends SecureStore {
+  @override
+  Future<bool> ipv4Only() async => false;
+
   // Like every store call the controller makes, the renewal marker stays
   // in this fake: an unmocked channel would never answer in a widget test.
   @override
@@ -903,6 +906,14 @@ class MigrationStore extends SecureStore {
 
 class MigrationWireGuard extends WireGuardBridge
     with NativeProtectionStatusFixture {
+  @override
+  Future<bool> isAmneziaWgAvailable() async => false;
+
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   bool connected = false;
   bool protectionActive = false;
   int suspendCalls = 0;
@@ -945,6 +956,11 @@ class MigrationWireGuard extends WireGuardBridge
 
 class MigrationOpenVpn extends OpenVpnBridge
     with NativeProtectionStatusFixture {
+  // No connect interruption here (an older service or a portable
+  // copy): the caller waits for the call in flight, as before.
+  @override
+  Future<bool> cancelConnect() async => false;
+
   bool connected = false;
   bool protectionActive = false;
   int disconnectCalls = 0;

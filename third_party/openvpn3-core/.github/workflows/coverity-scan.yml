@@ -30,7 +30,7 @@ jobs:
         with:
           # versioning=regex:^asio-(?<major>\d+)-(?<minor>\d+)-(?<patch>\d+)$
           repository: chriskohlhoff/asio
-          ref: asio-1-38-0
+          ref: asio-1-38-2
           path: asio
       - name: Checkout xxHash
         if: steps.check_submit.outputs.cache-hit != 'true'
@@ -38,9 +38,9 @@ jobs:
         with:
           # versioning=semver-coerced
           repository: Cyan4973/xxHash
-          ref: v0.8.3
+          ref: v0.8.4
           path: xxHash
-      - uses: lukka/get-cmake@fffaaafeea488556c2c12dad60690008bc1caacb # v4.4.2
+      - uses: lukka/get-cmake@f86dd60acae0d132056913e248bdabf0e0580b7a # v4.4.5
         if: steps.check_submit.outputs.cache-hit != 'true'
 
       - name: Download Coverity Build Tool

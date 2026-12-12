@@ -1,5 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# WireGuard runtime pins (provenance hashes and vendor publisher).
+Import-Module (Join-Path $PSScriptRoot '..\tools\BuildSupport.psm1')
 
 function Assert-ProjectPath {
   param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$ProjectRoot)
@@ -259,10 +261,16 @@ function Get-UnsignedRuntimeSigningFiles {
   # Sign every unsigned redistributable PE before recording runtime hashes.
   # Valid vendor signatures (including kernel drivers) remain byte-for-byte intact.
   foreach ($file in @(Get-ReleasePeFiles $ReleaseDirectory $ProjectRoot)) {
-    if ([IO.Path]::GetFileName($file) -in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe')) { continue }
+    $leaf = [IO.Path]::GetFileName($file)
+    if ($leaf -in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe')) { continue }
+    # WireGuardNT keeps only its pinned WireGuard LLC signature and bytes.
+    if ($leaf -ieq 'wireguard.dll') { [void](Assert-WireGuardRuntimeFile $file); continue }
+    if ($leaf -ieq 'wintun.dll') { [void](Assert-WintunRuntimeFile $file); continue }
     $signature = Get-AuthenticodeSignature -LiteralPath $file
     if ($signature.Status -eq 'NotSigned') {
       if ([IO.Path]::GetExtension($file) -ieq '.sys') { throw "A kernel driver must already carry its vendor signature: $file" }
+      # The publisher signature is applied only to the pinned source build.
+      if ($leaf -ieq 'tunnel.dll') { [void](Assert-WireGuardRuntimeFile $file) }
       $file
     } elseif ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) {
       throw "Refusing to sign an invalid existing runtime signature: $file ($($signature.Status))."
@@ -315,6 +323,116 @@ function Assert-ReleasePeArchitecture {
   return $files
 }
 
+function Get-PeAuthenticodeSha256 {
+  param([Parameter(Mandatory)][string]$Path)
+  # Authenticode digest of a PE32+ image: every byte except the checksum, the
+  # security directory entry and the trailing certificate table. It is the
+  # same before and after signing, so a signed file can be tied to its
+  # unsigned pinned build.
+  $bytes = [IO.File]::ReadAllBytes($Path)
+  if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes, 0) -ne 0x5a4d) { throw "Invalid DOS header: $Path" }
+  $pe = [long][BitConverter]::ToUInt32($bytes, 0x3c)
+  if ($pe -lt 64 -or $pe + 24 -gt $bytes.Length -or [BitConverter]::ToUInt32($bytes, [int]$pe) -ne 0x4550) { throw "Invalid PE header: $Path" }
+  $optional = [int]$pe + 24
+  $optionalSize = [BitConverter]::ToUInt16($bytes, [int]$pe + 20)
+  if ($optionalSize -lt 152 -or $optional + $optionalSize -gt $bytes.Length -or [BitConverter]::ToUInt16($bytes, $optional) -ne 0x20b -or
+      [BitConverter]::ToUInt32($bytes, $optional + 108) -lt 5) { throw "A PE32+ image with a security directory is required: $Path" }
+  $checksum = $optional + 64
+  $security = $optional + 144
+  $certificateOffset = [long][BitConverter]::ToUInt32($bytes, $security)
+  $certificateSize = [long][BitConverter]::ToUInt32($bytes, $security + 4)
+  $end = [long]$bytes.Length
+  if ($certificateSize -ne 0) {
+    if ($certificateOffset -lt $optional + $optionalSize -or $certificateOffset + $certificateSize -ne $bytes.Length) { throw "Unexpected certificate table layout: $Path" }
+    $end = $certificateOffset
+  }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    [void]$sha.TransformBlock($bytes, 0, $checksum, $null, 0)
+    [void]$sha.TransformBlock($bytes, $checksum + 4, $security - ($checksum + 4), $null, 0)
+    [void]$sha.TransformBlock($bytes, $security + 8, [int]($end - ($security + 8)), $null, 0)
+    # Signing pads an unaligned image with zeros before the certificate table.
+    $padding = if ($certificateSize -eq 0) { (8 - ($end % 8)) % 8 } else { 0 }
+    [void]$sha.TransformFinalBlock([byte[]]::new($padding), 0, $padding)
+    return ([BitConverter]::ToString($sha.Hash)).Replace('-', '').ToLowerInvariant()
+  } finally { $sha.Dispose() }
+}
+
+function Assert-WireGuardRuntimeFile {
+  param([Parameter(Mandatory)][string]$Path, [ValidateSet('','x64','arm64')][string]$Architecture='', [switch]$RequirePublisherSignature)
+  # wireguard.dll: the pinned WireGuardNT bytes with the pinned WireGuard LLC
+  # signature. tunnel.dll: the pinned unsigned source build, or exactly that
+  # build (same Authenticode digest) carrying a signature.
+  $pins = Get-FuzeWireGuardPins
+  $machine = Get-PeMachine $Path
+  $pin = @($pins.Architectures.Values | Where-Object { $_.Machine -eq $machine })
+  if ($pin.Count -ne 1) { throw ('No pinned WireGuard runtime exists for PE machine 0x{0:x4}: {1}' -f $machine, $Path) }
+  if ($Architecture -and $pin[0].Architecture -cne $(if ($Architecture -eq 'x64') { 'amd64' } else { 'arm64' })) { throw "WireGuard runtime architecture mismatch: $Path" }
+  $leaf = [IO.Path]::GetFileName($Path)
+  if ($leaf -ieq 'wireguard.dll') {
+    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $pin[0].DriverSha256) { throw "wireguard.dll is not the pinned vendor-signed WireGuardNT release: $Path" }
+    return Assert-FuzeWireGuardSignature -Path $Path -Pins $pins
+  }
+  if ($leaf -ine 'tunnel.dll') { throw "Not a WireGuard runtime file: $Path" }
+  $signature = Get-AuthenticodeSignature -LiteralPath $Path
+  if ($signature.Status -eq 'NotSigned') {
+    if ($RequirePublisherSignature) { throw "tunnel.dll must carry the FuzeVPN signature: $Path" }
+    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $pin[0].TunnelSha256) { throw "tunnel.dll is not the pinned WireGuard source build; it must never be signed: $Path" }
+    return $signature
+  }
+  # The signer itself is checked against the release signing policy by the
+  # caller; here the signed image must be exactly the pinned build.
+  if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) {
+    throw "tunnel.dll must be the pinned unsigned build or carry a valid publisher signature: $Path ($($signature.Status))"
+  }
+  if ((Get-FileHash -LiteralPath $pin[0].TunnelPath -Algorithm SHA256).Hash -ine $pin[0].TunnelSha256) { throw "The bundled tunnel.dll does not match its provenance: $($pin[0].TunnelPath)" }
+  if ((Get-PeAuthenticodeSha256 $Path) -cne (Get-PeAuthenticodeSha256 $pin[0].TunnelPath)) { throw "The signed tunnel.dll is not the pinned WireGuard source build: $Path" }
+  return $signature
+}
+
+function Assert-WireGuardRuntimeFiles {
+  param([Parameter(Mandatory)][string]$ReleaseDirectory, [Parameter(Mandatory)][string]$ProjectRoot,
+    [ValidateSet('x64','arm64')][string]$Architecture='x64')
+  foreach ($name in @('wireguard.dll','tunnel.dll')) {
+    $path = Assert-ProjectPath (Join-Path $ReleaseDirectory $name) $ProjectRoot
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "WireGuard runtime file missing: $path" }
+    [void](Assert-WireGuardRuntimeFile $path -Architecture $Architecture)
+  }
+}
+
+function Assert-WintunRuntimeFile {
+  param([Parameter(Mandatory)][string]$Path, [ValidateSet('','x64','arm64')][string]$Architecture='')
+  $pin = (Get-FuzeDependencyPins).wintun
+  $machine = Get-PeMachine $Path
+  $driverArchitecture = switch ($machine) {
+    0x8664 { 'amd64' }
+    0xaa64 { 'arm64' }
+    default { throw "Unsupported Wintun PE architecture: $Path" }
+  }
+  if ($Architecture) { [void](Assert-PeArchitecture $Path $Architecture) }
+  Assert-FuzeHash -Path $Path -Hash $pin.payload_hashes.$driverArchitecture
+  return Assert-SignedFile $Path -Thumbprint $pin.publisher_thumbprint -TimestampRequired
+}
+
+function Assert-AmneziaWGReleaseFiles {
+  param([Parameter(Mandatory)][string]$ReleaseDirectory, [Parameter(Mandatory)][string]$ProjectRoot,
+    [ValidateSet('x64','arm64')][string]$Architecture='x64')
+  $pin = (Get-FuzeDependencyPins).wintun
+  $release = Assert-ProjectPath $ReleaseDirectory $ProjectRoot
+  $helper = Assert-ProjectPath (Join-Path $release 'fuzevpn-amneziawg.exe') $ProjectRoot
+  $dll = Assert-ProjectPath (Join-Path $release 'wintun.dll') $ProjectRoot
+  $notices = Assert-ProjectPath (Join-Path $release 'licenses/AmneziaWG-NOTICES.txt') $ProjectRoot
+  $license = Assert-ProjectPath (Join-Path $release 'licenses/Wintun-LICENSE.txt') $ProjectRoot
+  $readme = Assert-ProjectPath (Join-Path $release 'licenses/Wintun-README.md') $ProjectRoot
+  [void](Assert-PeArchitecture $helper $Architecture)
+  [void](Assert-WintunRuntimeFile $dll -Architecture $Architecture)
+  Assert-FuzeHash -Path $license -Hash $pin.payload_hashes.license
+  Assert-FuzeHash -Path $readme -Hash $pin.payload_hashes.readme
+  if (-not (Test-Path -LiteralPath $notices -PathType Leaf) -or (Get-Item -LiteralPath $notices).Length -eq 0) {
+    throw "AmneziaWG notices are missing: $notices"
+  }
+}
+
 function Get-ReleasePeSigningEvidence {
   param([Parameter(Mandatory)]$Policy, [Parameter(Mandatory)][string[]]$Files,
     [ValidateSet('x64','arm64')][string]$Architecture='x64')
@@ -322,9 +440,14 @@ function Get-ReleasePeSigningEvidence {
   $verification = Get-ReleaseVerificationParameters $Policy
   foreach ($file in @($Files | Select-Object -Unique)) {
     $machine = Assert-PeArchitecture $file $Architecture
+    $leaf = [IO.Path]::GetFileName($file)
+    if ($leaf -ieq 'wireguard.dll') { [void](Assert-WireGuardRuntimeFile $file -Architecture $Architecture) }
+    elseif ($leaf -ieq 'tunnel.dll') { [void](Assert-WireGuardRuntimeFile $file -Architecture $Architecture -RequirePublisherSignature) }
+    elseif ($leaf -ieq 'wintun.dll') { [void](Assert-WintunRuntimeFile $file -Architecture $Architecture) }
     $signature = Assert-SignedFile $file -TimestampRequired
     $isFuze = $signature.SignerCertificate.Subject -ceq 'CN=FuzeVPN, O=FuzeVPN, L=Valenciennes, S=Nord, C=FR'
-    if ($isFuze -or [IO.Path]::GetFileName($file) -in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe')) {
+    # tunnel.dll is signed by the release publisher, never by a vendor.
+    if ($isFuze -or $leaf -in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe','tunnel.dll')) {
       [void](Assert-SignedFile $file @verification)
     }
     [pscustomobject]@{ File=$file; Architecture=$Architecture; Machine=('0x{0:x4}' -f $machine);
@@ -336,8 +459,13 @@ function Get-ReleasePeSigningEvidence {
 }
 
 function Assert-DcoPayload {
-  param([Parameter(Mandatory)][string]$ReleaseDirectory, [ValidateSet('2.8.13')][string]$Version='2.8.13',
+  param([Parameter(Mandatory)][string]$ReleaseDirectory, [string]$Version,
     [ValidateSet('x64','arm64')][string]$Architecture='x64')
+  # The required driver is the single pin in tools/dependency-pins.json.
+  $pinned = [string](Get-FuzeDependencyPins).openvpn_dco.version
+  if ($pinned -notmatch '^\d+\.\d+\.\d+$') { throw 'tools/dependency-pins.json has no valid openvpn_dco version.' }
+  if ([string]::IsNullOrEmpty($Version)) { $Version = $pinned }
+  if ($Version -cne $pinned) { throw "DCO $pinned is pinned; $Version cannot be accepted." }
   foreach ($variant in @('win10','win11')) {
     $inf = Join-Path $ReleaseDirectory "openvpn-dco\$variant\ovpn-dco.inf"
     $text = [IO.File]::ReadAllText($inf)
@@ -405,13 +533,25 @@ function Get-MsiInspection {
 
 function Assert-MsiInspection {
   param([Parameter(Mandatory)]$Inspection, [Parameter(Mandatory)][string]$PublicVersion, [Parameter(Mandatory)][int]$FileCount,
-    [ValidateSet('x64','arm64')][string]$Architecture='x64')
+    [ValidateSet('x64','arm64')][string]$Architecture='x64', [switch]$DevTest)
   $expectedTemplate = if ($Architecture -eq 'arm64') { 'Arm64' } else { 'x64' }
   if ($Inspection.SummaryTemplate.Split(';')[0] -cne $expectedTemplate) { throw 'MSI summary architecture does not match the payload.' }
   $properties = @{}; foreach ($row in $Inspection.Property) { $properties[$row.Property] = $row.Value }
   if ($properties['ProductVersion'] -ne $PublicVersion -or $properties['ALLUSERS'] -ne '1') { throw 'MSI version/scope validation failed.' }
   if ($Inspection.Upgrade.Count -lt 2 -or @($Inspection.Upgrade | Where-Object { -not [string]::IsNullOrEmpty($_.Language) }).Count -gt 0) {
     throw 'MSI upgrade and downgrade detection must also recognize the previous French-language package.'
+  }
+  $productIdentity = if ($Architecture -eq 'x64') { 'product:' + $PublicVersion } else { 'product:arm64:' + $PublicVersion }
+  $isProductionProductCode = $properties['ProductCode'] -eq (Get-StableGuid $productIdentity)
+  $upgrade = @($Inspection.Upgrade | Where-Object ActionProperty -eq 'WIX_UPGRADE_DETECTED')
+  $downgrade = @($Inspection.Upgrade | Where-Object ActionProperty -eq 'WIX_DOWNGRADE_DETECTED')
+  if ($upgrade.Count -ne 1 -or $upgrade[0].VersionMax -ne $PublicVersion -or
+      [bool]([int]$upgrade[0].Attributes -band 512) -ne [bool]$DevTest -or
+      $downgrade.Count -ne 1 -or $downgrade[0].VersionMin -ne $PublicVersion -or
+      ([int]$downgrade[0].Attributes -band 258) -ne 2 -or
+      $isProductionProductCode -eq [bool]$DevTest -or
+      $properties['REINSTALLMODE'] -ne $(if ($DevTest) { 'amus' } else { $null })) {
+    throw 'MSI identity, version range or file replacement mode does not match the build policy.'
   }
   foreach ($name in @('FUZEVPN_DOWNGRADE','FUZEVPN_WINDOWS_X64','FUZEVPN_ROLLBACK','FUZEVPN_SERVICE_NAME','FUZEVPN_SERVICE_DESCRIPTION')) {
     if ([string]::IsNullOrWhiteSpace($properties[$name])) { throw "Missing localized MSI fallback property: $name" }
@@ -465,4 +605,4 @@ function Assert-MsiInspection {
   if (@($Inspection.Component | Where-Object { ([int]$_.Attributes -band 256) -eq 0 }).Count -ne 0) { throw 'Every component must target a 64-bit platform.' }
 }
 
-Export-ModuleMember -Function Assert-ProjectPath,ConvertTo-PublicVersion,Get-ProjectPublicVersion,Get-StableGuid,Get-ReleaseInventory,Write-ReleasePayload,New-ReleaseSigningPolicy,Get-ReleaseSigningParameters,Get-ReleaseVerificationParameters,Read-ArtifactSigningMetadata,Assert-ArtifactSigningInputs,Assert-SignaturePolicy,Assert-SignedFile,Get-ReleaseSigningEvidence,Get-UnsignedRuntimeSigningFiles,Get-PeMachine,Assert-PeArchitecture,Get-ReleasePeFiles,Assert-ReleasePeArchitecture,Get-ReleasePeSigningEvidence,Assert-DcoPayload,Get-MsiInspection,Assert-MsiInspection
+Export-ModuleMember -Function Assert-ProjectPath,ConvertTo-PublicVersion,Get-ProjectPublicVersion,Get-StableGuid,Get-ReleaseInventory,Write-ReleasePayload,New-ReleaseSigningPolicy,Get-ReleaseSigningParameters,Get-ReleaseVerificationParameters,Read-ArtifactSigningMetadata,Assert-ArtifactSigningInputs,Assert-SignaturePolicy,Assert-SignedFile,Get-ReleaseSigningEvidence,Get-UnsignedRuntimeSigningFiles,Get-PeMachine,Assert-PeArchitecture,Get-ReleasePeFiles,Assert-ReleasePeArchitecture,Get-PeAuthenticodeSha256,Assert-WireGuardRuntimeFile,Assert-WireGuardRuntimeFiles,Assert-WintunRuntimeFile,Assert-AmneziaWGReleaseFiles,Get-ReleasePeSigningEvidence,Assert-DcoPayload,Get-MsiInspection,Assert-MsiInspection

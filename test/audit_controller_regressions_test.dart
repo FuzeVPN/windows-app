@@ -20,7 +20,7 @@ const _source = Location(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     for (final protection in [
       'killSwitch',
       'dnsProtection',
@@ -161,7 +161,7 @@ void main() {
     },
   );
 
-  for (final protocol in VpnProtocol.values) {
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     test('pre-enrollment GET cannot erase $protocol device binding', () async {
       final older = Completer<DeviceList>();
       final store = _Store()..binding = null;
@@ -471,6 +471,7 @@ class _WireGuard extends fixture.ProbeWireGuard {
     required bool killSwitch,
     required bool dnsProtection,
     required bool webRtcProtection,
+    bool ipv4Only = false,
   }) {
     options = {
       'killSwitch': killSwitch,
@@ -481,6 +482,7 @@ class _WireGuard extends fixture.ProbeWireGuard {
       killSwitch: killSwitch,
       dnsProtection: dnsProtection,
       webRtcProtection: webRtcProtection,
+      ipv4Only: ipv4Only,
     );
   }
 
@@ -505,6 +507,7 @@ class _OpenVpn extends fixture.ProbeOpenVpn {
     required bool killSwitch,
     required bool dnsProtection,
     required bool webRtcProtection,
+    bool ipv4Only = false,
   }) {
     options = {
       'killSwitch': killSwitch,
@@ -515,6 +518,7 @@ class _OpenVpn extends fixture.ProbeOpenVpn {
       killSwitch: killSwitch,
       dnsProtection: dnsProtection,
       webRtcProtection: webRtcProtection,
+      ipv4Only: ipv4Only,
     );
   }
 

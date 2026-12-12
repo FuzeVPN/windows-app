@@ -50,16 +50,41 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+# Exploit mitigations for every native image built from this tree: the
+# application, service, update, portable and tunnel-host executables,
+# Flutter's wrapper, plugins, the vendored OpenVPN 3 sources and the native
+# tests. Control Flow Guard and EH continuation metadata (/guard:ehcont: the
+# only valid exception-unwind targets once user shadow stacks are enforced)
+# are compiled and linked on x64 and ARM64, the only targets (checked above);
+# the linker refuses an image with an object compiled without /guard:ehcont.
+# CET shadow-stack compatibility exists only for x64 images;
+# runner/CMakeLists.txt opts out the executables that host foreign runtimes
+# (fuzevpn-tunnel.exe and, see FUZEVPN_CETCOMPAT_FOREIGN_RUNTIME_HOSTS, the UI).
+# Prebuilt third-party binaries (Flutter engine, WireGuard, vcpkg DLLs) keep
+# their upstream flags. tests/pe_hardening_test.cpp checks the linked images.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/guard:cf>"
+  "$<$<COMPILE_LANGUAGE:C,CXX>:/guard:ehcont>")
+add_link_options(/guard:cf /guard:ehcont)
+if(FUZEVPN_TARGET_ARCH STREQUAL "x64")
+  add_link_options(/CETCOMPAT)
+endif()
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
 # default. In most cases, you should add new options to specific targets instead
 # of modifying this function.
+#
+# _HAS_EXCEPTIONS keeps the standard library's default (1) everywhere: the
+# OpenVPN 3 core requires exceptions and is linked into the same images as the
+# first-party code, so one value avoids ODR/ABI mismatches in shared inline
+# standard-library code (std::exception layout, throwing paths). /EHsc is
+# already the exception model of every target.
 function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_features(${TARGET} PUBLIC cxx_std_17)
   target_compile_options(${TARGET} PRIVATE /W4 /WX /wd"4100")
   target_compile_options(${TARGET} PRIVATE /EHsc)
-  target_compile_definitions(${TARGET} PRIVATE "_HAS_EXCEPTIONS=0")
+  target_compile_definitions(${TARGET} PRIVATE "_HAS_EXCEPTIONS=1")
   target_compile_definitions(${TARGET} PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
 endfunction()
 
@@ -137,6 +162,7 @@ install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 
 install(TARGETS ${BINARY_NAME} ${FUZEVPN_SERVICE_TARGET} fuzevpn_update fuzevpn_runtime
+    fuzevpn_tunnel
   RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 

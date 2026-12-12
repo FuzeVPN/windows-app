@@ -135,6 +135,31 @@ Future<void> _activateByKeyboard(WidgetTester tester, String key) async {
 }
 
 void main() {
+  testWidgets('navigation arrows are mirrored once, by Flutter, in RTL', (
+    tester,
+  ) async {
+    final controller = _HierarchyController()..language = AppLanguage.arabic;
+    await _pump(tester, controller);
+    // Flutter mirrors these icons itself in RTL (matchTextDirection): a
+    // second, manual swap pointed them the wrong way.
+    expect(Icons.arrow_back.matchTextDirection, isTrue);
+    expect(Icons.chevron_right.matchTextDirection, isTrue);
+    final open = _key('location-open-country-DE');
+    expect(
+      find.descendant(of: open, matching: find.byIcon(Icons.chevron_right)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.chevron_left), findsNothing);
+    expect(Directionality.of(tester.element(open)), TextDirection.rtl);
+    await _tap(tester, 'location-open-country-DE');
+    final back = _key('location-back-countries');
+    expect(
+      find.descendant(of: back, matching: find.byIcon(Icons.arrow_back)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.arrow_forward), findsNothing);
+  });
+
   testWidgets(
     'countries and cities open independently of the server selection',
     (tester) async {

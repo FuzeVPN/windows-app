@@ -289,6 +289,38 @@ void main() {
     });
   }
 
+  testWidgets('a closed exchange is a failed attempt, not an unknown cause', (
+    tester,
+  ) async {
+    final app = _UiController(
+      const HttpException('secret-should-not-appear'),
+    );
+    await tester.runAsync(app.runUserDiagnostic);
+    final check = app.diagnosticChecks.singleWhere(
+      (value) => value.id == 'api_reachability',
+    );
+    expect(check.code, 'network_error');
+    expect(check.result, 'failed');
+    expect(check.label, 'Connexion de l’application');
+    expect(check.windowsError, isNull);
+    // The exchange had a connection: Internet access is not disproved.
+    final internet = app.diagnosticChecks.singleWhere(
+      (value) => value.id == 'connectivity',
+    );
+    expect(internet.result, 'skipped');
+    await _mount(tester, app);
+    expect(
+      find.text(
+        'La tentative de connexion réseau a échoué. Cela ne permet pas de déterminer si le service est indisponible.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Code d’erreur : network_error'), findsOneWidget);
+    expect(find.text('Vérification technique'), findsNothing);
+    expect(find.textContaining('secret-should-not-appear'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('unknown measurements always display a stable code reference', (
     tester,
   ) async {

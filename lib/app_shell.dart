@@ -12,8 +12,10 @@ import 'app_theme.dart';
 import 'brand_config.dart';
 import 'core/location_directory.dart';
 import 'core/models.dart';
+import 'core/native_tunnel_errors.dart' show connectionCancelledBlockedMessage;
 import 'core/split_tunnel.dart';
 import 'core/traffic_statistics.dart';
+import 'core/window_bridge.dart' show RuntimeReleaseStatus;
 import 'core/windows_update_controller.dart';
 import 'country_flag_assets.dart';
 import 'fuze_emblem.dart';
@@ -1589,6 +1591,8 @@ Future<void> _openAccountDestination(
   if (!context.mounted) return;
   if (action == 'quit') {
     await requestAppExit(context, controller);
+  } else if (action == 'forgetDevice') {
+    await _forgetThisDevice(context, controller, profile.userId);
   } else if (action == 'signOut') {
     if (controller.profile?.userId != profile.userId) return;
     if (controller.requiresExplicitDisconnect || controller.isConnectionBusy) {
@@ -1626,6 +1630,60 @@ Future<void> _openAccountDestination(
       );
     }
   }
+}
+
+/// Signs out and also removes this PC from the account and erases its local
+/// VPN identity, after a confirmation that says so.
+Future<void> _forgetThisDevice(
+  BuildContext context,
+  AppController controller,
+  String userId,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      scrollable: true,
+      title: Text(context.tr('Se déconnecter et oublier cet appareil ?')),
+      content: Text(
+        context.tr(
+          'Cette action arrête le VPN, retire ce PC de votre compte, efface son identité VPN locale et ferme votre session. Une nouvelle connexion l’ajoutera comme nouvel appareil.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: Text(context.tr('Annuler')),
+        ),
+        FilledButton(
+          key: const ValueKey('account-forget-device-confirm'),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: Text(context.tr('Se déconnecter et oublier cet appareil')),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return;
+  if (controller.profile?.userId != userId) return;
+  final result = await controller.signOutAndForgetDevice();
+  if (!context.mounted) return;
+  final message = switch (result) {
+    DeviceForgetResult.forgotten =>
+      'Cet appareil a été retiré de votre compte, son identité VPN locale est effacée et votre session est fermée.',
+    DeviceForgetResult.forgottenLocallyOnly =>
+      'L’identité VPN locale est effacée et votre session est fermée. Si ce PC figure encore dans la liste de vos appareils, retirez-le depuis un autre appareil.',
+    DeviceForgetResult.forgottenWithLocalCleanupWarning =>
+      controller.errorMessage,
+    DeviceForgetResult.failed =>
+      controller.deviceErrorMessage ?? controller.errorMessage,
+  };
+  if (message == null) return;
+  ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(context.tr(message))));
 }
 
 class _AccountDialog extends StatefulWidget {
@@ -1729,6 +1787,22 @@ class _AccountDialogState extends State<_AccountDialog> {
                     onPressed: () => Navigator.pop(dialogContext, 'signOut'),
                     icon: const Icon(Icons.logout),
                     label: Text(context.tr('Se déconnecter du compte')),
+                  ),
+                  const SizedBox(height: 4),
+                  OutlinedButton.icon(
+                    key: const ValueKey('account-forget-device'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Theme.of(
+                        dialogContext,
+                      ).colorScheme.error,
+                    ),
+                    onPressed: widget.controller.runtimeOwnedByAnotherUser
+                        ? null
+                        : () => Navigator.pop(dialogContext, 'forgetDevice'),
+                    icon: const Icon(Icons.phonelink_erase_outlined),
+                    label: Text(
+                      context.tr('Se déconnecter et oublier cet appareil'),
+                    ),
                   ),
                   const SizedBox(height: 4),
                   TextButton.icon(

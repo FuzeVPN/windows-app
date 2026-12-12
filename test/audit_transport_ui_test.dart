@@ -11,9 +11,24 @@ void main() {
   test(
     'diagnostics serialize asynchronous writes and redact unsafe fields',
     () async {
-      final path = DiagnosticLog.filePath;
-      expect(path, isNotNull, reason: 'Use the isolated project test runner.');
-      final file = File(path!);
+      expect(
+        DiagnosticLog.filePath,
+        isNotNull,
+        reason: 'Use the isolated project test runner.',
+      );
+      // Other test files run in parallel processes and write to the shared
+      // profile log, which can rotate twice during this test; use a private
+      // log file so the assertion only sees this test's writes.
+      await DiagnosticLog.flush();
+      final directory = await Directory.systemTemp.createTemp('fuzevpn-log-');
+      final path = '${directory.path}${Platform.pathSeparator}diagnostic.log';
+      DiagnosticLog.debugFilePathOverride = path;
+      addTearDown(() async {
+        await DiagnosticLog.flush();
+        DiagnosticLog.debugFilePathOverride = null;
+        await directory.delete(recursive: true);
+      });
+      final file = File(path);
       final writes = <Future<void>>[];
       for (var i = 0; i < 30; i++) {
         writes.add(

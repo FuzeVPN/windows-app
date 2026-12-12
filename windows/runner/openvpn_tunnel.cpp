@@ -32,28 +32,25 @@ const std::string* Text(const flutter::EncodableMap& args, const char* name) {
   const auto it = args.find(flutter::EncodableValue(name));
   return it == args.end() ? nullptr : std::get_if<std::string>(&it->second);
 }
-bool Flag(const flutter::EncodableMap& args, const char* name) {
+const bool* FlagValue(const flutter::EncodableMap& args, const char* name) {
   const auto it = args.find(flutter::EncodableValue(name));
-  const auto* value = it == args.end() ? nullptr : std::get_if<bool>(&it->second);
-  return value && *value;
+  return it == args.end() ? nullptr : std::get_if<bool>(&it->second);
 }
 bool FlagOrDefault(const flutter::EncodableMap& args, const char* name,
                    bool default_value) {
-  const auto it = args.find(flutter::EncodableValue(name));
-  if (it == args.end()) return default_value;
-  const auto* value = std::get_if<bool>(&it->second);
+  const auto* value = FlagValue(args, name);
   return value == nullptr ? default_value : *value;
 }
-bool ProtectionOptions(const flutter::EncodableValue& argument,
+bool ProtectionOptions(const flutter::EncodableMap& args,
                        NetworkProtectionOptions* protection) {
-  const auto* args = std::get_if<flutter::EncodableMap>(&argument);
-  if (!args || !protection) return false;
-  protection->kill_switch = FlagOrDefault(*args, "killSwitch", true);
+  // Keep the existing protections enabled when an older caller omits them.
+  protection->kill_switch = FlagOrDefault(args, "killSwitch", true);
   protection->dns_protection =
-      FlagOrDefault(*args, "dnsProtection", true);
+      FlagOrDefault(args, "dnsProtection", true);
   protection->web_rtc_protection =
-      FlagOrDefault(*args, "webRtcProtection", true);
-  return fuzevpn::DecodeSplitTunnelArguments(*args, &protection->split);
+      FlagOrDefault(args, "webRtcProtection", true);
+  protection->ipv4_only = FlagOrDefault(args, "ipv4Only", false);
+  return fuzevpn::DecodeSplitTunnelArguments(args, &protection->split);
 }
 bool StringList(const flutter::EncodableMap& args, const char* name,
                 std::vector<std::string>* values, bool required) {
@@ -85,20 +82,13 @@ bool Activation(const flutter::EncodableMap& args, OpenVpnActivationInput* input
   const auto* dns = dns_list == args.end() ? nullptr : std::get_if<flutter::EncodableList>(&dns_list->second);
   if (!certificate || !ca || !tls_crypt || !endpoint || !address || !server_name || !ciphers || !dns) return false;
   input->certificate_pem = *certificate; input->ca_certificate_pem = *ca; input->tls_crypt_v2_client_key = *tls_crypt;
-  input->endpoint = *endpoint; input->address = *address; input->server_name = *server_name; input->remote_cert_tls_server = Flag(args, "remoteCertTlsServer");
+  input->endpoint = *endpoint; input->address = *address; input->server_name = *server_name;
+  input->remote_cert_tls_server = FlagOrDefault(args, "remoteCertTlsServer", false);
   if (!StringList(args, "addresses", &input->addresses, false) ||
       !StringList(args, "allowedIps", &input->allowed_ips, false)) return false;
   if (input->addresses.empty()) input->addresses.push_back(*address);
   input->ipv6_enabled = FlagOrDefault(args, "ipv6Enabled", false);
-  // Keep the native boundary fail-closed when an older or malformed UI call
-  // omits a protection flag. The remote certificate requirement above remains
-  // strict and intentionally does not use this defaulting behavior.
-  input->protection.kill_switch = FlagOrDefault(args, "killSwitch", true);
-  input->protection.dns_protection =
-      FlagOrDefault(args, "dnsProtection", true);
-  input->protection.web_rtc_protection =
-      FlagOrDefault(args, "webRtcProtection", true);
-  if (!fuzevpn::DecodeSplitTunnelArguments(args, &input->protection.split)) return false;
+  if (!ProtectionOptions(args, &input->protection)) return false;
   for (const auto& item : *ciphers) { const auto* cipher = std::get_if<std::string>(&item); if (!cipher) return false; input->ciphers.push_back(*cipher); }
   for (const auto& item : *dns) { const auto* value = std::get_if<std::string>(&item); if (!value) return false; input->dns.push_back(*value); }
   return true;
@@ -140,7 +130,7 @@ void HandleOpenVpnPrivilegedCall(
   std::lock_guard<std::mutex> lock(channel_mutex);
   if (call.method_name() == "prepareConnection") {
     NetworkProtectionOptions protection;
-    const auto* arguments = call.arguments();
+    const auto* arguments = Args(call);
     if (!arguments || !ProtectionOptions(*arguments, &protection)) {
       result->Error("invalid_configuration", "OpenVPN operation failed.");
       return;
@@ -184,8 +174,12 @@ void HandleOpenVpnPrivilegedCall(
   }
   if (call.method_name() == "reconnect") {
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+    std::optional<bool> ipv4_only;
+    if (const auto* args = Args(call)) {
+      if (const auto* flag = FlagValue(*args, "ipv4Only")) ipv4_only = *flag;
+    }
     bool cache_available = false;
-    const bool connected = OpenVpnCoreReconnect(&cache_available);
+    const bool connected = OpenVpnCoreReconnect(&cache_available, ipv4_only);
     if (cache_available && !connected) {
       const auto code = OpenVpnCoreFailureCode();
       if (code == "network_protection_failed")
@@ -258,6 +252,14 @@ void HandleOpenVpnPrivilegedCall(
     OpenVpnActivationInput input;
     const bool connected =
         args && Activation(*args, &input) && OpenVpnCoreConnect(input);
+    // M9: without IPv6 in the tunnel, included IPv6 ranges get no route; the
+    // service policy blocks them off-tunnel. Reported, not a failure.
+    const std::vector<std::string> full = input.ipv6_enabled
+        ? std::vector<std::string>{"0.0.0.0/0", "::/0"}
+        : std::vector<std::string>{"0.0.0.0/0"};
+    const auto unrouted = connected
+        ? fuzevpn::SplitTunnelUnroutedPrefixes(full, input.protection.split)
+        : std::vector<fuzevpn::IpPrefix>{};
     WipeActivation(&input);
     if (!connected) {
       const std::string code = OpenVpnCoreFailureCode();
@@ -266,7 +268,18 @@ void HandleOpenVpnPrivilegedCall(
       else result->Error(code, "OpenVPN operation failed.");
       return;
     }
-    result->Success();
+    if (unrouted.empty()) {
+      result->Success();
+    } else {
+      flutter::EncodableList ranges;
+      for (const auto& prefix : unrouted)
+        ranges.emplace_back(fuzevpn::FormatIpPrefix(prefix));
+      result->Success(flutter::EncodableValue(flutter::EncodableMap{
+          {flutter::EncodableValue("code"),
+           flutter::EncodableValue(std::string(fuzevpn::kSplitTunnelUnroutedRangesCode))},
+          {flutter::EncodableValue("splitTunnelUnroutedRanges"),
+           flutter::EncodableValue(std::move(ranges))}}));
+    }
     return;
 #else
     result->Error("openvpn_signer_unavailable",
@@ -284,6 +297,11 @@ void RegisterOpenVpnChannel(flutter::FlutterEngine* engine) {
   channel->SetMethodCallHandler([](const auto& call, auto result) {
     if (call.method_name() == "trafficStatistics") {
       fuzevpn_runtime_absent::RoutePassiveReadOrNull("openvpn", call, std::move(result));
+      return;
+    }
+    if (call.method_name() == "cancelConnect") {
+      // L-Cancel: answered out of band, never queued behind the connect.
+      RequestPrivilegedConnectCancellation(std::move(result));
       return;
     }
     if (call.method_name() == "isConnected" ||

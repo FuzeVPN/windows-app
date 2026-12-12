@@ -9,6 +9,7 @@ import 'package:tray_manager/tray_manager.dart' as tray;
 import '../app_controller.dart';
 import '../l10n/app_localizations.dart';
 import 'models.dart';
+import 'native_tunnel_errors.dart' show connectionCancelledBlockedMessage;
 import 'vpn_notification_policy.dart';
 import 'window_bridge.dart';
 
@@ -30,6 +31,12 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   int _generation = 0;
   Future<void> _menuRefreshQueue = Future<void>.value();
   VpnStatus _previousStatus = VpnStatus.disconnected;
+  // A stop on purpose was observed and the state has not settled since.
+  bool _intentionalStop = false;
+  // Whether the controller had an account profile at its last notification.
+  bool _hadProfile = false;
+  // The badge the plugin last accepted; null to send it again.
+  TrayIconBadge? _appliedBadge;
   // The intent of the connection item in the menu Windows currently holds.
   // A click acts on it, never on a toggle evaluated at click time: a menu
   // that went stale can then neither start nor stop the VPN the wrong way.
@@ -39,11 +46,13 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     if (!Platform.isWindows) return;
     dispose();
     final generation = _generation;
+    _appliedBadge = null;
     _listening = true;
     WidgetsBinding.instance.addObserver(this);
     tray.trayManager.addListener(this);
     _controller.addListener(_onControllerChanged);
     _previousStatus = _controller.vpnStatus;
+    _hadProfile = _controller.profile != null;
     try {
       await tray.trayManager.setIcon(_iconPath());
       if (generation != _generation) return;
@@ -104,6 +113,29 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     final previous = _previousStatus;
     final current = _controller.vpnStatus;
     _previousStatus = current;
+    // A stop on purpose may change the state without any notification while
+    // its flag is set (a sign-out clears its flag before its last
+    // notification): it is remembered until the state settles.
+    //
+    // A missing profile alone is not a stop on purpose: automatic
+    // reconnection deliberately runs without one while a protection is
+    // retained (a saved session not verified yet), and its failures must be
+    // reported. Only the end of the account session is: the profile that
+    // goes away.
+    final hasProfile = _controller.profile != null;
+    final profileLost = _hadProfile && !hasProfile;
+    _hadProfile = hasProfile;
+    final stoppingOnPurpose =
+        _controller.isStoppingVpn ||
+        _controller.isSigningOut ||
+        _controller.isInstallingUpdate ||
+        _controller.isRevokingCurrentDevice ||
+        profileLost;
+    if (stoppingOnPurpose) _intentionalStop = true;
+    final intentional = _intentionalStop;
+    if (!stoppingOnPurpose && current != VpnStatus.disconnecting) {
+      _intentionalStop = false;
+    }
     if (!_isReady) return;
     if (_controller.runtimeVerificationPending) return;
     final event = vpnNotificationEventFor(
@@ -111,6 +143,8 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
       current: current,
       initialized: _controller.isInitialized,
       enabled: _controller.windowsNotificationsEnabled,
+      intentional: intentional,
+      cancelled: _controller.connectCancelledWhileBlocked,
     );
     if (event == null) return;
     final language = _controller.language == AppLanguage.system
@@ -142,6 +176,39 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
           title: strings.text('VPN déconnecté'),
           message: strings.text(
             'La connexion VPN s’est interrompue de manière inattendue.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (event == VpnNotificationEvent.failedWhileBlocked) {
+      unawaited(
+        _window.showNotification(
+          title: strings.text('Connexion VPN impossible'),
+          message: strings.text(
+            'Internet est bloqué par les protections du VPN.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (event == VpnNotificationEvent.cancelledWhileBlocked) {
+      // Calm: the connect was cancelled at the user's request; only the
+      // kill switch it leaves in place needs the user's attention.
+      unawaited(
+        _window.showNotification(
+          title: strings.text('VPN : trafic bloqué'),
+          message: strings.text(connectionCancelledBlockedMessage),
+        ),
+      );
+      return;
+    }
+    if (event == VpnNotificationEvent.stopFailedWhileBlocked) {
+      unawaited(
+        _window.showNotification(
+          title: strings.text('VPN : trafic bloqué'),
+          message: strings.text(
+            'Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.',
           ),
         ),
       );
@@ -221,6 +288,27 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     await tray.trayManager.setToolTip('FuzeVPN — $status');
     if (!_isReady || generation != _generation) return;
 
+    // The icon itself shows the state, not only its tooltip.
+    final badge = trayIconBadgeFor(
+      status: _controller.vpnStatus,
+      verificationPending: verificationPending,
+      initialized:
+          _controller.isInitialized ||
+          _controller.isConnectionCommandRunning ||
+          _controller.isStoppingVpn,
+    );
+    if (badge != _appliedBadge) {
+      try {
+        await tray.trayManager.setIconBadge(badge.channelValue);
+        _appliedBadge = badge;
+      } catch (_) {
+        // The plugin keeps and retries the icon itself; the badge is sent
+        // again with the next refresh. Never a reason to drop the tray.
+        _appliedBadge = null;
+      }
+      if (!_isReady || generation != _generation) return;
+    }
+
     // Recorded in the same turn as the menu it describes replaces the
     // previous one: clicks are resolved against that menu.
     _connectionItemIntent = intent;
@@ -243,7 +331,11 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
                     : strings.text('Se connecter'),
             },
             disabled:
-                (isBusy && !canCancel) || _controller.runtimeOwnedByAnotherUser,
+                (isBusy && !canCancel) ||
+                _controller.runtimeOwnedByAnotherUser ||
+                // The controller ignores Connect during a sign-in.
+                (intent == _ConnectionItemIntent.connect &&
+                    _controller.isSigningIn),
           ),
           if (offersForcedStop)
             tray.MenuItem(
@@ -279,6 +371,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   Future<void> _restoreTray() async {
     final generation = ++_generation;
     _isReady = true;
+    _appliedBadge = null;
     await _refreshMenuSafely();
     if (generation == _generation && _isReady) {
       await _window.setTrayAvailable(true);

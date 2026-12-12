@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0 OR AGPL-3.0-only WITH openvpn3-openssl-exception
+// FuzeVPN addition to the OpenVPN 3 Core tree; not part of upstream OpenVPN 3.
+// Inventory: fuzevpn-patches/FUZEVPN-LOCAL-CHANGES.md
 #pragma once
 
 #include <openvpn/win/activation_network_contract.hpp>
@@ -65,6 +68,9 @@ inline constexpr unsigned kMaximumCleanupFailureCount = 1000000;
 inline constexpr std::uint64_t kCleanupBudgetMs = 15000;
 struct CommandControl {
     ActivationNetworkContract activation_network;
+    // Host-order address of the active policy's local split DNS resolver.
+    // Zero retains the unmodified OpenVPN loopback DNS block.
+    std::uint32_t split_dns_loopback_ipv4 = 0;
     std::atomic<bool> cancelled{false};
     std::atomic<bool> command_failed{false};
     std::atomic<DiagnosticAction> first_failed_action{DiagnosticAction::none};

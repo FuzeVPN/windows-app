@@ -227,6 +227,8 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
         CONTROL_SOFT_RESET_V1 = 3, // new key, graceful transition from old to new key
         CONTROL_V1 = 4,            // control channel packet (usually TLS ciphertext)
         CONTROL_WKC_V1 = 11,       // control channel packet with wrapped client key appended
+        CONTROL_V2 = 12,           // extendable control message, carries TLVs, belongs to no session
+        CONTROL_WKC_V2 = 13,       // CONTROL_V2 + wrapped client key appended
         ACK_V1 = 5,                // acknowledgement for packets received
         DATA_V1 = 6,               // data channel packet with 1-byte header
         DATA_V2 = 9,               // data channel packet with 4-byte header
@@ -298,6 +300,13 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
     {
         EARLY_NEG_FLAG_RESEND_WKC = 0x0001
     };
+
+    /** a peer announces EARLY_NEG_START/CONTROL_WKC_V1 support by numbering its
+     *  first sent control packet EARLY_NEG_START instead of 0; EARLY_NEG_MASK
+     *  selects the bits that carry the announcement -- see
+     *  supports_early_negotiation() */
+    static constexpr PacketIDControl::id_t EARLY_NEG_START = 0x0f000000;
+    static constexpr PacketIDControl::id_t EARLY_NEG_MASK = 0xff000000;
 
     static unsigned int opcode_extract(const unsigned int op)
     {
@@ -417,9 +426,6 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
 
         //! leave this undefined to disable tls-crypt/tls-crypt-v2
         OpenVPNStaticKey tls_crypt_key;
-
-        //! For TLS crypt V2, this (if defined()) is the wrapped WKc client key.
-        OpenVPNStaticKey wrapped_tls_crypt_key;
 
         //! needed to distinguish between tls-crypt and tls-crypt-v2 server mode
         unsigned tls_crypt_ = TLSCrypt::None;
@@ -777,8 +783,8 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             }
             catch (const std::exception &e)
             {
-                OPENVPN_THROW(process_server_push_error, "Problem accepting server-pushed parameter: " << e.what());
                 app_control_config = {};
+                OPENVPN_THROW(process_server_push_error, "Problem accepting server-pushed parameter: " << e.what());
             }
         }
 
@@ -1702,6 +1708,416 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
         BufferPtr buf;
     };
 
+    // ---- standalone control-channel wrapping -----------------------------------
+    // The framing/protection of an outgoing control packet, factored out of
+    // KeyContext so it can also wrap packets that belong to no established session
+    // (e.g. a probe request). These are pure functions of the crypto context +
+    // the caller's session id / packet-id / key-id; KeyContext::gen_head_*
+    // delegate here with their own state, so on-wire behaviour is unchanged.
+
+    /**
+     * @brief Does a packet with this opcode carry a WKc?
+     *
+     * On a server such a packet is what keys the session, so it cannot be validated
+     * with a key yet.
+     */
+    static bool opcode_carries_wkc(const unsigned int opcode)
+    {
+        return opcode == CONTROL_HARD_RESET_CLIENT_V3 || opcode == CONTROL_WKC_V1;
+    }
+
+    //! tls-auth: [op][psid][hmac][pid][payload]
+    static void wrap_tls_auth(const unsigned int opcode,
+                              Buffer &buf,
+                              PacketIDControlSend &pid_send,
+                              const PacketIDControl::time_t now_secs,
+                              const size_t hmac_size,
+                              const ProtoSessionID &psid_self,
+                              const unsigned int key_id,
+                              OvpnHMACInstance &ta_hmac_send)
+    {
+        pid_send.write_next(buf, true, now_secs);
+        buf.prepend_alloc(hmac_size);
+        psid_self.prepend(buf);
+        buf.push_front(op_compose(opcode, key_id));
+        ta_hmac_send.ovpn_hmac_gen(buf.data(),
+                                   buf.size(),
+                                   OPCODE_SIZE + ProtoSessionID::SIZE,
+                                   hmac_size,
+                                   PacketIDControl::size());
+    }
+
+    /**
+     * tls-crypt / tls-crypt-v2: [op][psid][pid][hmac][encrypted payload](+WKc). The
+     * plaintext payload is in @p buf; @p work is scratch. Pass @p wkc (the wrapped
+     * client key) non-null for tls-crypt-v2 so it is appended on the WKc-bearing
+     * opcodes; pass nullptr otherwise.
+     */
+    static void wrap_tls_crypt(const unsigned int opcode,
+                               BufferAllocated &buf,
+                               BufferAllocated &work,
+                               Frame &frame,
+                               PacketIDControlSend &pid_send,
+                               const PacketIDControl::time_t now_secs,
+                               const size_t hmac_size,
+                               const ProtoSessionID &psid_self,
+                               const unsigned int key_id,
+                               TLSCryptInstance &tls_crypt_send,
+                               const Buffer *wkc)
+    {
+        // header fields that are not encrypted go into 'work'
+        frame.prepare(Frame::ENCRYPT_WORK, work);
+        work.prepend_alloc(hmac_size);
+        pid_send.write_next(work, true, now_secs);
+        psid_self.prepend(work);
+        work.push_front(op_compose(opcode, key_id));
+
+        // HMAC over header fields (from 'work') and plaintext payload (from 'buf')
+        tls_crypt_send.hmac_gen(work.data(), TLSCryptContext::hmac_offset, buf.c_data(), buf.size());
+
+        const size_t data_offset = TLSCryptContext::hmac_offset + hmac_size;
+        const size_t encrypt_bytes = tls_crypt_send.encrypt(work.c_data() + TLSCryptContext::hmac_offset,
+                                                            work.data() + data_offset,
+                                                            work.max_size() - data_offset,
+                                                            buf.c_data(),
+                                                            buf.size());
+        if (!encrypt_bytes)
+        {
+            buf.reset_size();
+            return;
+        }
+        work.inc_size(encrypt_bytes);
+
+        // append the WKc: opcode_carries_wkc() covers the in-session handshake
+        // packets, and an OOB probe carries one too (it has no session to key)
+        if ((opcode_carries_wkc(opcode) || opcode == CONTROL_WKC_V2) && wkc != nullptr)
+        {
+            if (!wkc->defined())
+                throw proto_error("Client Key Wrapper undefined");
+            work.append(*wkc);
+        }
+
+        // 'work' now holds the complete packet; swap it into 'buf'
+        buf.swap(work);
+    }
+
+    //! plaintext control channel: [op][psid][payload]
+    static void wrap_tls_plain(const unsigned int opcode,
+                               Buffer &buf,
+                               const ProtoSessionID &psid_self,
+                               const unsigned int key_id)
+    {
+        psid_self.prepend(buf);
+        buf.push_front(op_compose(opcode, key_id));
+    }
+
+    // Result of the crypto/framing half of decapsulating a control packet. The
+    // caller maps the error cases to stats/invalidate and OK to further session
+    // processing; DROP is a silent, non-error discard (malformed/too-short).
+    enum class UnwrapStatus
+    {
+        OK,
+        DROP,
+        HMAC_ERROR,
+        DECRYPT_ERROR,
+    };
+
+    /**
+     * tls-auth: verify the HMAC, extract the source PSID and packet id, and leave
+     * @p recv positioned at the (authenticated) payload. Counterpart of
+     * wrap_tls_auth(); usable without a session (e.g. an OOB probe reply).
+     */
+    static UnwrapStatus unwrap_tls_auth(Buffer &recv,
+                                        const size_t hmac_size,
+                                        OvpnHMACInstance &ta_hmac_recv,
+                                        const PacketIDControlReceive &pid_recv,
+                                        ProtoSessionID &src_psid,
+                                        PacketIDControl &pid)
+    {
+        const unsigned char *orig_data = recv.data();
+        const size_t orig_size = recv.size();
+
+        recv.advance(1); // past initial op byte
+        src_psid.read(recv);
+        recv.advance(hmac_size);
+        if (!ta_hmac_recv.ovpn_hmac_cmp(orig_data,
+                                        orig_size,
+                                        OPCODE_SIZE + ProtoSessionID::SIZE,
+                                        hmac_size,
+                                        PacketIDControl::size()))
+            return UnwrapStatus::HMAC_ERROR;
+
+        pid = pid_recv.read_next(recv);
+        return UnwrapStatus::OK;
+    }
+
+    /**
+     * tls-crypt / tls-crypt-v2: extract source PSID + packet id, decrypt the
+     * payload into @p work, verify the HMAC, and swap the plaintext into @p recv.
+     * Counterpart of wrap_tls_crypt(); usable without a session.
+     */
+    static UnwrapStatus unwrap_tls_crypt(BufferAllocated &recv,
+                                         BufferAllocated &work,
+                                         Frame &frame,
+                                         const size_t hmac_size,
+                                         TLSCryptInstance &tls_crypt_recv,
+                                         const PacketIDControlReceive &pid_recv,
+                                         ProtoSessionID &src_psid,
+                                         PacketIDControl &pid)
+    {
+        const unsigned char *orig_data = recv.data();
+        const size_t orig_size = recv.size();
+
+        recv.advance(1); // past initial op byte
+        src_psid.read(recv);
+        pid = pid_recv.read_next(recv);
+        recv.advance(hmac_size); // skip the hmac
+
+        const size_t data_offset = TLSCryptContext::hmac_offset + hmac_size;
+        if (orig_size < data_offset)
+            return UnwrapStatus::DROP;
+
+        frame.prepare(Frame::DECRYPT_WORK, work);
+        const size_t decrypt_bytes = tls_crypt_recv.decrypt(orig_data + TLSCryptContext::hmac_offset,
+                                                            work.data(),
+                                                            work.max_size(),
+                                                            recv.c_data(),
+                                                            recv.size());
+        if (!decrypt_bytes)
+            return UnwrapStatus::DECRYPT_ERROR;
+        work.inc_size(decrypt_bytes);
+
+        if (!tls_crypt_recv.hmac_cmp(orig_data, TLSCryptContext::hmac_offset, work.c_data(), work.size()))
+            return UnwrapStatus::HMAC_ERROR;
+
+        // plaintext is now in 'work'; swap it into 'recv' for further processing
+        recv.swap(work);
+        return UnwrapStatus::OK;
+    }
+
+    // ---- standalone construction of the control-channel protection contexts -----
+    // The crypto instances a control packet is wrapped/unwrapped with, factored out
+    // of reset()/reset_tls_crypt() so they can be built directly from a ProtoConfig
+    // for a packet that belongs to no session (e.g. an out-of-band probe). Behaviour
+    // is identical to the in-session setup; the session path delegates here.
+
+    /**
+     * tls-auth: build the send + recv HMAC instances. Direction follows the
+     * configured key-direction (not the client/server role), as in reset().
+     */
+    static void build_tls_auth(const ProtoConfig &c,
+                               OvpnHMACInstance::Ptr &send,
+                               OvpnHMACInstance::Ptr &recv)
+    {
+        send = c.tls_auth_context->new_obj();
+        recv = c.tls_auth_context->new_obj();
+        if (c.key_direction >= 0)
+        {
+            // key-direction is 0 or 1
+            const unsigned int key_dir = c.key_direction ? OpenVPNStaticKey::INVERSE : OpenVPNStaticKey::NORMAL;
+            send->init(c.tls_auth_key.slice(OpenVPNStaticKey::HMAC | OpenVPNStaticKey::ENCRYPT | key_dir));
+            recv->init(c.tls_auth_key.slice(OpenVPNStaticKey::HMAC | OpenVPNStaticKey::DECRYPT | key_dir));
+        }
+        else
+        {
+            // key-direction bidirectional mode
+            send->init(c.tls_auth_key.slice(OpenVPNStaticKey::HMAC));
+            recv->init(c.tls_auth_key.slice(OpenVPNStaticKey::HMAC));
+        }
+    }
+
+    /**
+     * tls-crypt / tls-crypt-v2: build the send + recv instances from @p key. The
+     * encrypt/decrypt slices are selected by the caller's role (@p server).
+     */
+    static void build_tls_crypt(const ProtoConfig &c,
+                                const bool server,
+                                const OpenVPNStaticKey &key,
+                                TLSCryptInstance::Ptr &send,
+                                TLSCryptInstance::Ptr &recv)
+    {
+        send = c.tls_crypt_context->new_obj_send();
+        recv = c.tls_crypt_context->new_obj_recv();
+
+        // static direction assignment - not user configurable
+        const unsigned int key_dir = server ? OpenVPNStaticKey::NORMAL : OpenVPNStaticKey::INVERSE;
+
+        send->init(c.ssl_factory->libctx(),
+                   key.slice(OpenVPNStaticKey::HMAC | OpenVPNStaticKey::ENCRYPT | key_dir),
+                   key.slice(OpenVPNStaticKey::CIPHER | OpenVPNStaticKey::ENCRYPT | key_dir));
+        recv->init(c.ssl_factory->libctx(),
+                   key.slice(OpenVPNStaticKey::HMAC | OpenVPNStaticKey::DECRYPT | key_dir),
+                   key.slice(OpenVPNStaticKey::CIPHER | OpenVPNStaticKey::DECRYPT | key_dir));
+    }
+
+  private:
+    // TLS wrapping mode for the control channel
+    enum TLSWrapMode
+    {
+        TLS_PLAIN,
+        TLS_AUTH,
+        TLS_CRYPT,
+        TLS_CRYPT_V2
+    };
+
+    //! A control-channel wrap mode paired with its hmac size.
+    struct TLSWrapSelection
+    {
+        TLSWrapMode mode;
+        size_t hmac_size;
+    };
+
+    //! Wrap mode implied by @p c, preferring tls-auth when it is enabled
+    //! alongside tls-crypt or tls-crypt-v2.
+    static TLSWrapSelection select_tls_wrap(const ProtoConfig &c)
+    {
+        if (c.tls_crypt_v2_enabled() && !c.tls_auth_enabled())
+            return {.mode = TLS_CRYPT_V2, .hmac_size = c.tls_crypt_context->digest_size()};
+        if (c.tls_crypt_enabled() && !c.tls_auth_enabled())
+            return {.mode = TLS_CRYPT, .hmac_size = c.tls_crypt_context->digest_size()};
+        if (c.tls_auth_enabled())
+            return {.mode = TLS_AUTH, .hmac_size = c.tls_auth_context->size()};
+        return {.mode = TLS_PLAIN, .hmac_size = 0};
+    }
+
+  public:
+    /**
+     * @brief Wrap a probe request / unwrap the matching probe reply.
+     *
+     * Applies whichever control-channel protection is configured (tls-auth,
+     * tls-crypt, tls-crypt-v2 or plaintext), built directly from a ProtoConfig --
+     * no session exists yet. The on-wire framing is identical to an in-session
+     * control packet (the wrap_ / unwrap_ helpers), so a standard server accepts
+     * it. The probe is always sent by the client; for tls-crypt-v2 the wrapped
+     * client key (WKc) is appended (opcode CONTROL_WKC_V2) so a stateless
+     * server can derive the session key and unwrap the probe.
+     */
+    class ProbeWrap
+    {
+      public:
+        //! Pick the wrap mode from @p config_arg and build the crypto contexts for it.
+        ProbeWrap(const ProtoConfig::Ptr &config_arg, const SessionStats::Ptr &stats)
+            : config(config_arg)
+        {
+            const ProtoConfig &c = *config;
+
+            const TLSWrapSelection sel = select_tls_wrap(c);
+            mode = sel.mode;
+            hmac_size = sel.hmac_size;
+
+            switch (mode)
+            {
+            case TLS_AUTH:
+                build_tls_auth(c, ta_hmac_send, ta_hmac_recv);
+                break;
+            case TLS_CRYPT:
+            case TLS_CRYPT_V2:
+                // the probe is sent by the client, so build with the client role
+                build_tls_crypt(c, false, c.tls_crypt_key, tls_crypt_send, tls_crypt_recv);
+                break;
+            case TLS_PLAIN:
+                break;
+            }
+
+            ta_pid_send.init();
+            ta_pid_recv.init("OOB-PROBE", 0, stats);
+
+            psid_self.randomize(*c.rng);
+        }
+
+        //! the client session id carried in the probe (echoed back in the reply)
+        const ProtoSessionID &self_psid() const
+        {
+            return psid_self;
+        }
+
+        /**
+         * @brief Wrap an already-encoded probe request payload in place.
+         * @param buf   holds the plaintext CONTROL_V2 payload on entry, the wrapped
+         *              packet on return
+         * @param work  scratch buffer (used only by the tls-crypt paths)
+         */
+        void wrap(BufferAllocated &buf, BufferAllocated &work)
+        {
+            const PacketIDControl::time_t now_secs = config->now->seconds_since_epoch();
+            switch (mode)
+            {
+            case TLS_AUTH:
+                wrap_tls_auth(CONTROL_V2, buf, ta_pid_send, now_secs, hmac_size, psid_self, KEY_ID, *ta_hmac_send);
+                break;
+            case TLS_CRYPT:
+                wrap_tls_crypt(CONTROL_V2, buf, work, *config->frame, ta_pid_send, now_secs, hmac_size, psid_self, KEY_ID, *tls_crypt_send, nullptr);
+                break;
+            case TLS_CRYPT_V2:
+                wrap_tls_crypt(CONTROL_WKC_V2, buf, work, *config->frame, ta_pid_send, now_secs, hmac_size, psid_self, KEY_ID, *tls_crypt_send, &config->wkc);
+                break;
+            case TLS_PLAIN:
+                wrap_tls_plain(CONTROL_V2, buf, psid_self, KEY_ID);
+                break;
+            }
+        }
+
+        /**
+         * @brief Unwrap a received probe reply in place.
+         * @param recv     the wrapped packet on entry, the plaintext CONTROL_V2 payload
+         *                 on return (when OK)
+         * @param work     scratch buffer (used only by the tls-crypt paths)
+         * @param src_psid set to the server's session id
+         * @param pid      set to the packet id (unset for plaintext)
+         * @return the crypto/framing status; OK means @p recv holds the payload
+         */
+        UnwrapStatus unwrap(BufferAllocated &recv,
+                            BufferAllocated &work,
+                            ProtoSessionID &src_psid,
+                            PacketIDControl &pid)
+        {
+            // The unwrap helpers walk the fixed header -- opcode, psid, packet id and
+            // hmac, whose order differs per mode but not its size --
+            // with advance()/read(), which throw on a short buffer. In a session
+            // that is caught upstream, but a probe reply is parsed inside the
+            // prober's asio receive handler, where an exception has nowhere to go.
+            // Drop anything too small to hold the header instead.
+            const size_t header_size = OPCODE_SIZE + ProtoSessionID::SIZE + PacketIDControl::size() + hmac_size;
+
+            switch (mode)
+            {
+            case TLS_AUTH:
+                if (recv.size() < header_size)
+                    return UnwrapStatus::DROP;
+                return unwrap_tls_auth(recv, hmac_size, *ta_hmac_recv, ta_pid_recv, src_psid, pid);
+            case TLS_CRYPT:
+            case TLS_CRYPT_V2:
+                if (recv.size() < header_size)
+                    return UnwrapStatus::DROP;
+                return unwrap_tls_crypt(recv, work, *config->frame, hmac_size, *tls_crypt_recv, ta_pid_recv, src_psid, pid);
+            case TLS_PLAIN:
+                // plaintext control channel: [op][psid][payload]
+                if (recv.size() < OPCODE_SIZE + ProtoSessionID::SIZE)
+                    return UnwrapStatus::DROP;
+                recv.advance(OPCODE_SIZE);
+                src_psid.read(recv);
+                return UnwrapStatus::OK;
+            }
+            return UnwrapStatus::DROP;
+        }
+
+      private:
+        static constexpr unsigned int KEY_ID = 0;
+
+        ProtoConfig::Ptr config;
+        TLSWrapMode mode = TLS_PLAIN;
+        size_t hmac_size = 0;
+
+        OvpnHMACInstance::Ptr ta_hmac_send;
+        OvpnHMACInstance::Ptr ta_hmac_recv;
+        TLSCryptInstance::Ptr tls_crypt_send;
+        TLSCryptInstance::Ptr tls_crypt_recv;
+
+        PacketIDControlSend ta_pid_send;
+        PacketIDControlReceive ta_pid_recv;
+        ProtoSessionID psid_self;
+    };
+
     // KeyContext encapsulates a single SSL/TLS session.
     // ProtoStackBase uses CRTP-based static polymorphism for method callbacks.
     class KeyContext : ProtoStackBase<Packet, KeyContext>, public RC<thread_unsafe_refcount>
@@ -1859,6 +2275,10 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
 
             // set must-negotiate-by time
             set_event(KEV_NONE, KEV_NEGOTIATE, construct_time + proto.config->handshake_window);
+
+            // no WKc comes with a renegotiation
+            if (proto.tls_crypt_metadata)
+                Base::set_sni_hint(proto.tls_crypt_metadata->sni_hint());
         }
 
         void set_protocol(const Protocol &p)
@@ -2161,6 +2581,22 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             }
         }
 
+        /**
+         * @brief May a packet with this opcode convert a tls-auth session to tls-crypt-v2?
+         *
+         * A server holding both keys starts every session in TLS_AUTH, and only
+         * decapsulate() converts it, once a WKc arrives. validate() runs ahead of that and
+         * has to agree on which packet may convert, so the test is shared.
+         */
+        static bool tls_crypt_v2_convertible(const ProtoContext &proto, const unsigned int opcode)
+        {
+            return proto.is_server()
+                   && proto.tls_wrap_mode == TLS_AUTH
+                   && !proto.psid_peer.defined()
+                   && proto.config->tls_crypt_v2_enabled()
+                   && opcode_carries_wkc(opcode);
+        }
+
         // validate the integrity of a packet
         static bool validate(const Buffer &net_buf, ProtoContext &proto, TimePtr now)
         {
@@ -2171,13 +2607,20 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
                 switch (proto.tls_wrap_mode)
                 {
                 case TLS_AUTH:
+                    if (tls_crypt_v2_convertible(proto, opcode_extract(recv[0])))
+                    {
+                        // Still TLS_AUTH only because decapsulate() has not converted the
+                        // session yet; the tls-auth key would reject every genuine
+                        // tls-crypt-v2 client.
+                        OVPN_LOG_VERBOSE("SKIPPING VALIDATION OF WKc-BEARING PACKET");
+                        return true;
+                    }
                     return validate_tls_auth(recv, proto, now);
                 case TLS_CRYPT_V2:
-                    if (opcode_extract(recv[0]) == CONTROL_HARD_RESET_CLIENT_V3)
+                    if (proto.is_server() && opcode_carries_wkc(opcode_extract(recv[0])))
                     {
-                        // skip validation of HARD_RESET_V3 because the tls-crypt
-                        // engine has not been initialized yet
-                        OVPN_LOG_VERBOSE("SKIPPING VALIDATION OF HARD_RESET_V3");
+                        // Nothing to judge it with: this packet keys the receive context.
+                        OVPN_LOG_VERBOSE("SKIPPING VALIDATION OF WKc-BEARING PACKET");
                         return true;
                     }
                     /* no break */
@@ -2448,20 +2891,46 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
         }
 
         /**
+         * @brief The metadata record a WKc carried, for TLSCryptMetadata::verify()
+         *
+         * Handed back rather than checked in place: only the caller knows when the record
+         * has provenance, which for the session is once the frame has authenticated -- see
+         * verify_wkc_metadata().
+         */
+        struct WkcMetadata
+        {
+            //! -1 when the WKc carried no metadata at all
+            int type = -1;
+            BufferAllocated payload;
+        };
+
+        /**
+         * @brief What a WKc yields, owned by whoever asked for the unwrap
+         *
+         * Handed back rather than written into the config the unwrap was given: on the
+         * psid cookie path that config is the one every session on the thread is cloned
+         * from, and the key belongs to one client.
+         */
+        struct UnwrappedWkc
+        {
+            //! Kc, the client key the WKc wrapped
+            OpenVPNStaticKey client_key;
+            WkcMetadata metadata;
+        };
+
+        /**
          * @brief  Extract and process the TLS crypt WKc information.
          * @param  recv                Buffer containing the raw packet.
          * @param  proto_config        Config object holding the settings needed for processing.
-         *                             This function may write to proto_config.tls_crypt_key, so
-         *                             we can't use a const reference here.
          * @param  tls_crypt_server    Server context used only to process incoming WKc's.
-         * @param  tls_crypt_metadata  If not nullptr, the function will also check the validity
-         *                             of the WKc metadata.
+         * @param  unwrapped           Receives the client key and the metadata record the
+         *                             WKc carried. Written only on success.
          * @return Error::SUCCESS on success.
          */
         static Error::Type unwrap_tls_crypt_wkc(Buffer &recv,
-                                                ProtoConfig &proto_config,
+                                                const ProtoConfig &proto_config,
                                                 TLSCryptInstance &tls_crypt_server,
-                                                TLSCryptMetadata::Ptr tls_crypt_metadata = nullptr)
+                                                UnwrappedWkc &unwrapped)
         {
             // the ``WKc`` is located at the end of the packet, after the tls-crypt
             // payload.
@@ -2528,31 +2997,56 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
 
             if (proto_config.tls_crypt_v2_serverkey_id)
             {
-                std::stringstream ss;
-                ss << std::hex << std::setfill('0') << std::uppercase << std::setw(8) << k_id;
-
-                const std::string serverkey_fn = ss.str() + ".key";
+                const std::string serverkey_fn = render_hex_number(k_id, true) + ".key";
                 const std::string serverkey_path = proto_config.tls_crypt_v2_serverkey_dir + "/"
                                                    + serverkey_fn.substr(0, 2) + "/" + serverkey_fn;
 
-                // If the key is missing, an exception will be thrown here, for example:
-                // "cannot open for read: <KEYS_DIR>/06/063FE634.key"
-                const std::string serverkey = read_text(serverkey_path);
+                // The K_id came off the wire, so a client whose key we never had -- or a
+                // forgery -- names a file that is not there. That is a WKc we cannot unwrap
+                // and nothing more, so nothing here may leave as an exception: decapsulate()
+                // catches BufferException alone and open_file_error is not one.
+                try
+                {
+                    TLSCryptV2ServerKey tls_crypt_v2_key;
+                    tls_crypt_v2_key.parse(read_text(serverkey_path));
+
+                    // Ka/Ke are of use only for the unwrap they key below, so they stay here
+                    // rather than on the config the cookie layer shares between sessions.
+                    OpenVPNStaticKey serverkey_material;
+                    tls_crypt_v2_key.extract_key(serverkey_material);
+
+                    // the server key is composed by one key set only, therefore direction and
+                    // mode should not be specified when slicing
+                    tls_crypt_server.init(proto_config.ssl_factory->libctx(),
+                                          serverkey_material.slice(OpenVPNStaticKey::HMAC),
+                                          serverkey_material.slice(OpenVPNStaticKey::CIPHER));
+                }
+                catch (const std::exception &e)
+                {
+                    OVPN_LOG_VERBOSE("DROPPING WKc NAMING TLS-crypt-V2 server key "
+                                     << serverkey_path << ": " << e.what());
+                    return Error::DECRYPT_ERROR;
+                }
 
                 OVPN_LOG_VERBOSE("Using TLS-crypt-V2 server key " << serverkey_path);
 
-                TLSCryptV2ServerKey tls_crypt_v2_key;
-                tls_crypt_v2_key.parse(serverkey);
-                tls_crypt_v2_key.extract_key(proto_config.tls_crypt_key);
+                k_id = htonl(k_id);
+                plaintext.write(&k_id, sizeof(k_id));
+            }
+            else
+            {
+                // Same key for every client, straight off the config. Keying the context is
+                // this function's business in either mode: a caller that had to do it for one
+                // mode and not the other could forget.
+                if (!proto_config.tls_crypt_key.defined())
+                {
+                    OVPN_LOG_VERBOSE("DROPPING WKc WITH NO TLS-crypt-V2 SERVER KEY TO UNWRAP IT");
+                    return Error::DECRYPT_ERROR;
+                }
 
-                // the server key is composed by one key set only, therefore direction and
-                // mode should not be specified when slicing
                 tls_crypt_server.init(proto_config.ssl_factory->libctx(),
                                       proto_config.tls_crypt_key.slice(OpenVPNStaticKey::HMAC),
                                       proto_config.tls_crypt_key.slice(OpenVPNStaticKey::CIPHER));
-
-                k_id = htonl(k_id);
-                plaintext.write(&k_id, sizeof(k_id));
             }
 
             // the ``len || K_id`` prefix written above is part of the authenticated
@@ -2569,9 +3063,11 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
                                                                   wkc_raw + hmac_size,
                                                                   wkc_raw_size - hmac_size - serverkey_id_size);
             plaintext.inc_size(decrypt_bytes);
-            // decrypted data must at least contain a full 2048bits client key
-            // (metadata is optional)
-            if (plaintext.size() < OpenVPNStaticKey::KEY_SIZE)
+
+            // The decrypted part must hold a full 2048-bit client key; metadata behind it is
+            // optional. Measure decrypt_bytes, not plaintext.size(), which also counts the
+            // length prefix and K_id written above.
+            if (decrypt_bytes < OpenVPNStaticKey::KEY_SIZE)
                 return Error::DECRYPT_ERROR;
 
             if (!tls_crypt_server.hmac_cmp(wkc_raw, 0, plaintext.c_data(), plaintext.size()))
@@ -2584,20 +3080,49 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             if (proto_config.tls_crypt_v2_serverkey_id)
                 plaintext.advance(sizeof(k_id));
 
-            plaintext.read(proto_config.wrapped_tls_crypt_key.raw_alloc(), OpenVPNStaticKey::KEY_SIZE);
+            plaintext.read(unwrapped.client_key.raw_alloc(), OpenVPNStaticKey::KEY_SIZE);
 
-            // verify metadata
-            int metadata_type = -1;
+            // what is left of the plaintext is the metadata, its type byte in front
             if (!plaintext.empty())
-                metadata_type = plaintext.pop_front();
-
-            if (tls_crypt_metadata && !tls_crypt_metadata->verify(metadata_type, plaintext))
-                return Error::TLS_CRYPT_META_FAIL;
+                unwrapped.metadata.type = plaintext.pop_front();
+            unwrapped.metadata.payload = std::move(plaintext);
 
             // virtually remove the WKc from the packet
             recv.set_size(orig_size - wkc_len);
 
             return Error::SUCCESS;
+        }
+
+        /**
+         * @brief Virtually remove a resent WKc from the end of a CONTROL_WKC_V1 packet
+         *
+         * A client asked to resend its WKc (EARLY_NEG_FLAG_RESEND_WKC) appends it to every
+         * transmission of the third handshake packet, retransmissions included, since
+         * encapsulate() re-runs for each of them. By the time such a packet reaches a
+         * session the client key it wraps is already set up, so the WKc is of no further
+         * use and must simply be taken off: the tls-crypt frame in front of it is what
+         * gets decapsulated, and its auth tag covers that frame alone.
+         *
+         * OpenVPN 2 does the same in tls_crypt_v2_extract_client_key() when its
+         * `initial_packet` argument is false, turning the packet back into a CONTROL_V1.
+         *
+         * @return false if the trailing length does not describe a WKc that fits behind a
+         *         tls-crypt frame, i.e. the packet is malformed and must be dropped.
+         */
+        static bool strip_resent_wkc(Buffer &recv, const ProtoConfig &proto_config)
+        {
+            // nothing is unwrapped here, but a WKc that could not hold the client key is
+            // malformed all the same
+            uint16_t wkc_len;
+            if (!trailing_wkc_len(recv,
+                                  proto_config,
+                                  wkc_overhead(proto_config) + OpenVPNStaticKey::KEY_SIZE,
+                                  wkc_len))
+                return false;
+
+            recv.set_size(recv.size() - wkc_len);
+
+            return true;
         }
 
       private:
@@ -2625,8 +3150,8 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
                 }
             }
 
-            // verify source PSID
-            if (!proto.psid_peer.match(src_psid))
+            // verify source PSID; a session has none until accept_peer() pins one
+            if (proto.psid_peer.defined() && !proto.psid_peer.match(src_psid))
                 return false;
 
             // read tls_auth packet ID
@@ -2697,16 +3222,9 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
                                                 work.size()))
                 return false;
 
-            // verify source PSID
-            if (proto.psid_peer.defined())
-            {
-                if (!proto.psid_peer.match(src_psid))
-                    return false;
-            }
-            else
-            {
-                proto.psid_peer = src_psid;
-            }
+            // verify source PSID, never pin it: only accept_peer() may name our peer
+            if (proto.psid_peer.defined() && !proto.psid_peer.match(src_psid))
+                return false;
 
             // get current time_t
             const PacketIDControl::time_t t = now->seconds_since_epoch();
@@ -2729,9 +3247,9 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             // advance buffer past initial op byte
             recv.advance(1);
 
-            // verify source PSID
             ProtoSessionID src_psid(recv);
-            if (!proto.psid_peer.match(src_psid))
+            // verify source PSID; a session has none until accept_peer() pins one
+            if (proto.psid_peer.defined() && !proto.psid_peer.match(src_psid))
                 return false;
 
             // make sure that our own PSID is contained in packet received from peer
@@ -3254,24 +3772,7 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
 
         void gen_head_tls_auth(const unsigned int opcode, Buffer &buf)
         {
-            // write tls-auth packet ID
-            proto.ta_pid_send.write_next(buf, true, now->seconds_since_epoch());
-
-            // make space for tls-auth HMAC
-            buf.prepend_alloc(proto.hmac_size);
-
-            // write source PSID
-            proto.psid_self.prepend(buf);
-
-            // write opcode
-            buf.push_front(op_compose(opcode, key_id_));
-
-            // write hmac
-            proto.ta_hmac_send->ovpn_hmac_gen(buf.data(),
-                                              buf.size(),
-                                              OPCODE_SIZE + ProtoSessionID::SIZE,
-                                              proto.hmac_size,
-                                              PacketIDControl::size());
+            wrap_tls_auth(opcode, buf, proto.ta_pid_send, now->seconds_since_epoch(), proto.hmac_size, proto.psid_self, key_id_, *proto.ta_hmac_send);
         }
 
         void gen_head_tls_crypt(const unsigned int opcode, BufferAllocated &buf)
@@ -3282,54 +3783,12 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             if (!proto.tls_crypt_send)
                 throw proto_error("gen_head_tls_crypt: no tls-crypt send context");
 
-            // in 'work' we store all the fields that are not supposed to be encrypted
-            proto.config->frame->prepare(Frame::ENCRYPT_WORK, work);
-            // make space for HMAC
-            work.prepend_alloc(proto.hmac_size);
-            // write tls-crypt packet ID
-            proto.ta_pid_send.write_next(work, true, now->seconds_since_epoch());
-            // write source PSID
-            proto.psid_self.prepend(work);
-            // write opcode
-            work.push_front(op_compose(opcode, key_id_));
-
-            // compute HMAC using header fields (from 'work') and plaintext
-            // payload (from 'buf')
-            proto.tls_crypt_send->hmac_gen(work.data(),
-                                           TLSCryptContext::hmac_offset,
-                                           buf.c_data(),
-                                           buf.size());
-
-            const size_t data_offset = TLSCryptContext::hmac_offset + proto.hmac_size;
-
-            // encrypt the content of 'buf' (packet payload) into 'work'
-            const size_t encrypt_bytes = proto.tls_crypt_send->encrypt(work.c_data() + TLSCryptContext::hmac_offset,
-                                                                       work.data() + data_offset,
-                                                                       work.max_size() - data_offset,
-                                                                       buf.c_data(),
-                                                                       buf.size());
-            if (!encrypt_bytes)
-            {
-                buf.reset_size();
-                return;
-            }
-            work.inc_size(encrypt_bytes);
-
-            // append WKc to wrapped packet for tls-crypt-v2
-            if ((opcode == CONTROL_HARD_RESET_CLIENT_V3 || opcode == CONTROL_WKC_V1)
-                && (proto.tls_wrap_mode == TLS_CRYPT_V2))
-                proto.tls_crypt_append_wkc(work);
-
-            // 'work' now contains the complete packet ready to go. swap it with 'buf'
-            buf.swap(work);
+            wrap_tls_crypt(opcode, buf, work, *proto.config->frame, proto.ta_pid_send, now->seconds_since_epoch(), proto.hmac_size, proto.psid_self, key_id_, *proto.tls_crypt_send, proto.tls_wrap_mode == TLS_CRYPT_V2 ? &proto.config->wkc : nullptr);
         }
 
         void gen_head_tls_plain(const unsigned int opcode, Buffer &buf)
         {
-            // write source PSID
-            proto.psid_self.prepend(buf);
-            // write opcode
-            buf.push_front(op_compose(opcode, key_id_));
+            wrap_tls_plain(opcode, buf, proto.psid_self, key_id_);
         }
 
         void gen_head(const unsigned int opcode, BufferAllocated &buf)
@@ -3505,36 +3964,22 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
 
         bool decapsulate_tls_auth(Packet &pkt)
         {
-            Buffer &recv = *pkt.buf;
-            const unsigned char *orig_data = recv.data();
-            const size_t orig_size = recv.size();
-
-            // advance buffer past initial op byte
-            recv.advance(1);
-
-            // get source PSID
-            ProtoSessionID src_psid(recv);
-
-            // verify HMAC
+            ProtoSessionID src_psid;
+            PacketIDControl pid;
+            switch (unwrap_tls_auth(*pkt.buf, proto.hmac_size, *proto.ta_hmac_recv, proto.ta_pid_recv, src_psid, pid))
             {
-                recv.advance(proto.hmac_size);
-                if (!proto.ta_hmac_recv->ovpn_hmac_cmp(orig_data,
-                                                       orig_size,
-                                                       OPCODE_SIZE + ProtoSessionID::SIZE,
-                                                       proto.hmac_size,
-                                                       PacketIDControl::size()))
-                {
-                    proto.stats->error(Error::HMAC_ERROR);
-                    if (proto.is_tcp())
-                        invalidate(Error::HMAC_ERROR);
-                    return false;
-                }
+            case UnwrapStatus::OK:
+                return decapsulate_post_process(pkt, src_psid, pid);
+
+            case UnwrapStatus::HMAC_ERROR:
+                proto.stats->error(Error::HMAC_ERROR);
+                if (proto.is_tcp())
+                    invalidate(Error::HMAC_ERROR);
+                return false;
+
+            default:
+                return false;
             }
-
-            // read tls_auth packet ID
-            const PacketIDControl pid = proto.ta_pid_recv.read_next(recv);
-
-            return decapsulate_post_process(pkt, src_psid, pid);
         }
 
         bool decapsulate_tls_crypt(Packet &pkt)
@@ -3550,58 +3995,28 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
                 return false;
             }
 
-            auto &recv = *pkt.buf;
-            const unsigned char *orig_data = recv.data();
-            const size_t orig_size = recv.size();
-
-            // advance buffer past initial op byte
-            recv.advance(1);
-            // get source PSID
-            ProtoSessionID src_psid(recv);
-            // get tls-crypt packet ID
-            const PacketIDControl pid = proto.ta_pid_recv.read_next(recv);
-            // skip the hmac
-            recv.advance(proto.hmac_size);
-
-            const size_t data_offset = TLSCryptContext::hmac_offset + proto.hmac_size;
-            if (orig_size < data_offset)
-                return false;
-
-            // decrypt payload
-            proto.config->frame->prepare(Frame::DECRYPT_WORK, work);
-
-            const size_t decrypt_bytes = proto.tls_crypt_recv->decrypt(orig_data + TLSCryptContext::hmac_offset,
-                                                                       work.data(),
-                                                                       work.max_size(),
-                                                                       recv.c_data(),
-                                                                       recv.size());
-            if (!decrypt_bytes)
+            ProtoSessionID src_psid;
+            PacketIDControl pid;
+            switch (unwrap_tls_crypt(*pkt.buf, work, *proto.config->frame, proto.hmac_size, *proto.tls_crypt_recv, proto.ta_pid_recv, src_psid, pid))
             {
+            case UnwrapStatus::OK:
+                return decapsulate_post_process(pkt, src_psid, pid);
+
+            case UnwrapStatus::DECRYPT_ERROR:
                 proto.stats->error(Error::DECRYPT_ERROR);
                 if (proto.is_tcp())
                     invalidate(Error::DECRYPT_ERROR);
                 return false;
-            }
 
-            work.inc_size(decrypt_bytes);
-
-            // verify HMAC
-            if (!proto.tls_crypt_recv->hmac_cmp(orig_data,
-                                                TLSCryptContext::hmac_offset,
-                                                work.c_data(),
-                                                work.size()))
-            {
+            case UnwrapStatus::HMAC_ERROR:
                 proto.stats->error(Error::HMAC_ERROR);
                 if (proto.is_tcp())
                     invalidate(Error::HMAC_ERROR);
                 return false;
+
+            default: // DROP: malformed / too short
+                return false;
             }
-
-            // move the decrypted payload to 'recv', so that the processing of the
-            // packet can continue
-            recv.swap(work);
-
-            return decapsulate_post_process(pkt, src_psid, pid);
         }
 
         bool decapsulate_tls_plain(Packet &pkt)
@@ -3658,17 +4073,14 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
          */
         bool tls_crypt_v2_wanted(const Packet &pkt) const
         {
-            return proto.is_server()
-                   && proto.tls_wrap_mode == TLS_AUTH
-                   && !proto.psid_peer.defined()
-                   && proto.config->tls_crypt_v2_enabled()
-                   && (pkt.opcode == CONTROL_HARD_RESET_CLIENT_V3 || pkt.opcode == CONTROL_WKC_V1);
+            return tls_crypt_v2_convertible(proto, pkt.opcode);
         }
 
         bool decapsulate(Packet &pkt) // called by ProtoStackBase
         {
             const bool detect_tls_crypt_v2 = tls_crypt_v2_wanted(pkt);
             const size_t tls_auth_hmac_size = proto.hmac_size;
+            const bool had_client_key = bool(proto.tls_crypt_recv);
             bool authenticated = false;
 
             pkt_from_peer = false;
@@ -3677,9 +4089,9 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             {
                 if (detect_tls_crypt_v2)
                 {
-                    // setup key to be used to unwrap WKc upon client connection.
-                    // tls-crypt session key setup is postponed to reception of WKc
-                    // from client
+                    // Create the server context the client's WKc is unwrapped with,
+                    // keyed only at unwrap time, when the WKc names its key. tls-crypt
+                    // session key setup is postponed to reception of the WKc too.
                     proto.reset_tls_crypt_server(*proto.config);
 
                     proto.tls_wrap_mode = TLS_CRYPT_V2;
@@ -3697,6 +4109,14 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
                 proto.stats->error(Error::BUFFER_ERROR);
                 if (proto.is_tcp())
                     invalidate(Error::BUFFER_ERROR);
+            }
+
+            if (!pkt_from_peer && !had_client_key && proto.tls_crypt_recv)
+            {
+                // Drop a packet that's not ours.
+                proto.tls_crypt_send.reset();
+                proto.tls_crypt_recv.reset();
+                proto.tls_crypt_client_key.erase();
             }
 
             if (detect_tls_crypt_v2)
@@ -3721,6 +4141,38 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
         }
 
         /**
+         * @brief Put the record a WKc carried to the embedder's hook, if it installed one
+         *
+         * Asked only once the WKc's Kc has authenticated the frame that carried it, which is
+         * the most this layer can say about where a record came from.
+         *
+         * @return whether the record is acceptable; a refusal ends the session.
+         */
+        bool verify_wkc_metadata(WkcMetadata &metadata)
+        {
+            if (!proto.config->tls_crypt_metadata_factory)
+                return true;
+
+            const TLSCryptMetadata::Ptr recorder = proto.config->tls_crypt_metadata_factory->new_obj();
+
+            if (recorder->verify(metadata.type, metadata.payload))
+            {
+                // this key was constructed before its WKc arrived
+                Base::set_sni_hint(recorder->sni_hint());
+                proto.tls_crypt_metadata = recorder;
+                return true;
+            }
+
+            proto.stats->error(Error::TLS_CRYPT_META_FAIL);
+
+            // Unconditional, unlike the drops above: this packet authenticated, so the
+            // session ended is the one the record belongs to. The key stays -- the
+            // decapsulation left an ACK to be wrapped.
+            invalidate(Error::TLS_CRYPT_META_FAIL);
+            return false;
+        }
+
+        /**
          * @brief Decapsulate @p pkt with the wrap mode this session is in
          *
          * Split out of decapsulate() so that what the wrap mode decides stays separate from
@@ -3739,50 +4191,60 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             case TLS_AUTH:
                 return decapsulate_tls_auth(pkt);
             case TLS_CRYPT_V2:
-                if (pkt.opcode == CONTROL_HARD_RESET_CLIENT_V3)
+                // The client key comes from this packet and nowhere else; later copies carry
+                // the WKc too and only need it stripped.
+                if (proto.is_server() && opcode_carries_wkc(pkt.opcode))
                 {
-                    // unwrap WKc and extract Kc (client key) from packet.
-                    // This way we can initialize the tls-crypt per-client contexts
-                    // (this happens on the server side only)
-                    //
-                    // A session the psid cookie layer created has no server context:
-                    // its WKc was unwrapped before the session existed, so a further
-                    // copy of the first packet has nothing left to unwrap it with. A
-                    // late duplicate of a packet we already acted on is not an error,
-                    // so drop it without counting one.
-                    if (!proto.tls_crypt_server)
+                    if (!proto.tls_crypt_recv)
                     {
-                        OVPN_LOG_VERBOSE(proto.debug_prefix()
-                                         << " DROPPING HARD_RESET_V3 WITH NO SERVER CONTEXT");
-                        return false;
-                    }
+                        if (!proto.tls_crypt_server)
+                        {
+                            OVPN_LOG_VERBOSE(proto.debug_prefix()
+                                             << " DROPPING WKc WITH NO SERVER CONTEXT");
+                            return false;
+                        }
 
-                    OpenVPNStaticKey client_key;
-                    const Error::Type unwrap_wkc_result = unwrap_tls_crypt_wkc(*pkt.buf,
-                                                                               *proto.config,
-                                                                               *proto.tls_crypt_server,
-                                                                               proto.tls_crypt_metadata);
-                    switch (unwrap_wkc_result)
+                        UnwrappedWkc unwrapped;
+                        const Error::Type unwrap_wkc_result = unwrap_tls_crypt_wkc(*pkt.buf,
+                                                                                   *proto.config,
+                                                                                   *proto.tls_crypt_server,
+                                                                                   unwrapped);
+                        switch (unwrap_wkc_result)
+                        {
+                        case Error::DECRYPT_ERROR:
+                        case Error::HMAC_ERROR:
+                            proto.stats->error(unwrap_wkc_result);
+                            if (proto.is_tcp())
+                                invalidate(unwrap_wkc_result);
+                            return false;
+                        case Error::SUCCESS:
+                            break;
+                        default:
+                            return false;
+                        }
+
+                        // The WKc holds up under the server key, so the client key inside it
+                        // is one this server issued. Key the session with it.
+                        proto.tls_crypt_client_key = std::move(unwrapped.client_key);
+                        proto.reset_tls_crypt(*proto.config, proto.tls_crypt_client_key);
+
+                        // That says the WKc is ours, not that the sender holds the Kc inside:
+                        // a replayed one unwraps just as well. Only the frame verifying under
+                        // that Kc says so, hence decapsulate before judging the record.
+                        const bool authenticated = decapsulate_tls_crypt(pkt);
+
+                        if (pkt_from_peer && !verify_wkc_metadata(unwrapped.metadata))
+                            return false;
+
+                        return authenticated;
+                    }
+                    else if (!strip_resent_wkc(*pkt.buf, *proto.config))
                     {
-                    case Error::DECRYPT_ERROR:
-                    case Error::HMAC_ERROR:
-                        proto.stats->error(unwrap_wkc_result);
+                        proto.stats->error(Error::CC_ERROR);
                         if (proto.is_tcp())
-                            invalidate(unwrap_wkc_result);
-                        return false;
-                    case Error::TLS_CRYPT_META_FAIL:
-                        proto.stats->error(unwrap_wkc_result);
-                        return false;
-                    case Error::SUCCESS:
-                        break;
-                    default:
+                            invalidate(Error::CC_ERROR);
                         return false;
                     }
-
-                    // WKc has been authenticated: it contains the client key followed
-                    // by the optional metadata. Let's initialize the tls-crypt context
-                    // with the client key
-                    proto.reset_tls_crypt(*proto.config, proto.config->wrapped_tls_crypt_key);
                 }
                 // now that the tls-crypt contexts have been initialized it is
                 // possible to proceed with the standard tls-crypt decapsulation
@@ -4179,40 +4641,9 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
 
     void reset_tls_wrap_mode(const ProtoConfig &c)
     {
-        // Prefer TLS auth as the default if both TLS crypt V2 and TLS auth
-        // are enabled.
-        if (c.tls_crypt_v2_enabled() && !c.tls_auth_enabled())
-        {
-            tls_wrap_mode = TLS_CRYPT_V2;
-
-            // get HMAC size from Digest object
-            hmac_size = c.tls_crypt_context->digest_size();
-
-            return;
-        }
-
-        if (c.tls_crypt_enabled() && !c.tls_auth_enabled())
-        {
-            tls_wrap_mode = TLS_CRYPT;
-
-            // get HMAC size from Digest object
-            hmac_size = c.tls_crypt_context->digest_size();
-
-            return;
-        }
-
-        if (c.tls_auth_enabled())
-        {
-            tls_wrap_mode = TLS_AUTH;
-
-            // get HMAC size from Digest object
-            hmac_size = c.tls_auth_context->size();
-
-            return;
-        }
-
-        tls_wrap_mode = TLS_PLAIN;
-        hmac_size = 0;
+        const TLSWrapSelection sel = select_tls_wrap(c);
+        tls_wrap_mode = sel.mode;
+        hmac_size = sel.hmac_size;
     }
 
     uint32_t get_tls_warnings() const
@@ -4231,29 +4662,46 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
 
     void reset_tls_crypt(const ProtoConfig &c, const OpenVPNStaticKey &key)
     {
-        tls_crypt_send = c.tls_crypt_context->new_obj_send();
-        tls_crypt_recv = c.tls_crypt_context->new_obj_recv();
-
-        // static direction assignment - not user configurable
-        unsigned int key_dir = is_server() ? OpenVPNStaticKey::NORMAL : OpenVPNStaticKey::INVERSE;
-
-        tls_crypt_send->init(c.ssl_factory->libctx(),
-                             key.slice(OpenVPNStaticKey::HMAC | OpenVPNStaticKey::ENCRYPT | key_dir),
-                             key.slice(OpenVPNStaticKey::CIPHER | OpenVPNStaticKey::ENCRYPT | key_dir));
-        tls_crypt_recv->init(c.ssl_factory->libctx(),
-                             key.slice(OpenVPNStaticKey::HMAC | OpenVPNStaticKey::DECRYPT | key_dir),
-                             key.slice(OpenVPNStaticKey::CIPHER | OpenVPNStaticKey::DECRYPT | key_dir));
+        build_tls_crypt(c, is_server(), key, tls_crypt_send, tls_crypt_recv);
     }
 
     void set_dynamic_tls_crypt(const ProtoConfig &c, const KeyContext::Ptr &key_ctx)
     {
+        // Both call sites fire on primary->key_id() == 0, which a duplicated -- or
+        // corrupted, then retransmitted -- soft reset satisfies twice. The switch below
+        // reads tls_wrap_mode, which this function ends by overwriting, so a second
+        // pass would land on TLS_CRYPT and mix c.tls_crypt_key: the wrong key, and on
+        // a tls_crypt_v2_serverkey_id server not a defined one. There is nothing new
+        // to derive anyway -- same TLS session, same exported material.
+        if (dynamic_tls_crypt_keyed)
+            return;
+
         OpenVPNStaticKey dyn_key;
         key_ctx->export_key_material(dyn_key, "EXPORTER-OpenVPN-dynamic-tls-crypt");
 
-        if (c.tls_auth_enabled())
+        // The mode this session settled on, not what the config allows. A server holding
+        // both a tls-auth key and tls-crypt-v2 starts every session as TLS_AUTH and only
+        // decapsulate() converts it, so asking the config here would have such a server
+        // mix tls_auth_key while its converted tls-crypt-v2 client mixes Kc.
+        switch (tls_wrap_mode)
+        {
+        case TLS_AUTH:
             dyn_key.XOR(c.tls_auth_key);
-        else if (c.tls_crypt_enabled() || c.tls_crypt_v2_enabled())
+            break;
+        case TLS_CRYPT_V2:
+            // Kc, this session's own: c.tls_crypt_key is the client's Kc on a client but the
+            // server key on a server, and with tls_crypt_v2_serverkey_id not even defined, so
+            // mixing it in would have the two ends derive different keys.
+            if (!tls_crypt_client_key.defined())
+                throw proto_error("dynamic tls-crypt with no tls-crypt-v2 client key");
+            dyn_key.XOR(tls_crypt_client_key);
+            break;
+        case TLS_CRYPT:
             dyn_key.XOR(c.tls_crypt_key);
+            break;
+        case TLS_PLAIN:
+            break;
+        }
 
         tls_wrap_mode = TLS_CRYPT;
 
@@ -4264,36 +4712,20 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
         ta_pid_recv.init("SSL-CC", 0, stats);
 
         reset_tls_crypt(c, dyn_key);
+        dynamic_tls_crypt_keyed = true;
     }
 
     void reset_tls_crypt_server(const ProtoConfig &c)
     {
-        // It is possible that the PSID/HMAC cookie logic has already set the TLS crypt V2
-        // keys up, during the processing of the second packet. If so, just use them.
-        if (c.tls_crypt_key.defined() && c.wrapped_tls_crypt_key.defined())
-        {
-            reset_tls_crypt(c, c.wrapped_tls_crypt_key);
-        }
-        else
-        {
-            // tls-crypt session key is derived later from WKc received from the client
-            tls_crypt_send.reset();
-            tls_crypt_recv.reset();
+        // The session key is derived from the WKc riding on the first packet we
+        // decapsulate, so there is nothing to install here -- see decapsulate(). Any key
+        // this session already holds is left alone: decapsulate() can bring us back here
+        // for a session already running, and dropping its contexts would leave the next
+        // control packet it sends with nothing to authenticate itself with.
 
-            // server context is used only to process incoming WKc's
-            tls_crypt_server = c.tls_crypt_context->new_obj_recv();
-
-            if (!c.tls_crypt_v2_serverkey_id)
-            {
-                // the server key is composed by one key set only, therefore direction and
-                // mode should not be specified when slicing
-                tls_crypt_server->init(c.ssl_factory->libctx(),
-                                       c.tls_crypt_key.slice(OpenVPNStaticKey::HMAC),
-                                       c.tls_crypt_key.slice(OpenVPNStaticKey::CIPHER));
-            }
-        }
-
-        tls_crypt_metadata = c.tls_crypt_metadata_factory->new_obj();
+        // Server context, used only to process incoming WKc's. Left unkeyed:
+        // unwrap_tls_crypt_wkc() keys it, since only it knows which key the WKc needs.
+        tls_crypt_server = c.tls_crypt_context->new_obj_recv();
     }
 
     /**
@@ -4317,10 +4749,18 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
         // clear key contexts
         reset_all();
 
+        // Drop the contexts a previous handshake set up: until the peer is known, no key may
+        // be left that could authenticate its packets. reset_tls_crypt_server() cannot do it,
+        // since decapsulate() also calls that for a session already running.
+        tls_crypt_send.reset();
+        tls_crypt_recv.reset();
+        tls_crypt_server.reset();
+        tls_crypt_client_key.erase();
+        tls_crypt_metadata.reset();
+        dynamic_tls_crypt_keyed = false;
+
         // start with key ID 0
         upcoming_key_id = 0;
-
-        unsigned int key_dir;
 
         // tls-auth initialization
         reset_tls_wrap_mode(c);
@@ -4334,12 +4774,16 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             break;
         case TLS_CRYPT_V2:
             if (is_server())
-                // setup key to be used to unwrap WKc upon client connection.
-                // tls-crypt session key setup is postponed to reception of WKc
-                // from client
+                // Create the server context the client's WKc is unwrapped with,
+                // keyed only at unwrap time, when the WKc names its key. tls-crypt
+                // session key setup is postponed to reception of the WKc too.
                 reset_tls_crypt_server(c);
             else
-                reset_tls_crypt(c, c.tls_crypt_key);
+            {
+                // a client's own Kc, the one its WKc carries to the server
+                tls_crypt_client_key = c.tls_crypt_key;
+                reset_tls_crypt(c, tls_crypt_client_key);
+            }
             /** tls-auth/tls-crypt packet id. We start with a different id here
              * to indicate EARLY_NEG_START/CONTROL_WKC_V1 support */
             // init tls_crypt packet ID
@@ -4347,24 +4791,8 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             ta_pid_recv.init("SSL-CC", 0, stats);
             break;
         case TLS_AUTH:
-            // init OvpnHMACInstance
-            ta_hmac_send = c.tls_auth_context->new_obj();
-            ta_hmac_recv = c.tls_auth_context->new_obj();
-
-            // init tls_auth hmac
-            if (c.key_direction >= 0)
-            {
-                // key-direction is 0 or 1
-                key_dir = c.key_direction ? OpenVPNStaticKey::INVERSE : OpenVPNStaticKey::NORMAL;
-                ta_hmac_send->init(c.tls_auth_key.slice(OpenVPNStaticKey::HMAC | OpenVPNStaticKey::ENCRYPT | key_dir));
-                ta_hmac_recv->init(c.tls_auth_key.slice(OpenVPNStaticKey::HMAC | OpenVPNStaticKey::DECRYPT | key_dir));
-            }
-            else
-            {
-                // key-direction bidirectional mode
-                ta_hmac_send->init(c.tls_auth_key.slice(OpenVPNStaticKey::HMAC));
-                ta_hmac_recv->init(c.tls_auth_key.slice(OpenVPNStaticKey::HMAC));
-            }
+            // init OvpnHMACInstance send + recv
+            build_tls_auth(c, ta_hmac_send, ta_hmac_recv);
 
             /**
              * @brief Initialize tls_auth packet ID for the send case
@@ -4831,18 +5259,6 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
     }
 
   private:
-    // TLS wrapping mode for the control channel
-    enum TLSWrapMode
-    {
-        TLS_PLAIN,
-        TLS_AUTH,
-        TLS_CRYPT,
-        TLS_CRYPT_V2
-    };
-
-    static constexpr PacketIDControl::id_t EARLY_NEG_START = 0x0f000000;
-    static constexpr PacketIDControl::id_t EARLY_NEG_MASK = 0xff000000;
-
     void reset_all()
     {
         if (primary)
@@ -5119,13 +5535,6 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
             keepalive_xmit = kx;
     }
 
-    void tls_crypt_append_wkc(BufferAllocated &dst)
-    {
-        if (!config->wkc.defined())
-            throw proto_error("Client Key Wrapper undefined");
-        dst.append(config->wkc);
-    }
-
     // BEGIN ProtoContext data members
 
     /** the class that uses this class needs to be called back on a few things. Typically a class
@@ -5157,7 +5566,34 @@ class ProtoContext : public logging::LoggingMixin<OPENVPN_DEBUG_PROTO,
     TLSCryptInstance::Ptr tls_crypt_recv;
 
     TLSCryptInstance::Ptr tls_crypt_server;
+
+    /**
+     * @brief Kc, the tls-crypt-v2 client key this session's control channel is keyed with
+     *
+     * Per session: a server has one per client, unwrapped from that client's WKc, where
+     * ProtoConfig::tls_crypt_key holds the server key every WKc is wrapped with -- or, with
+     * tls_crypt_v2_serverkey_id, nothing at all. A client has only its own. The contexts
+     * above do the encrypting; this is kept because set_dynamic_tls_crypt() has to mix the
+     * same key in at both ends.
+     */
+    OpenVPNStaticKey tls_crypt_client_key;
+
+    /**
+     * @brief The metadata hook that accepted this session's WKc, or null
+     *
+     * Kept for its sni_hint(): only the first key comes with a WKc, and every
+     * renegotiated one must select the same SNI context.
+     */
     TLSCryptMetadata::Ptr tls_crypt_metadata;
+
+    /**
+     * @brief Whether set_dynamic_tls_crypt() has keyed this session already
+     *
+     * Makes it idempotent: it derives from the wrap mode it then overwrites, so only the
+     * first call for a session may derive, and later ones must leave the key installed.
+     * Cleared with the contexts in reset().
+     */
+    bool dynamic_tls_crypt_keyed = false;
 
     PacketIDControlSend ta_pid_send;
     PacketIDControlReceive ta_pid_recv;

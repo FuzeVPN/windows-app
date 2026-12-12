@@ -13,8 +13,10 @@
 #include <flutter/flutter_engine.h>
 #endif
 
-// Returns an exit code only when this process was started by the embedded
-// WireGuard tunnel service. Normal Flutter launches return std::nullopt.
+// Returns an exit code (a refusal) only when this process was started by a
+// stale WireGuard tunnel service registration: tunnel.dll now runs only in
+// fuzevpn-tunnel.exe (wireguard_tunnel_host.h) and is never mapped here.
+// Normal launches return std::nullopt.
 std::optional<int> RunWireGuardServiceCommandIfRequested();
 
 #ifndef FUZEVPN_SERVICE_PROCESS
@@ -29,6 +31,7 @@ void HandleWireGuardPrivilegedCall(
 
 // Query-only SCM access is intentionally kept in the unelevated UI process.
 bool IsWireGuardTunnelConnected();
+bool IsAmneziaWgTunnelRunning();
 // Unlike isConnected, false includes transitional states; an SCM error remains
 // unknown. Used only to release ownership after confirmed native teardown.
 std::optional<bool> IsWireGuardTunnelStopped();

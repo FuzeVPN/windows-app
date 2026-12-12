@@ -12,10 +12,13 @@
 #include "l10n/generated/installer_catalogs.h"
 #include "installer_version.h"
 #include "transaction_data.h"
+#include "language_selection.h"
 #include "platform_detection.h"
 #include "maintenance_state.h"
 #include "installation_security.h"
 #include "desktop_preference.h"
+#include "protected_data_directories.h"
+#include "openvpn_dco_package.h"
 
 namespace {
 namespace localization = fuzevpn::installer::l10n;
@@ -41,14 +44,9 @@ const localization::Catalog& SelectedCatalog(MSIHANDLE install) {
     // Old cached packages used four fields, with no locale. Never read paths as language codes.
     return localization::Resolve(1033);
   }
-  const auto supplied = Property(install, L"FUZEVPN_LANGUAGE");
   // Named locales need no synthetic or shared LOCALE_CUSTOM_UNSPECIFIED ID.
-  if (const auto* catalog = localization::Find(supplied)) return *catalog;
-  if (!supplied.empty() && supplied.size() <= 5 && supplied.find_first_not_of(L"0123456789") == std::wstring::npos) {
-    const auto value = std::wcstoul(supplied.c_str(), nullptr, 10);
-    if (value <= 65535) return localization::Resolve(static_cast<unsigned>(value));
-  }
-  return localization::Resolve(GetUserDefaultUILanguage());
+  return fuzevpn::installer::ResolveSuppliedLanguage(Property(install, L"FUZEVPN_LANGUAGE"),
+                                                     GetUserDefaultUILanguage());
 }
 const wchar_t* T(MSIHANDLE install, Message message) {
   return localization::Text(SelectedCatalog(install), message);
@@ -75,6 +73,52 @@ UINT FailCode(MSIHANDLE install, const wchar_t* message, DWORD error) {
   Replace(&detail, L"{code}", std::to_wstring(error));
   Replace(&detail, L"{message}", message);
   return Fail(install, detail.c_str());
+}
+// Log-only diagnostic (never shown as a dialog). The text is a record field,
+// so brackets in paths are not interpreted as MSI formatting.
+void Info(MSIHANDLE install, const std::wstring& text) {
+  MSIHANDLE record = MsiCreateRecord(1);
+  if (!record) return;
+  MsiRecordSetStringW(record, 0, L"FuzeVPN: [1]");
+  MsiRecordSetStringW(record, 1, text.c_str());
+  MsiProcessMessage(install, INSTALLMESSAGE_INFO, record);
+  MsiCloseHandle(record);
+}
+const wchar_t* RemovalText(fuzevpn::installer::data::Removal removal) {
+  using fuzevpn::installer::data::Removal;
+  switch (removal) {
+    case Removal::absent: return L"absent";
+    case Removal::removed: return L"removed";
+    case Removal::untrusted_kept: return L"kept (not a protected FuzeVPN directory)";
+    case Removal::in_use: return L"kept (in use)";
+    case Removal::failed: break;
+  }
+  return L"failed";
+}
+// A commit action cannot call MsiSetMode, so RemoveMachineData records that
+// the ovpn-dco removal needs a restart in a volatile HKLM key (only
+// administrators can create it; Windows drops it at the next restart, the
+// moment it stops being true), and ReportUninstallRestart, an immediate
+// action after InstallFinalize, turns it into REBOOTATEND (exit code 3010 with
+// REBOOT=ReallySuppress, so Burn reports the pending restart).
+constexpr wchar_t kUninstallRestartKey[] = L"SOFTWARE\\FuzeVPN-UninstallRestartPending";
+bool RecordUninstallRestart() {
+  HKEY key = nullptr;
+  const LSTATUS status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kUninstallRestartKey, 0, nullptr,
+      REG_OPTION_VOLATILE, KEY_WRITE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
+  if (status != ERROR_SUCCESS) return false;
+  RegCloseKey(key);
+  return true;
+}
+bool ConsumeUninstallRestart() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kUninstallRestartKey, 0,
+                    KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return false;
+  RegCloseKey(key);
+  // Best effort: without administrator rights the volatile key simply
+  // disappears at the restart it announces.
+  RegDeleteKeyExW(HKEY_LOCAL_MACHINE, kUninstallRestartKey, KEY_WOW64_64KEY, 0);
+  return true;
 }
 std::wstring EffectiveTokenDiagnostic() {
   HANDLE token = nullptr;
@@ -222,7 +266,10 @@ extern "C" __declspec(dllexport) UINT __stdcall InitializeLocalization(MSIHANDLE
       Replace(&text, L"{Architecture}", fuzevpn::installer::kTargetArchitecture);
       if (MsiSetPropertyW(install, property.name, text.c_str()) != ERROR_SUCCESS) return ERROR_INSTALL_FAILURE;
     }
-    return MsiSetPropertyW(install, L"FUZEVPN_LANGUAGE", std::to_wstring(catalog.language_id).c_str());
+    // Persist the code, not the LANGID: a catalog without one (Malagasy) would
+    // otherwise come back as English on the next evaluation.
+    return MsiSetPropertyW(install, L"FUZEVPN_LANGUAGE",
+                           fuzevpn::installer::PersistedLanguageValue(catalog));
   } catch (...) { return ERROR_INSTALL_FAILURE; }
 }
 
@@ -280,7 +327,8 @@ extern "C" __declspec(dllexport) UINT __stdcall InitializeMaintenance(MSIHANDLE 
     GUID id{}; wchar_t token[40]{};
     if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, token, 40)) return ERROR_INSTALL_FAILURE;
     const std::wstring data = std::wstring(token + 1, 36) + L"\n" + directory + L"\n" + version + L"\n" + (removing ? L"0" : L"1") + L"\n" + SelectedCatalog(install).code;
-    for (const auto* action : {L"BeginMaintenance", L"CommitMaintenance", L"RollbackMaintenance"})
+    for (const auto* action : {L"BeginMaintenance", L"CommitMaintenance", L"RollbackMaintenance",
+                               L"PrepareMachineData", L"RemoveMachineData", L"UpgradeDcoDriver"})
       if (MsiSetPropertyW(install, action, data.c_str()) != ERROR_SUCCESS) return ERROR_INSTALL_FAILURE;
     return ERROR_SUCCESS;
   } catch (...) { return Fail(install, T(install, Message::Native8)); }
@@ -328,4 +376,168 @@ extern "C" __declspec(dllexport) UINT __stdcall RollbackMaintenance(MSIHANDLE in
       return FailCode(install, T(install, Message::Native14), error);
     return ERROR_SUCCESS;
   } catch (...) { return ERROR_INSTALL_FAILURE; }
+}
+
+// Deferred (SYSTEM), install/repair/upgrade: the runtime refuses machine data
+// roots that another account could have created first (WireGuard storage,
+// machine update downloads). Create them here by handle with the runtime's
+// protected DACL; move any untrusted pre-existing object aside by handle (its
+// contents are never opened, repaired or deleted).
+// Best effort, never fatal: any standard user can create a missing root in
+// %ProgramData% and hold a handle on it, which makes the rename aside fail;
+// failing the installation would let that user block every install and
+// security update. Nothing else in the MSI uses these paths (Package.wxs has
+// no CreateFolder/PermissionEx for them), and the runtime re-validates owner
+// and DACL by handle on every use, repairing or refusing an untrusted root, so
+// a root left in place here keeps the runtime's fail-closed protection.
+extern "C" __declspec(dllexport) UINT __stdcall PrepareMachineData(MSIHANDLE install) {
+  namespace data = fuzevpn::installer::data;
+  try {
+    data::ScopedBackupPrivileges privileges;
+    DWORD error = ERROR_SUCCESS;
+    const auto root = data::KnownFolder(FOLDERID_ProgramData, &error);
+    if (root.empty() || !data::TrustedContainer(root, &error)) {
+      Info(install, L"machine data: ProgramData is not a protected container, roots left to the runtime (win32=" +
+          std::to_wstring(error) + L")");
+      return ERROR_SUCCESS;
+    }
+    for (const auto* name : data::kMachineDataDirectories) {
+      const auto path = root / name;
+      std::vector<std::filesystem::path> quarantined;
+      error = ERROR_SUCCESS;
+      const bool ensured = data::EnsureProtectedDirectory(path, data::kMachineDataSddl,
+          data::TrustedMachineDirectory, &quarantined, &error);
+      for (const auto& moved : quarantined)
+        Info(install, L"machine data: untrusted pre-existing object renamed to " + moved.wstring());
+      if (!ensured)
+        Info(install, L"machine data: cannot protect " + path.wstring() +
+            L", left to the runtime's validation (win32=" + std::to_wstring(error) + L")");
+    }
+  } catch (...) {
+    Info(install, L"machine data preparation interrupted, roots left to the runtime");
+  }
+  return ERROR_SUCCESS;
+}
+
+namespace {
+// RtlGetVersion is not subject to the manifest-based version lie that
+// VerifyVersionInfo applies inside msiexec.
+bool RunningOnWindows11OrNewer() {
+  using RtlGetVersionFunction = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
+  const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  const auto get_version = ntdll == nullptr ? nullptr
+      : reinterpret_cast<RtlGetVersionFunction>(GetProcAddress(ntdll, "RtlGetVersion"));
+  RTL_OSVERSIONINFOW version{};
+  version.dwOSVersionInfoSize = sizeof(version);
+  return get_version != nullptr && get_version(&version) == 0 &&
+         version.dwMajorVersion >= 10 && version.dwBuildNumber >= 22000;
+}
+// Same volatile marker as windows/runner/openvpn_dco_driver.cpp: the runtime
+// then neither retries the upgrade nor installs the driver before the restart
+// (OpenVPN reports openvpn_driver_restart_required until then).
+constexpr wchar_t kPendingDcoRestartKey[] = L"SOFTWARE\\FuzeVPN\\PendingDcoRestart";
+bool DcoRestartPending() {
+  HKEY key = nullptr;
+  const LSTATUS status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kPendingDcoRestartKey, 0,
+                                       KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
+  if (key) RegCloseKey(key);
+  return status != ERROR_FILE_NOT_FOUND;
+}
+void MarkDcoRestartPending() {
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kPendingDcoRestartKey, 0, nullptr, REG_OPTION_VOLATILE,
+                      KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr) == ERROR_SUCCESS)
+    RegCloseKey(key);
+}
+}  // namespace
+
+// Deferred (SYSTEM), every install, repair and upgrade (audit M3): once the
+// new files are in place, moves any ovpn-dco adapter still bound to an older
+// same-ABI package (for instance the vulnerable 2.8.7 left by FuzeVPN
+// 1.0.6-1.0.8) to the bundled package, without waiting for the service to
+// start or for an OpenVPN connection. Same shared routine and policy as the
+// service start (windows/runner/openvpn_dco_package.h): never creates an
+// adapter, never downgrades, never crosses a major ABI. Best effort: the
+// service repeats it at its next start, so a failure never fails the install.
+extern "C" __declspec(dllexport) UINT __stdcall UpgradeDcoDriver(MSIHANDLE install) {
+  try {
+    Transaction transaction;
+    if (!ReadTransaction(install, &transaction) || !transaction.restart ||
+        transaction.directory.empty()) {
+      Info(install, L"ovpn-dco upgrade: skipped (no installation transaction)");
+      return ERROR_SUCCESS;
+    }
+    const std::wstring directory = transaction.directory + L"\\openvpn-dco\\" +
+        (RunningOnWindows11OrNewer() ? L"win11" : L"win10");
+    std::wstring error;
+    bool restart = false;
+    const bool upgraded = fuzevpn::dco::UpgradeOutdatedDevices(directory, &error, &restart,
+                                                               DcoRestartPending());
+    if (restart) MarkDcoRestartPending();
+    Info(install, std::wstring(L"ovpn-dco upgrade: ") + (upgraded ? L"current" : L"incomplete") +
+        (error.empty() ? std::wstring() : L" (" + error + L")"));
+  } catch (...) {
+    Info(install, L"ovpn-dco upgrade interrupted");
+  }
+  return ERROR_SUCCESS;
+}
+
+// Commit (SYSTEM), explicit full uninstall only (never the removal of an
+// older product during an upgrade). Rollback cannot restore these, so it runs
+// after the uninstallation succeeded and never fails it:
+// - ovpn-dco adapters FuzeVPN registered (and unmarked legacy ones when no
+//   other OpenVPN product is installed) and unused ovpn-dco driver packages,
+//   through the shared routine of windows/runner/openvpn_dco_package.h;
+// - the protected machine data roots and the portable-engine cache, only when
+//   they are trusted FuzeVPN directories that nothing holds open. Untrusted
+//   objects at those names and user folders (portable copies and the
+//   ".FuzeVPN-backup-*" folder a failed portable update keeps beside them) are left.
+extern "C" __declspec(dllexport) UINT __stdcall RemoveMachineData(MSIHANDLE install) {
+  namespace data = fuzevpn::installer::data;
+  try {
+    std::wstring dco_error;
+    bool restart = false;
+    const bool dco_removed = fuzevpn::dco::RemoveForUninstall(&dco_error, &restart);
+    // The error text is logged even on success: openvpn_dco_kept_for_other_product
+    // means adapters or packages were deliberately kept for another OpenVPN product.
+    Info(install, std::wstring(L"ovpn-dco cleanup: ") + (dco_removed ? L"complete" : L"incomplete") +
+        (dco_error.empty() ? std::wstring() : L" (" + dco_error + L")") +
+        (restart ? L"; Windows restart required to finish" : L""));
+    if (restart && !RecordUninstallRestart())
+      Info(install, L"ovpn-dco cleanup: the pending restart could not be recorded");
+    data::ScopedBackupPrivileges privileges;
+    struct Root { REFKNOWNFOLDERID folder; const wchar_t* name; };
+    const Root roots[] = {{FOLDERID_ProgramData, data::kMachineDataDirectories[0]},
+                          {FOLDERID_ProgramData, data::kMachineDataDirectories[1]},
+                          {FOLDERID_ProgramFiles, data::kPortableRuntimeCache}};
+    for (const auto& root : roots) {
+      DWORD error = ERROR_SUCCESS;
+      const auto container = data::KnownFolder(root.folder, &error);
+      if (container.empty() || !data::TrustedContainer(container, &error)) {
+        Info(install, std::wstring(L"machine data: ") + root.name + L" kept (container unverified, win32=" +
+            std::to_wstring(error) + L")");
+        continue;
+      }
+      const auto path = container / root.name;
+      const auto removal = data::RemoveTrustedTree(path, data::TrustedMachineDirectory, &error);
+      Info(install, L"machine data: " + path.wstring() + L" " + RemovalText(removal) +
+          (error == ERROR_SUCCESS ? std::wstring() : L" (win32=" + std::to_wstring(error) + L")"));
+    }
+  } catch (...) {
+    Info(install, L"machine data cleanup interrupted");
+  }
+  return ERROR_SUCCESS;
+}
+
+// Immediate, after InstallFinalize, explicit full uninstall only: reports the
+// restart RemoveMachineData recorded (see RecordUninstallRestart). Never fails.
+extern "C" __declspec(dllexport) UINT __stdcall ReportUninstallRestart(MSIHANDLE install) {
+  try {
+    if (ConsumeUninstallRestart()) {
+      Info(install, L"ovpn-dco cleanup: a Windows restart is required to finish");
+      if (MsiSetMode(install, MSIRUNMODE_REBOOTATEND, TRUE) != ERROR_SUCCESS)
+        Info(install, L"ovpn-dco cleanup: the pending restart could not be reported");
+    }
+  } catch (...) {}
+  return ERROR_SUCCESS;
 }

@@ -20,6 +20,7 @@ struct Fixture {
 };
 std::vector<std::unique_ptr<Fixture>> fixtures;
 std::uint64_t fixture_preferred_luid = 0;
+bool fixture_ipv4_only = false;
 ULONG adapter_error = NO_ERROR;
 unsigned adapter_queries = 0;
 Fixture& Add(NET_IFINDEX index, std::uint64_t luid,
@@ -56,7 +57,13 @@ Fixture& Add(NET_IFINDEX index, std::uint64_t luid,
   fixtures.push_back(std::move(fixture));
   return out;
 }
-void Reset() { fixtures.clear(); fixture_preferred_luid = 0; adapter_error = NO_ERROR; adapter_queries = 0; }
+void Reset() {
+  fixtures.clear();
+  fixture_preferred_luid = 0;
+  fixture_ipv4_only = false;
+  adapter_error = NO_ERROR;
+  adapter_queries = 0;
+}
 ULONG WINAPI FixtureAdapters(ULONG, ULONG, PVOID, PIP_ADAPTER_ADDRESSES target, PULONG size) {
   ++adapter_queries;
   if (adapter_error != NO_ERROR) return adapter_error;
@@ -68,7 +75,10 @@ ULONG WINAPI FixtureAdapters(ULONG, ULONG, PVOID, PIP_ADAPTER_ADDRESSES target, 
   return NO_ERROR;
 }
 }
-std::uint64_t NetworkProtectionBootstrapTunnelLuid() { return fixture_preferred_luid; }
+std::uint64_t NetworkProtectionBootstrapTunnelLuid(bool* ipv4_only) {
+  if (ipv4_only) *ipv4_only = fixture_ipv4_only;
+  return fixture_preferred_luid;
+}
 #define GetAdaptersAddresses FixtureAdapters
 #include "../runner/api_bootstrap_resolver.cpp"
 #undef GetAdaptersAddresses
@@ -93,15 +103,45 @@ int main() {
   Reset(); VirtualDefaults(); Add(17, 17, {"192.168.1.1", "192.168.1.2"});
   Add(42, 4200, {"10.44.0.1"}); fixture_preferred_luid = 4200;
   servers = Servers();
-  Check(servers.size() == 3 && servers[0].interface_index == 42 &&
-      servers[1].interface_index == 17,
-      "real private DNS of the preferred active tunnel keeps priority over physical DNS");
+  Check(servers.size() == 1 && servers[0].interface_index == 42,
+      "an up tunnel adapter is the only DNS path: no clear-text retry through physical DNS");
+
+  Reset(); Add(17, 17, {"192.168.1.1"}); Add(42, 4200, {"10.44.0.1", "10.44.0.2"});
+  fixture_preferred_luid = 4200;
+  servers = Servers();
+  Check(servers.size() == 2 && servers[0].interface_index == 42 &&
+      servers[1].interface_index == 42,
+      "every tunnel DNS server is tried, wherever the tunnel adapter is listed");
+
+  Reset(); Add(17, 17, {"192.168.1.1"}); Add(42, 4200, {});
+  fixture_preferred_luid = 4200;
+  Check(Servers().empty(), "an up tunnel without DNS fails closed instead of using physical DNS");
+
+  Reset(); Add(17, 17, {"192.168.1.1"}); Add(42, 4200, {"10.44.0.1"}, false);
+  fixture_preferred_luid = 4200;
+  servers = Servers();
+  Check(servers.size() == 1 && servers[0].interface_index == 17,
+      "a tunnel adapter that is down no longer carries traffic: physical DNS is used");
+
+  Reset(); Add(17, 17, {"192.168.1.1"}); fixture_preferred_luid = 4200;
+  servers = Servers();
+  Check(servers.size() == 1 && servers[0].interface_index == 17,
+      "a recorded tunnel whose adapter is gone leaves the physical DNS usable");
 
   Reset(); Add(17, 17, {"fd00::53", "fe80::53", "2606:4700:4700::1111"});
   servers = Servers();
   Check(servers.size() == 3 && reinterpret_cast<const SOCKADDR_IN6*>(
       &servers[1].address)->sin6_scope_id == 17,
       "configured private, link-local and global IPv6 DNS remain valid with link-local scope");
+
+  Reset(); Add(17, 17, {"fd00::53", "192.168.1.1"});
+  fixture_ipv4_only = true;
+  bool ipv4_only = false;
+  servers = Servers(&ipv4_only);
+  Check(ipv4_only && servers.size() == 1 && servers[0].address.ss_family == AF_INET,
+      "IPv4-only bootstrap skips configured IPv6 DNS servers");
+  Add(42, 4200, {"fd01::53"}); fixture_preferred_luid = 4200;
+  Check(Servers().empty(), "IPv4-only bootstrap never falls back to physical DNS on a live tunnel");
 
   Reset(); Add(17, 17, {"fec0:0:0:ffff::4", "fec0::1"});
   Check(Servers().size() == 2, "filter is limited to the three Windows automatic defaults");

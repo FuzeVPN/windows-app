@@ -34,6 +34,24 @@ Future<HttpServer> _chainServer([String chain = 'server-chain.pem']) =>
 Future<Uint8List> _chainRoot() =>
     File('$_chainFixture/root-certificate.der').readAsBytes();
 
+// The certificates the issuer callback may receive for the chain fixtures.
+// Dart up to 3.12 passed the issuer whose own issuer cannot be located (the
+// intermediate); Dart 3.13 (Flutter 3.47.9) passes the server leaf. Windows
+// verification accepts either role (WindowsTlsTrust, certificate_role).
+Future<List<Uint8List>> _callbackCertificates([
+  String chain = 'server-chain.pem',
+]) async {
+  final pem = await File('$_chainFixture/$chain').readAsString();
+  final leaf = RegExp(
+    r'-----BEGIN CERTIFICATE-----([^-]+)-----END CERTIFICATE-----',
+  ).firstMatch(pem)!;
+  final body = leaf.group(1)!.replaceAll(RegExp(r'\s'), '');
+  return [
+    await File('$_chainFixture/intermediate-certificate.der').readAsBytes(),
+    base64Decode(body),
+  ];
+}
+
 List<String> _since(int position) =>
     DiagnosticLog.recentLines.skip(position).toList();
 
@@ -50,9 +68,7 @@ void main() {
         request.response.write(jsonEncode({'locations': []}));
         await request.response.close();
       });
-      final intermediate = await File(
-        '$_chainFixture/intermediate-certificate.der',
-      ).readAsBytes();
+      final expected = await _callbackCertificates();
       var verifications = 0;
       final api = ApiClient(
         baseUri: Uri.parse('https://api-bootstrap.invalid:${server.port}'),
@@ -60,9 +76,9 @@ void main() {
         securityContext: SecurityContext(withTrustedRoots: false),
         verifyApiCertificate: (certificate, hostname) async {
           verifications++;
-          // Dart passes the issuer whose own issuer cannot be located, not
-          // necessarily the certificate authenticating the TLS server.
-          expect(certificate, intermediate);
+          // Depending on the Dart version, the issuer whose own issuer cannot
+          // be located or the server leaf (see _callbackCertificates).
+          expect(certificate, anyOf(expected));
           expect(hostname, 'api-bootstrap.invalid');
           expect(httpRequests, 0);
           return _chainRoot();
@@ -93,9 +109,7 @@ void main() {
         httpRequests++;
         await request.response.close();
       });
-      final intermediate = await File(
-        '$_chainFixture/intermediate-certificate.der',
-      ).readAsBytes();
+      final expected = await _callbackCertificates(entry.key);
       var verifications = 0;
       final api = ApiClient(
         baseUri: Uri.parse('https://api-bootstrap.invalid:${server.port}'),
@@ -103,7 +117,8 @@ void main() {
         securityContext: SecurityContext(withTrustedRoots: false),
         verifyApiCertificate: (certificate, _) async {
           verifications++;
-          expect(certificate, intermediate);
+          // The leaf of a wrong-host or expired chain may be the one passed.
+          expect(certificate, anyOf(expected));
           expect(httpRequests, 0);
           return _chainRoot();
         },

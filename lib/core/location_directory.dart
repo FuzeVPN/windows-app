@@ -86,6 +86,9 @@ Location? preferredLocationForGroup(
     VpnProtocolPreference.openVpn =>
       openVpnRuntimeAvailable &&
           location.supportedProtocols.contains(VpnProtocol.openVpn),
+    VpnProtocolPreference.amneziaWg => location.supportedProtocols.contains(
+      VpnProtocol.amneziaWg,
+    ),
   };
 
   if (selectedLocationId != null) {

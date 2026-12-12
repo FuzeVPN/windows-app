@@ -17,7 +17,9 @@ void Require(bool value, const char* message) {
 constexpr const char* kHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 const char* const kFiles[] = {
   "fuzevpn-service.exe", "lz4.dll", fuzevpn_architecture::kOpenSslDll,
-  fuzevpn_architecture::kOpenCryptoDll,
+  fuzevpn_architecture::kOpenCryptoDll, "fuzevpn-tunnel.exe",
+  "fuzevpn-amneziawg.exe", "wintun.dll", "licenses/AmneziaWG-NOTICES.txt",
+  "licenses/Wintun-LICENSE.txt", "licenses/Wintun-README.md",
   "tunnel.dll", "wireguard.dll", "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll",
   "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
   "vcruntime140.dll",
@@ -179,6 +181,25 @@ int main(int argc, char** argv) {
     Write(service, "abc");
     Require(!ValidateProtectedRuntime(root, manifest), "arbitrary source directory accepted as protected cache");
     Require(!ReadEmbeddedManifest(service, &again), "non-PE fixture accepted as signed resource container");
+    // L-PortableManifest: the elevated helper trusts only its running image.
+    Require(!ReadModuleManifest(nullptr, &again, &error) && error == ERROR_INVALID_PARAMETER,
+        "manifest without a mapped image accepted");
+    Require(!ReadModuleManifest(GetModuleHandleW(nullptr), &again, &error) && error == ERROR_INVALID_DATA,
+        "a running image without RCDATA 300 supplied a manifest");
+    {
+      const auto executable = fuzevpn_update::CurrentExecutable();
+      const auto copy = root / L"replacement-runtime.exe";
+      Require(CopyFileW(executable.c_str(), copy.c_str(), TRUE) != FALSE, "running image copy fixture");
+      fuzevpn_update::PinnedFile running, replacement;
+      Require(running.Open(executable) && replacement.Open(copy), "running image pin fixture");
+      Require(IsRunningImage(running, &error) && error == ERROR_SUCCESS,
+          "the file backing this process is recognized as the running image");
+      Require(!IsRunningImage(replacement, &error) && error == ERROR_ACCESS_DENIED,
+          "an identical copy on disk is not the running image");
+      fuzevpn_update::PinnedFile unopened;
+      Require(!IsRunningImage(unopened, &error), "an unopened pin is not the running image");
+    }
+    Require(DeleteFileW((root / L"replacement-runtime.exe").c_str()) != FALSE, "running image copy cleanup");
     // Delete only the exact fixtures created above; no recursive path deletion.
     for (const char* name : kFiles) Require(DeleteFileW((root / Relative(name)).c_str()) != FALSE, "file cleanup");
     for (const wchar_t* directory : {L"openvpn-dco\\win10", L"openvpn-dco\\win11", L"openvpn-dco", L"licenses"})

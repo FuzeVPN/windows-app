@@ -80,7 +80,8 @@ bool ExpectedProcess(HANDLE process, DWORD pid, const std::filesystem::path& pat
 }
 }
 
-HANDLE LaunchPortableRuntime(HANDLE cancelled, std::filesystem::path* engine_path) {
+HANDLE LaunchPortableRuntime(HANDLE cancelled, std::filesystem::path* engine_path,
+                             DWORD* elevation_error) {
   using namespace fuzevpn_portable;
   if (!engine_path) return nullptr;
   engine_path->clear();
@@ -134,10 +135,14 @@ HANDLE LaunchPortableRuntime(HANDLE cancelled, std::filesystem::path* engine_pat
   launch.lpFile = helper_path.c_str();
   launch.lpParameters = parameters.c_str();
   launch.nShow = SW_HIDE;
-  if (!ShellExecuteExW(&launch) || !launch.hProcess) {
-    DWORD ignored = 0;
-    CancelIoEx(pipe.value, &connect);
-    GetOverlappedResult(pipe.value, &connect, &ignored, TRUE);
+  const BOOL launched_helper = ShellExecuteExW(&launch);
+  if (!launched_helper || !launch.hProcess) {
+    *elevation_error = launched_helper ? ERROR_INVALID_HANDLE : GetLastError();
+    if (connect_error == ERROR_IO_PENDING) {
+      DWORD ignored = 0;
+      CancelIoEx(pipe.value, &connect);
+      GetOverlappedResult(pipe.value, &connect, &ignored, TRUE);
+    }
     return nullptr;
   }
   Handle launched{launch.hProcess};

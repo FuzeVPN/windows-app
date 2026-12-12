@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MPL-2.0
+// Version resource of the signed-package test executable. Signed copies of
+// this executable stand for an update package: VerifyBundle requires
+// ProductName "FuzeVPN", an application file type and the target version.
+// The test binary is never packaged or distributed.
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 9,8,7,0
+ PRODUCTVERSION 9,8,7,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "ProductName", "FuzeVPN"
+      VALUE "FileDescription", "FuzeVPN signed update verification test (not distributed)"
+      VALUE "FileVersion", "9.8.7.0"
+      VALUE "ProductVersion", "9.8.7"
+      VALUE "InternalName", "fuzevpn_update_signed_package_test"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

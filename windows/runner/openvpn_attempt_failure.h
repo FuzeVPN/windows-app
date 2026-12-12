@@ -44,6 +44,10 @@ inline const char* ClassifyOpenVpnCoreEvent(std::string_view name,
        (contains(detail, "[certificate unknown]") ||
         contains(detail, "[access denied]"))))
     return "openvpn_client_certificate_rejected";
+  // Core 3.11.8 reports a too-weak CA digest or too-small CA key in a chain
+  // as its own fatal events; both are certificate validation failures.
+  if (name == "SSL_CA_MD_TOO_WEAK" || name == "SSL_CA_KEY_TOO_SMALL")
+    return "openvpn_certificate_validation_failed";
   if (contains(name, "CERT") || contains(name, "VERIFY"))
     return "openvpn_certificate_validation_failed";
   if (contains(name, "AUTH") || contains(name, "TLS"))

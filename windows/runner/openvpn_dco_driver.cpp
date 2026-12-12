@@ -2,6 +2,7 @@
 #include "openvpn_dco_driver.h"
 #include "retryable_installation.h"
 #include "openvpn_driver_version.h"
+#include "openvpn_dco_package.h"
 
 #include <windows.h>
 #include <devguid.h>
@@ -12,10 +13,14 @@
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace {
 
 fuzevpn::RetryableInstallation installation;
+// Serializes every driver-store/PnP change made by this process: the
+// connect-time install and the service-start upgrade.
+std::mutex driver_mutex;
 std::atomic<bool> driver_restart_required{false};
 constexpr wchar_t kPendingRestartKey[] = L"SOFTWARE\\FuzeVPN\\PendingDcoRestart";
 
@@ -84,20 +89,7 @@ bool Exists(const std::wstring& path) {
   return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-bool IsDcoHardwareId(const wchar_t* ids, DWORD byte_count) {
-  if (!ids || byte_count < sizeof(wchar_t)) return false;
-  const size_t characters = byte_count / sizeof(wchar_t);
-  for (size_t offset = 0; offset < characters && ids[offset] != L'\0';) {
-    const wchar_t* id = ids + offset;
-    const size_t remaining = characters - offset;
-    const size_t length = wcsnlen_s(id, remaining);
-    if (length == remaining) return false;
-    if (_wcsicmp(id, L"ovpn-dco") == 0 || _wcsicmp(id, L"root\\ovpn-dco") == 0)
-      return true;
-    offset += length + 1;
-  }
-  return false;
-}
+using fuzevpn::dco::IsDcoHardwareId;
 
 bool DcoAdapterExists(bool require_started = true, std::uint64_t minimum_version = 0,
                       bool* may_update = nullptr) {
@@ -186,6 +178,9 @@ bool CreateDcoAdapter(const std::wstring& inf, std::uint64_t minimum_version) {
     if (!SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devices, &device))
       break;
     registered = true;
+    // Lets the uninstaller tell this adapter from one another OpenVPN product
+    // created. Best effort: an unmarked adapter is still fully usable.
+    (void)fuzevpn::dco::MarkFuzeVpnOwned(devices, &device);
 
     BOOL reboot_required = FALSE;
     if (!UpdateDriverForPlugAndPlayDevicesW(
@@ -253,7 +248,28 @@ bool EnsureBundledOpenVpnDcoDriver() {
       (IsWindows11OrNewer() ? L"win11" : L"win10");
   const auto minimum_version = BundledDriverVersion(directory + L"\\ovpn-dco.inf");
   if (!minimum_version || DriverRestartPending()) return false;
+  std::lock_guard<std::mutex> lock(driver_mutex);
   return installation.Ensure([minimum_version] { return DcoAdapterExists(true, minimum_version); }, Install);
+}
+
+bool UpgradeInstalledDcoDriverIfOutdated(std::wstring* error) {
+  if (error) error->clear();
+  const std::wstring base = ExecutableDirectory();
+  const std::wstring directory = base.empty() ? std::wstring() :
+      base + L"\\openvpn-dco\\" + (IsWindows11OrNewer() ? L"win11" : L"win10");
+  // Same policy as an MSI deferred action would apply (openvpn_dco_package.h);
+  // the restart marker stays this process's concern.
+  std::lock_guard<std::mutex> lock(driver_mutex);
+  bool restart = false;
+  const bool upgraded = fuzevpn::dco::UpgradeOutdatedDevices(
+      directory, error, &restart, DriverRestartPending());
+  if (restart) MarkDriverRestartPending();
+  return upgraded;
+}
+
+bool RemoveOpenVpnDcoDriverForUninstall(std::wstring* error, bool* restart_required) {
+  std::lock_guard<std::mutex> lock(driver_mutex);
+  return fuzevpn::dco::RemoveForUninstall(error, restart_required);
 }
 
 bool BundledOpenVpnDcoDriverAvailable() {

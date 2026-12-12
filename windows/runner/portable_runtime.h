@@ -43,6 +43,14 @@ bool ParseManifest(std::string_view text, Manifest* manifest, DWORD* error = nul
 // container before trusting this manifest as an authorization to run code.
 bool ReadEmbeddedManifest(const std::filesystem::path& executable, Manifest* manifest,
                           DWORD* error = nullptr);
+// Reads RCDATA 300 from an image already mapped in this process. The elevated
+// helper reads its own running image (GetModuleHandleW(nullptr)): a file that
+// replaced fuzevpn-runtime.exe on disk after launch cannot supply the manifest.
+bool ReadModuleManifest(HMODULE module, Manifest* manifest, DWORD* error = nullptr);
+// True only if `file` is the very file that backs this process's executable
+// image (same volume and file id), so its Authenticode publisher is the
+// running code's publisher and can pin the other executables' publisher.
+bool IsRunningImage(const fuzevpn_update::PinnedFile& file, DWORD* error = nullptr);
 std::filesystem::path RuntimeCachePath(const Manifest& manifest);
 bool VerifyManifestFiles(const std::filesystem::path& root, const Manifest& manifest,
                          DWORD* error = nullptr);

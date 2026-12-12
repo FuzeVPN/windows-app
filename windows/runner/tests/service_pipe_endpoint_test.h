@@ -32,6 +32,13 @@ struct FixtureApi {
   static inline DWORD pipe_error = ERROR_SUCCESS, value_type = REG_BINARY;
   static inline DWORD value_bytes = sizeof(Record);
   static inline unsigned pipe_collisions = 0;
+  // Instance creation: requested limit, FIRST_PIPE_INSTANCE flag, and the
+  // creation (1-based) that fails with pipe_instance_error.
+  static inline std::vector<DWORD> pipe_limits;
+  static inline std::vector<bool> pipe_first;
+  static inline std::vector<SECURITY_ATTRIBUTES*> pipe_security;
+  static inline unsigned pipe_instance_failure = 0;
+  static inline DWORD pipe_instance_error = ERROR_PIPE_BUSY;
   static inline int link_level = -1;
   static HKEY Key(unsigned index) { return reinterpret_cast<HKEY>(static_cast<ULONG_PTR>(701 + index)); }
   static int Level(HKEY key) {
@@ -48,6 +55,8 @@ struct FixtureApi {
     random_failure = oversized_security = false;
     open_error = write_error = pipe_error = ERROR_SUCCESS;
     value_type = REG_BINARY; value_bytes = sizeof(Record); pipe_collisions = 0; link_level = -1;
+    pipe_limits.clear(); pipe_first.clear(); pipe_security.clear();
+    pipe_instance_failure = 0; pipe_instance_error = ERROR_PIPE_BUSY;
   }
   static LSTATUS Open(HKEY parent, const wchar_t* name, REGSAM access, HKEY* key) {
     ++opens; order += 'O';
@@ -123,13 +132,20 @@ struct FixtureApi {
     nonce->fill(static_cast<BYTE>(randoms)); return true;
   }
   static DWORD ProcessId() { return 4242; }
-  static HANDLE CreatePipe(const wchar_t* name, DWORD, SECURITY_ATTRIBUTES*) {
+  static HANDLE CreatePipe(const wchar_t* name, DWORD, SECURITY_ATTRIBUTES* security,
+                           DWORD instances, bool first) {
     ++pipe_creates; order += 'P'; pipe_names.emplace_back(name);
+    pipe_limits.push_back(instances); pipe_first.push_back(first);
+    pipe_security.push_back(security);
     if (pipe_creates <= pipe_collisions || pipe_error != ERROR_SUCCESS) {
       SetLastError(pipe_error == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : pipe_error);
       return INVALID_HANDLE_VALUE;
     }
-    return reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(704));
+    if (pipe_creates == pipe_instance_failure) {
+      SetLastError(pipe_instance_error);
+      return INVALID_HANDLE_VALUE;
+    }
+    return reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(704 + 16 * (pipe_creates - 1)));
   }
   static void ClosePipe(HANDLE) { ++pipe_closes; order += 'C'; SetLastError(ERROR_INVALID_HANDLE); }
 };
@@ -308,6 +324,107 @@ inline bool TestServicePipeEndpoint() {
   passed &= Check(!Store::Read(4242, &result, &error) && error == ERROR_FILE_NOT_FOUND &&
       FixtureApi::creates == 0 && FixtureApi::writes == 0,
       "legacy or absent publication remains missing without creating keys or selecting a static pipe");
+
+  // Audit M5: the listen is armed on the live instance before any client can
+  // learn its name, and a pending listen is drained before a failure closes it.
+  FixtureApi::Reset();
+  {
+    Server server;
+    std::wstring armed_name;
+    HANDLE armed_pipe = nullptr;
+    unsigned disarms = 0;
+    passed &= Check(server.Create(1024, nullptr,
+        [&](HANDLE pipe, const std::wstring& name) {
+          FixtureApi::order += 'A'; armed_pipe = pipe; armed_name = name; return true;
+        }, [&](HANDLE) { ++disarms; }) &&
+        FixtureApi::order.find('P') < FixtureApi::order.find('A') &&
+        FixtureApi::order.find('A') < FixtureApi::order.find('W') &&
+        armed_pipe == server.pipe() && !FixtureApi::pipe_names.empty() &&
+        armed_name == FixtureApi::pipe_names.back() && disarms == 0,
+        "the listen is armed on the created instance before its name is published");
+  }
+  FixtureApi::Reset(); FixtureApi::write_error = ERROR_ACCESS_DENIED;
+  {
+    Server server;
+    passed &= Check(!server.Create(1024, nullptr,
+        [&](HANDLE, const std::wstring&) { FixtureApi::order += 'A'; return true; },
+        [&](HANDLE) { FixtureApi::order += 'X'; }) &&
+        GetLastError() == ERROR_ACCESS_DENIED && FixtureApi::pipe_closes == 1 &&
+        FixtureApi::order.find('X') != std::string::npos &&
+        FixtureApi::order.find('X') < FixtureApi::order.find('C'),
+        "a publication failure drains the armed listen before closing the instance");
+  }
+  FixtureApi::Reset();
+  {
+    Server server;
+    passed &= Check(!server.Create(1024, nullptr,
+        [&](HANDLE, const std::wstring&) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; },
+        [&](HANDLE) { FixtureApi::order += 'X'; }) &&
+        GetLastError() == ERROR_NOT_ENOUGH_MEMORY && FixtureApi::writes == 0 &&
+        FixtureApi::pipe_closes == 1 && FixtureApi::order.find('X') < FixtureApi::order.find('C'),
+        "an instance that cannot be listened on is never published");
+  }
+
+  // L-PipeSingleThread: several instances of one published name, all created
+  // and armed before the publication; only the first may create the name.
+  FixtureApi::Reset();
+  {
+    Server server;
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
+    std::vector<HANDLE> armed;
+    std::vector<std::wstring> armed_names;
+    passed &= Check(server.Create(1024, &security, 4,
+        [&](HANDLE pipe, const std::wstring& name) {
+          FixtureApi::order += 'A'; armed.push_back(pipe); armed_names.push_back(name); return true;
+        }, [&](HANDLE) { FixtureApi::order += 'X'; }) &&
+        FixtureApi::pipe_creates == 4 && armed.size() == 4 && server.pipes() == armed &&
+        server.pipe() == armed.front() &&
+        std::all_of(FixtureApi::pipe_names.begin(), FixtureApi::pipe_names.end(),
+            [&](const std::wstring& name) { return name == FixtureApi::pipe_names.front(); }) &&
+        std::all_of(armed_names.begin(), armed_names.end(),
+            [&](const std::wstring& name) { return name == FixtureApi::pipe_names.front(); }) &&
+        FixtureApi::pipe_first == std::vector<bool>{true, false, false, false} &&
+        FixtureApi::pipe_limits == std::vector<DWORD>(4, 4) &&
+        std::all_of(FixtureApi::pipe_security.begin(), FixtureApi::pipe_security.end(),
+            [&](SECURITY_ATTRIBUTES* used) { return used == &security; }) &&
+        FixtureApi::order.find('W') > FixtureApi::order.rfind('A') &&
+        FixtureApi::order.find('X') == std::string::npos && FixtureApi::writes == 1,
+        "every request instance shares the name and security, and is armed before publication");
+    server.Reset();
+    passed &= Check(FixtureApi::pipe_closes == 4 && server.pipes().empty() &&
+        FixtureApi::deletes == 1, "reset closes every instance and withdraws the publication");
+  }
+  FixtureApi::Reset(); FixtureApi::pipe_instance_failure = 3;
+  {
+    Server server;
+    unsigned arms = 0, disarms = 0;
+    passed &= Check(!server.Create(1024, nullptr, 4,
+        [&](HANDLE, const std::wstring&) { ++arms; return true; },
+        [&](HANDLE) { ++disarms; FixtureApi::order += 'X'; }) &&
+        GetLastError() == ERROR_PIPE_BUSY && FixtureApi::writes == 0 && arms == 2 &&
+        disarms == 2 && FixtureApi::pipe_closes == 2 && server.pipes().empty() &&
+        FixtureApi::order.find('X') < FixtureApi::order.find('C'),
+        "an instance that cannot join the name leaves nothing published or open");
+  }
+  FixtureApi::Reset();
+  {
+    Server server;
+    unsigned arms = 0;
+    passed &= Check(!server.Create(1024, nullptr, 3,
+        [&](HANDLE, const std::wstring&) {
+          if (++arms == 3) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
+          return true;
+        }, [](HANDLE) {}) &&
+        GetLastError() == ERROR_NOT_ENOUGH_MEMORY && FixtureApi::writes == 0 &&
+        FixtureApi::pipe_closes == 3,
+        "a later instance that cannot be listened on is never published");
+    passed &= Check(!server.Create(1024, nullptr, 0, [](HANDLE, const std::wstring&) { return true; },
+                                   [](HANDLE) {}) && GetLastError() == ERROR_INVALID_PARAMETER &&
+        !server.Create(1024, nullptr, Server::kMaximumInstances + 1,
+                       [](HANDLE, const std::wstring&) { return true; }, [](HANDLE) {}) &&
+        GetLastError() == ERROR_INVALID_PARAMETER,
+        "the instance count is bounded");
+  }
 
   std::array<BYTE, 32> first{}, second{};
   passed &= Check(fuzevpn_ipc::endpoint_detail::Win32Api::Random(&first) &&

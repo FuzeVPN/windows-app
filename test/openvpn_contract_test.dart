@@ -270,7 +270,9 @@ void main() {
       'EnsureBundledOpenVpnDcoDriver()',
       connect,
     );
-    final profileStart = nativeSource.indexOf('profile += "\\n<ca>');
+    final profileStart = nativeSource.indexOf(
+      'const std::string_view inline_material[] = {',
+    );
     final profileEnd = nativeSource.indexOf(
       'erase_remote_material();',
       profileStart,
@@ -278,6 +280,8 @@ void main() {
     final inlineMaterial = nativeSource.substring(profileStart, profileEnd);
 
     expect(validation, greaterThanOrEqualTo(0));
+    expect(profileStart, greaterThan(driver));
+    expect(profileEnd, greaterThan(profileStart));
     expect(driver, greaterThan(validation));
     expect(
       nativeSource.substring(validation, driver),
@@ -288,5 +292,81 @@ void main() {
     expect(inlineMaterial, isNot(contains('a.certificate_pem')));
     expect(inlineMaterial, isNot(contains('a.ca_certificate_pem')));
     expect(inlineMaterial, isNot(contains('a.tls_crypt_v2_client_key')));
+  });
+
+  test('les copies des clés OpenVPN sont effacées après usage', () {
+    final nativeSource = File(
+      'windows/runner/openvpn_core_module.cpp',
+    ).readAsStringSync();
+    final profileStart = nativeSource.indexOf(
+      'const std::string_view inline_material[] = {',
+    );
+    final profileEnd = nativeSource.indexOf(
+      'erase_remote_material();',
+      profileStart,
+    );
+    expect(profileStart, greaterThanOrEqualTo(0));
+    expect(profileEnd, greaterThan(profileStart));
+    final inlineMaterial = nativeSource.substring(profileStart, profileEnd);
+    // One reservation, then appends: no temporary or reallocation may free
+    // an unwiped copy of the private or tls-crypt-v2 key.
+    expect(inlineMaterial, contains('profile.reserve(profile_size);'));
+    expect(inlineMaterial, isNot(contains('+ identity.key +')));
+    expect(inlineMaterial, isNot(contains('+ tls_crypt_v2 +')));
+
+    // The Config copy is wiped as soon as eval_config has parsed it, not
+    // kept for the whole tunnel lifetime by the worker thread.
+    final evaluate = nativeSource.indexOf('client->eval_config(config);');
+    final wipe = nativeSource.indexOf('Erase(&config.content);', evaluate);
+    final worker = nativeSource.indexOf('thread = std::thread(', evaluate);
+    expect(evaluate, greaterThanOrEqualTo(0));
+    expect(wipe, greaterThan(evaluate));
+    expect(worker, greaterThan(wipe));
+    expect(nativeSource, isNot(contains('config = std::move(config)')));
+
+    // PEM parsing wipes its intermediate buffers on every path.
+    expect(
+      nativeSource,
+      contains('void EraseAll(std::vector<std::string>* values)'),
+    );
+    expect(nativeSource, contains('if (!keep_blocks) EraseAll(blocks);'));
+    expect(nativeSource, contains('value->resize(value->capacity());'));
+  });
+
+  test('le profil OpenVPN impose la vérification du certificat serveur', () {
+    final nativeSource = File(
+      'windows/runner/openvpn_core_module.cpp',
+    ).readAsStringSync();
+    final profileLiteralStart = nativeSource.indexOf(
+      'std::string profile = "client',
+    );
+    expect(profileLiteralStart, greaterThanOrEqualTo(0));
+    final profileLine = nativeSource.substring(
+      profileLiteralStart,
+      nativeSource.indexOf('\n', profileLiteralStart),
+    );
+    // CVE-2026-106017 is fixed in OpenVPN 3 >= 3.11.8; the fixed EKU check
+    // only runs because the profile asks for it.
+    expect(profileLine, contains(r'\nremote-cert-tls server\n'));
+    expect(
+      profileLine,
+      contains(r'\nverify-x509-name " + a.server_name + " name\n'),
+    );
+    expect(nativeSource, contains('!a.remote_cert_tls_server'));
+    expect(nativeSource, contains('!Name(a.server_name)'));
+  });
+
+  test('block-local confine le tunnel OpenVPN même sans kill switch', () {
+    final nativeSource = File(
+      'windows/runner/openvpn_core_module.cpp',
+    ).readAsStringSync();
+    expect(
+      nativeSource,
+      contains('if (!split_active) profile += " block-local";'),
+    );
+    expect(
+      nativeSource,
+      isNot(contains('a.protection.kill_switch && !split_active')),
+    );
   });
 }

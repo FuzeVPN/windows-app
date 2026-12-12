@@ -31,10 +31,15 @@ bool PinDirectory(const std::filesystem::path& path, std::vector<HANDLE>* handle
                   bool protected_directory = false, bool ancestor = false,
                   bool strict = false) {
   // Attribute-only directory opens do not enforce the data-sharing boundary.
-  // LIST_DIRECTORY makes a strict pin participate in read/write share checks.
+  // LIST_DIRECTORY makes a strict pin's sharing mode recorded, so its refusal
+  // of FILE_SHARE_DELETE blocks renaming, moving or deleting the directory.
+  // Write sharing is always granted: refusing it would make every rename,
+  // move or hard link INTO these folders (Downloads, Desktop, the profile)
+  // fail system-wide while FuzeVPN runs, for no security gain. A reparse
+  // point cannot be set on these non-empty directories.
   HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL |
       (strict ? FILE_LIST_DIRECTORY : 0),
-      FILE_SHARE_READ | (strict ? 0 : FILE_SHARE_WRITE), nullptr, OPEN_EXISTING,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
   if (handle == INVALID_HANDLE_VALUE) return false;
   BY_HANDLE_FILE_INFORMATION info{};
@@ -145,7 +150,101 @@ void WarmMachineChain(PCCERT_CONTEXT certificate) {
           CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT, nullptr, &chain);
   if (chain) CertFreeCertificateChain(chain);
 }
+
+constexpr BYTE kIdentityMagic[4] = {'F', 'Z', 'P', 'I'};
+constexpr BYTE kIdentityVersion = 1;
+constexpr size_t kIdentityHeader = sizeof(kIdentityMagic) + 2 + 32 + 2;
+constexpr size_t kMaximumSubjectBytes = 65535;
+
+bool Sha256(const BYTE* data, DWORD size, std::array<BYTE, 32>* digest) {
+  BCRYPT_ALG_HANDLE algorithm = nullptr;
+  BCRYPT_HASH_HANDLE hash = nullptr;
+  const bool ok = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 &&
+      BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) >= 0 &&
+      BCryptHashData(hash, const_cast<BYTE*>(data), size, 0) >= 0 &&
+      BCryptFinishHash(hash, digest->data(), static_cast<ULONG>(digest->size()), 0) >= 0;
+  if (hash) BCryptDestroyHash(hash);
+  if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+  return ok;
+}
+bool RootKeyHash(PCCERT_CONTEXT root, std::array<BYTE, 32>* digest) {
+  BYTE* encoded = nullptr;
+  DWORD size = 0;
+  if (!CryptEncodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
+          &root->pCertInfo->SubjectPublicKeyInfo, CRYPT_ENCODE_ALLOC_FLAG, nullptr,
+          &encoded, &size) || !encoded || size == 0) return false;
+  const bool ok = Sha256(encoded, size, digest);
+  LocalFree(encoded);
+  return ok;
+}
+// Reads only the leaf's own EKU extension: a property-based usage could be
+// added locally to a certificate store and must not grant code signing.
+bool LeafUsage(PCCERT_CONTEXT leaf, bool* code_signing, bool* identity_verified) {
+  *code_signing = *identity_verified = false;
+  DWORD size = 0;
+  if (!CertGetEnhancedKeyUsage(leaf, CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG, nullptr, &size) ||
+      size < sizeof(CERT_ENHKEY_USAGE) || size > 65536) return false;
+  std::vector<BYTE> storage(size);
+  auto* usage = reinterpret_cast<CERT_ENHKEY_USAGE*>(storage.data());
+  if (!CertGetEnhancedKeyUsage(leaf, CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG, usage, &size)) return false;
+  for (DWORD index = 0; index < usage->cUsageIdentifier; ++index) {
+    const char* oid = usage->rgpszUsageIdentifier[index];
+    if (!oid) continue;
+    *code_signing |= std::strcmp(oid, kCodeSigningEku) == 0;
+    *identity_verified |= std::strcmp(oid, kArtifactSigningIdentityEku) == 0;
+  }
+  return true;
+}
+CRYPT_PROVIDER_SGNR* PrimarySigner(const WINTRUST_DATA& trust) {
+  auto* provider = trust.hWVTStateData ? WTHelperProvDataFromStateData(trust.hWVTStateData) : nullptr;
+  return provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
+}
+bool SignerRevocationKnown(const WINTRUST_DATA& trust) {
+  const auto* signer = PrimarySigner(trust);
+  return signer && signer->pChainContext &&
+      RevocationStatusKnown(signer->pChainContext->TrustStatus.dwErrorStatus);
+}
+LONG VerifySignature(WINTRUST_DATA* trust, GUID* action, bool cache_only) {
+  trust->dwStateAction = WTD_STATEACTION_VERIFY;
+  trust->dwProvFlags = WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT |
+      (cache_only ? WTD_CACHE_ONLY_URL_RETRIEVAL : 0);
+  return WinVerifyTrust(nullptr, action, trust);
+}
+void CloseSignature(WINTRUST_DATA* trust, GUID* action) {
+  trust->dwStateAction = WTD_STATEACTION_CLOSE;
+  WinVerifyTrust(nullptr, action, trust);
+  trust->hWVTStateData = nullptr;
+}
 }  // namespace
+
+std::vector<BYTE> EncodePublisherIdentity(const PublisherIdentity& identity) {
+  if (identity.subject.empty() || identity.subject.size() > kMaximumSubjectBytes) return {};
+  std::vector<BYTE> encoded(std::begin(kIdentityMagic), std::end(kIdentityMagic));
+  encoded.push_back(kIdentityVersion);
+  encoded.push_back(identity.identity_verified ? 1 : 0);
+  encoded.insert(encoded.end(), identity.root_key.begin(), identity.root_key.end());
+  encoded.push_back(static_cast<BYTE>(identity.subject.size() >> 8));
+  encoded.push_back(static_cast<BYTE>(identity.subject.size() & 0xff));
+  encoded.insert(encoded.end(), identity.subject.begin(), identity.subject.end());
+  return encoded;
+}
+bool DecodePublisherIdentity(const std::vector<BYTE>& encoded, PublisherIdentity* identity) {
+  if (!identity || encoded.size() <= kIdentityHeader ||
+      !std::equal(std::begin(kIdentityMagic), std::end(kIdentityMagic), encoded.begin()) ||
+      encoded[4] != kIdentityVersion || encoded[5] > 1) return false;
+  const size_t subject = (static_cast<size_t>(encoded[38]) << 8) | encoded[39];
+  if (subject == 0 || encoded.size() != kIdentityHeader + subject) return false;
+  PublisherIdentity decoded;
+  decoded.identity_verified = encoded[5] == 1;
+  std::copy(encoded.begin() + 6, encoded.begin() + 38, decoded.root_key.begin());
+  decoded.subject.assign(encoded.begin() + kIdentityHeader, encoded.end());
+  *identity = std::move(decoded);
+  return true;
+}
+bool RevocationStatusKnown(DWORD chain_error_status) {
+  return (chain_error_status &
+      (CERT_TRUST_REVOCATION_STATUS_UNKNOWN | CERT_TRUST_IS_OFFLINE_REVOCATION)) == 0;
+}
 
 std::string Version::text() const {
   return std::to_string(parts[0]) + "." + std::to_string(parts[1]) + "." + std::to_string(parts[2]);
@@ -246,6 +345,16 @@ bool PrivateDirectory::Create(bool machine) {
   root /= L"FuzeVPN-Updates";
   bool valid = CreateDirectoryW(root.c_str(), &security) || GetLastError() == ERROR_ALREADY_EXISTS;
   if (valid) valid = PinDirectory(root, &directories_, machine);
+  if (!valid && machine) {
+    // C:\ProgramData lets ordinary users create folders. A pre-created root
+    // would block updates; rename it aside by handle (never through a
+    // reparse point, never re-permissioned in place), recreate it and
+    // validate it again. If it cannot be moved, the update fails closed.
+    bool renamed = false;
+    valid = fuzevpn_installation::RepairPrecreatedDirectory(root, &renamed) &&
+        (!renamed || CreateDirectoryW(root.c_str(), &security)) &&
+        PinDirectory(root, &directories_, machine);
+  }
   if (valid) PurgeOldPackages(root, machine);
   const std::string token = NewToken();
   if (token.empty()) valid = false;
@@ -284,42 +393,54 @@ bool ReadVersion(const std::filesystem::path& path, Version* version, bool requi
   }
   return false;
 }
-bool TrustedPublisher(const PinnedFile& file, std::vector<BYTE>* subject,
-                      LONG* trust_status, bool allow_chain_retrieval) {
-  subject->clear();
+bool TrustedPublisher(const PinnedFile& file, std::vector<BYTE>* publisher,
+                      LONG* trust_status, bool allow_chain_retrieval,
+                      bool require_revocation_status) {
+  publisher->clear();
   WINTRUST_FILE_INFO info{};
   info.cbStruct = sizeof(info); info.pcwszFilePath = file.path().c_str(); info.hFile = file.get();
   WINTRUST_DATA trust{};
   trust.cbStruct = sizeof(trust); trust.dwUIChoice = WTD_UI_NONE;
   trust.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
   trust.dwUnionChoice = WTD_CHOICE_FILE; trust.pFile = &info;
-  trust.dwStateAction = WTD_STATEACTION_VERIFY;
+  GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
   // First try the cache; authorization callers may warm the machine chain
   // with a bounded retrieval. Passive window activation explicitly opts out.
-  trust.dwProvFlags = WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT | WTD_CACHE_ONLY_URL_RETRIEVAL;
-  GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-  LONG status = WinVerifyTrust(nullptr, &action, &trust);
-  if (allow_chain_retrieval && status != ERROR_SUCCESS &&
-      status != TRUST_E_NOSIGNATURE && status != TRUST_E_BAD_DIGEST) {
-    auto* provider = WTHelperProvDataFromStateData(trust.hWVTStateData);
-    auto* signer = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
+  LONG status = VerifySignature(&trust, &action, true);
+  // The default Authenticode policy accepts an offline revocation check. An
+  // update authorization also retrieves when the cached answer is unknown.
+  const bool retrieve = status != ERROR_SUCCESS ?
+      status != TRUST_E_NOSIGNATURE && status != TRUST_E_BAD_DIGEST :
+      require_revocation_status && !SignerRevocationKnown(trust);
+  if (allow_chain_retrieval && retrieve) {
+    const auto* signer = PrimarySigner(trust);
     PCCERT_CONTEXT certificate = signer && signer->csCertChain && signer->pasCertChain[0].pCert ?
         CertDuplicateCertificateContext(signer->pasCertChain[0].pCert) : nullptr;
     if (certificate) {
-      trust.dwStateAction = WTD_STATEACTION_CLOSE;
-      WinVerifyTrust(nullptr, &action, &trust);
-      trust.hWVTStateData = nullptr;
+      CloseSignature(&trust, &action);
       WarmMachineChain(certificate);
       CertFreeCertificateContext(certificate);
-      trust.dwStateAction = WTD_STATEACTION_VERIFY;
-      status = WinVerifyTrust(nullptr, &action, &trust);
+      status = VerifySignature(&trust, &action, true);
     }
   }
+  if (allow_chain_retrieval && require_revocation_status && status == ERROR_SUCCESS &&
+      !SignerRevocationKnown(trust)) {
+    // Last attempt: let Authenticode itself fetch what its chain (built at
+    // the countersigned signing time) needs, with the system URL timeouts.
+    CloseSignature(&trust, &action);
+    status = VerifySignature(&trust, &action, false);
+  }
   bool valid = false;
-  if (status == ERROR_SUCCESS) {
-    auto* provider = WTHelperProvDataFromStateData(trust.hWVTStateData);
-    auto* signer = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
-    if (signer && signer->csCertChain != 0 && signer->pasCertChain[0].pCert) {
+  LONG reason = status != ERROR_SUCCESS ? status : CERT_E_UNTRUSTEDROOT;
+  if (status == ERROR_SUCCESS && require_revocation_status && !SignerRevocationKnown(trust)) {
+    // Offline or unanswered revocation: never install; the caller retries later.
+    reason = CERT_E_REVOCATION_FAILURE;
+  } else if (status == ERROR_SUCCESS) {
+    const auto* signer = PrimarySigner(trust);
+    if (signer && signer->csCertChain != 0 && signer->pasCertChain[0].pCert &&
+        signer->pasCertChain[signer->csCertChain - 1].pCert) {
+      PCCERT_CONTEXT leaf = signer->pasCertChain[0].pCert;
+      PCCERT_CONTEXT chain_root = signer->pasCertChain[signer->csCertChain - 1].pCert;
       // An ordinary user can add a root to CurrentUser. Such a root must not
       // authorize that user's executable to be elevated by this updater.
       HCERTSTORE roots = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
@@ -327,26 +448,36 @@ bool TrustedPublisher(const PinnedFile& file, std::vector<BYTE>* subject,
               CERT_STORE_READONLY_FLAG, L"ROOT");
       PCCERT_CONTEXT root = roots ? CertFindCertificateInStore(roots,
           X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_EXISTING,
-          signer->pasCertChain[signer->csCertChain - 1].pCert, nullptr) : nullptr;
-      const auto& name = signer->pasCertChain[0].pCert->pCertInfo->Subject;
-      if (root && name.cbData != 0 && name.cbData <= 65536) {
-        subject->assign(name.pbData, name.pbData + name.cbData); valid = true;
+          chain_root, nullptr) : nullptr;
+      const auto& name = leaf->pCertInfo->Subject;
+      PublisherIdentity identity;
+      bool code_signing = false;
+      if (!root) {
+        reason = CERT_E_UNTRUSTEDROOT;
+      } else if (!LeafUsage(leaf, &code_signing, &identity.identity_verified) || !code_signing) {
+        reason = CERT_E_WRONG_USAGE;
+      } else if (name.cbData != 0 && name.cbData <= kMaximumSubjectBytes &&
+                 RootKeyHash(chain_root, &identity.root_key)) {
+        identity.subject.assign(name.pbData, name.pbData + name.cbData);
+        *publisher = EncodePublisherIdentity(identity);
+        valid = !publisher->empty();
       }
       if (root) CertFreeCertificateContext(root);
       if (roots) CertCloseStore(roots, 0);
     }
   }
-  trust.dwStateAction = WTD_STATEACTION_CLOSE;
-  WinVerifyTrust(nullptr, &action, &trust);
-  if (trust_status) *trust_status = valid ? ERROR_SUCCESS :
-      (status != ERROR_SUCCESS ? status : CERT_E_UNTRUSTEDROOT);
+  CloseSignature(&trust, &action);
+  if (!valid) publisher->clear();
+  if (trust_status) *trust_status = valid ? ERROR_SUCCESS : reason;
   return valid;
 }
 bool SamePublisher(const std::vector<BYTE>& first, const std::vector<BYTE>& second) {
-  if (first.empty() || second.empty()) return false;
-  CERT_NAME_BLOB a{static_cast<DWORD>(first.size()), const_cast<BYTE*>(first.data())};
-  CERT_NAME_BLOB b{static_cast<DWORD>(second.size()), const_cast<BYTE*>(second.data())};
-  return CertCompareCertificateName(X509_ASN_ENCODING, &a, &b) != FALSE;
+  PublisherIdentity a, b;
+  if (!DecodePublisherIdentity(first, &a) || !DecodePublisherIdentity(second, &b) ||
+      a.root_key != b.root_key || a.identity_verified != b.identity_verified) return false;
+  CERT_NAME_BLOB left{static_cast<DWORD>(a.subject.size()), a.subject.data()};
+  CERT_NAME_BLOB right{static_cast<DWORD>(b.subject.size()), b.subject.data()};
+  return CertCompareCertificateName(X509_ASN_ENCODING, &left, &right) != FALSE;
 }
 bool MatchesHash(HANDLE file, const std::string& expected) {
   if (!ValidHash(expected)) return false;
@@ -429,7 +560,10 @@ bool VerifyBundle(const PinnedFile& file, const std::string& hash,
   Version actual;
   std::vector<BYTE> subject;
   LONG trust_status = ERROR_SUCCESS;
-  if (!TrustedPublisher(file, &subject, &trust_status))
+  // A downloaded package needs a definitive revocation answer. Offline, the
+  // stable code/stage stay unchanged and trust_status is
+  // CERT_E_REVOCATION_FAILURE; nothing is installed and the update is retried.
+  if (!TrustedPublisher(file, &subject, &trust_status, true, true))
     return fail("update_signature_invalid", "package_signature", trust_status);
   if (!SamePublisher(subject, publisher))
     return fail("update_publisher_mismatch", "package_publisher");

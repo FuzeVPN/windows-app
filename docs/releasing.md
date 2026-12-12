@@ -36,12 +36,41 @@ SDK. The bootstrap obtains the pinned Flutter, Dart, native dependencies,
 .NET SDK and source-built WiX tools. A release build additionally requires
 authorized access to the FuzeVPN Artifact Signing account.
 
+The installer toolchain is pinned in `tools/dependency-pins.json`: the .NET 10
+LTS SDK (zip URL and SHA-512 from the official
+`release-metadata/10.0/releases.json`) and the FuzeVPN WiX source archive
+`third_party/wix/wix-source-<version>-fuze-x64.zip`, currently WiX 7.0.1
+(upstream tag `v7.0.1`, commit `642f1a0f7c857ffa4fc9fa3f9d1433aab895dd29`). The
+archive's `global.json` selects the .NET 10 SDK; the WiX CLI still targets
+`net8.0` with `RollForward=Major` and runs on the SDK's .NET 10 runtime. The
+bootstrap records the archive hash in `.toolchain/wix-source/.fuze-archive-sha256`;
+when the pin changes, an online `-IncludeInstaller` bootstrap removes the older
+tree and the private `WixToolset.*` packages of the pinned version from its NuGet
+cache and extracts the new sources, and an offline bootstrap refuses the older
+tree. `third_party/wix/WIX-SOURCE-BUILD.md`, also inside the archive, documents
+how the tools are built from it.
+
 ```powershell
 git -c core.longpaths=true clone https://github.com/FuzeVPN/windows-app.git windows-app
 Set-Location windows-app
 git config core.longpaths true
 .\tools\bootstrap-windows.ps1 -Architecture both -IncludeInstaller
 ```
+
+Build every public release from the commit that will carry its source tag.
+After the release packages pass verification, create an annotated tag on that
+commit and push it before uploading any release asset or updating the update
+API (`$version` is set in the release shell described below):
+
+```powershell
+git tag -a "v$version" -m "FuzeVPN $version"
+git push origin "v$version"
+```
+
+Every published version, including versions distributed only through the
+in-app updater or a store, gets its tag. Published tags are never moved or
+deleted; a corrected build uses a new version. [LICENSING.md](../LICENSING.md)
+lists the earlier releases that have no tag.
 
 Do not copy old application binaries or previous `build` directories into the
 checkout. Downloads and native caches created by the bootstrap can be reused
@@ -182,7 +211,7 @@ foreach ($arch in @('x64', 'arm64')) {
   $installer.WixPath = Join-Path $projectRoot '.toolchain/wix-source/build/wix/Release/publish/wix/wix.dll'
   $installer.BalExtensionPath = Join-Path $wixOutput "Bal/$arch/netstandard2.0/WixToolset.BootstrapperApplications.wixext.dll"
   $installer.UtilExtensionPath = Join-Path $wixOutput "Util/$arch/netstandard2.0/WixToolset.Util.wixext.dll"
-  $installer.WixSourceArchive = Join-Path $wixOutput 'wix-source-7.0.0-fuze-x64-arm64.zip'
+  $installer.WixSourceArchive = Join-Path $wixOutput "wix-source-$($dependencyPins.wix.version)-fuze-x64-arm64.zip"
   $installer.DotNetPath = Join-Path $env:DOTNET_ROOT 'dotnet.exe'
   .\tools\build-windows-installer.ps1 @installer
   .\tools\build-windows-portable.ps1 @sign -Architecture $arch -ReleaseDirectory $release `
@@ -211,6 +240,19 @@ the bytes extracted from each EXE, MSI and ZIP. It reads installer data without
 executing installation or custom actions. ARM64 execution on real hardware
 requires separate qualification.
 
+### OpenVPN server certificates and end-to-end connection test
+
+The vendored OpenVPN 3 Core (base 566cd3a5, release 3.11.8) enforces
+`remote-cert-tls server` (CVE-2026-106017): every OpenVPN server certificate
+must carry a key usage valid for a TLS server and the `serverAuth` extended key
+usage, or the client refuses the connection. Check the server fleet before
+publishing a release built on this Core.
+
+The new base also changes `proto.hpp` and `tls_crypt_v2.hpp` on the client
+path. Before publication, run an end-to-end connection test against staging
+with UDP and tls-crypt-v2, over both ovpn-dco and TAP, in addition to the
+WireGuard test.
+
 Generate checksums only after signing and verification. Provide all six
 packages, checksum files, `WiX-corresponding-source.zip`, `WiX-MS-RL.txt` and
 third-party notices as described in [distribution](distribution.md).
@@ -222,3 +264,71 @@ GitHub release publication and updating the live update API are separate
 operations. `tools/new-windows-update-manifest.ps1` creates metadata from a
 verified installer or portable package report; each architecture and package
 kind needs its own matching URL and SHA-256.
+
+## Update vendored build toolchains
+
+These steps are needed only when a pinned toolchain changes. Verify every
+download against its publisher's digest before use, and work in an empty
+directory outside the checkout.
+
+**Pinned bootstrap artifacts.** `tools/dependency-pins.json` also pins:
+`vcpkg_tool` (the `vcpkg.exe` release named by the pinned vcpkg commit, by
+SHA-256 and Microsoft signature, because `bootstrap-vcpkg.bat` downloads it
+unverified); `flutter_host_artifacts` (the Dart SDK and the Windows engine
+archives, including the Material fonts zip and the Gradle wrapper tgz);
+`arm64_engine_artifacts` (the Windows ARM64 engine archives);
+`flutter_artifact_trees` (the expected digest of every Flutter cache tree after
+extraction); `wireguard` (the source build and the WireGuard LLC publisher of
+the vendor-signed WireGuardNT DLL); and `wix_nuget_packages` (id, version and
+SHA-512 of every whole `.nupkg` a WiX build restores, served by the locked feed
+`.toolchain/installer-runtime/nuget-pinned.config`). The bootstrap verifies the
+Dart SDK before the first `flutter.bat` run (`Initialize-FuzePinnedDartSdk`)
+and every cache tree after `flutter precache` (`Sync-FuzeFlutterArtifacts`); CI
+and `windows/fuzz/prepare-flutter-wrapper.ps1` call the same functions. An
+offline bootstrap works from exact trees without the archives; the archives are
+needed only to repair a tree. After updating Flutter, re-pin the archives
+(publisher digests), then regenerate each tree digest with
+`Get-FuzePinnedArtifactGroupDigest -Artifacts <group>`, applying the
+`artifacts/engine/` destination prefix to the ARM64 entries. When the WiX
+source archive changes its package set, regenerate the `wix_nuget_packages`
+pins from a full source build. Native dependencies are built with the overlay
+triplets in `tools/vcpkg-triplets/` (vcpkg's own triplets plus `/guard:cf`, and
+`/CETCOMPAT` on x64); changing them rebuilds every vcpkg dependency.
+
+**.NET SDK.** Take the latest SDK of the current LTS channel from
+`https://builds.dotnet.microsoft.com/dotnet/release-metadata/<channel>/releases.json`
+(`latest-sdk`, file `dotnet-sdk-<version>-win-x64.zip`, its `hash` is SHA-512)
+and update the `dotnet` pin. The WiX archive's `global.json` must accept that
+SDK major version.
+
+**WiX source archive.** Clone the official tag with
+`git -c core.longpaths=true clone --depth 1 --branch v<version> https://github.com/wixtoolset/wix.git .toolchain/wix-source`
+in a scratch copy of this project's layout, then `git apply`
+`third_party/wix/wix-source-build.patch`. The 7.0.0 patch applied cleanly to
+7.0.1 and was extended with the `global.json.pp` change that selects .NET SDK
+10.0.300 (`latestFeature`) instead of 9.0.300; adapt the patch if a new tag
+conflicts. Render the generated version files with
+`tools/wix/render-wix-version.ps1 -Version <version> -Commit <tag commit>`; it
+writes `global.json`, `Directory.Packages.props` and
+`build/SomeVerInfo.{cs,rc,props}` from the upstream `SetBuildNumber/*.pp`
+templates as upstream `SomeVerInit.verproj` does at a tag, and reproduces the
+files of both the 7.0.0 and 7.0.1 archives byte for byte. Update
+`third_party/wix/WIX-SOURCE-BUILD.md` (tag, commit, SDK, changes), which ships in
+the archive with these scripts. Set `wix.version` in the pins, run the five
+`tools/wix/build-wix-source.ps1` phases (`Packages`, `Native`, `Cli`, `Bal`,
+`Util`), record the outputs in `third_party/wix/wix-build-artifacts.csv`
+(path, size and SHA-256 of `build/wix/Release/publish/wix/**` and of the two
+extension DLLs; the hashes depend on the build directory), then run
+`tools/wix/archive-wix-source.ps1` and copy its archive, `.sha256` file and
+patch into `third_party/wix/`. Update `wix.hash` and delete the previous archive.
+
+**WireGuard tunnel service.** Extract
+`third_party/wireguard/1.1/wireguard-windows-1.1.1-source.zip`, create its
+`.deps` directory from the official Go Windows AMD64 zip (SHA-256 from
+`https://go.dev/dl/?mode=json&include=all`) and the LLVM-MinGW zip pinned by the
+upstream `build.bat`, both extracted with `tar -xf <zip> --strip-components 1`,
+create `.deps/prepared`, and run the unmodified
+`embeddable-dll-service/build.bat` with `GOTOOLCHAIN=local`. Copy the `amd64` and
+`arm64` `tunnel.dll` files and update `toolchain-provenance.json`,
+`wireguard-tunnel-provenance.json` and `NOTICE.md`. The build is deterministic:
+with Go 1.27.1 it reproduces the previous files byte for byte.

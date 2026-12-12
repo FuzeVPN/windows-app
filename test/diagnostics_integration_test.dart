@@ -11,6 +11,7 @@ import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/diagnostics_controller.dart';
 import 'package:fuzevpn_windows/core/diagnostics_models.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/l10n/generated_catalogs.dart';
@@ -109,6 +110,11 @@ class _RecordingDiagnostics extends DiagnosticsController {
   }) {
     if (terminal) terminalErrors.add(error);
   }
+}
+
+class _NoUpdateChecks extends WindowsUpdateController {
+  @override
+  Future<void> checkForUpdates() async {}
 }
 
 class _UpdateDiagnosticsFixture extends WindowsUpdateController {
@@ -519,6 +525,43 @@ void main() {
     );
   }
 
+  test('finishing the disconnection from diagnostics is an explicit '
+      'stop: the launch connection never follows it', () async {
+    final bridge = _Snapshot()..cleanup = true;
+    final wg = _CleanupWireGuard()
+      ..connected = true
+      ..protectionActive = true;
+    // The saved session cannot be verified at launch: it is retried later,
+    // with the launch connection it may start.
+    final api = fixtures.ProbeApi()..offline = true;
+    final window = fixtures.ProbeWindow();
+    final app = AppController(
+      api: api,
+      store: fixtures.ProbeStore()..autoConnect = true,
+      window: window,
+      wireguard: wg,
+      openVpn: fixtures.ProbeOpenVpn(),
+      diagnosticsBridge: bridge,
+      updates: _NoUpdateChecks(),
+    );
+    await app.initialize();
+    expect(app.vpnStatus, VpnStatus.connected);
+    expect(app.savedSessionVerificationPending, isTrue);
+    await app.runUserDiagnostic();
+    expect(app.canRepairDiagnosticCleanup, isTrue);
+    await app.repairDiagnosticCleanup();
+    expect(app.vpnStatus, VpnStatus.disconnected);
+
+    api.offline = false;
+    // The hint validates the saved session, which may start the launch
+    // connection; it waits for that whole recovery.
+    await window.listener!(WindowsConnectivityEvent.networkAvailable);
+    expect(app.profile, isNotNull);
+    expect(wg.connectCalls, 0);
+    expect(app.vpnStatus, VpnStatus.disconnected);
+    app.dispose();
+  });
+
   test('an explicit stop joins the cleanup repair instead of cancelling '
       'it', () async {
     final bridge = _Snapshot()..cleanup = true;
@@ -654,7 +697,7 @@ void main() {
       'Diagnostic complet',
       'Diagnostic complet collecté. Connectez-vous à votre compte pour l’envoyer.',
       'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier ou l’envoyer à l’assistance.',
-      'Le bouton Diagnostic collecte les vérifications, l’état du service et les journaux techniques. Si l’envoi automatique est activé, ils sont transmis à l’assistance FuzeVPN ; sinon, seulement lorsque vous appuyez sur « Envoyer ». Les secrets et l’historique de navigation sont exclus. Conservation sur le serveur : 30 jours.',
+      'Le bouton Diagnostic collecte les vérifications, l’état du service, les compteurs de trafic et les journaux techniques sur cet appareil. Ils ne sont transmis à l’assistance FuzeVPN que lorsque vous appuyez sur « Envoyer ». Les secrets et l’historique de navigation sont exclus. Conservation sur le serveur : 30 jours.',
       'Copier',
       'Envoyer',
       'Diagnostic local copié.',

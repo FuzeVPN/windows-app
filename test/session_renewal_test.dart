@@ -177,12 +177,12 @@ void main() {
     api = _Api()..disk = disk;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, (call) async {
-          final key = call.arguments['key'] as String;
+          final key = (call.arguments as Map)['key'] as String;
           switch (call.method) {
             case 'read':
               return disk[key];
             case 'write':
-              disk[key] = call.arguments['value'] as String;
+              disk[key] = (call.arguments as Map)['value'] as String;
             case 'delete':
               disk.remove(key);
           }
@@ -582,7 +582,7 @@ void main() {
       disk['access_token'] = _classic;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_channel, (call) async {
-            final key = call.arguments['key'] as String;
+            final key = (call.arguments as Map)['key'] as String;
             switch (call.method) {
               case 'read':
                 return disk[key];
@@ -590,7 +590,7 @@ void main() {
                 if (key == _record) {
                   throw PlatformException(code: 'secure_store_write_failed');
                 }
-                disk[key] = call.arguments['value'] as String;
+                disk[key] = (call.arguments as Map)['value'] as String;
               case 'delete':
                 disk.remove(key);
             }
@@ -612,17 +612,198 @@ void main() {
           _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
         );
         api.logoutFailure = const SocketException('unreachable');
+        final sessions = renewal();
+        await sessions.signOut();
+        expect(api.logouts, [_refresh1]);
+        // The session ends locally; the unconfirmed revocation is kept,
+        // protected, for a later attempt.
+        expect(disk.keys, [SessionRevocationStore.key]);
+        expect(disk[SessionRevocationStore.key], contains(_refresh1));
+
+        // Throttled until the pause has passed, then sent again once.
+        api.logoutFailure = null;
+        await sessions.replayRevocations();
+        expect(api.logouts, [_refresh1]);
+        now = now.add(SessionRenewal.revocationRetryPause);
+        await sessions.replayRevocations();
+        expect(api.logouts, [_refresh1, _refresh1]);
+        expect(disk, isEmpty);
+      },
+    );
+
+    test('a failed revocation is replayed by a later run', () async {
+      storeRenewable(
+        _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      api.logoutFailure = _answer(503, 'server_error');
+      await renewal().signOut();
+      expect(disk.keys, [SessionRevocationStore.key]);
+      api.logoutFailure = null;
+      // A new run (the next launch) sends it at startup.
+      await renewal().replayRevocations();
+      expect(api.logouts, [_refresh1, _refresh1]);
+      expect(disk, isEmpty);
+    });
+
+    test('a definitive refusal is not retried', () async {
+      storeRenewable(
+        _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      api.logoutFailure = _answer(401, 'unauthorized');
+      await renewal().signOut();
+      expect(api.logouts, [_refresh1]);
+      expect(disk, isEmpty);
+    });
+
+    test('a classic session is converted, then ended on the server', () async {
+      disk['access_token'] = _classic;
+      api.answers.add(
+        _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+      );
+      await renewal().signOut();
+      expect(api.sent.single.upgrade, isTrue);
+      expect(api.sent.single.token, _classic);
+      expect(api.sent.single.requestId, matches(_requestId));
+      // The conversion was stored before it left.
+      expect(
+        api.sent.single.storedBefore,
+        isNull,
+        reason: 'the session record itself is not used for a sign-out',
+      );
+      expect(api.logouts, [_refresh2]);
+      expect(disk, isEmpty);
+    });
+
+    test(
+      'an unanswered classic conversion is replayed with the same request',
+      () async {
+        disk['access_token'] = _classic;
+        api.answers.addAll([
+          const SocketException('lost answer'),
+          _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+        ]);
+        final sessions = renewal();
+        await sessions.signOut();
+        expect(disk.keys, [SessionRevocationStore.key]);
+        expect(disk[SessionRevocationStore.key], contains(_classic));
+        await sessions.replayRevocations(force: true);
+        expect(api.sent, hasLength(2));
+        expect(api.sent[1].requestId, api.sent[0].requestId);
+        expect(api.logouts, [_refresh2]);
+        expect(disk, isEmpty);
+      },
+    );
+
+    test(
+      'a pending renewal is replayed first, and the session it returns ended',
+      () async {
+        // The server may have committed the renewal and retired _refresh1:
+        // a logout with it would be refused while _refresh2 stays alive.
+        storeRenewable(
+          _pair(_access1, _refresh1, now),
+          pending: PendingSessionRequest(
+            upgrade: false,
+            token: _refresh1,
+            requestId: 'q' * 43,
+          ),
+        );
+        api.answers.add(
+          _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+        );
+        await renewal().signOut();
+        expect(api.sent.single.upgrade, isFalse);
+        expect(api.sent.single.token, _refresh1);
+        expect(api.sent.single.requestId, 'q' * 43);
+        expect(api.logouts, [_refresh2]);
+        expect(disk, isEmpty);
+      },
+    );
+
+    test(
+      'an unanswered pending renewal stays stored with its request',
+      () async {
+        storeRenewable(
+          _pair(_access1, _refresh1, now),
+          pending: PendingSessionRequest(
+            upgrade: false,
+            token: _refresh1,
+            requestId: 'q' * 43,
+          ),
+        );
+        api.answers.addAll([
+          const SocketException('lost answer'),
+          _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+        ]);
+        final sessions = renewal();
+        await sessions.signOut();
+        expect(api.logouts, isEmpty);
+        expect(disk.keys, [SessionRevocationStore.key]);
+        expect(disk[SessionRevocationStore.key], contains('"renewal"'));
+        // The next run presents the same renewal, then ends its result.
+        await renewal().replayRevocations();
+        expect(api.sent, hasLength(2));
+        expect(api.sent[1].requestId, 'q' * 43);
+        expect(api.logouts, [_refresh2]);
+        expect(disk, isEmpty);
+      },
+    );
+
+    test(
+      'a pending renewal refused otherwise than 401 ends the token it holds',
+      () async {
+        storeRenewable(
+          _pair(_access1, _refresh1, now),
+          pending: PendingSessionRequest(
+            upgrade: false,
+            token: _refresh1,
+            requestId: 'q' * 43,
+          ),
+        );
+        api.answers.add(_answer(400, 'invalid_request'));
         await renewal().signOut();
         expect(api.logouts, [_refresh1]);
         expect(disk, isEmpty);
       },
     );
 
-    test('a classic session is only removed locally', () async {
+    test('a classic token already retired needs nothing more', () async {
       disk['access_token'] = _classic;
+      api.answers.add(_answer(401, 'unauthorized'));
       await renewal().signOut();
       expect(api.logouts, isEmpty);
       expect(disk, isEmpty);
+    });
+
+    test(
+      'a token of another form is removed locally and sent nowhere',
+      () async {
+        disk['access_token'] = 'legacy-token-of-another-form';
+        await renewal().signOut();
+        expect(api.logouts, isEmpty);
+        expect(api.sent, isEmpty);
+        expect(disk, isEmpty);
+      },
+    );
+
+    test(
+      'an unreadable revocation record is dropped without being repeated',
+      () async {
+        disk[SessionRevocationStore.key] = '{"version":1,"entries":[{}]}';
+        await renewal().replayRevocations();
+        expect(api.logouts, isEmpty);
+        expect(api.sent, isEmpty);
+        expect(disk, isEmpty);
+      },
+    );
+
+    test('the queue is not held past the retry budget', () async {
+      storeRenewable(_pair(_access1, _refresh1, now));
+      // Waiting 11 s inline would hold every queued caller past the
+      // budget: the request waits for a later use instead.
+      api.answers.add(_answer(429, 'rate_limited', retryAfter: 11));
+      expect(await renewal().accessToken(), _access1);
+      expect(api.sent, hasLength(1));
+      expect(waits, isEmpty);
     });
 
     test('waits for a renewal in flight and uses its result', () async {

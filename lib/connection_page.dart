@@ -9,6 +9,29 @@ class _ConnectionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final subscriptionRequired = _showsSubscriptionRequiredHero(controller);
+    final switchingWhileBlocked = controller.canSwitchFromBlockedAmneziaWg;
+    final availableLocations = switchingWhileBlocked
+        ? [if (controller.selectedLocation case final location?) location]
+        : controller.locations;
+    final alternatives =
+        (controller.protocolPreference == VpnProtocolPreference.amneziaWg ||
+                switchingWhileBlocked) &&
+            !controller.isConnectionBusy &&
+            (!controller.requiresExplicitDisconnect || switchingWhileBlocked)
+        ? {
+            if (availableLocations.any(
+              (location) =>
+                  location.supportedProtocols.contains(VpnProtocol.wireGuard),
+            ))
+              VpnProtocolPreference.wireGuard: 'WireGuard',
+            if (controller.openVpnRuntimeAvailable &&
+                availableLocations.any(
+                  (location) =>
+                      location.supportedProtocols.contains(VpnProtocol.openVpn),
+                ))
+              VpnProtocolPreference.openVpn: 'OpenVPN',
+          }
+        : const <VpnProtocolPreference, String>{};
     final state = controller.runtimeVerificationPending
         ? _ConnectionState(
             label: context.tr('État VPN inconnu'),
@@ -54,6 +77,12 @@ class _ConnectionPage extends StatelessWidget {
                 controller.isInitialized &&
                 !controller.runtimeOwnedByAnotherUser,
           ),
+          // Installed copy only: the service performs the release.
+          if (controller.runtimeOwnedByAnotherUser &&
+              controller.updates.canUseInstaller) ...[
+            const SizedBox(height: 12),
+            _AdministratorReleaseCard(controller: controller),
+          ],
           if (controller.isLocationMigrationActive ||
               controller.locationMigrationError != null) ...[
             const SizedBox(height: 12),
@@ -94,10 +123,10 @@ class _ConnectionPage extends StatelessWidget {
               controller.errorMessage != controller.locationMigrationError) ...[
             const SizedBox(height: 12),
             _NoticeCard(
-              icon: _isConnectionProgressMessage(controller)
+              icon: _isInformationalNotice(controller)
                   ? Icons.info_outline
                   : Icons.error_outline,
-              title: _isConnectionProgressMessage(controller)
+              title: _isInformationalNotice(controller)
                   ? 'Information'
                   : 'À vérifier',
               message:
@@ -108,17 +137,43 @@ class _ConnectionPage extends StatelessWidget {
                         controller.runtimeVerificationWindowsError != null
                   ? '${context.tr(controller.errorMessage!)}\n${context.tr('Code Windows : {code}').replaceAll('{code}', controller.runtimeVerificationWindowsError.toString())}'
                   : controller.errorMessage!,
-              actionLabel: _isConnectionProgressMessage(controller)
+              actionLabel: _isInformationalNotice(controller)
                   ? null
+                  : alternatives.isNotEmpty
+                  ? 'Protocole VPN'
                   : 'Diagnostic',
-              onAction: _isConnectionProgressMessage(controller)
+              onAction: _isInformationalNotice(controller)
                   ? null
+                  : alternatives.isNotEmpty
+                  ? () => _selectAlternativeProtocol(context, alternatives)
                   : () => controller.selectSection(AppSection.help),
             ),
           ],
         ],
       ),
     );
+  }
+
+  Future<void> _selectAlternativeProtocol(
+    BuildContext context,
+    Map<VpnProtocolPreference, String> alternatives,
+  ) async {
+    final selection = await showDialog<VpnProtocolPreference>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(context.tr('Protocole VPN')),
+        children: [
+          for (final option in alternatives.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(option.key),
+              child: Text(option.value),
+            ),
+        ],
+      ),
+    );
+    if (selection != null && context.mounted) {
+      await controller.chooseAmneziaWgAlternative(selection);
+    }
   }
 }
 
@@ -146,6 +201,12 @@ bool _isConnectionProgressMessage(AppController controller) => const {
   'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
   'Changement de serveur en cours…',
 }.contains(controller.errorMessage);
+
+// A connect the user cancelled is no failure (L-Cancel): its notice only says
+// that a prepared kill switch still blocks traffic until Disconnect.
+bool _isInformationalNotice(AppController controller) =>
+    _isConnectionProgressMessage(controller) ||
+    controller.errorMessage == connectionCancelledBlockedMessage;
 
 class _ConnectionHero extends StatelessWidget {
   const _ConnectionHero({
@@ -256,7 +317,12 @@ class _ConnectionHero extends StatelessWidget {
         // cause (a disconnect in progress included) keeps the button off.
         onPressed: stopsOperation
             ? () => controller.disconnectVpn()
-            : !enabled || controller.isConnectionBusy
+            : !enabled ||
+                  controller.isConnectionBusy ||
+                  // The controller ignores Connect while an account sign-in
+                  // runs; a Disconnect stays available.
+                  (controller.isSigningIn &&
+                      !controller.requiresExplicitDisconnect)
             ? null
             : subscriptionRequired
             ? () => _openAccountDestination(context, controller)
@@ -658,9 +724,11 @@ class _ConnectionSummaryState extends State<_ConnectionSummary> {
               _ConnectionDetail(
                 icon: Icons.vpn_key_outlined,
                 label: context.tr('Protocole VPN'),
-                value: protocol == VpnProtocol.openVpn
-                    ? 'OpenVPN'
-                    : 'WireGuard',
+                value: switch (protocol) {
+                  VpnProtocol.wireGuard => 'WireGuard',
+                  VpnProtocol.openVpn => 'OpenVPN',
+                  VpnProtocol.amneziaWg => 'AmneziaWG',
+                },
               ),
               if (connected && controller.connectedAt != null)
                 _ConnectionDetail(
@@ -726,11 +794,63 @@ class _ConnectionDetail extends StatelessWidget {
               .tr('{label} : {value}')
               .replaceAll('{label}', label)
               .replaceAll('{value}', value),
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ),
     ],
+  );
+}
+
+/// Offered while another Windows account's VPN runtime holds this PC (M6):
+/// an administrator can release it, which disconnects that account's VPN
+/// and removes its kill switch.
+class _AdministratorReleaseCard extends StatefulWidget {
+  const _AdministratorReleaseCard({required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<_AdministratorReleaseCard> createState() =>
+      _AdministratorReleaseCardState();
+}
+
+class _AdministratorReleaseCardState extends State<_AdministratorReleaseCard> {
+  bool _running = false;
+
+  Future<void> _release() async {
+    setState(() => _running = true);
+    RuntimeReleaseStatus status;
+    try {
+      status = await widget.controller.releaseRuntimeAsAdministrator();
+    } catch (_) {
+      status = RuntimeReleaseStatus.failed;
+    }
+    if (!mounted) return;
+    setState(() => _running = false);
+    final message = switch (status) {
+      RuntimeReleaseStatus.released =>
+        'Le VPN de l’autre compte Windows a été libéré.',
+      RuntimeReleaseStatus.cancelled =>
+        'La demande d’administrateur a été annulée. Rien n’a été modifié.',
+      RuntimeReleaseStatus.refused => 'Ces identifiants ne sont pas ceux d’un administrateur de ce PC. Rien n’a été modifié.',
+      RuntimeReleaseStatus.unsupported =>
+        'La libération par un administrateur n’est pas disponible ici.',
+      RuntimeReleaseStatus.failed => 'Le service VPN n’a pas pu libérer le VPN de l’autre compte. Réessayez.',
+    };
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(context.tr(message))));
+  }
+
+  @override
+  Widget build(BuildContext context) => KeyedSubtree(
+    key: const ValueKey('administrator-release'),
+    child: _NoticeCard(
+      icon: Icons.admin_panel_settings_outlined,
+      title: 'Action requise',
+      message: 'Un administrateur de ce PC peut libérer le VPN laissé actif par un autre compte Windows. Cela déconnecte le VPN de cet autre compte et retire son kill switch.',
+      actionLabel: 'Libérer en tant qu’administrateur',
+      onAction: _running ? null : _release,
+    ),
   );
 }
