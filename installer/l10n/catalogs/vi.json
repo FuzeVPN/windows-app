@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Trình cài đặt này yêu cầu Windows {Architecture}. Chọn gói phù hợp với máy tính của bạn.",
   "msi.Rollback": "Phải bật tính năng khôi phục Windows Installer để cài đặt hoặc gỡ cài đặt FuzeVPN an toàn.",
   "msi.ServiceDisplayName": "FuzeVPN — dịch vụ VPN",
-  "msi.ServiceDescription": "Chỉ quản lý các đường hầm WireGuard và OpenVPN của FuzeVPN.",
+  "msi.ServiceDescription": "Quản lý các đường hầm của FuzeVPN.",
   "native.1": "FuzeVPN đã được cài đặt nhưng dịch vụ chưa xác nhận khởi động lại. Hãy chạy lại trình cài đặt để sửa chữa ứng dụng.",
   "native.2": "Không thể xác minh phiên bản hoặc kiến trúc Windows. Hãy xem nhật ký cài đặt",
   "native.3": "FuzeVPN yêu cầu Windows 10 hoặc Windows 11.",

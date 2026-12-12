@@ -11,8 +11,10 @@ not support an ARM64 host.
 
 The dependency versions and integrity pins are recorded in
 `tools/dependency-pins.json`, `pubspec.yaml`, `pubspec.lock` and the vendored
-OpenVPN build definitions. Bootstrap uses official upstream sources and checks
-their pinned identities. It does not require a FuzeVPN account, signing secrets
+OpenVPN build definitions. Bootstrap fetches the complete file tree for the
+pinned Flutter tag in a shallow clone and checks the commit before use.
+Existing dependency checkouts must match the pinned revision and have no
+changes to tracked files. Bootstrap does not require a FuzeVPN account, signing secrets
 or a VPN connection. Besides the source dependencies, the pins cover
 `vcpkg.exe`, every Flutter engine and Dart SDK archive and the expected digest
 of each extracted Flutter cache tree, the WireGuard DLL hashes and publisher,
@@ -42,6 +44,10 @@ For ARM64, replace `x64` with `arm64` in the build commands and bootstrap with
 `-Architecture both`: Flutter's configuration pass targets the x64 host, so an
 ARM64 build also needs the x64 native dependencies. Add `-IncludeInstaller` to
 prepare WiX source-build dependencies when an installer build is needed.
+The wrapper `rebuild-from-zero.ps1 -Architecture ARM64` prepares both
+dependency sets automatically and builds only ARM64. The build scripts accept
+either case for x64 and ARM64. A successful bootstrap keeps one previous
+vcpkg publication per architecture in `.toolchain/vcpkg-published-previous/`.
 
 `-DevTest` creates a local unsigned development build with explicit development
 policy. Without this flag the build retains production policy, but building
@@ -54,6 +60,21 @@ prepared locally. Missing dependencies cause an error; offline mode does not
 silently substitute versions. Local caches belong under `.toolchain/` and the
 OpenVPN `vcpkg_installed/` tree. Generated output belongs under `build/` and
 `dist/`; none of those directories belongs in a source commit.
+
+The x64 CTest fork comparison uses the verified
+`.toolchain/downloads/tray_manager-0.5.3.tar.gz` archive. Bootstrap fetches
+it once. For an older cache, run these commands while online to add the
+archive without rebuilding the toolchain.
+
+```powershell
+Import-Module .\tools\BuildSupport.psm1 -Force
+Get-FuzePinnedDownload -Pin (Get-FuzeDependencyPins).tray_manager_upstream
+```
+
+On an offline machine, copy the archive from a prepared machine into a seed
+folder. Supply `-Offline -DownloadSeeds C:\seeds` to the command above or to
+`rebuild-from-zero.ps1`, including when using `-SkipBootstrap`. The hash is
+checked before copying and again by the fork comparison.
 
 Bootstrap verifies and extracts Go 1.27.4 and Wintun 0.14.1 from their official
 archives. It fetches the locked AmneziaWG Go dependencies from
@@ -119,6 +140,9 @@ and startup probes are kept outside this aggregate.
 Host-side PowerShell contracts use `fuzevpn_add_native_script_test`; they are
 interpreted by CTest without building a product executable. The x64 registry
 includes release-audit and build-provenance checks using synthetic fixtures.
+The default provenance test requires only the x64 compiler. For cross-compiled
+policy fixtures use `.\tools\tests\build-provenance-test.ps1 -IncludeArm64`
+on an x64 host with both compiler toolsets.
 
 After preparing the pinned dependencies, run a complete development build and
 the checks for both architectures:
@@ -127,8 +151,11 @@ the checks for both architectures:
 .\tools\rebuild-from-zero.ps1 -Architecture both -DevTest -Offline -SkipBootstrap
 ```
 
-This compiles every registered native test for both architectures and executes
-the x64 tests. ARM64 tests must execute separately on an ARM64 Windows machine.
+This compiles every registered native test for both architectures, compares
+the release inventory to the original build receipt and runs the x64 tests.
+It also runs offline Go vet and AmneziaWG tests on x64, then cross-compiles
+`build/windows/arm64/native-tests/Release/fuzevpn_amneziawg_test.exe`.
+Run this binary and the ARM64 native tests on an ARM64 Windows machine.
 `-SkipTests` skips both Flutter tests and native test compilation/execution.
 State the tested architecture when submitting a change.
 
@@ -138,7 +165,10 @@ For focused native checks after a development application build:
 Import-Module .\tools\BuildSupport.psm1 -Force
 $tools = Get-FuzeVisualStudioTools -Architecture x64
 Invoke-FuzeChecked $tools.CMake @('--build','build/windows/x64','--config','Release','--target','fuzevpn_native_tests','--parallel','6')
+.\tools\tests\release-inventory-test.ps1 -BuildRoot build/windows/x64
 Invoke-FuzeChecked $tools.CTest @('--test-dir','build/windows/x64','-C','Release','--output-on-failure','--no-tests=error')
+.\tools\build-amneziawg.ps1 -Architecture x64 -Test
+.\tools\tests\build-workflow-test.ps1
 .\tools\tests\native-test-registry-test.ps1
 .\tools\tests\bootstrap-tools-test.ps1
 .\tools\tests\portable-packaging-test.ps1
@@ -209,10 +239,16 @@ its public exit IPv6: the application then requests a dual-stack profile.
    advertising IPv6 and verify that the same device and key gain IPv6. After
    removal, both families stay blocked.
 6. Check the refusals and the cleanup. An enabled split tunnel refuses
-   AmneziaWG, even with an empty list. With UDP 51821 blocked, a first
-   enrollment whose connection fails leaves no AmneziaWG profile on the
-   device, and another location or protocol is accepted afterwards. A profile
-   that already existed is kept.
+   AmneziaWG, even with an empty list. Check the response from the enrollment
+   POST. Windows treats HTTP 201 as a creation acknowledgement. HTTP 200
+   can replay an existing profile and HTTP 202 only acknowledges pending
+   activation. A subsequent GET confirms readiness but cannot prove creation.
+   With UDP 51821 blocked, verify that a confirmed first creation and a
+   confirmed failed connection remove the new profile. Another location or
+   protocol should then be accepted. Repeat with an existing profile, a lost
+   native reply and an unavailable profile lookup. The client must preserve
+   a previously advertised profile and any profile of uncertain origin or
+   connection state. Check that it remains manageable from Devices.
 7. On a Windows installation that has never run the engine, connect once and
    verify that Windows Firewall shows no prompt for `fuzevpn-amneziawg.exe`.
    The inbound block rule `FuzeVPN AmneziaWG` exists while the tunnel runs
@@ -240,11 +276,24 @@ the Dart SDK and Flutter cache trees are verified against
   development-policy application binaries and the complete native test
   aggregate offline on the `windows-2025-vs2026` image. The x64 job executes
   the native tests, isolated installer policy tests and the PowerShell
-  contracts above. `native-arm64-tests` runs the ARM64 native tests on a
+  contracts above. The ARM64 build runs the additional cross-compiled
+  provenance fixtures. The `native-arm64-tests` job uses a different checkout
+  path to test relocation of the CTest arguments and runs the Go and C++ tests on a
   `windows-11-arm` runner; this is execution on ARM64, not qualification of a
   signed package on ARM64 hardware. `native-production` builds x64 with the
   production policy (`FUZEVPN_ALLOW_PORTABLE_DEV=OFF`, unsigned) and runs every
   native test against it.
+- `installer-lifecycle.yml` builds WiX and runs unsigned x64 DevTest EXE and
+  MSI packages on a disposable Windows runner. It checks installation,
+  same-version and patch upgrades, repair, removal and service state.
+  The test reads the version row from each candidate MSI and compares the
+  installed product version, registered service path and GUI version using
+  public Windows Installer metadata and the installed files. The private
+  installer key is not a source of version information for the runner.
+  It runs on pushes to `main`, pull requests touching the paths listed in
+  the workflow and manual dispatch. The upgrade from a previous signed
+  release is advisory and requires a verifiable MSI. Keep these tests off
+  development workstations.
 - `codeql.yml`: CodeQL `security-extended` queries on the C/C++ sources
   (build mode `none`) and on the workflows.
 - `fuzz.yml`: on every push and pull request, replay of the seed corpus of the libFuzzer and
@@ -254,8 +303,9 @@ the Dart SDK and Flutter cache trees are verified against
 
 None of these workflows has secrets. The dependency cache holds public downloads, vcpkg
 binaries keyed by ABI and the Dart package cache; it excludes signing material
-and previously built application binaries. CI does not sign, publish or install
-packages, change Windows services, or connect a VPN. The signed publication
+and previously built application binaries. Only the installer lifecycle job
+installs packages and changes Windows services. CI does not sign or publish
+packages or establish a VPN connection. The signed publication
 manifest tests still require independently prepared signed release fixtures and
 are not part of this credential-free CI.
 
@@ -272,6 +322,6 @@ build no longer appears. Builds from the extracted archive, which has no `.git`
 directory, emit only SourceLink "repository not found" warnings. SourceLink
 generates build metadata; it is not a VPN runtime component. The build uses the
 pinned .NET 10 LTS SDK; `third_party/wix/WIX-SOURCE-BUILD.md` documents the
-complete WiX build. Public CI does not build WiX. Keep credentials out of Git remote URLs and build
+complete WiX build used by the installer workflow. Keep credentials out of Git remote URLs and build
 inputs. The 1.0.6 signed packages and their corresponding-source archives are
 published unchanged; any tooling update must be validated separately.

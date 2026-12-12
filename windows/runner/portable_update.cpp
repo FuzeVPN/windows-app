@@ -491,22 +491,38 @@ bool ExtractArchive(const PinnedFile& archive, const std::string& sha256,
   return true;
 }
 
-bool IsPortableTarget(const std::filesystem::path& root) {
+bool IsPortableTarget(const std::filesystem::path& root, Failure* failure,
+                      decltype(&GetVolumeInformationW) volume_information) {
+  if (failure) *failure = {"update_portable_target_invalid", "portable_target"};
   if (!root.is_absolute() || root == root.root_path() || !Directory(root) ||
       !fuzevpn_installation::IsCanonicalLocalAbsolutePath(root.wstring())) return false;
   std::array<wchar_t, MAX_PATH> volume{};
   DWORD filesystem_flags = 0;
   if (!GetVolumePathNameW(root.c_str(), volume.data(), static_cast<DWORD>(volume.size())) ||
-      !GetVolumeInformationW(volume.data(), nullptr, 0, nullptr, nullptr, &filesystem_flags, nullptr, 0) ||
-      !(filesystem_flags & FILE_PERSISTENT_ACLS)) return false;
+      !volume_information(volume.data(), nullptr, 0, nullptr, nullptr, &filesystem_flags, nullptr, 0))
+    return Fail(failure, "update_portable_target_invalid", "portable_target", GetLastError());
+  if (!(filesystem_flags & FILE_PERSISTENT_ACLS))
+    return Fail(failure, "update_portable_manual", "portable_target", ERROR_NOT_SUPPORTED);
+  if (filesystem_flags & FILE_READ_ONLY_VOLUME)
+    return Fail(failure, "update_portable_target_invalid", "portable_target", ERROR_WRITE_PROTECT);
+  // The candidate is a sibling. Being allowed to write inside the existing
+  // application directory alone does not permit creating that sibling.
+  HANDLE parent = CreateFileW(root.parent_path().c_str(), FILE_ADD_SUBDIRECTORY,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (parent == INVALID_HANDLE_VALUE)
+    return Fail(failure, "update_portable_target_invalid", "portable_target", GetLastError());
+  CloseHandle(parent);
   PinnedFile marker;
   if (!marker.Open(root / L"fuzevpn.portable", true)) return false;
   constexpr char contents[] = "FuzeVPN portable v1\n";
   LARGE_INTEGER size{};
   std::array<char, sizeof(contents) - 1> bytes{};
-  return GetFileSizeEx(marker.get(), &size) && size.QuadPart == static_cast<LONGLONG>(bytes.size()) &&
+  const bool valid = GetFileSizeEx(marker.get(), &size) && size.QuadPart == static_cast<LONGLONG>(bytes.size()) &&
       Read(marker.get(), 0, bytes.data(), static_cast<DWORD>(bytes.size())) &&
       std::equal(bytes.begin(), bytes.end(), contents);
+  if (valid && failure) *failure = {};
+  return valid;
 }
 bool ValidateBundle(const std::filesystem::path& root, const fuzevpn_update::Version& target,
                     const std::vector<BYTE>& publisher, Failure* failure) {
@@ -608,5 +624,106 @@ bool ReplaceDirectory(const std::filesystem::path& target, const std::filesystem
   if (!Rename(backup, target))
     return Fail(failure, "update_portable_replace_failed", "portable_rollback", GetLastError());
   return Fail(failure, "update_portable_replace_failed", "portable_replace", error);
+}
+
+DWORD WaitForPortableParent(HANDLE parent, HANDLE cancel, DWORD timeout_ms) {
+  const HANDLE handles[] = {cancel, parent};
+  const DWORD wait = WaitForMultipleObjects(cancel ? 2 : 1, cancel ? handles : handles + 1,
+                                            FALSE, timeout_ms);
+  if (wait == WAIT_FAILED) return GetLastError();
+  if (wait == WAIT_TIMEOUT) return ERROR_TIMEOUT;
+  if (cancel && wait == WAIT_OBJECT_0) return ERROR_CANCELLED;
+  return wait == WAIT_OBJECT_0 + (cancel ? 1u : 0u) ? ERROR_SUCCESS : ERROR_INVALID_HANDLE;
+}
+
+namespace {
+constexpr char kFirstFrameArgument[] = "--fuzevpn-portable-ready=";
+std::wstring FirstFrameEvent(const std::string& token) {
+  return L"Local\\FuzeVPN-PortableFirstFrame-" + fuzevpn_update::Wide(token);
+}
+enum class Startup { ready, failed, unconfirmed };
+
+// Only an observed exit or a failed launch makes it safe to move the target
+// back. A slow or stalled process can still have the new tree mapped.
+Startup Restart(const std::filesystem::path& target, bool confirm, DWORD timeout, DWORD* error) {
+  const auto executable = target / L"fuzevpn_windows.exe";
+  std::wstring command = L"\"" + executable.wstring() + L"\"";
+  struct Event {
+    HANDLE value = nullptr;
+    ~Event() { if (value) CloseHandle(value); }
+  } ready;
+  if (confirm) {
+    const auto token = fuzevpn_update::NewToken();
+    if (token.empty()) { *error = ERROR_GEN_FAILURE; return Startup::failed; }
+    ready.value = CreateEventW(nullptr, TRUE, FALSE, FirstFrameEvent(token).c_str());
+    const DWORD created = GetLastError();
+    if (!ready.value || created == ERROR_ALREADY_EXISTS) {
+      *error = created;
+      return Startup::failed;
+    }
+    command += L" " + fuzevpn_update::Wide(kFirstFrameArgument + token);
+  }
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, 0,
+                      nullptr, target.c_str(), &startup, &process)) {
+    *error = GetLastError();
+    return Startup::failed;
+  }
+  CloseHandle(process.hThread);
+  Startup result = Startup::ready;
+  if (confirm) {
+    const HANDLE handles[] = {process.hProcess, ready.value};
+    const DWORD wait = WaitForMultipleObjects(2, handles, FALSE, timeout);
+    if (wait == WAIT_OBJECT_0) {
+      *error = ERROR_PROCESS_ABORTED;
+      result = Startup::failed;
+    } else if (wait != WAIT_OBJECT_0 + 1) {
+      *error = wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError();
+      result = Startup::unconfirmed;
+    }
+  }
+  CloseHandle(process.hProcess);
+  return result;
+}
+}  // namespace
+
+bool SignalPortableFirstFrame(std::string_view argument) {
+  if (argument.rfind(kFirstFrameArgument, 0) != 0) return false;
+  const std::string token(argument.substr(sizeof(kFirstFrameArgument) - 1));
+  if (!fuzevpn_update::ValidToken(token)) return false;
+  HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, FirstFrameEvent(token).c_str());
+  if (!ready) return false;
+  const bool signalled = SetEvent(ready) != FALSE;
+  CloseHandle(ready);
+  return signalled;
+}
+
+bool ReplaceAndRestart(const std::filesystem::path& target, const std::filesystem::path& candidate,
+                       const std::filesystem::path& backup, Failure* failure, DWORD startup_timeout_ms) {
+  DWORD ignored = ERROR_SUCCESS;
+  Failure local;
+  if (!failure) failure = &local;
+  if (!candidate.is_absolute() || candidate.parent_path() != target.parent_path() ||
+      candidate == target || candidate == backup || target == backup)
+    return Fail(failure, "update_portable_target_invalid", "portable_target", ERROR_INVALID_PARAMETER);
+  if (!ReplaceDirectory(target, candidate, backup, failure)) {
+    if (failure->stage != "portable_rollback") Restart(target, false, 0, &ignored);
+    RemoveStaging(candidate);
+    return false;
+  }
+  DWORD error = ERROR_SUCCESS;
+  const auto started = Restart(target, true, startup_timeout_ms, &error);
+  // The backup belongs to the user. Even an apparently pristine installation
+  // can contain edits to files excluded from the signed inventory.
+  if (started == Startup::ready) return true;
+  if (started == Startup::failed) {
+    if (!Rename(target, candidate) || !Rename(backup, target))
+      return Fail(failure, "update_portable_replace_failed", "portable_rollback", GetLastError());
+    Restart(target, false, 0, &ignored);
+    RemoveStaging(candidate);
+  }
+  return Fail(failure, "update_install_failed", "portable_restart", error);
 }
 }  // namespace fuzevpn_portable_update

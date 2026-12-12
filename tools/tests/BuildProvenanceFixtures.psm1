@@ -6,10 +6,12 @@ $script:fixtureProject=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 
 function New-FuzePolicyTestPe {
   param([Parameter(Mandatory)][string]$Path,[ValidateSet('x64','arm64')][string]$Architecture='x64',[switch]$Development)
-  $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-  $vs=(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath) -join ''
-  if($LASTEXITCODE -ne 0 -or -not $vs){throw 'The resource fixture requires Visual Studio C++ tools.'}
-  $msvc=Get-ChildItem -LiteralPath (Join-Path $vs 'VC/Tools/MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1
+  Import-Module (Join-Path $script:fixtureProject 'tools/BuildSupport.psm1')
+  $vs=(Get-FuzeVisualStudioTools -Architecture $Architecture).Installation
+  $msvc=Get-ChildItem -LiteralPath (Join-Path $vs 'VC/Tools/MSVC') -Directory |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "bin/Hostx64/$Architecture/cl.exe") } |
+    Sort-Object Name -Descending | Select-Object -First 1
+  if(-not $msvc){throw "Missing $Architecture C++ tools for the resource fixture."}
   $tools=Join-Path $msvc.FullName "bin/Hostx64/$Architecture"
   $kits=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10'
   $sdk=Get-ChildItem -LiteralPath (Join-Path $kits 'Include') -Directory | Where-Object Name -Match '^10\.[0-9.]+$' | Sort-Object Name -Descending | Select-Object -First 1

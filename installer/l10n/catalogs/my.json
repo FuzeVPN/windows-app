@@ -72,7 +72,7 @@
   "msi.WindowsX64": "ဤထည့်သွင်းကိရိယာအတွက် Windows {Architecture} လိုအပ်သည်။ သင့်ကွန်ပျူတာနှင့် ကိုက်ညီသော ပက်ကေ့ခ်ျကို ရွေးပါ။",
   "msi.Rollback": "FuzeVPN ကို လုံခြုံစွာ ထည့်သွင်းရန် သို့မဟုတ် ဖြုတ်ရန် Windows Installer rollback ကို ဖွင့်ထားရမည်။",
   "msi.ServiceDisplayName": "FuzeVPN — VPN ဝန်ဆောင်မှု",
-  "msi.ServiceDescription": "FuzeVPN WireGuard နှင့် OpenVPN tunnel များကိုသာ စီမံသည်။",
+  "msi.ServiceDescription": "FuzeVPN tunnel များကို စီမံသည်။",
   "native.1": "FuzeVPN ကို ထည့်သွင်းပြီးဖြစ်သော်လည်း ၎င်း၏ဝန်ဆောင်မှု ပြန်စတင်ကြောင်း အတည်မပြုနိုင်ပါ။ အက်ပ်ကို ပြုပြင်ရန် ထည့်သွင်းမှုကို ထပ်လုပ်ပါ။",
   "native.2": "Windows ဗားရှင်း သို့မဟုတ် architecture ကို အတည်မပြုနိုင်ပါ။ ထည့်သွင်းမှုမှတ်တမ်းကို ကြည့်ပါ။",
   "native.3": "FuzeVPN အတွက် Windows 10 သို့မဟုတ် Windows 11 လိုအပ်သည်။",

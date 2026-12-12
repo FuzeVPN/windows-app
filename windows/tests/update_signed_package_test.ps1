@@ -10,6 +10,12 @@ param([Parameter(Mandatory)][string]$TestExecutable)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# CTest can start Windows PowerShell with a PowerShell 7 module directory
+# first in PSModulePath. Load the provider from the running shell before
+# the first Cert: access, including the cleanup of interrupted fixtures.
+Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+[void](Get-PSDrive -Name Cert -PSProvider Certificate -ErrorAction Stop)
+
 $TestExecutable = [IO.Path]::GetFullPath($TestExecutable)
 if (-not (Test-Path -LiteralPath $TestExecutable -PathType Leaf)) { throw "Missing test executable: $TestExecutable" }
 $tag = [guid]::NewGuid().ToString('N')

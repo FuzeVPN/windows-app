@@ -22,11 +22,13 @@ Location? _choose(
   String? selected,
   VpnProtocolPreference preference = VpnProtocolPreference.automatic,
   bool openVpnAvailable = true,
+  bool amneziaWgAvailable = true,
 }) => preferredLocationForGroup(
   candidates,
   selectedLocationId: selected,
   protocolPreference: preference,
   openVpnRuntimeAvailable: openVpnAvailable,
+  amneziaWgRuntimeAvailable: amneziaWgAvailable,
 );
 
 void main() {
@@ -135,6 +137,18 @@ void main() {
   });
 
   group('Group server selection', () {
+    test('AmneziaWG cannot select a server without a local engine', () {
+      final node = _location('one', protocols: const {VpnProtocol.amneziaWg});
+      expect(
+        _choose(
+          [node],
+          selected: node.id,
+          preference: VpnProtocolPreference.amneziaWg,
+          amneziaWgAvailable: false,
+        ),
+        isNull,
+      );
+    });
     final wireGuard = _location('wg');
     final secondWireGuard = _location('wg-2');
     final openVpn = _location('ovpn', protocols: {VpnProtocol.openVpn});

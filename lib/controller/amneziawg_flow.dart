@@ -21,23 +21,44 @@ extension AmneziaWgFlow on AppController {
     return false;
   }
 
-  Future<void> _refreshCurrentAmneziaWgProfile(String token) async {
+  Future<void> _refreshCurrentAmneziaWgProfile(
+    String token, {
+    int? expectedRefreshEpoch,
+  }) async {
     final deviceId = currentDeviceId;
-    if (deviceId == null || !_amneziaWgRuntimeAvailable) return;
+    final refreshEpoch = expectedRefreshEpoch ?? _deviceRegistry.refreshEpoch;
+    if (deviceId == null || refreshEpoch != _deviceRegistry.refreshEpoch) {
+      return;
+    }
+    final advertised = _deviceRegistry.current?.hasAmneziaWgProfile == true;
+    // Keep positive evidence across a read failure. A previous 404, however,
+    // cannot attest that the profile is still absent on the next attempt.
+    if (advertised) {
+      _amneziaWgProfile = (deviceId: deviceId, present: true);
+    } else if (_currentAmneziaWgPresence == false) {
+      _amneziaWgProfile = null;
+    }
+    if (!_amneziaWgRuntimeAvailable) return;
     final sessionEpoch = _session.epoch;
     final userId = profile?.userId;
     final mutationEpoch = _deviceRegistry.mutationEpoch;
     bool current() =>
         _isCurrentSession(sessionEpoch, userId) &&
         currentDeviceId == deviceId &&
+        refreshEpoch == _deviceRegistry.refreshEpoch &&
         _deviceRegistry.mutationEpoch == mutationEpoch;
     try {
       await _api.getAmneziaWgProfile(token: token, deviceId: deviceId);
-      if (current()) _amneziaWgProfileDeviceId = deviceId;
+      if (current()) _amneziaWgProfile = (deviceId: deviceId, present: true);
     } on ApiException catch (error) {
       _recordAmneziaWgApiFailure('profile_read_failed', error);
-      if (error.observedHttpStatus == HttpStatus.notFound && current()) {
-        _amneziaWgProfileDeviceId = null;
+      if (!current()) return;
+      if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+        await _expireLocalSession();
+        return;
+      }
+      if (!advertised && error.observedHttpStatus == HttpStatus.notFound) {
+        _amneziaWgProfile = (deviceId: deviceId, present: false);
       }
     } catch (error) {
       // An unreadable profile does not confirm its absence.
@@ -62,7 +83,9 @@ extension AmneziaWgFlow on AppController {
       final deviceId = currentDeviceId;
       // A profile this attempt creates is withdrawn again when its first
       // connection fails. One the server already held is kept.
-      var profileIsNew = !currentDeviceHasAmneziaWgProfile;
+      var mayCreate = deviceId == null
+          ? devicesReachable
+          : _currentAmneziaWgPresence == false;
       final publicKey = await _wireguard.getOrCreateAmneziaWgPublicKey(userId);
       if (!current()) return;
       final name = deviceId == null ? await _deviceRegistry.name() : null;
@@ -116,7 +139,7 @@ extension AmneziaWgFlow on AppController {
               error.errorCode == 'amneziawg_ipv6_profile_locked') {
             // This device already holds a dual-stack profile, which never
             // shrinks to IPv4: read it back and keep both routes protected.
-            profileIsNew = false;
+            mayCreate = false;
             if (deviceId != null) {
               enrolled = await _api.getAmneziaWgProfile(
                 token: token,
@@ -150,10 +173,16 @@ extension AmneziaWgFlow on AppController {
         }
       }
       if (!current()) return;
+      // Even a POST with no local binding can restore a device by key.
+      final profileIsNew =
+          mayCreate &&
+          enrolled.createdByRequest &&
+          (deviceId != null ||
+              !devices.any((device) => device.deviceId == enrolled.deviceId));
       // Keep the new binding even if server activation takes longer than
       // this attempt. A later attempt attaches to the same logical device.
       currentDeviceId = enrolled.deviceId;
-      _amneziaWgProfileDeviceId = enrolled.deviceId;
+      _amneziaWgProfile = (deviceId: enrolled.deviceId, present: true);
       realDeviceLocation = location;
       if (!await _saveDeviceBinding(
         enrolled.deviceId,
@@ -189,9 +218,38 @@ extension AmneziaWgFlow on AppController {
       try {
         await _wireguard.connectAmneziaWg(configuration, accountId: userId);
       } on PlatformException catch (error) {
+        if (!current() ||
+            error.code == connectionCancelledCode ||
+            error.code == 'runtime_owned_by_another_user') {
+          rethrow;
+        }
+        // A lost broker reply does not tell us whether the tunnel started.
+        // Neither an ambiguous failure nor a failed status read permits a
+        // destructive cleanup. An idle, prepared owner can still report AWG.
+        final connected = await _safe(
+          _observeAmneziaWgConnection().timeout(const Duration(seconds: 4)),
+        );
+        if (!current()) return;
+        if (connected == true) {
+          _markNativeConnected(
+            VpnProtocol.amneziaWg,
+            operationId: operationId,
+            cached: true,
+          );
+          return;
+        }
         if (profileIsNew &&
-            error.code != connectionCancelledCode &&
-            current()) {
+            connected == false &&
+            const {
+              'tunnel_handshake_timeout',
+              'tunnel_failure',
+              'runtime_unavailable',
+              'key_unavailable',
+              'storage_failure',
+              'permission_denied',
+              'invalid_configuration',
+              'network_protection_failed',
+            }.contains(error.code)) {
           await _withdrawUnusedAmneziaWgProfile(
             token,
             deviceId: enrolled.deviceId,
@@ -220,13 +278,15 @@ extension AmneziaWgFlow on AppController {
       if (capacityIssue != null) {
         _transitionConnection(operationId, VpnStatus.error);
         deviceEnrollmentIssue = capacityIssue;
-        unawaited(refreshLocations());
+        _refreshAfterCapacityRejection(capacityIssue, location);
         return;
       }
       switch (error.errorCode) {
         case 'amneziawg_profile_exists'
             when error.observedHttpStatus == HttpStatus.conflict:
-          _amneziaWgProfileDeviceId = currentDeviceId;
+          if (currentDeviceId case final id?) {
+            _amneziaWgProfile = (deviceId: id, present: true);
+          }
           _transitionConnection(operationId, VpnStatus.error);
           errorMessage = 'Retirez le profil AmneziaWG existant de cet appareil avant de renouveler son identité.';
           return;
@@ -270,6 +330,14 @@ extension AmneziaWgFlow on AppController {
     }
   }
 
+  Future<bool?> _observeAmneziaWgConnection() async {
+    final connected = await _wireguard.isConnected();
+    final backend = await _wireguard.activeProtocol();
+    if (backend == VpnProtocol.amneziaWg) return connected;
+    if (backend == null && !connected) return false;
+    return null;
+  }
+
   /// Withdraws a profile whose first connection failed. Left in place, it
   /// locks the device to this server and refuses a WireGuard enrollment to a
   /// device that has no other profile. Best effort: a profile the server
@@ -287,12 +355,15 @@ extension AmneziaWgFlow on AppController {
     } catch (error) {
       if (error is ApiException) {
         _recordAmneziaWgApiFailure('profile_revocation_failed', error);
+        if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+          await _expireLocalSession();
+        }
       }
       return;
     }
     if (!current()) return;
     _deviceRegistry.invalidateSnapshots();
-    _amneziaWgProfileDeviceId = null;
+    _amneziaWgProfile = (deviceId: deviceId, present: false);
     // The next profile needs a new pair. The failed tunnel has stopped, and
     // the reset leaves its network protection in place.
     await _safe<void>(_wireguard.resetAmneziaWgIdentity(accountId: userId));
@@ -339,6 +410,7 @@ extension AmneziaWgFlow on AppController {
   }
 
   Future<DeviceRevocationResult> _revokeCurrentAmneziaWgProfile() async {
+    final sessionEpoch = _session.epoch;
     final deviceId = currentDeviceId;
     final userId = profile?.userId;
     if (deviceId == null ||
@@ -353,20 +425,31 @@ extension AmneziaWgFlow on AppController {
     final previousStatus = vpnStatus;
     await _runConnectionCommand(
       (operationId) async {
+        bool current() =>
+            _isCurrentSession(sessionEpoch, userId) &&
+            _acceptConnectionOperation(operationId);
         isRevokingAmneziaWgProfile = true;
         deviceErrorMessage = null;
         _notify();
         try {
           final token = await _safe(_accessToken());
-          if (token == null || !_acceptConnectionOperation(operationId)) return;
+          if (token == null || !current() || currentDeviceId != deviceId) {
+            return;
+          }
           _deviceRegistry.invalidateSnapshots();
           await _api.revokeAmneziaWgProfile(token: token, deviceId: deviceId);
+          if (!current()) return;
           _deviceRegistry.invalidateSnapshots();
-          _amneziaWgProfileDeviceId = null;
+          _amneziaWgProfile = (deviceId: deviceId, present: false);
+          final ownsTunnel =
+              activeProtocol == VpnProtocol.amneziaWg ||
+              _retainedProtectionProtocol == VpnProtocol.amneziaWg;
+          if (ownsTunnel ||
+              _automaticReconnectIntent == VpnProtocol.amneziaWg) {
+            _cancelAutomaticReconnect();
+          }
           try {
-            if (activeProtocol == VpnProtocol.amneziaWg ||
-                _retainedProtectionProtocol == VpnProtocol.amneziaWg) {
-              _cancelAutomaticReconnect();
+            if (ownsTunnel) {
               await _disconnectProtocol(VpnProtocol.amneziaWg);
             }
             await _wireguard.resetAmneziaWgIdentity(accountId: userId);
@@ -378,19 +461,22 @@ extension AmneziaWgFlow on AppController {
             activeProtocol,
             operationId: operationId,
           );
+          if (!current()) return;
           await refreshDevices();
-          if (result == DeviceRevocationResult.revokedWithLocalCleanupWarning) {
+          if (current() &&
+              result == DeviceRevocationResult.revokedWithLocalCleanupWarning) {
             deviceErrorMessage = AppController._localCleanupWarningMessage;
           }
         } catch (error) {
+          if (!current()) return;
           if (error is ApiException) {
             _recordAmneziaWgApiFailure('profile_revocation_failed', error);
-          }
-          if (result == DeviceRevocationResult.failed) {
-            deviceErrorMessage = 'Impossible de retirer le profil AmneziaWG.';
+            if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+              await _expireLocalSession();
+            }
           }
         } finally {
-          if (result == DeviceRevocationResult.failed) {
+          if (current() && result == DeviceRevocationResult.failed) {
             _transitionConnection(operationId, previousStatus);
             deviceErrorMessage ??= 'Impossible de retirer le profil AmneziaWG.';
           }

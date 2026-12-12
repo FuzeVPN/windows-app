@@ -903,7 +903,8 @@ target_link_libraries(fuzevpn_network_filter_test PRIVATE
   advapi32 fwpuclnt iphlpapi rpcrt4 wintrust ws2_32)
 set_target_properties(fuzevpn_network_filter_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
-fuzevpn_add_native_test(network_filters fuzevpn_network_filter_test)
+fuzevpn_add_native_test(network_filters fuzevpn_network_filter_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/openvpn_core_module.cpp")
 set_tests_properties(network_filters PROPERTIES TIMEOUT 30)
 
 add_executable(fuzevpn_tray_icon_test EXCLUDE_FROM_ALL
@@ -984,7 +985,8 @@ if(FUZEVPN_ENABLE_OPENVPN3 AND TARGET fuzevpn_openvpn_core)
   target_link_libraries(fuzevpn_openvpn_safety_test PRIVATE ws2_32 iphlpapi)
   set_target_properties(fuzevpn_openvpn_safety_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
-  fuzevpn_add_native_test(openvpn_safety fuzevpn_openvpn_safety_test)
+  fuzevpn_add_native_test(openvpn_safety fuzevpn_openvpn_safety_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/openvpn_core_module.cpp")
   set_tests_properties(openvpn_safety PROPERTIES TIMEOUT 45)
 
   # CVE-2026-106017 regression test: the vendored Core must enforce a
@@ -1132,7 +1134,8 @@ target_include_directories(fuzevpn_split_tunnel_sockets_test PRIVATE "${CMAKE_CU
 target_link_libraries(fuzevpn_split_tunnel_sockets_test PRIVATE ws2_32)
 set_target_properties(fuzevpn_split_tunnel_sockets_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
-fuzevpn_add_native_test(split_tunnel_sockets fuzevpn_split_tunnel_sockets_test)
+fuzevpn_add_native_test(split_tunnel_sockets fuzevpn_split_tunnel_sockets_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/split_tunnel_domains.cpp")
 set_tests_properties(split_tunnel_sockets PROPERTIES TIMEOUT 60)
 
 add_executable(fuzevpn_portable_service_journal_test EXCLUDE_FROM_ALL
@@ -1232,12 +1235,11 @@ if(FUZEVPN_TARGET_ARCH STREQUAL "x64")
   fuzevpn_add_native_script_test(build_provenance
     "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/tests/build-provenance-test.ps1")
   set_tests_properties(build_provenance PROPERTIES TIMEOUT 90)
-  # The tray_manager fork must stay upstream 0.5.3 plus the changes listed in
-  # its FUZEVPN-PATCHES.md. The upstream pub.dev archive is downloaded into a
-  # new temporary directory and refused unless its pinned SHA-256 matches.
+  # Bootstrap caches upstream so CTest works without a network connection.
+  # The fork verifier independently checks the SHA-256 before extraction.
   fuzevpn_add_native_script_test(tray_manager_fork
     "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/tray_manager/fuzevpn-verify-upstream.ps1"
-    -Download)
+    -Archive "${CMAKE_CURRENT_SOURCE_DIR}/../../.toolchain/downloads/tray_manager-0.5.3.tar.gz")
   set_tests_properties(tray_manager_fork PROPERTIES TIMEOUT 120)
 endif()
 

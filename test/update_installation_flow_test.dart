@@ -65,6 +65,8 @@ class UpdateBridge extends WindowsUpdateBridge {
   WindowsInstallationMode installationMode = WindowsInstallationMode.installed;
   Completer<void>? installGate;
   bool cancelInstallation = false;
+  final helperExit = Completer<void>();
+  final helperWaits = <bool>[];
   Object? prepareFailure;
   @override
   Future<WindowsUpdateEnvironment> getEnvironment() async =>
@@ -90,13 +92,21 @@ class UpdateBridge extends WindowsUpdateBridge {
     await installGate?.future;
     if (cancelInstallation) throw PlatformException(code: 'update_cancelled');
   }
+
+  @override
+  Future<void> waitForPortableExit({required bool cancel}) {
+    helperWaits.add(cancel);
+    return helperExit.future;
+  }
 }
 
 class UpdateWindow extends ProbeWindow {
   int quits = 0;
+  bool refuseQuit = false;
   @override
   Future<void> quit() async {
     quits++;
+    if (refuseQuit) throw PlatformException(code: 'quit_failed');
   }
 }
 
@@ -181,6 +191,10 @@ void main() {
           expect(f.app.vpnStatus, VpnStatus.disconnected);
           expect(f.window.quits, 1);
           expect(f.updates.status, WindowsUpdateStatus.launched);
+          expect(
+            f.bridge.helperWaits,
+            mode == WindowsInstallationMode.portable ? [false] : isEmpty,
+          );
         },
       );
     }
@@ -503,6 +517,102 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (code, message, manual) in [
+    (
+      'update_portable_manual',
+      'Ce disque ne prend pas en charge la mise à jour automatique. Fermez FuzeVPN et extrayez la nouvelle archive portable dans un autre dossier.',
+      true,
+    ),
+    (
+      'update_portable_target_invalid',
+      'Le dossier portable ne peut pas être mis à jour. Déplacez FuzeVPN dans un dossier accessible en écriture et réessayez.',
+      false,
+    ),
+  ]) {
+    testWidgets('portable update recovery instructions for $code', (
+      tester,
+    ) async {
+      final f = Fixture();
+      addTearDown(f.dispose);
+      f.bridge.installationMode = WindowsInstallationMode.portable;
+      f.api.candidate = portableRelease;
+      f.bridge.prepareFailure = PlatformException(
+        code: code,
+        details: {'stage': 'portable_target'},
+      );
+      await f.updates.checkForUpdates();
+      await f.updates.prepareUpdate();
+      await tester.pumpWidget(
+        localizedHost(
+          SingleChildScrollView(
+            child: WindowsUpdatePanel(
+              controller: f.updates,
+              onInstall: f.app.installPreparedUpdate,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
+      expect(
+        find.text('Ouvrir le site FuzeVPN'),
+        manual ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Télécharger la mise à jour'),
+        manual ? findsNothing : findsOneWidget,
+      );
+    });
+  }
+
+  for (final refused in [true, false]) {
+    test('portable helper exit releases the update and VPN after '
+        '${refused ? "refused close" : "timeout"}', () async {
+      final f = Fixture();
+      addTearDown(f.dispose);
+      f.bridge.installationMode = WindowsInstallationMode.portable;
+      f.api.candidate = portableRelease;
+      f.window.refuseQuit = refused;
+      await f.prepare();
+      await f.app.installPreparedUpdate();
+      expect(f.bridge.helperWaits, [refused]);
+      expect(f.app.isInstallingUpdate, isTrue);
+      expect(f.updates.status, WindowsUpdateStatus.launched);
+      expect(f.updates.hasPreparedUpdate, isFalse);
+      final error = refused ? 1223 : 1460;
+      f.bridge.helperExit.completeError(
+        PlatformException(
+          code: 'update_install_failed',
+          details: {'stage': 'portable_wait', 'windows_error': error},
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(f.app.isInstallingUpdate, isFalse);
+      expect(f.app.updateInstallationError, isNull);
+      expect(f.updates.status, WindowsUpdateStatus.error);
+      expect(f.updates.error?.code, 'update_install_failed');
+      expect(f.updates.error?.stage, 'portable_wait');
+      expect(f.updates.error?.windowsError, error);
+      await f.prepare();
+      expect(f.bridge.preparations, 2);
+      expect(f.updates.error, isNull);
+    });
+  }
+
+  test('a late portable helper exit after disposal is ignored', () async {
+    final f = Fixture();
+    f.bridge.installationMode = WindowsInstallationMode.portable;
+    f.api.candidate = portableRelease;
+    await f.prepare();
+    await f.app.installPreparedUpdate();
+    f.dispose();
+    f.bridge.helperExit.completeError(
+      PlatformException(code: 'update_install_failed'),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(f.updates.status, WindowsUpdateStatus.launched);
+  });
+
   test(
     'portable replacement stops VPN and closes window after helper is ready',
     () async {
@@ -715,6 +825,7 @@ void main() {
       'Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.',
       'Le kill switch sera aussi levé avant l’installation : jusqu’à votre prochaine connexion VPN, votre trafic passera sans protection VPN.',
       'Version portable : pour mettre à jour, fermez FuzeVPN et remplacez son dossier par celui de la nouvelle archive portable.',
+      'Ce disque ne prend pas en charge la mise à jour automatique. Fermez FuzeVPN et extrayez la nouvelle archive portable dans un autre dossier.',
       'Le type d’installation ne peut pas être vérifié. Le téléchargement et l’installation des mises à jour sont désactivés.',
       'L’arrêt du VPN n’a pas pu être confirmé. La mise à jour est interrompue.',
       'La signature de cette mise à jour n’a pas pu être vérifiée.',

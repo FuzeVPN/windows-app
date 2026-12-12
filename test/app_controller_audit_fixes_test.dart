@@ -440,6 +440,28 @@ void main() {
       },
     );
 
+    test(
+      'migration protocols survive a restart and renewal marker update',
+      () async {
+        final store = SecureStore();
+        expect((await store.locationMigration())?.targetProtocols, isEmpty);
+        await store.saveLocationMigration(
+          const StoredLocationMigration(
+            migrationId: 'migration-1',
+            deviceId: 'device-1',
+            targetLocationId: 'target',
+            userId: 'user-1',
+            targetProtocols: {VpnProtocol.wireGuard, VpnProtocol.openVpn},
+          ),
+        );
+        await store.saveOpenVpnRenewalDeviceId('device-1');
+        expect((await SecureStore().locationMigration())?.targetProtocols, {
+          VpnProtocol.wireGuard,
+          VpnProtocol.openVpn,
+        });
+      },
+    );
+
     test('failed replacement preserves the complete previous record', () async {
       final store = SecureStore();
       await store.saveLocationMigration(_marker);

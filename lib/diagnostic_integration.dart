@@ -271,8 +271,8 @@ extension AppDiagnostics on AppController {
       !_completeDiagnosticRunning &&
       !_session.isSigningOut;
 
-  /// The current complete diagnostic was collected while automatic sending was
-  /// off, for the signed-in account, and has not been handed to delivery yet.
+  /// The current complete diagnostic was collected for the signed-in account
+  /// and has not been handed to delivery yet.
   bool get hasUnsentCompleteDiagnostic {
     final report = preparedDiagnosticReport;
     final account = profile?.userId;
@@ -297,6 +297,7 @@ extension AppDiagnostics on AppController {
 
   Future<String> _collectCompleteDiagnosticExport() async {
     diagnosticExportRunning = true;
+    _clearDiagnosticPresentation();
     _notifyDiagnosticView();
     try {
       if (canRunDiagnostic) {
@@ -338,8 +339,6 @@ extension AppDiagnostics on AppController {
   Future<void> _runCompleteDiagnostic() async {
     final account = profile?.userId;
     final sessionEpoch = _session.epoch;
-    _unsentCompleteDiagnosticId = null;
-    _unsentCompleteDiagnosticAccount = null;
     await collectLocalDiagnosticExport();
     if (_disposed ||
         _session.isSigningOut ||
@@ -400,13 +399,8 @@ extension AppDiagnostics on AppController {
         !identical(preparedDiagnosticReport, report)) {
       return;
     }
-    diagnosticMessage = received
-        ? 'Diagnostic complet transmis à l’assistance.'
-        : diagnostics.pendingReports.any(
-            (r) => r.reportId == report.reportId && r.terminalCode == null,
-          )
-        ? 'Diagnostic complet conservé, en attente d’envoi.'
-        : 'Le diagnostic complet n’a pas pu être transmis. Consultez le code d’erreur.';
+    _pendingCompleteDiagnosticId = report.reportId;
+    _refreshDiagnosticDelivery(received: received, initial: true);
   }
 
   Future<Map<String, Object?>> _collectCompleteSupport({
@@ -467,30 +461,40 @@ extension AppDiagnostics on AppController {
     final nativeLog =
         observation['native_log'] as Map<String, Object?>? ??
         unavailable('unavailable');
-    final timeline =
-        <Map<String, Object?>>[
-          for (final event in application['events'] as List)
-            {
-              'source': 'application',
-              ...Map<String, Object?>.from(event as Map),
-            },
-          for (final event in nativeLog['events'] as List? ?? const [])
-            {'source': 'native', ...Map<String, Object?>.from(event as Map)},
-        ]..sort((a, b) {
-          final order = DateTime.parse(a['timestamp'] as String)
-              .compareTo(DateTime.parse(b['timestamp'] as String));
-          return order != 0 ? order : jsonEncode(a).compareTo(jsonEncode(b));
-        });
-    Map<String, Object?> metadata(Map<String, Object?> value) =>
-        Map.of(value)..remove('events');
+    final timeline = <Map<String, Object?>>[];
+    Map<String, Object?> addLog(String source, Map<String, Object?> value) {
+      final metadata = Map.of(value);
+      final events = metadata.remove('events') as List? ?? const [];
+      var discarded = metadata['discarded_lines'] as int;
+      for (final event in events) {
+        final safe = source == 'application'
+            ? LocalDiagnosticTrace.supportEvent(event as Map)
+            : DiagnosticSupport.sanitizeNativeEvent(event);
+        if (safe == null) {
+          discarded++;
+        } else {
+          timeline.add({'source': source, ...safe});
+        }
+      }
+      metadata['discarded_lines'] = discarded.clamp(0, 1000000);
+      return metadata;
+    }
+
+    final applicationMetadata = addLog('application', application);
+    final nativeMetadata = addLog('native', nativeLog);
+    timeline.sort((a, b) {
+      final order = DateTime.parse(a['timestamp'] as String)
+          .compareTo(DateTime.parse(b['timestamp'] as String));
+      return order != 0 ? order : jsonEncode(a).compareTo(jsonEncode(b));
+    });
     return DiagnosticSupport.validate({
       'schema_version': 1,
       'collected_at': _now().toUtc().toIso8601String(),
       'collection': {
         'report': report,
-        'application_log': metadata(application),
+        'application_log': applicationMetadata,
         'native': native['collection'],
-        'native_log': metadata(nativeLog),
+        'native_log': nativeMetadata,
       },
       if (observation['environment'] != null)
         'environment': observation['environment'],
@@ -603,30 +607,53 @@ extension AppDiagnostics on AppController {
         runtime['owned_by_another_user'] == false;
   }
 
-  void _onDiagnosticsChanged() {
-    if (!_disposed) {
-      final report = preparedDiagnosticReport;
-      if (report != null &&
-          diagnosticMessage ==
-              'Diagnostic complet conservé, en attente d’envoi.' &&
-          diagnostics.receipts.any(
-            (receipt) => receipt.clientReportId == report.reportId,
-          )) {
-        diagnosticMessage = 'Diagnostic complet transmis à l’assistance.';
-      }
-      _notifyDiagnosticView();
+  void _refreshDiagnosticDelivery({
+    bool received = false,
+    bool initial = false,
+  }) {
+    final id = _pendingCompleteDiagnosticId;
+    if (id == null || preparedDiagnosticReport?.reportId != id) return;
+    final pending = diagnostics.pendingReports
+        .where((report) => report.reportId == id)
+        .firstOrNull;
+    if (received || diagnostics.receipts.any((r) => r.clientReportId == id)) {
+      diagnosticMessage = 'Diagnostic complet transmis à l’assistance.';
+    } else if (pending != null && pending.terminalCode == null) {
+      diagnosticMessage = 'Diagnostic complet conservé, en attente d’envoi.';
+      return;
+    } else if (pending?.terminalCode == 'diagnostic_cancelled') {
+      diagnosticMessage = 'Annulé';
+    } else if (initial || pending != null) {
+      diagnosticMessage = 'Le diagnostic complet n’a pas pu être transmis. Consultez le code d’erreur.';
+    } else {
+      // The report expired or was removed from the queue.
+      diagnosticMessage = null;
     }
+    _pendingCompleteDiagnosticId = null;
+  }
+
+  void _onDiagnosticsChanged() {
+    if (_disposed) return;
+    _refreshDiagnosticDelivery();
+    _notifyDiagnosticView();
+  }
+
+  void _clearDiagnosticPresentation() {
+    diagnosticResults = null;
+    preparedDiagnosticReport = null;
+    _diagnosticSupport = null;
+    diagnosticMessage = null;
+    _unsentCompleteDiagnosticId = null;
+    _unsentCompleteDiagnosticAccount = null;
+    _pendingCompleteDiagnosticId = null;
   }
 
   void _bindDiagnosticSession() {
     final account = profile?.userId;
     if (account == null || _disposed || _session.isSigningOut) return;
-    if (diagnostics.accountId != null && diagnostics.accountId != account) {
+    if (diagnostics.accountId != account) {
       _diagnosticGeneration++;
-      preparedDiagnosticReport = null;
-      diagnosticResults = null;
-      _diagnosticSupport = null;
-      diagnosticMessage = null;
+      _clearDiagnosticPresentation();
     }
     final epoch = _session.epoch;
     unawaited(_loadDiagnosticEnvironment());
@@ -673,9 +700,7 @@ extension AppDiagnostics on AppController {
 
   void _suspendDiagnostics({required bool purge}) {
     _diagnosticGeneration++;
-    preparedDiagnosticReport = null;
-    diagnosticResults = null;
-    _diagnosticSupport = null;
+    _clearDiagnosticPresentation();
     unawaited(diagnostics.suspendSession(purge: purge));
   }
 
@@ -695,10 +720,12 @@ extension AppDiagnostics on AppController {
   }
 
   String get _diagnosticProtocol =>
-      (activeProtocol ?? _retainedProtectionProtocol ?? vpnProtocol) ==
-          VpnProtocol.openVpn
-      ? 'openvpn'
-      : 'wireguard';
+      switch (activeProtocol ?? _retainedProtectionProtocol ?? vpnProtocol) {
+        VpnProtocol.openVpn => 'openvpn',
+        VpnProtocol.wireGuard => 'wireguard',
+        // The v1 vocabulary cannot identify AmneziaWG. Its broker is shared.
+        VpnProtocol.amneziaWg => 'unknown',
+      };
 
   String get _diagnosticState => switch (vpnStatus) {
     VpnStatus.preparing || VpnStatus.connecting => 'connecting',
@@ -745,7 +772,8 @@ extension AppDiagnostics on AppController {
       );
       result.addAll(native);
       final runtime = native['runtime'];
-      if (runtime is Map &&
+      if (protocol != 'unknown' &&
+          runtime is Map &&
           const {'openvpn', 'wireguard'}.contains(runtime['protocol'])) {
         protocol = runtime['protocol'] as String;
       }
@@ -797,8 +825,9 @@ extension AppDiagnostics on AppController {
     // resolver, broker or storage failure leaves it unmeasured.
     var connectivity = 'skipped';
     String? connectivityCode;
+    int? locationsStatus;
     try {
-      await _api.locations();
+      await _api.diagnosticLocations((status) => locationsStatus = status);
       connectivity = 'passed';
       checks.add(
         DiagnosticCheck(
@@ -818,7 +847,7 @@ extension AppDiagnostics on AppController {
         // The peer closed an established exchange, also after the client's
         // retry on another connection: the API did not answer.
         HttpException _ => 'network_error',
-        FormatException _ => 'invalid_api_response',
+        FormatException _ || TypeError _ => 'invalid_api_response',
         _ => 'unexpected_error',
       })!;
       final nativeCode = switch (error) {
@@ -832,9 +861,9 @@ extension AppDiagnostics on AppController {
               nativeCode <= 0xffffffff
           ? nativeCode
           : null;
-      final observedStatus = error is ApiException
-          ? error.observedHttpStatus
-          : null;
+      final observedStatus =
+          locationsStatus ??
+          (error is ApiException ? error.observedHttpStatus : null);
       final httpStatus =
           observedStatus != null &&
               observedStatus >= 100 &&
@@ -927,10 +956,7 @@ extension AppDiagnostics on AppController {
     final generation = ++_diagnosticGeneration;
     final account = profile?.userId;
     diagnosticRunning = true;
-    diagnosticMessage = null;
-    diagnosticResults = null;
-    preparedDiagnosticReport = null;
-    _diagnosticSupport = null;
+    _clearDiagnosticPresentation();
     _notifyDiagnosticView();
     try {
       final snapshot = await diagnostics.runChecks();
@@ -1064,9 +1090,7 @@ extension AppDiagnostics on AppController {
     // previous result and require this recollection's generation before adding
     // repair evidence, rather than attaching it to a stale snapshot.
     final previousDiagnosticGeneration = _diagnosticGeneration;
-    diagnosticResults = null;
-    preparedDiagnosticReport = null;
-    _diagnosticSupport = null;
+    _clearDiagnosticPresentation();
     await runUserDiagnostic();
     if (_disposed ||
         sessionEpoch != _session.epoch ||
@@ -1100,6 +1124,10 @@ extension AppDiagnostics on AppController {
     preparedDiagnosticReport = diagnostics.prepareManualReport(
       snapshot: diagnosticResults,
     );
+    if (account != null && preparedDiagnosticReport != null) {
+      _unsentCompleteDiagnosticId = preparedDiagnosticReport!.reportId;
+      _unsentCompleteDiagnosticAccount = account;
+    }
     diagnosticMessage = confirmed
         ? 'La déconnexion et le nettoyage sont confirmés.'
         : 'Le nettoyage reste non confirmé.';
@@ -1107,7 +1135,10 @@ extension AppDiagnostics on AppController {
   }
 
   void _observeDiagnosticEvent(String area, String event, String? code) {
-    if (_disposed || (area != 'openvpn' && area != 'wireguard')) return;
+    if (_disposed ||
+        !const {'openvpn', 'wireguard', 'amneziawg'}.contains(area)) {
+      return;
+    }
     // OpenVPN's generic events are its certificate renewal's steps.
     final renewalStep =
         area == 'openvpn' &&

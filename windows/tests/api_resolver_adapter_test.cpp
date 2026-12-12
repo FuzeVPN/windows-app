@@ -92,8 +92,67 @@ void VirtualDefaults() {
   for (NET_IFINDEX index : {29U, 20U, 25U})
     Add(index, index, {"fec0:0:0:ffff::1", "fec0:0:0:ffff::2", "fec0:0:0:ffff::3"});
 }
+
+void EndpointLookup() {
+  using namespace fuzevpn::bootstrap;
+  Reset();
+  Add(1, 1, {"fd00::53", "10.0.0.1"});
+  Add(2, 2, {"10.0.0.2"});
+  bool ipv4_only = false;
+  const auto servers = Servers(&ipv4_only, true);
+  Check(ipv4_only && servers.size() == 2, "endpoint IPv4 preference limits DNS transport");
+  std::uint64_t clock = 0;
+  bool second_has_ipv4 = true;
+  std::vector<unsigned> questions;
+  std::vector<Address> result;
+  const auto lookup = [&](bool api, bool v4, std::uint64_t limit) {
+    questions.clear();
+    clock = 0;
+    return LookupServers(servers, api ? kHost : "wg.example.test", api, v4, limit,
+        [&] { return clock; }, [](std::uint16_t* id) { *id = 42; return true; },
+        [&](const Server& server, const std::vector<std::uint8_t>& query, bool tcp,
+            std::uint64_t deadline, std::vector<std::uint8_t>* response) {
+          Check(!tcp && deadline <= limit, "endpoint lookup exceeded budget");
+          const auto type = query[query.size() - 3];
+          questions.push_back(server.interface_index * 100 + type);
+          if (type == 1 && (server.interface_index == 1 || !second_has_ipv4)) {
+            clock = deadline;
+            return false;
+          }
+          *response = query;
+          (*response)[2] = 0x81;
+          (*response)[3] = 0x80;
+          (*response)[7] = 1;
+          Put16(response, 0xc00c);
+          Put16(response, type);
+          Put16(response, 1);
+          Put16(response, 0);
+          Put16(response, 60);
+          Put16(response, type == 1 ? 4 : 16);
+          if (type == 1) response->insert(response->end(), {192, 0, 2, 4});
+          else response->insert(response->end(), {0x20, 1, 0xd, 0xb8, 0, 0, 0, 0,
+                                                  0, 0, 0, 0, 0, 0, 0, 1});
+          return true;
+        }, &result);
+  };
+  Check(lookup(false, true, 6000) && questions == std::vector<unsigned>{101, 201} &&
+            result.size() == 1 && !result[0].ipv6 && result[0].bytes[3] == 4,
+        "an IPv6-only first resolver must not hide an IPv4 candidate on the second");
+  Check(lookup(false, false, 6000) && questions == std::vector<unsigned>{101, 128} &&
+            result.size() == 1 && result.front().ipv6,
+        "dual-stack endpoints still accept an AAAA answer from the first resolver");
+  second_has_ipv4 = false;
+  Check(lookup(false, true, 6000) && questions == std::vector<unsigned>{101, 201, 128} &&
+            result.size() == 1 && result.front().ipv6,
+        "AAAA-only diagnostic survives exhausting A queries");
+  Check(!lookup(false, true, 750) && questions == std::vector<unsigned>{101} && result.empty(),
+        "neither the next resolver nor a diagnostic may overrun the connection deadline");
+  Check(!lookup(true, true, 6000) && questions == std::vector<unsigned>{101, 201} && result.empty(),
+        "IPv4-only API bootstrap never asks for AAAA records");
+}
 }
 int main() {
+  EndpointLookup();
   Reset(); VirtualDefaults(); Add(17, 17, {"192.168.1.1", "192.168.1.2"});
   auto servers = Servers();
   Check(servers.size() == 2 && servers[0].interface_index == 17 &&

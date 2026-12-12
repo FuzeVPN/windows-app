@@ -271,6 +271,24 @@ class DiagnosticLog {
       final value = details is Map ? details['win32_error'] : null;
       if (value is int) windowsError = value;
       final nativeStage = details is Map ? details['stage'] : null;
+      if (area == 'amneziawg' &&
+          const {
+            'tunnel_failure',
+            'invalid_configuration',
+            'tunnel_handshake_timeout',
+          }.contains(error.code) &&
+          const {
+            'profile_create',
+            'adapter_create',
+            'addresses_apply',
+            'routes_apply',
+            'tunnel_start',
+            'handshake',
+            'network_check',
+            'postconditions',
+          }.contains(nativeStage)) {
+        stage = nativeStage as String;
+      }
       if (error.code == 'openvpn_connection_failed' &&
           nativeStage == 'openvpn_native_exception') {
         stage = 'openvpn_native_exception';

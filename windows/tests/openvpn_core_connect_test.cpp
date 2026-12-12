@@ -49,6 +49,8 @@ Phase phase = Phase::inactive;
 NetworkProtectionOptions armed;  // options of the live (prepared or promoted) policy
 std::uint64_t tunnel_luid = 0;
 bool prepare_ok = true, promote_ok = true, disable_ok = true;
+bool domain_cleanup_ok = true;
+int domain_stops = 0;
 bool driver_ok = true, restart_required = false;
 int foreign_owner_calls = 0;
 std::atomic<bool> cleanup_ok{true};
@@ -80,6 +82,8 @@ void Reset() {
   armed = {};
   tunnel_luid = 0;
   prepare_ok = promote_ok = disable_ok = driver_ok = true;
+  domain_cleanup_ok = true;
+  domain_stops = 0;
   restart_required = false;
   foreign_owner_calls = 0;
   cleanup_ok = true;
@@ -224,7 +228,11 @@ bool DisableNetworkProtection(NetworkProtectionOwner owner) {
 namespace fuzevpn {
 bool AttachSplitTunnelDomains(const SplitTunnelDomainSession&) { return true; }
 void DetachSplitTunnelDomains(NetworkProtectionOwner) {}
-bool StopSplitTunnelDomains(NetworkProtectionOwner) { return true; }
+bool StopSplitTunnelDomains(NetworkProtectionOwner owner) {
+  fixture::Check(owner == NetworkProtectionOwner::open_vpn, "unexpected resolver owner");
+  ++fixture::domain_stops;
+  return fixture::domain_cleanup_ok;
+}
 }  // namespace fuzevpn
 bool IsTunnelNetworkProtectionActive(NetworkProtectionOwner owner) {
   std::lock_guard<std::mutex> lock(fixture::mutex);
@@ -566,6 +574,23 @@ void TestIpv4OnlyReconnect() {
   CheckNoForeignOwner();
 }
 
+void TestDomainCleanupRetry() {
+  fixture::Reset();
+  fixture::SeedIdentity(false);
+  auto activation = fixture::Activation();
+  activation.protection.split.mode = fuzevpn::SplitTunnelMode::exclude;
+  activation.protection.split.domains = {"example.org"};
+  fixture::expected_split_dns_address = 0x7f412b15;
+  Check(Connect(activation), "a domain split policy reaches the worker");
+  fixture::domain_cleanup_ok = false;
+  Check(!OpenVpnCoreDisconnect() && OpenVpnCoreFailureCode() == "openvpn_cleanup_failed" &&
+            fixture::domain_stops == 1 && fixture::CurrentPhase() == Phase::inactive,
+        "resolver failure is visible without keeping the tunnel policy active");
+  fixture::domain_cleanup_ok = true;
+  Check(OpenVpnCoreDisconnect() && fixture::domain_stops == 2,
+        "the next stop retries the resolver after the engine has stopped");
+}
+
 void TestSplitDomainLoopbackDnsFilter() {
   for (const auto mode : {fuzevpn::SplitTunnelMode::exclude, fuzevpn::SplitTunnelMode::include}) {
     fixture::Reset();
@@ -603,6 +628,7 @@ int main() {
     TestRefusedPromotionKeepsProtection();
     TestSuccessPromotesProtection();
     TestIpv4OnlyReconnect();
+    TestDomainCleanupRetry();
     TestSplitDomainLoopbackDnsFilter();
   }
   std::cout << "Real OpenVPN connect attempt: " << fixture::failures << " failures\n";

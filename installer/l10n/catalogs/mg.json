@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Mila Windows {Architecture} ity installer ity. Fidio ny fonosana mifanaraka amin'ny solosainao.",
   "msi.Rollback": "Tsy maintsy alefa ny famerenan'ny Windows Installer ny toe-javatra teo aloha mba hametrahana na hanesorana an'i FuzeVPN am-pilaminana.",
   "msi.ServiceDisplayName": "FuzeVPN – serivisy VPN",
-  "msi.ServiceDescription": "Ny tonelina WireGuard sy OpenVPN an'ny FuzeVPN ihany no tantaniny.",
+  "msi.ServiceDescription": "Mitantana ny tonelina an'ny FuzeVPN.",
   "native.1": "Tafapetraka i FuzeVPN, saingy tsy nanamafy ny fanombohany indray ny serivisy. Alefaso indray ny fametrahana mba hanamboarana ny fampiharana.",
   "native.2": "Tsy afaka nanamarina ny kinova na ny rafitry ny Windows. Jereo ny diarin'ny fametrahana.",
   "native.3": "Mila Windows 10 na Windows 11 i FuzeVPN.",

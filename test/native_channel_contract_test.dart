@@ -17,6 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/diagnostics_support.dart';
 import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
 
+import 'support/backend_support_vocabulary.dart';
+
 const _contractPath = 'test/fixtures/native_channel_contract.json';
 
 final Map<String, Object?> _contract =
@@ -113,7 +115,8 @@ Set<String> _codeLiterals(String text) =>
 
 /// Error codes a runner source returns to Dart: the first argument of
 /// Error/SetFailure/Fail/Failed (a ternary included), the code argument of
-/// Fail(std::move(result), code), `{code, message}` failure pairs, and
+/// Fail(std::move(result), code) or Fail(failure, code, stage), the
+/// `{code, message}` failure pairs, and
 /// assignments to a `code` variable. With [returns], `return "code";` too
 /// (classifiers and store results).
 Set<String> _nativeErrorCodes(String text, {bool returns = false}) {
@@ -123,7 +126,7 @@ Set<String> _nativeErrorCodes(String text, {bool returns = false}) {
   ).allMatches(text)) {
     final arguments = _arguments(text, call.end);
     final first = arguments.first.trim();
-    if (first.startsWith('std::move(')) {
+    if (first.startsWith('std::move(') || first == 'failure') {
       if (arguments.length > 1) codes.addAll(_codeLiterals(arguments[1]));
     } else {
       codes.addAll(_codeLiterals(first));
@@ -446,8 +449,7 @@ void main() {
       }, 'diagnostics_local.cpp Event()');
     });
 
-    test('the support reader keeps every native event, except local-only '
-        'ones, which it drops without failing', () {
+    test('the native reader and the v1 export respect both vocabularies', () {
       final events = <(String, String)>[
         for (final event in _strings(trace['brokerEvents'])) ('broker', event),
         for (final event in _strings(trace['runtimeEvents']))
@@ -461,16 +463,23 @@ void main() {
         ],
       ];
       for (final (area, event) in events) {
-        final kept = DiagnosticSupport.sanitizeNativeEvent({
+        final raw = {
           'timestamp': '2026-12-05T10:00:00.000Z',
           'area': area,
           'event': event,
-        });
+        };
+        final kept = DiagnosticSupport.sanitizeLocalNativeEvent(raw);
         if (localOnlyEvents.containsKey('$area/$event')) {
           expect(kept, isNull, reason: '$area/$event is local-only');
         } else {
           expect(kept, isNotNull, reason: '$area/$event is dropped by Dart');
           expect(kept!['event'], event);
+        }
+        final exported = DiagnosticSupport.sanitizeNativeEvent(raw);
+        if (backendNativeEvents[area]?.contains(event) == true) {
+          expect(exported, raw, reason: '$area/$event must survive in v1');
+        } else {
+          expect(exported, isNull, reason: '$area/$event is outside v1');
         }
       }
     });
@@ -510,10 +519,15 @@ void main() {
           'code': code,
         });
         expect(kept, isNotNull, reason: 'an event carrying $code survives');
+        expect(
+          backendSupportViolations({'source': 'native', ...kept!}),
+          isEmpty,
+          reason: code,
+        );
         if (localOnly.containsKey(code)) {
-          expect(kept!.containsKey('code'), isFalse, reason: code);
+          expect(kept.containsKey('code'), isFalse, reason: code);
         } else {
-          expect(kept!['code'], reportedAs[code] ?? code, reason: code);
+          expect(kept['code'], reportedAs[code] ?? code, reason: code);
         }
       }
     });

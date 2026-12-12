@@ -384,9 +384,8 @@ inline void ConnectAttempts() {
 // openvpn_core_module.cpp reaches the network protection, the DCO driver and
 // the engine stop of a connection only through CoreProtectionMachine, whose
 // members the binding above has just been tested with.
-inline void ProductionMachineBinding() {
-  std::ifstream source(std::filesystem::path(__FILE__).parent_path() / ".." / "runner" /
-                       "openvpn_core_module.cpp", std::ios::binary);
+inline void ProductionMachineBinding(const std::filesystem::path& module_path) {
+  std::ifstream source(module_path, std::ios::binary);
   const std::string text((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
   Check(!text.empty(), "openvpn_core_module.cpp readable from the test");
   const auto count = [&](const std::string& token, std::size_t from = 0,
@@ -452,11 +451,13 @@ inline void ProductionMachineBinding() {
       "Client::event promotes through the machine behind the CONNECTED gate");
 }
 
-inline void OpenVpnConnectSequenceTests() {
+inline void OpenVpnConnectSequenceTests(const std::filesystem::path& module_path) {
   ConnectAttempts();
-  ProductionMachineBinding();
+  ProductionMachineBinding(module_path);
 }
 
 }  // namespace openvpn_connect_sequence_test
 
-inline void OpenVpnConnectSequenceTests() { openvpn_connect_sequence_test::OpenVpnConnectSequenceTests(); }
+inline void OpenVpnConnectSequenceTests(const std::filesystem::path& module_path) {
+  openvpn_connect_sequence_test::OpenVpnConnectSequenceTests(module_path);
+}

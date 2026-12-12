@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Este instalador requiere Windows {Architecture}. Elige el paquete correspondiente a tu equipo.",
   "msi.Rollback": "La reversión de Windows Installer debe estar habilitada para instalar o desinstalar FuzeVPN de forma segura.",
   "msi.ServiceDisplayName": "FuzeVPN — servicio VPN",
-  "msi.ServiceDescription": "Gestiona únicamente los túneles WireGuard y OpenVPN de FuzeVPN.",
+  "msi.ServiceDescription": "Gestiona los túneles de FuzeVPN.",
   "native.1": "FuzeVPN está instalado, pero su servicio no confirmó el reinicio. Vuelve a ejecutar la instalación para reparar la aplicación.",
   "native.2": "No se pudo verificar la versión o la arquitectura de Windows. Consulta el registro de instalación.",
   "native.3": "FuzeVPN requiere Windows 10 o Windows 11.",

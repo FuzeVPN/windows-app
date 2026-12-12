@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Pemasang ini memerlukan Windows {Architecture}. Pilih pakej yang sesuai dengan komputer anda.",
   "msi.Rollback": "Pemulihan Windows Installer mesti diaktifkan untuk memasang atau menyahpasang FuzeVPN dengan selamat.",
   "msi.ServiceDisplayName": "FuzeVPN — perkhidmatan VPN",
-  "msi.ServiceDescription": "Mengurus hanya terowong WireGuard dan OpenVPN FuzeVPN.",
+  "msi.ServiceDescription": "Mengurus terowong FuzeVPN.",
   "native.1": "FuzeVPN dipasang, tetapi perkhidmatannya tidak mengesahkan pelancaran semula. Jalankan pemasangan semula untuk membaiki aplikasi.",
   "native.2": "Tidak dapat mengesahkan versi atau seni bina Windows. Lihat log pemasangan",
   "native.3": "FuzeVPN memerlukan Windows 10 atau Windows 11.",

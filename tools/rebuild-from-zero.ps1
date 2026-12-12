@@ -6,15 +6,20 @@ param(
   [switch]$Offline,
   [switch]$SkipBootstrap,
   [switch]$SkipTests,
+  [string[]]$DownloadSeeds = @(),
   [ValidateRange(1,16)][int]$Parallel = 6
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'BuildSupport.psm1') -Force
 $projectRoot = Get-FuzeProjectRoot
-$architectures = if ($Architecture -eq 'both') { @('x64','arm64') } else { @($Architecture) }
+$plan = Get-FuzeBuildPlan -Architecture $Architecture
+$architectures = @($plan.Targets.Architecture)
 if (-not $SkipBootstrap) {
-  & (Join-Path $PSScriptRoot 'bootstrap-windows.ps1') -Architecture $Architecture -Offline:$Offline -Parallel $Parallel
+  & (Join-Path $PSScriptRoot 'bootstrap-windows.ps1') -Architecture $plan.BootstrapArchitecture -Offline:$Offline -DownloadSeeds $DownloadSeeds -Parallel $Parallel
+} elseif (-not $SkipTests -and 'x64' -in $architectures) {
+  # Pre-existing SDK caches may predate the offline fork comparison.
+  [void](Get-FuzePinnedDownload -Pin (Get-FuzeDependencyPins).tray_manager_upstream -Offline:$Offline -DownloadSeeds $DownloadSeeds)
 }
 $flutter = Join-Path $projectRoot '.toolchain/flutter/bin/flutter.bat'
 if (-not (Test-Path -LiteralPath $flutter)) { throw 'The pinned Flutter SDK is missing. Run bootstrap-windows.ps1 first.' }
@@ -47,6 +52,8 @@ try {
       $nativeBuild = Join-Path $projectRoot "build/windows/$arch"
       Invoke-FuzeChecked $tools.CMake @('--build',$nativeBuild,'--config','Release',
         '--target','fuzevpn_native_tests','--parallel',"$Parallel")
+      & (Join-Path $PSScriptRoot 'tests/release-inventory-test.ps1') -BuildRoot $nativeBuild
+      & (Join-Path $PSScriptRoot 'build-amneziawg.ps1') -Architecture $arch -Test
       if ($arch -eq 'x64') {
         Invoke-FuzeChecked $tools.CTest @('--test-dir',$nativeBuild,'-C','Release','--output-on-failure','--no-tests=error')
       } else { Write-Host 'ARM64 native fixtures compiled; execute them on an ARM64 Windows test machine.' }

@@ -3,6 +3,7 @@
 #include <msi.h>
 #include <msiquery.h>
 #include <shlobj.h>
+#include <sddl.h>
 #include <objbase.h>
 #include <tlhelp32.h>
 #include <array>
@@ -15,6 +16,8 @@
 #include "language_selection.h"
 #include "platform_detection.h"
 #include "maintenance_state.h"
+#include "startup_command.h"
+#include "driver_restart.h"
 #include "installation_security.h"
 #include "desktop_preference.h"
 #include "protected_data_directories.h"
@@ -22,6 +25,7 @@
 
 namespace {
 namespace localization = fuzevpn::installer::l10n;
+namespace driver_restart = fuzevpn::installer::restart;
 using Message = localization::Message;
 std::wstring Property(MSIHANDLE install, const wchar_t* name) {
   DWORD length = 0;
@@ -95,30 +99,22 @@ const wchar_t* RemovalText(fuzevpn::installer::data::Removal removal) {
   }
   return L"failed";
 }
-// A commit action cannot call MsiSetMode, so RemoveMachineData records that
-// the ovpn-dco removal needs a restart in a volatile HKLM key (only
-// administrators can create it; Windows drops it at the next restart, the
-// moment it stops being true), and ReportUninstallRestart, an immediate
-// action after InstallFinalize, turns it into REBOOTATEND (exit code 3010 with
-// REBOOT=ReallySuppress, so Burn reports the pending restart).
-constexpr wchar_t kUninstallRestartKey[] = L"SOFTWARE\\FuzeVPN-UninstallRestartPending";
-bool RecordUninstallRestart() {
+// Communication between deferred/commit actions and the immediate reporting
+// action uses volatile machine-wide keys, removed automatically on restart.
+bool RecordRestart(const wchar_t* name) {
   HKEY key = nullptr;
-  const LSTATUS status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kUninstallRestartKey, 0, nullptr,
-      REG_OPTION_VOLATILE, KEY_WRITE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
+  const LSTATUS status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, name, 0, nullptr,
+      REG_OPTION_VOLATILE, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
   if (status != ERROR_SUCCESS) return false;
   RegCloseKey(key);
   return true;
 }
-bool ConsumeUninstallRestart() {
+LSTATUS RestartStatus(const wchar_t* name) {
   HKEY key = nullptr;
-  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kUninstallRestartKey, 0,
-                    KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return false;
-  RegCloseKey(key);
-  // Best effort: without administrator rights the volatile key simply
-  // disappears at the restart it announces.
-  RegDeleteKeyExW(HKEY_LOCAL_MACHINE, kUninstallRestartKey, KEY_WOW64_64KEY, 0);
-  return true;
+  const LSTATUS status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, name, 0,
+                                       KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
+  if (key) RegCloseKey(key);
+  return status;
 }
 std::wstring EffectiveTokenDiagnostic() {
   HANDLE token = nullptr;
@@ -235,6 +231,27 @@ bool WaitForApplicationExit(const std::wstring& directory) {
   } while (GetTickCount64() < deadline);
   return false;
 }
+// Create the per-attempt signal before publishing the GUID in the gate. An
+// application started in another session can wait on it but cannot reset it.
+// The last handle closes even if the installer process is interrupted.
+class UiExitRequest {
+ public:
+  explicit UiExitRequest(const std::wstring& transaction) {
+    const auto name = fuzevpn_maintenance::ExitEvent(transaction);
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100000;;;BU)",
+        SDDL_REVISION_1, &descriptor, nullptr)) return;
+    SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
+    event_ = CreateEventW(&security, TRUE, TRUE, name.c_str());
+    LocalFree(descriptor);
+  }
+  ~UiExitRequest() { if (event_) CloseHandle(event_); }
+  UiExitRequest(const UiExitRequest&) = delete;
+  UiExitRequest& operator=(const UiExitRequest&) = delete;
+ private:
+  HANDLE event_ = nullptr;
+};
 struct Transaction { std::wstring token, directory, version; bool restart = false; };
 bool ReadTransaction(MSIHANDLE install, Transaction* transaction) {
   auto data = Property(install, L"CustomActionData");
@@ -328,7 +345,8 @@ extern "C" __declspec(dllexport) UINT __stdcall InitializeMaintenance(MSIHANDLE 
     if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, token, 40)) return ERROR_INSTALL_FAILURE;
     const std::wstring data = std::wstring(token + 1, 36) + L"\n" + directory + L"\n" + version + L"\n" + (removing ? L"0" : L"1") + L"\n" + SelectedCatalog(install).code;
     for (const auto* action : {L"BeginMaintenance", L"CommitMaintenance", L"RollbackMaintenance",
-                               L"PrepareMachineData", L"RemoveMachineData", L"UpgradeDcoDriver"})
+                               L"PrepareMachineData", L"RemoveMachineData", L"RemoveStartupEntry",
+                               L"UpgradeDcoDriver"})
       if (MsiSetPropertyW(install, action, data.c_str()) != ERROR_SUCCESS) return ERROR_INSTALL_FAILURE;
     return ERROR_SUCCESS;
   } catch (...) { return Fail(install, T(install, Message::Native8)); }
@@ -340,6 +358,7 @@ extern "C" __declspec(dllexport) UINT __stdcall BeginMaintenance(MSIHANDLE insta
         (transaction.restart && !VersionAllowed(transaction.directory, transaction.version)))
       return Fail(install, T(install, Message::Native9));
     DWORD error = ERROR_SUCCESS;
+    const UiExitRequest request(transaction.token);
     if (!fuzevpn_maintenance::BeginInstallerMaintenance(transaction.token, transaction.directory, &error)) {
       MSIHANDLE diagnostic = MsiCreateRecord(0);
       if (diagnostic) {
@@ -432,23 +451,6 @@ bool RunningOnWindows11OrNewer() {
   return get_version != nullptr && get_version(&version) == 0 &&
          version.dwMajorVersion >= 10 && version.dwBuildNumber >= 22000;
 }
-// Same volatile marker as windows/runner/openvpn_dco_driver.cpp: the runtime
-// then neither retries the upgrade nor installs the driver before the restart
-// (OpenVPN reports openvpn_driver_restart_required until then).
-constexpr wchar_t kPendingDcoRestartKey[] = L"SOFTWARE\\FuzeVPN\\PendingDcoRestart";
-bool DcoRestartPending() {
-  HKEY key = nullptr;
-  const LSTATUS status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kPendingDcoRestartKey, 0,
-                                       KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
-  if (key) RegCloseKey(key);
-  return status != ERROR_FILE_NOT_FOUND;
-}
-void MarkDcoRestartPending() {
-  HKEY key = nullptr;
-  if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kPendingDcoRestartKey, 0, nullptr, REG_OPTION_VOLATILE,
-                      KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr) == ERROR_SUCCESS)
-    RegCloseKey(key);
-}
 }  // namespace
 
 // Deferred (SYSTEM), every install, repair and upgrade (audit M3): once the
@@ -471,9 +473,14 @@ extern "C" __declspec(dllexport) UINT __stdcall UpgradeDcoDriver(MSIHANDLE insta
         (RunningOnWindows11OrNewer() ? L"win11" : L"win10");
     std::wstring error;
     bool restart = false;
+    const LSTATUS previous = RestartStatus(driver_restart::kRuntime);
     const bool upgraded = fuzevpn::dco::UpgradeOutdatedDevices(directory, &error, &restart,
-                                                               DcoRestartPending());
-    if (restart) MarkDcoRestartPending();
+        previous != ERROR_FILE_NOT_FOUND);
+    const auto recorded = driver_restart::RecordUpgrade(restart, previous, RecordRestart);
+    if (!recorded.runtime_ok)
+      Info(install, L"ovpn-dco upgrade: could not record the runtime restart marker");
+    if (!recorded.installer_ok)
+      Info(install, L"ovpn-dco upgrade: could not record the installer restart marker");
     Info(install, std::wstring(L"ovpn-dco upgrade: ") + (upgraded ? L"current" : L"incomplete") +
         (error.empty() ? std::wstring() : L" (" + error + L")"));
   } catch (...) {
@@ -503,7 +510,7 @@ extern "C" __declspec(dllexport) UINT __stdcall RemoveMachineData(MSIHANDLE inst
     Info(install, std::wstring(L"ovpn-dco cleanup: ") + (dco_removed ? L"complete" : L"incomplete") +
         (dco_error.empty() ? std::wstring() : L" (" + dco_error + L")") +
         (restart ? L"; Windows restart required to finish" : L""));
-    if (restart && !RecordUninstallRestart())
+    if (restart && !RecordRestart(driver_restart::kInstaller))
       Info(install, L"ovpn-dco cleanup: the pending restart could not be recorded");
     data::ScopedBackupPrivileges privileges;
     struct Root { REFKNOWNFOLDERID folder; const wchar_t* name; };
@@ -529,15 +536,39 @@ extern "C" __declspec(dllexport) UINT __stdcall RemoveMachineData(MSIHANDLE inst
   return ERROR_SUCCESS;
 }
 
-// Immediate, after InstallFinalize, explicit full uninstall only: reports the
-// restart RemoveMachineData recorded (see RecordUninstallRestart). Never fails.
-extern "C" __declspec(dllexport) UINT __stdcall ReportUninstallRestart(MSIHANDLE install) {
+// Commit, impersonating the caller. Never enumerate other users' hives or
+// use the service process's cached HKEY_CURRENT_USER.
+extern "C" __declspec(dllexport) UINT __stdcall RemoveStartupEntry(MSIHANDLE install) {
   try {
-    if (ConsumeUninstallRestart()) {
-      Info(install, L"ovpn-dco cleanup: a Windows restart is required to finish");
-      if (MsiSetMode(install, MSIRUNMODE_REBOOTATEND, TRUE) != ERROR_SUCCESS)
-        Info(install, L"ovpn-dco cleanup: the pending restart could not be reported");
+    Transaction transaction;
+    if (!ReadTransaction(install, &transaction) || transaction.restart ||
+        transaction.directory.empty()) return ERROR_SUCCESS;
+    const auto command = fuzevpn_startup::Command(transaction.directory + L"\\fuzevpn_windows.exe");
+    HKEY user = nullptr;
+    LSTATUS status = RegOpenCurrentUser(KEY_READ, &user);
+    if (status == ERROR_SUCCESS) {
+      status = fuzevpn_startup::Remove(user, command);
+      RegCloseKey(user);
     }
+    if (status != ERROR_SUCCESS)
+      Info(install, L"startup cleanup: current user entry left in place (win32=" +
+          std::to_wstring(status) + L")");
+  } catch (...) {
+    Info(install, L"startup cleanup interrupted");
+  }
+  return ERROR_SUCCESS;
+}
+
+// Immediate, after InstallFinalize. With REBOOT=ReallySuppress, a pending
+// driver restart is returned to the caller as 3010, without rebooting here.
+extern "C" __declspec(dllexport) UINT __stdcall ReportDriverRestart(MSIHANDLE install) {
+  try {
+    const auto result = driver_restart::ReportPending(install, RestartStatus, MsiSetMode,
+        [](const wchar_t* name) { RegDeleteKeyExW(HKEY_LOCAL_MACHINE, name, KEY_WOW64_64KEY, 0); });
+    if (result == driver_restart::Report::failed)
+      Info(install, L"ovpn-dco: the pending restart could not be reported");
+    if (result == driver_restart::Report::reported)
+      Info(install, L"ovpn-dco: a Windows restart is required to finish");
   } catch (...) {}
   return ERROR_SUCCESS;
 }

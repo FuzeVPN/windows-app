@@ -4,16 +4,24 @@ part of 'app_shell.dart';
 enum _SettingsCategory { general, connection, privacy, updates }
 
 class _SettingsPage extends StatefulWidget {
-  const _SettingsPage({super.key, required this.controller});
+  const _SettingsPage({
+    super.key,
+    required this.controller,
+    required this.openProtocolSettings,
+  });
 
   final AppController controller;
+  final bool openProtocolSettings;
 
   @override
   State<_SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<_SettingsPage> {
-  _SettingsCategory _category = _SettingsCategory.general;
+  late _SettingsCategory _category = widget.openProtocolSettings
+      ? _SettingsCategory.connection
+      : _SettingsCategory.general;
+  final _panelsKey = GlobalKey();
   final _languageFieldKey = GlobalKey<FormFieldState<AppLanguage>>();
   bool _restoringLanguageSelection = false;
   AppController get controller => widget.controller;
@@ -148,7 +156,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                 value: controller.windowsNotificationsEnabled,
                 onChanged: controller.setWindowsNotifications,
               ),
-              if (controller.experienceSettingsError case final error?)
+              if (controller.settingsPageError case final error?)
                 Padding(
                   padding: const EdgeInsets.all(20),
                   child: Text(
@@ -309,7 +317,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                 value: controller.automaticReconnectEnabled,
                 onChanged: controller.setAutomaticReconnect,
               ),
-              if (controller.experienceSettingsError case final error?)
+              if (controller.settingsPageError case final error?)
                 Padding(
                   padding: const EdgeInsets.all(20),
                   child: Text(
@@ -433,10 +441,13 @@ class _SettingsPageState extends State<_SettingsPage> {
             ],
           ],
         );
-        final scrollingPanels = SingleChildScrollView(
-          key: ValueKey('settings-content-${_category.name}'),
-          padding: const EdgeInsets.only(bottom: 24),
-          child: panelList,
+        final scrollingPanels = KeyedSubtree(
+          key: _panelsKey,
+          child: SingleChildScrollView(
+            key: ValueKey('settings-content-${_category.name}'),
+            padding: const EdgeInsets.only(bottom: 24),
+            child: panelList,
+          ),
         );
         return Padding(
           padding: EdgeInsets.fromLTRB(
@@ -729,6 +740,9 @@ class _SettingsSegmentedControl<T> extends StatelessWidget {
       painter.dispose();
       final vertical = constraints.maxWidth < segmentWidth * segments.length;
       return SegmentedButton<T>(
+        // Flutter caches the expansion mode on the render object. A vertical
+        // control inside the scroll view must not keep horizontal expansion.
+        key: ValueKey(vertical),
         emptySelectionAllowed: selected.isEmpty,
         showSelectedIcon: showSelectedIcon,
         direction: vertical ? Axis.vertical : Axis.horizontal,

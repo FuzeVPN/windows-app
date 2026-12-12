@@ -13,8 +13,7 @@ extension LocationMigrationFlow on AppController {
     if (target == null) return;
     final sourceProtocol = activeProtocol;
     final targetProtocol = _protocolForLocation(target);
-    if (currentDeviceHasAmneziaWgProfile &&
-        (realDeviceLocation?.id ?? tunnelLocationId) != target.id) {
+    if (locationLockedByAmneziaWg(target)) {
       pendingTargetLocation = null;
       _transitionConnection(
         operationId,
@@ -69,7 +68,10 @@ extension LocationMigrationFlow on AppController {
       if (!_transitionConnection(operationId, VpnStatus.preparing)) return;
       await _startDeviceConnection(
         identityWasReset: false,
-        forcedProtocol: targetProtocol,
+        // Let the regular connection path perform its automatic fallback.
+        forcedProtocol: protocolPreference == VpnProtocolPreference.automatic
+            ? null
+            : targetProtocol,
         operationId: operationId,
       );
     } catch (_) {
@@ -157,6 +159,8 @@ extension LocationMigrationFlow on AppController {
     VpnProtocol? destinationProtocol,
   }) async {
     final target = pendingTargetLocation;
+    final sessionEpoch = _session.epoch;
+    final migrationEpoch = _migration.epoch;
     final token = await _safe(_accessToken());
     final activeProfile = profile;
     final deviceId = currentDeviceId;
@@ -174,6 +178,23 @@ extension LocationMigrationFlow on AppController {
       return;
     }
 
+    bool sameMove() =>
+        _isCurrentSession(sessionEpoch, activeProfile.userId) &&
+        currentDeviceId == deviceId &&
+        _migration.epoch == migrationEpoch;
+    if (!sameMove() || !_acceptConnectionOperation(operationId)) return;
+    if (locationLockedByAmneziaWg(target)) {
+      pendingTargetLocation = null;
+      _transitionConnection(
+        operationId,
+        activeProtocol == null ? VpnStatus.error : VpnStatus.connected,
+      );
+      errorMessage = AppController._amneziaWgLocationLockedMessage;
+      _notify();
+      return;
+    }
+    _migration.resumeMarkerMissing = false;
+    _migration.restoredProtocols = const {};
     locationMigrationError = null;
     locationMigrationMessage = 'Changement de serveur…';
     try {
@@ -193,7 +214,7 @@ extension LocationMigrationFlow on AppController {
           return;
         }
       }
-      if (!_acceptConnectionOperation(operationId)) return;
+      if (!sameMove() || !_acceptConnectionOperation(operationId)) return;
       _notify();
       _deviceRegistry.invalidateSnapshots();
       final migration = await _api.startLocationMigration(
@@ -201,11 +222,19 @@ extension LocationMigrationFlow on AppController {
         deviceId: deviceId,
         locationId: target.id,
       );
-      if (!_acceptConnectionOperation(operationId)) return;
-      _migration.reconnectProtocol =
-          destinationProtocol ??
-          reconnectProtocol ??
-          (connectWhenReady ? VpnProtocol.openVpn : null);
+      // Stopping the tunnel does not roll back a POST accepted by the
+      // server. Keep its marker for this account and device, but never
+      // restore the cancelled connection intent.
+      if (!sameMove()) return;
+      if (migration.deviceId != deviceId ||
+          migration.targetLocationId != target.id) {
+        throw const FormatException('Migration d’emplacement invalide.');
+      }
+      _migration.reconnectProtocol = _acceptConnectionOperation(operationId)
+          ? destinationProtocol ??
+                reconnectProtocol ??
+                (connectWhenReady ? VpnProtocol.openVpn : null)
+          : null;
       _migration.pollingStartedAt = _now();
       var resumeMarkerSaved = true;
       try {
@@ -215,6 +244,7 @@ extension LocationMigrationFlow on AppController {
             deviceId: migration.deviceId,
             targetLocationId: migration.targetLocationId,
             userId: activeProfile.userId,
+            targetProtocols: target.supportedProtocols,
           ),
         );
       } catch (_) {
@@ -222,11 +252,9 @@ extension LocationMigrationFlow on AppController {
         // memory instead of incorrectly claiming that it never started.
         resumeMarkerSaved = false;
       }
+      if (!sameMove()) return;
+      _migration.resumeMarkerMissing = !resumeMarkerSaved;
       await _acceptLocationMigration(migration, operationId: operationId);
-      if (!resumeMarkerSaved && isLocationMigrationActive) {
-        locationMigrationError = 'Le changement a bien démarré, mais sa reprise locale n’a pas pu être enregistrée. Laissez l’application ouverte jusqu’à la fin.';
-        _notify();
-      }
     } on ApiException catch (error) {
       if (!_acceptConnectionOperation(operationId)) return;
       await _handleLocationMigrationError(error);
@@ -284,7 +312,11 @@ extension LocationMigrationFlow on AppController {
     final target = locations
         .where((item) => item.id == marker.targetLocationId)
         .firstOrNull;
-    pendingTargetLocation = target;
+    _migration.restoredProtocols = marker.targetProtocols;
+    pendingTargetLocation = target ??
+        (pendingTargetLocation?.id == marker.targetLocationId
+            ? pendingTargetLocation
+            : null);
     try {
       final migration = await _api.getLocationMigration(
         token: token,
@@ -294,6 +326,11 @@ extension LocationMigrationFlow on AppController {
       if (!_isCurrentSession(sessionEpoch, activeProfile.userId) ||
           epoch != _migration.epoch) {
         return;
+      }
+      if (migration.migrationId != marker.migrationId ||
+          migration.targetLocationId != marker.targetLocationId ||
+          migration.deviceId != marker.deviceId) {
+        throw const FormatException('Migration d’emplacement invalide.');
       }
       await _acceptLocationMigration(migration, operationId: operationId);
     } on ApiException catch (error) {
@@ -319,40 +356,52 @@ extension LocationMigrationFlow on AppController {
   }) async {
     if (_disposed ||
         _session.isSigningOut ||
-        (operationId != null && !_acceptConnectionOperation(operationId))) {
+        migration.deviceId != currentDeviceId) {
       return;
     }
+    final cancelled =
+        operationId != null && !_acceptConnectionOperation(operationId);
+    if (cancelled) _migration.reconnectProtocol = null;
     final sessionEpoch = _session.epoch;
     final userId = profile?.userId;
     _deviceRegistry.invalidateSnapshots();
     locationMigration = migration;
-    pendingTargetLocation =
-        locations
-            .where((item) => item.id == migration.targetLocationId)
-            .firstOrNull ??
-        pendingTargetLocation;
+    final advertised = locations
+        .where((item) => item.id == migration.targetLocationId)
+        .firstOrNull;
+    if (advertised?.protocolsAdvertised == true ||
+        pendingTargetLocation?.id != migration.targetLocationId) {
+      pendingTargetLocation = advertised;
+    }
     locationMigrationError = null;
     switch (migration.status) {
       case LocationMigrationStatus.draining:
-        locationMigrationMessage =
-            'Retrait de l’accès à ${_locationName(migration.sourceLocationId)}…';
+        final source = _locationName(migration.sourceLocationId);
+        locationMigrationMessage = source.isEmpty
+            ? 'Retrait de l’accès au serveur VPN…'
+            : 'Retrait de l’accès à $source…';
         _scheduleLocationMigrationPoll(migration.retryAfterSeconds);
         break;
       case LocationMigrationStatus.activating:
-        locationMigrationMessage =
-            'Activation sur ${_locationName(migration.targetLocationId)}…';
+        final destination = _locationName(migration.targetLocationId);
+        locationMigrationMessage = destination.isEmpty
+            ? 'Activation sur le serveur VPN…'
+            : 'Activation sur $destination…';
         _scheduleLocationMigrationPoll(migration.retryAfterSeconds);
         break;
       case LocationMigrationStatus.ready:
-        await _finishLocationMigration(migration, operationId: operationId);
+        if (cancelled) {
+          // A stop waits for its command. Finalize after this command exits.
+          _scheduleLocationMigrationPoll(1);
+        } else {
+          await _finishLocationMigration(migration, operationId: operationId);
+        }
         break;
       case LocationMigrationStatus.blocked:
-        _migration.cancelPolling();
-        locationMigrationMessage = null;
-        locationMigrationError = 'Le changement de serveur nécessite une intervention. Réessayez plus tard ou contactez l’assistance.';
-        // A blocked migration no longer refuses connections, and reconnects
-        // nothing on its own.
-        _noteLocationMigrationEndedWithoutReconnect();
+        _migration.cancelScheduledPoll();
+        await _reconcileMissingLocationMigration(
+          message: 'Le changement de serveur nécessite une intervention. Réessayez plus tard ou contactez l’assistance.',
+        );
         break;
     }
     if (_isCurrentSession(sessionEpoch, userId)) _notify();
@@ -362,8 +411,8 @@ extension LocationMigrationFlow on AppController {
       locations
           .where((item) => item.id == locationId)
           .firstOrNull
-          ?.displayName ??
-      'le serveur VPN';
+          ?.displayName.trim() ??
+      '';
 
   /// Polls the server's migration until it ends (see
   /// [LocationMigrationTracker.schedulePoll]).
@@ -398,8 +447,9 @@ extension LocationMigrationFlow on AppController {
         _scheduleLocationMigrationPoll(5);
         return;
       }
-      if (migration.status == LocationMigrationStatus.ready) {
-        await _finishLocationMigration(migration);
+      if (migration.status == LocationMigrationStatus.ready ||
+          migration.status == LocationMigrationStatus.blocked) {
+        await _acceptLocationMigration(migration);
         return;
       }
       final update = await _api.getLocationMigration(
@@ -410,6 +460,11 @@ extension LocationMigrationFlow on AppController {
       if (epoch != _migration.epoch ||
           !_isCurrentSession(sessionEpoch, userId)) {
         return;
+      }
+      if (update.migrationId != migration.migrationId ||
+          update.targetLocationId != migration.targetLocationId ||
+          update.deviceId != migration.deviceId) {
+        throw const FormatException('Migration d’emplacement invalide.');
       }
       await _acceptLocationMigration(update);
     } on ApiException catch (error) {
@@ -432,6 +487,37 @@ extension LocationMigrationFlow on AppController {
         _notify();
       }
     }
+  }
+
+  /// An authenticated device can carry just a location name. Prefer explicit
+  /// capabilities to its legacy WireGuard default, never to an explicit
+  /// withdrawal. A stored list is usable only for this marker's destination.
+  Location? _readyLocation(String targetId) {
+    final listed = locations.where((item) => item.id == targetId).firstOrNull;
+    final device = _deviceRegistry.current?.location;
+    final confirmed = device?.id == targetId ? device : null;
+    final pending = pendingTargetLocation?.id == targetId
+        ? pendingTargetLocation
+        : null;
+    if (confirmed != null &&
+        confirmed.protocolsAdvertised &&
+        !confirmed.supportedProtocols.contains(VpnProtocol.openVpn)) {
+      return confirmed;
+    }
+    if (listed != null && listed.protocolsAdvertised) return listed;
+    if (confirmed != null && confirmed.protocolsAdvertised) return confirmed;
+    if (pending != null && pending.protocolsAdvertised) return pending;
+    final target = confirmed ?? listed ?? pending;
+    if (target == null || _migration.restoredProtocols.isEmpty) return target;
+    return Location(
+      id: target.id,
+      city: target.city,
+      countryCode: target.countryCode,
+      displayName: target.displayName,
+      supportedProtocols: _migration.restoredProtocols,
+      supportedIpFamilies: target.supportedIpFamilies,
+      p2pAllowed: target.p2pAllowed,
+    );
   }
 
   Future<void> _finishLocationMigration(
@@ -491,16 +577,7 @@ extension LocationMigrationFlow on AppController {
       if (!stillCurrent()) return;
       // A ready migration belongs to this device even if its destination has
       // since filled up and disappeared from the public discovery catalogue.
-      final target =
-          locations
-              .where((item) => item.id == migration.targetLocationId)
-              .firstOrNull ??
-          (_deviceRegistry.current?.location?.id == migration.targetLocationId
-              ? _deviceRegistry.current?.location
-              : null) ??
-          (pendingTargetLocation?.id == migration.targetLocationId
-              ? pendingTargetLocation
-              : null);
+      final target = _readyLocation(migration.targetLocationId);
       if (!devicesReachable || target == null) {
         throw StateError('La destination ne peut pas être confirmée.');
       }
@@ -520,14 +597,10 @@ extension LocationMigrationFlow on AppController {
       _scheduleLocationMigrationPoll(2);
       return;
     }
-    _migration.cancelPolling();
-    locationMigration = null;
-    pendingTargetLocation = null;
-    locationMigrationError = null;
+    final reconnectProtocol = _migration.reconnectProtocol;
+    _migration.clear();
     locationMigrationMessage =
         'Serveur modifié. Vous pouvez maintenant vous connecter.';
-    final reconnectProtocol = _migration.reconnectProtocol;
-    _migration.reconnectProtocol = null;
     if (reconnectProtocol != null && profile != null) {
       vpnProtocol = reconnectProtocol;
       if (!_transitionConnection(operationId, VpnStatus.preparing)) return;
@@ -633,7 +706,7 @@ extension LocationMigrationFlow on AppController {
       // missing migration, where the device now is; an unreachable list
       // keeps the migration and follows it again.
       await _reconcileMissingLocationMigration(
-        message: locationMigrationError!,
+        message: _migration.error!,
       );
       return;
     }
@@ -649,6 +722,31 @@ extension LocationMigrationFlow on AppController {
   Future<void> _reconcileMissingLocationMigration({
     String message = 'Le changement de serveur ne peut pas être poursuivi. Actualisez les emplacements puis réessayez.',
   }) async {
+    // A delayed terminal response runs outside the connection command that
+    // prepared IPv4-only mode. Serialize its cleanup through the same command
+    // finalizer. A live tunnel, a kill switch and any new owner keep priority.
+    if (_connectionCommand == null &&
+        _migration.reconnectProtocol != null &&
+        _retainedProtectionProtocol != null &&
+        activeProtocol == null &&
+        ipv4OnlyEnabled &&
+        !killSwitchEnabled) {
+      final epoch = _migration.epoch;
+      var started = false;
+      await _runConnectionCommand((_) async {
+        started = true;
+        await _reconcileMigrationDevice(message);
+      }, initialState: vpnStatus);
+      if (!started && !_disposed && _migration.epoch == epoch) {
+        _scheduleLocationMigrationPoll(2);
+      }
+      return;
+    }
+    await _reconcileMigrationDevice(message);
+  }
+
+  Future<void> _reconcileMigrationDevice(String message) async {
+    _migration.reconnectProtocol = null;
     final sessionEpoch = _session.epoch;
     final userId = profile?.userId;
     final deviceId = currentDeviceId;
@@ -673,12 +771,11 @@ extension LocationMigrationFlow on AppController {
     }
     // Until the server's answer is reconciled, the migration is kept and,
     // since it refuses connections, followed again: never left blocking
-    // without any poll. Reconciliation never releases protection or
+    // without any poll. Reconciliation never releases the kill switch or
     // reconnects.
     void retryLater() {
       if (!_isCurrentSession(sessionEpoch, userId) ||
-          migrationEpoch != _migration.epoch ||
-          locationMigration == null) {
+          migrationEpoch != _migration.epoch) {
         return;
       }
       _scheduleLocationMigrationPoll(LocationMigrationTracker.slowPollSeconds);

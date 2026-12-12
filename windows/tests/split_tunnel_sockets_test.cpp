@@ -211,10 +211,8 @@ void StopWhileServingClient() {
 }
 
 // The resolver opens every socket through the checked helper.
-void ResolverUsesTheHelper() {
-  std::ifstream source(std::filesystem::path(__FILE__).parent_path() / ".." / "runner" /
-                           "split_tunnel_domains.cpp",
-                       std::ios::binary);
+void ResolverUsesTheHelper(const std::filesystem::path& resolver_path) {
+  std::ifstream source(resolver_path, std::ios::binary);
   Require(source.good(), "split_tunnel_domains.cpp not found");
   const std::string text((std::istreambuf_iterator<char>(source)),
                          std::istreambuf_iterator<char>());
@@ -230,14 +228,15 @@ void ResolverUsesTheHelper() {
 }
 }  // namespace
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
+  Require(argc == 2, "expected path to split_tunnel_domains.cpp");
   WSADATA data{};
   Require(WSAStartup(MAKEWORD(2, 2), &data) == 0, "Winsock unavailable");
   AnswerWhileListening();
   StopWhileListeningUdp();
   StopWhileAccepting();
   StopWhileServingClient();
-  ResolverUsesTheHelper();
+  ResolverUsesTheHelper(argv[1]);
   WSACleanup();
   if (failed) return EXIT_FAILURE;
   std::cout << "split tunnel socket tests passed\n";

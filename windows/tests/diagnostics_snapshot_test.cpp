@@ -208,6 +208,33 @@ void EncodingChecks() {
   Check(Text(Child(encoded, "windows"), "last_error") == "unknown_error", "raw error cannot escape encoder");
   Check(!Has(Child(encoded, "snapshot"), "traffic_blocked"), "filter presence never claims traffic result");
   Check(!Has(Child(encoded, "snapshot"), "bytes_sent"), "missing bytes not fabricated zero");
+  struct Transport {
+    struct Counters { std::int64_t bytesIn, bytesOut; };
+    Counters counters;
+    Counters transport_stats() const { return counters; }
+  };
+  std::uint64_t received = 0, sent = 0;
+  Check(!ReadOpenVpnTraffic(Transport{{-1, 150}}, &received, &sent), "negative counters unavailable");
+  Check(ReadOpenVpnTraffic(Transport{{3400, 150}}, &received, &sent), "live DCO counters read");
+  source.openvpn.bytes_sent = sent;
+  source.openvpn.bytes_received = received;
+  encoded = EncodeSnapshot(source);
+  Check(std::get<std::int64_t>(Child(encoded, "snapshot").at(Value("bytes_sent"))) == 150 &&
+        std::get<std::int64_t>(Child(encoded, "snapshot").at(Value("bytes_received"))) == 3400,
+        "OpenVPN report and UI agree on traffic and direction");
+  RuntimeObservation family;
+  family.present = true; family.owned = true; family.protection_known = true;
+  family.wireguard_protection = {true, true, NetworkProtectionStatus::Phase::tunnel};
+  family.wireguard.available = family.wireguard.connected = true;
+  Check(Text(Child(EncodeSnapshot(family), "runtime"), "protocol") == "wireguard",
+        "classic WireGuard is identified");
+  family.wireguard.amneziawg = true;
+  family.wireguard.bytes_received = 2300;
+  encoded = EncodeSnapshot(family);
+  Check(Text(Child(encoded, "runtime"), "protocol") == "unknown" &&
+        CheckResultOf(encoded, "tunnel_connection") == "passed" &&
+        std::get<std::int64_t>(Child(encoded, "snapshot").at(Value("bytes_received"))) == 2300,
+        "a successful AmneziaWG connection is not a failed classic WireGuard attempt");
   // The Dart-only openvpn_client_certificate_rejected is not a report code.
   source.openvpn.first_error = "openvpn_certificate_expired";
   source.openvpn.last_error = "openvpn_client_certificate_rejected";

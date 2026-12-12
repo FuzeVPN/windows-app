@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
+
 import 'package:flutter/services.dart';
+
 import 'diagnostics_support.dart';
 
 /// Bounded, read-only native observations. This method never starts a runtime,
 /// elevates, sends probes, reconnects or repairs the VPN.
 class DiagnosticsBridge {
   static const _channel = MethodChannel('com.fuzevpn/windows_diagnostics');
+  static int _localCollection = 0;
 
   /// Collects service status and the sanitized native trace directly in the
   /// GUI process, including when its privileged broker cannot be contacted.
   Future<Map<String, Object?>> collectLocalDiagnostics() async {
+    // One id for every poll of this collection. A worker can finish after
+    // our deadline, but its result must never satisfy the next request.
+    final id = _localCollection = _localCollection % 0x7fffffff + 1;
     for (var attempt = 0; attempt < 40; attempt++) {
       final value = await _channel.invokeMapMethod<Object?, Object?>(
         'collectLocalDiagnostics',
+        id,
       );
       if (value == null) {
         throw const FormatException('Complete native diagnostics unavailable.');

@@ -92,6 +92,12 @@ enum class TunnelFailure {
   kServiceFailure,
   kNetworkProtectionFailure,
   kHandshakeFailure,
+  kAwgConfiguration,
+  kAwgAdapterCreate,
+  kAwgAdapterConfig,
+  kAwgOuterRoute,
+  kAwgProbe,
+  kAwgCounters,
   kEndpointResolutionFailure,
   kIpv4Unavailable,
   // An identity reset was refused because a tunnel, a reconnectable session
@@ -148,11 +154,13 @@ std::uint64_t diagnostic_connected_at = 0;
 std::uint64_t diagnostic_observed_at = 0;
 bool diagnostic_stop_failed = false;
 bool diagnostic_attempt_failed = false;
+bool diagnostic_amneziawg = false;
 std::uint64_t diagnostic_generation = 0;
 
-void RecordDiagnosticFailure() noexcept {
+void RecordDiagnosticFailure(bool amneziawg) noexcept {
   try {
     diagnostic_user = ProtectedStoreUserId();
+    diagnostic_amneziawg = amneziawg;
     diagnostic_attempt_failed = true;
     diagnostic_observed_at = GetTickCount64();
   } catch (...) {}
@@ -1336,6 +1344,38 @@ std::optional<std::filesystem::path> AmneziaWgExecutable() {
   return helper;
 }
 
+TunnelFailure AmneziaWgFailure(const fuzevpn_awg::State& state, bool cancelled,
+                              std::uint64_t started_at, std::uint64_t now) {
+  if (cancelled) return TunnelFailure::kConnectionCancelled;
+  using Error = fuzevpn_awg::EngineError;
+  switch (state.error) {
+    case Error::configuration: return TunnelFailure::kAwgConfiguration;
+    case Error::adapter_create: return TunnelFailure::kAwgAdapterCreate;
+    case Error::adapter_config: return TunnelFailure::kAwgAdapterConfig;
+    case Error::outer_route: return TunnelFailure::kAwgOuterRoute;
+    case Error::engine: return TunnelFailure::kServiceFailure;
+    case Error::none: break;
+  }
+  if (state.failed || !state.luid || !state.observed_at) return TunnelFailure::kServiceFailure;
+  if (!state.stats.handshake || state.stats.handshake < started_at || state.stats.handshake > now + 1)
+    return TunnelFailure::kHandshakeFailure;
+  return state.probe ? TunnelFailure::kAwgCounters : TunnelFailure::kAwgProbe;
+}
+
+const char* AmneziaWgFailureStage(TunnelFailure failure) {
+  switch (failure) {
+    case TunnelFailure::kAwgConfiguration: return "profile_create";
+    case TunnelFailure::kAwgAdapterCreate: return "adapter_create";
+    case TunnelFailure::kAwgAdapterConfig: return "addresses_apply";
+    case TunnelFailure::kAwgOuterRoute: return "routes_apply";
+    case TunnelFailure::kServiceFailure: return "tunnel_start";
+    case TunnelFailure::kHandshakeFailure: return "handshake";
+    case TunnelFailure::kAwgProbe: return "network_check";
+    case TunnelFailure::kAwgCounters: return "postconditions";
+    default: return nullptr;
+  }
+}
+
 bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
                       const NetworkProtectionOptions& protection,
                       const std::string& private_key,
@@ -1447,12 +1487,35 @@ bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
         return fail(TunnelFailure::kNetworkProtectionFailure);
       amneziawg_authenticated = true;
       amneziawg_peer_health.Observe(state.stats, GetTickCount64());
+      // This engine reports its own counters and uses FuzeAWG, not the
+      // classic WireGuard service or the peer from a previous connection.
+      diagnostic_network.reset();
+      diagnostic_user.clear();
+      diagnostic_amneziawg = true;
+      diagnostic_connected_at = diagnostic_observed_at = GetTickCount64();
+      diagnostic_stop_failed = diagnostic_attempt_failed = false;
+      try {
+        diagnostic_user = ProtectedStoreUserId();
+        NET_LUID luid{}; luid.Value = promoted_luid;
+        NET_IFINDEX index = 0;
+        if (ConvertInterfaceLuidToIndex(&luid, &index) == NO_ERROR) {
+          fuzevpn_diagnostics::NetworkExpectation expected{
+              promoted_luid, index, {configuration.address}, {"0.0.0.0/0"}, configuration.dns, {}};
+          if (dual_stack) {
+            expected.addresses.push_back(configuration.address_ipv6);
+            expected.routes.emplace_back("::/0");
+          }
+          diagnostic_network = std::move(expected);
+        }
+      } catch (...) { diagnostic_network.reset(); }
       return true;
     }
     fuzevpn_cancel::WaitUnlessConnectCancelled(100);
   }
-  return fail(fuzevpn_cancel::ConnectCancellationRequested() ?
-      TunnelFailure::kConnectionCancelled : TunnelFailure::kHandshakeFailure);
+  const auto final_state = amneziawg_process->FailureSnapshot();
+  return fail(AmneziaWgFailure(final_state, fuzevpn_cancel::ConnectCancellationRequested(),
+      static_cast<std::uint64_t>(started_at),
+      static_cast<std::uint64_t>(fuzevpn_authz::CurrentUnixSeconds())));
 }
 
 bool ConnectTunnel(const TunnelConfiguration& configuration,
@@ -1536,7 +1599,8 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
       [&](const std::string& host, std::vector<std::string>* addresses) {
         // The bounded (6 s) lookup is not started for a cancelled connect.
         if (fuzevpn_cancel::ConnectCancellationRequested()) return false;
-        return ResolveWireGuardEndpointAddresses(host, connection_deadline, addresses) &&
+        return ResolveWireGuardEndpointAddresses(host, connection_deadline,
+                                                 configuration.protection.ipv4_only, addresses) &&
                !fuzevpn_cancel::ConnectCancellationRequested();
       }, &numeric_endpoints, configuration.protection.ipv4_only);
   if (endpoint_result != fuzevpn::WireGuardEndpointResult::ready) {
@@ -1681,6 +1745,7 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
           return finish(Outcome::failed);
         }
         active_peer.Activate(configuration.server_public_key, stats, GetTickCount64());
+        diagnostic_amneziawg = false;
         // Keep only the native expectations needed for a later passive check.
         // Diagnostic allocations never alter whether the tunnel connected.
         try {
@@ -2069,9 +2134,15 @@ std::pair<const char*, const char*> PublicFailure(TunnelFailure failure) {
     case TunnelFailure::kPermissionDenied:
       return {"permission_denied",
               "Windows doit autoriser FuzeVPN à configurer le tunnel VPN."};
+    case TunnelFailure::kAwgConfiguration:
     case TunnelFailure::kInvalidConfiguration:
       return {"invalid_configuration",
               "La configuration reçue du service VPN est invalide."};
+    case TunnelFailure::kAwgAdapterCreate:
+    case TunnelFailure::kAwgAdapterConfig:
+    case TunnelFailure::kAwgOuterRoute:
+    case TunnelFailure::kAwgProbe:
+    case TunnelFailure::kAwgCounters:
     case TunnelFailure::kServiceFailure:
       return {"tunnel_failure",
               "Le tunnel VPN n’a pas pu être démarré."};
@@ -2103,9 +2174,15 @@ std::pair<const char*, const char*> PublicFailure(TunnelFailure failure) {
 
 void ReportConnectFailure(flutter::MethodResult<flutter::EncodableValue>* result,
                           TunnelFailure failure,
-                          const fuzevpn_installation::RuntimeStorageFailure& storage) {
-  RecordDiagnosticFailure();
+                          const fuzevpn_installation::RuntimeStorageFailure& storage,
+                          bool amneziawg = false) {
+  RecordDiagnosticFailure(amneziawg);
   const auto [code, message] = PublicFailure(failure);
+  if (const auto* stage = amneziawg ? AmneziaWgFailureStage(failure) : nullptr) {
+    result->Error(code, message, flutter::EncodableValue(flutter::EncodableMap{
+        {flutter::EncodableValue("stage"), flutter::EncodableValue(stage)}}));
+    return;
+  }
   if (failure == TunnelFailure::kNetworkProtectionFailure) {
     result->Error(code, message, NetworkProtectionFailureDetails());
     return;
@@ -2152,6 +2229,36 @@ fuzevpn_diagnostics::EngineObservation WireGuardDiagnostics(const std::string& u
   out.generation = generation;
   out.observation_tick = diagnostic_observed_at;
   out.attempt_failed = diagnostic_attempt_failed;
+  if (amneziawg_process || (diagnostic_amneziawg && peer.public_key().empty())) {
+    out.amneziawg = true;
+    out.available = true;
+    out.cleanup_eligible = stop_failed;
+    out.cleanup_state = stop_failed ? "failed" : amneziawg_process ? "not_requested" : "completed";
+    if (!amneziawg_authenticated || !amneziawg_process || !amneziawg_process->Running()) return out;
+    const auto state = amneziawg_process->Snapshot();
+    const auto tick = GetTickCount64();
+    if (state.failed || !state.observed_at || tick - state.observed_at > 5000) return {};
+    auto health = amneziawg_peer_health;
+    out.connected = health.Observe(state.stats, tick);
+    out.freshness_ms = tick - state.observed_at;
+    out.bytes_sent = state.stats.tx;
+    out.bytes_received = state.stats.rx;
+    // The Go engine supplies Unix seconds, the classic driver FILETIME.
+    const auto now = static_cast<std::uint64_t>(fuzevpn_authz::CurrentUnixSeconds());
+    if (state.stats.handshake && now >= state.stats.handshake &&
+        now - state.stats.handshake <= kMaximumDurationMs / 1000)
+      out.handshake_age_ms = (now - state.stats.handshake) * 1000;
+    if (out.connected) {
+      out.phase = "completed";
+      out.connection_duration_ms = BoundedAge(tick, connected_at);
+    }
+    lock.unlock();
+    if (out.connected && observe_owned_network && expected)
+      out.network = ReadNetworkObservation(*expected);
+    if (!lock.try_lock() || diagnostic_generation != generation ||
+        !amneziawg_process || !amneziawg_process->Running()) return {};
+    return out;
+  }
   lock.unlock();
   const auto service = QueryServiceState();
   if (!service) return out;
@@ -2189,7 +2296,9 @@ fuzevpn_diagnostics::EngineObservation WireGuardDiagnostics(const std::string& u
 bool WireGuardDiagnosticsCurrent(const std::string& user, const fuzevpn_diagnostics::EngineObservation& out) {
   if (!out.available) return true;
   std::unique_lock<std::mutex> lock(tunnel_mutex, std::try_to_lock);
-  return lock.owns_lock() && diagnostic_user == user && diagnostic_generation == out.generation;
+  return lock.owns_lock() && diagnostic_user == user && diagnostic_generation == out.generation &&
+      (!out.amneziawg || !out.connected ||
+       (amneziawg_authenticated && amneziawg_process && amneziawg_process->Running()));
 }
 
 void HandleWireGuardPrivilegedCall(
@@ -2397,7 +2506,7 @@ void HandleWireGuardPrivilegedCall(
         result->Success();
       }
     } else {
-      ReportConnectFailure(result, failure, {});
+      ReportConnectFailure(result, failure, {}, true);
     }
     return;
   }

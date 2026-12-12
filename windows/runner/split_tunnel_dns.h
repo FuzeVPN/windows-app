@@ -282,6 +282,31 @@ inline bool ParseResponse(const std::uint8_t* message, std::size_t size, std::ui
   return true;
 }
 
+// Try only the configured tunnel resolvers, sharing one deadline. SERVFAIL
+// is transient. A definitive negative answer (NXDOMAIN, NODATA) or an
+// explicit refusal is returned unchanged. TC retries on that server via TCP.
+template <typename Server, typename Clock, typename TransactionId, typename Exchange>
+bool ForwardQuestion(const std::vector<Server>& servers, std::vector<std::uint8_t> query,
+                     const Question& question, std::uint64_t deadline, Clock now,
+                     TransactionId transaction_id, Exchange exchange,
+                     std::vector<std::uint8_t>* reply, Answer* answer) {
+  if (!reply || !answer || query.size() < kHeaderSize) return false;
+  for (const auto& server : servers) {
+    std::uint16_t id = 0;
+    if (now() >= deadline || !transaction_id(&id)) break;
+    Write16(query.data(), id);
+    for (bool tcp : {false, true}) {
+      if (now() >= deadline ||
+          !exchange(server, query, id, tcp, deadline, reply) ||
+          !ParseResponse(reply->data(), reply->size(), id, question, answer)) break;
+      if (answer->truncated) continue;
+      if (answer->rcode == kRcodeServerFailure) break;
+      return true;
+    }
+  }
+  return false;
+}
+
 // A reply carrying only the client's question: SERVFAIL, REFUSED, or an
 // empty NOERROR answer. With `truncated`, it asks the client to retry over TCP.
 inline std::vector<std::uint8_t> BuildReply(const std::uint8_t* query, const Query& parsed,

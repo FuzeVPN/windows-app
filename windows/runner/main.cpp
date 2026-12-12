@@ -158,11 +158,12 @@ void HardenUiProcess() {
   // service (docs/server-authorization.md), remove its choice of server.
 }
 
-bool ActivateExistingInstance() {
+bool ReuseExistingInstance(bool minimized) {
   const FuzeVpnActivationIdentity identity(CurrentExecutablePath());
   // The first instance can hold the mutex before Flutter has created its
   // window. Retry briefly so a double-click during startup remains silent.
-  return FuzeVpnTryActivateExistingWindow(
+  return FuzeVpnTryReuseExistingWindow(
+      minimized,
       [&identity]() { return FindExistingFuzeVpnWindow(identity); },
       [](HWND window) {
         const UINT message = FuzeVpnSingleInstanceMessage();
@@ -181,11 +182,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       release_exit.has_value()) {
     return *release_exit;
   }
+  auto command_line_arguments = GetCommandLineArguments();
+  const bool minimized = FuzeVpnStartedMinimized(command_line_arguments);
   HANDLE instance_mutex =
       CreateMutexW(nullptr, TRUE, kFuzeVpnSingleInstanceMutexName);
   const DWORD instance_error = GetLastError();
   const auto instance_decision = FuzeVpnDecideSingleInstanceStartup(
-      instance_mutex, instance_error, ActivateExistingInstance, []() {
+      instance_mutex, instance_error,
+      [minimized]() { return ReuseExistingInstance(minimized); }, []() {
         std::string saved_language;
         ReadProtectedValue("app_language", &saved_language);
         const auto& catalog = fuzevpn::l10n::ResolveNativeCatalog(saved_language);
@@ -193,7 +197,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       });
   if (instance_decision != FuzeVpnSingleInstanceDecision::primary) {
     if (instance_mutex != nullptr) CloseHandle(instance_mutex);
-    return instance_decision == FuzeVpnSingleInstanceDecision::activated
+    return instance_decision == FuzeVpnSingleInstanceDecision::reused
         ? EXIT_SUCCESS : EXIT_FAILURE;
   }
 
@@ -208,9 +212,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   flutter::DartProject project(L"data");
-
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 

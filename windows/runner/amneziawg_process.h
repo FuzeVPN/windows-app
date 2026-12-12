@@ -28,6 +28,8 @@ inline bool ParseNumber(std::string_view text, std::uint64_t* value) {
   return parsed.ec == std::errc() && parsed.ptr == end;
 }
 
+enum class EngineError { none, configuration, adapter_create, adapter_config, outer_route, engine };
+
 struct State {
   std::uint64_t luid = 0;
   fuzevpn::WireGuardPeerStats initial_stats;
@@ -35,9 +37,27 @@ struct State {
   std::uint64_t observed_at = 0;
   bool probe = false;
   bool failed = false;
+  EngineError error = EngineError::none;
 };
 
 inline bool ReadEngineRecord(std::string_view line, State* state) {
+  if (state->failed) return false;
+  // The Go process emits one terminal error before it exits. Keep only the
+  // known categories, never an arbitrary message from the status pipe.
+  if (line.starts_with("ERROR ")) {
+    const auto name = line.substr(6);
+    if (name == "invalid_config" || name == "engine_config")
+      state->error = EngineError::configuration;
+    else if (name == "adapter_create") state->error = EngineError::adapter_create;
+    else if (name == "adapter_config") state->error = EngineError::adapter_config;
+    else if (name == "outer_route") state->error = EngineError::outer_route;
+    else if (name == "engine_start" || name == "engine_stopped" ||
+             name == "engine_stats" || name == "status_pipe")
+      state->error = EngineError::engine;
+    else return false;
+    state->failed = true;
+    return true;
+  }
   if (line.starts_with("READY ")) {
     std::uint64_t luid = 0;
     if (state->luid != 0 || !ParseNumber(line.substr(6), &luid) || luid == 0)
@@ -177,6 +197,13 @@ class Process final {
     return state_;
   }
 
+  State FailureSnapshot() {
+    // The child may already have exited with its last ERROR buffered in
+    // stdout. Join only after exit, when its pipe writer has closed.
+    if (!Running() && reader_.joinable()) reader_.join();
+    return Snapshot();
+  }
+
  private:
   bool Write(std::string_view bytes) {
     DWORD written = 0;
@@ -196,7 +223,7 @@ class Process final {
           continue;
         }
         std::lock_guard<std::mutex> lock(mutex_);
-        if (buffer[i] != '\n' || !ReadEngineRecord({line, length}, &state_)) {
+        if (buffer[i] != '\n' || !ReadEngineRecord({line, length}, &state_) || state_.failed) {
           state_.failed = true;
           return;
         }

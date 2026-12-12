@@ -74,6 +74,7 @@ Location? preferredLocationForGroup(
   String? selectedLocationId,
   required VpnProtocolPreference protocolPreference,
   required bool openVpnRuntimeAvailable,
+  required bool amneziaWgRuntimeAvailable,
 }) {
   bool supportsPreference(Location location) => switch (protocolPreference) {
     VpnProtocolPreference.automatic =>
@@ -86,9 +87,9 @@ Location? preferredLocationForGroup(
     VpnProtocolPreference.openVpn =>
       openVpnRuntimeAvailable &&
           location.supportedProtocols.contains(VpnProtocol.openVpn),
-    VpnProtocolPreference.amneziaWg => location.supportedProtocols.contains(
-      VpnProtocol.amneziaWg,
-    ),
+    VpnProtocolPreference.amneziaWg =>
+      amneziaWgRuntimeAvailable &&
+          location.supportedProtocols.contains(VpnProtocol.amneziaWg),
   };
 
   if (selectedLocationId != null) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/runtime_storage_diagnostics.dart';
 
 import 'support/audit_fixtures.dart' as fixtures;
+import 'support/backend_support_vocabulary.dart';
 
 Map<String, Object?> nativeEvidence() => {
   'schema_version': 1,
@@ -141,60 +143,113 @@ void main() {
     return result;
   }
 
-  test(
-    'precise storage steps and Windows errors survive the complete report',
-    () async {
-      for (final stage in runtimeStorageStages) {
-        await DiagnosticLog.recordFailure(
-          area: 'wireguard',
-          event: 'native_connect_failed',
-          error: PlatformException(
-            code: 'storage_failure',
-            message: 'private message',
-            details: {
-              'stage': stage,
-              'win32_error': 32,
-              'path': r'C:\private\FuzeVPN.conf',
-              'private_key': 'private-key-test',
-            },
-          ),
-        );
-      }
+  test('only supported timeline entries survive copy and delivery', () async {
+    final observation = nativeEvidence();
+    final log = observation['native_log']! as Map;
+    final events = log['events'] as List;
+    final attempt = <String, Object>{
+      'timestamp': '2026-10-05T20:12:11.933Z',
+      'area': 'wireguard',
+      'event': 'connection_attempt_snapshot',
+      'candidates': 1,
+      'candidate_index': 0,
+      'stage': 'peer_ready',
+      'success': 0,
+      'tx_bytes': 123,
+      'elapsed_ms': 1000,
+    };
+    events.addAll(<Map<String, Object>>[
+      attempt,
+      {...attempt, 'success': 1},
+      {...attempt, 'area': 'openvpn', 'event': 'connect_succeeded'},
+      {...attempt, 'area': 'split_tunnel_domains', 'event': 'attach_failed'},
+    ]);
+    final bridge = _Bridge()
+      ..evidence = DiagnosticSupport.nativeObservation(observation);
+    final delivery = _Delivery();
+    final controller = app(bridge, delivery: delivery, signedIn: true);
+    await DiagnosticLog.record(area: 'amneziawg', event: 'connection_started');
+    await controller.runCompleteDiagnostic();
+    final report = controller.preparedDiagnosticReport!;
+    final support = supportOf(report);
+    final timeline = support['timeline'] as List;
+    expect(timeline, contains(containsPair('event', 'connect_failed')));
+    expect(timeline, isNot(contains(containsPair('area', 'amneziawg'))));
+    for (final event in timeline) {
+      expect(
+        backendSupportViolations(Map<String, Object?>.from(event as Map)),
+        isEmpty,
+      );
+    }
+    final collection = support['collection'] as Map;
+    expect((collection['native_log'] as Map)['discarded_lines'], 3);
+    expect(delivery.sent, isEmpty);
+    await controller.sendCompleteDiagnostic();
+    expect(delivery.sent.single.bytes, report.bytes);
+  });
+
+  test('precise storage steps stay local and v1 keeps the category and Windows error', () async {
+    for (final stage in runtimeStorageStages) {
       await DiagnosticLog.recordFailure(
         area: 'wireguard',
         event: 'native_connect_failed',
         error: PlatformException(
           code: 'storage_failure',
-          details: {'stage': r'C:\private\FuzeVPN.conf', 'win32_error': 5},
+          message: 'private message',
+          details: {
+            'stage': stage,
+            'win32_error': 32,
+            'path': r'C:\private\FuzeVPN.conf',
+            'private_key': 'private-key-test',
+          },
         ),
       );
-      final controller = app(_Bridge());
-      await controller.runCompleteDiagnostic();
-      final report = controller.preparedDiagnosticReport!;
-      final timeline = supportOf(report)['timeline'] as List;
-      for (final stage in runtimeStorageStages) {
-        expect(timeline, contains(containsPair('stage', stage)));
-      }
+    }
+    await DiagnosticLog.recordFailure(
+      area: 'wireguard',
+      event: 'native_connect_failed',
+      error: PlatformException(
+        code: 'storage_failure',
+        details: {'stage': r'C:\private\FuzeVPN.conf', 'win32_error': 5},
+      ),
+    );
+    final controller = app(_Bridge());
+    await controller.runCompleteDiagnostic();
+    final report = controller.preparedDiagnosticReport!;
+    final timeline = supportOf(report)['timeline'] as List;
+    for (final stage in runtimeStorageStages) {
       expect(
-        timeline,
-        contains(
-          allOf(
-            containsPair('code', 'storage_failure'),
-            containsPair('windows_error', 32),
-          ),
-        ),
+        DiagnosticLog.recentLines.any((line) => line.contains('stage=$stage ')),
+        isTrue,
       );
-      final encoded = jsonEncode(report.json);
-      for (final secret in [
-        'private message',
-        r'C:\private',
-        'private-key-test',
-        'private_key',
-      ]) {
-        expect(encoded, isNot(contains(secret)));
-      }
-    },
-  );
+      expect(timeline, isNot(contains(containsPair('stage', stage))));
+    }
+    for (final event in timeline) {
+      expect(
+        backendSupportViolations(Map<String, Object?>.from(event as Map)),
+        isEmpty,
+      );
+    }
+    expect(
+      timeline,
+      contains(
+        allOf(
+          containsPair('code', 'storage_failure'),
+          containsPair('stage', 'storage'),
+          containsPair('windows_error', 32),
+        ),
+      ),
+    );
+    final encoded = jsonEncode(report.json);
+    for (final secret in [
+      'private message',
+      r'C:\private',
+      'private-key-test',
+      'private_key',
+    ]) {
+      expect(encoded, isNot(contains(secret)));
+    }
+  });
 
   test(
     'bad native log preserves service evidence and reports partial rejection',
@@ -251,7 +306,11 @@ void main() {
     expect(delivery.sent, hasLength(1));
     final report = delivery.sent.single;
     expect(report.manual, isTrue);
-    expect(report.json['app_version'], '1.4.4');
+    final release = RegExp(
+      r'^version:\s*(\d+\.\d+\.\d+)',
+      multiLine: true,
+    ).firstMatch(File('pubspec.yaml').readAsStringSync())!;
+    expect(report.json['app_version'], release.group(1));
     expect(((report.json['checks'] as List).single as Map)['result'], 'passed');
     final support = supportOf(report);
     expect((support['service'] as Map)['state'], 'stopped');
@@ -482,17 +541,21 @@ void main() {
     const channel = MethodChannel('com.fuzevpn/windows_diagnostics');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    var calls = 0;
+    final ids = <int>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'collectLocalDiagnostics');
-      expect(call.arguments, isNull);
-      return ++calls == 1
+      ids.add(call.arguments as int);
+      return ids.length == 1
           ? {'schema_version': 1, 'collection_pending': true}
           : nativeEvidence();
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final result = await DiagnosticsBridge().collectLocalDiagnostics();
-    expect(calls, 2);
+    expect(ids, hasLength(2));
+    expect(ids.first, greaterThan(0));
+    expect(ids.first, ids.last);
+    await DiagnosticsBridge().collectLocalDiagnostics();
+    expect(ids.last, isNot(ids.first));
     expect((result['service'] as Map)['win32_exit_code'], 50);
   });
 }

@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Бұл орнатқышқа Windows {Architecture} қажет. Компьютеріңізге сәйкес пакетті таңдаңыз.",
   "msi.Rollback": "FuzeVPN қауіпсіз орнату немесе жою үшін Windows Installer кері қайтару мүмкіндігі қосулы болуы керек.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN қызметі",
-  "msi.ServiceDescription": "Тек FuzeVPN WireGuard және OpenVPN туннельдерін басқарады.",
+  "msi.ServiceDescription": "FuzeVPN туннельдерін басқарады.",
   "native.1": "FuzeVPN орнатылды, бірақ қызметі қайта іске қосылғанын растамады. Қолданбаны жөндеу үшін орнатуды қайта іске қосыңыз.",
   "native.2": "Windows нұсқасын немесе архитектурасын тексеру мүмкін болмады. Орнату журналын қараңыз.",
   "native.3": "FuzeVPN үшін Windows 10 немесе Windows 11 қажет.",

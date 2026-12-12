@@ -348,11 +348,26 @@ Map CollectSources(const Environment& environment, const Runtime& runtime,
   collect("native_log", log);
   return result;
 }
-Map Collect(const AsyncSnapshot<Map>::Request&) {
-  return CollectSources(ObserveEnvironment, ObserveRuntime,
-      [] { return ObserveService(BinaryVersion(ImagePath())); }, ReadUserNativeLog);
+struct LocalObservation {
+  ULONGLONG started = 0;
+  Map sources;
+};
+LocalObservation Collect(const AsyncSnapshot<LocalObservation>::Request&) {
+  return {GetTickCount64(), CollectSources(ObserveEnvironment, ObserveRuntime,
+      [] { return ObserveService(BinaryVersion(ImagePath())); }, ReadUserNativeLog)};
 }
-AsyncSnapshot<Map>& Cache() { static AsyncSnapshot<Map> cache(Collect); return cache; }
+AsyncSnapshot<LocalObservation>& Cache() {
+  static AsyncSnapshot<LocalObservation> cache(Collect);
+  return cache;
+}
+Map PollLocalDiagnostics(AsyncSnapshot<LocalObservation>& cache, std::int32_t collection_id) {
+  // This GUI cache is process-local. Its key is the collection, never a
+  // user or account reference. Poll drops a result with a different key.
+  auto result = cache.Poll(std::to_string(collection_id), false, false);
+  if (result && GetTickCount64() - result->started < 4000)
+    return std::move(result->sources);
+  return {{Value("schema_version"), Value(int64_t(1))}, {Value("collection_pending"), Value(true)}};
+}
 }  // namespace
 Map SanitizeNativeDiagnosticTail(std::string_view bytes, bool starts_midline) {
   bool truncated = starts_midline;
@@ -380,10 +395,8 @@ Map SanitizeNativeDiagnosticTail(std::string_view bytes, bool starts_midline) {
   return {{Value("status"), Value("ok")}, {Value("truncated"), Value(truncated)},
       {Value("discarded_lines"), Value(discarded)}, {Value("events"), Value(events)}};
 }
-Map RequestLocalDiagnostics() {
-  const auto result = Cache().Poll("local", false, false);
-  return result ? *result : Map{{Value("schema_version"), Value(int64_t(1))},
-      {Value("collection_pending"), Value(true)}};
+Map RequestLocalDiagnostics(std::int32_t collection_id) {
+  return PollLocalDiagnostics(Cache(), collection_id);
 }
 void ShutdownLocalDiagnostics() { Cache().Stop(); }
 }  // namespace fuzevpn_diagnostics

@@ -16,12 +16,20 @@ import 'wireguard_bridge.dart';
 import 'windows_update_models.dart';
 import 'windows_tls_trust.dart';
 
+const _apiTraceZoneKey = #fuzeApiTraceRequest;
+final _locationsStatusKey = Object();
+
+extension DiagnosticLocations on ApiClient {
+  /// Observe just this probe's response headers, even when reading or decoding
+  /// the body fails. A parallel refresh must not affect the diagnostic.
+  Future<List<Location>> diagnosticLocations(void Function(int) onStatus) =>
+      runZoned(locations, zoneValues: {_locationsStatusKey: onStatus});
+}
+
 /// A deliberately small representation of an API error.
 ///
 /// It keeps only the stable fields the UI is allowed to act upon. Raw
 /// responses, credentials and VPN configuration are intentionally discarded.
-const _apiTraceZoneKey = #fuzeApiTraceRequest;
-
 class ApiException implements Exception, DiagnosticFailureDetails {
   const ApiException({
     required this.statusCode,
@@ -808,6 +816,7 @@ class ApiClient {
     final body = await _readJsonObject(response);
     return (body['locations'] as List)
         .map((item) => Location.fromJson(item as Map<String, dynamic>))
+        .where((location) => location.supportedProtocols.isNotEmpty)
         .toList();
   }
 
@@ -938,6 +947,8 @@ class ApiClient {
         expectedDeviceId: expectedDeviceId,
         expectedLocationId: expectedLocationId,
         retryAfterSeconds: retryAfter ?? 2,
+        createdByRequest:
+            enrolling && response.statusCode == HttpStatus.created,
       );
       if (response.statusCode == HttpStatus.accepted) {
         if (profile.ready ||
@@ -1653,6 +1664,10 @@ class ApiClient {
     }
     _responseClocks[response] = clock;
     _responseRequestIds[response] = traceId;
+    if (path == '/v1/locations') {
+      final observe = Zone.current[_locationsStatusKey];
+      if (observe is void Function(int)) observe(response.statusCode);
+    }
     unawaited(
       DiagnosticLog.record(
         area: 'api_request',

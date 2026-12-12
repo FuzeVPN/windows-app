@@ -72,7 +72,7 @@
   "msi.WindowsX64": "دا نصب کوونکی Windows {Architecture} ته اړتیا لري. هغه بسته غوره کړئ چې له خپل کمپیوټر سره سمون لري.",
   "msi.Rollback": "د FuzeVPN د خوندي نصب یا لیرې کولو لپاره باید د Windows Installer بېرته راګرځول فعال وي.",
   "msi.ServiceDisplayName": "FuzeVPN – د VPN خدمت",
-  "msi.ServiceDescription": "یوازې د FuzeVPN د WireGuard او OpenVPN تونلونه اداره کوي.",
+  "msi.ServiceDescription": "د FuzeVPN تونلونه اداره کوي.",
   "native.1": "FuzeVPN نصب شو، خو خدمت یې خپل بیا پیل تایید نه کړ. د اپ د ترمیم لپاره نصب بیا اجرا کړئ.",
   "native.2": "د Windows نسخه یا جوړښت تایید نه شول. د نصب ثبت وګورئ.",
   "native.3": "FuzeVPN Windows 10 یا Windows 11 ته اړتیا لري.",

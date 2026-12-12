@@ -20,9 +20,9 @@
 #include "secure_store_channel.h"
 #include "diagnostics_snapshot.h"
 #include "diagnostics_local.h"
-#include "distribution_mode.h"
-#include "maintenance_state.h"
+#include "portable_update.h"
 #include "single_instance.h"
+#include "startup_command.h"
 #include "utils.h"
 #include "window_close_policy.h"
 #include "wireguard_tunnel.h"
@@ -37,9 +37,6 @@ constexpr UINT_PTR kMaintenanceTimer = 0x4655;
 constexpr ULONGLONG kSessionEndAcknowledgeMs = 3000;
 constexpr ULONGLONG kSessionEndCleanupMs = 20000;
 constexpr size_t kMaximumShutdownReasonLength = 256;
-constexpr wchar_t kStartupRegistryPath[] =
-    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kStartupValueName[] = L"FuzeVPN";
 
 std::wstring ExecutablePath() {
   std::vector<wchar_t> buffer(32768);
@@ -49,23 +46,17 @@ std::wstring ExecutablePath() {
   return std::wstring(buffer.data(), length);
 }
 
-std::wstring StartupCommand() {
-  const auto executable = ExecutablePath();
-  return executable.empty() ? std::wstring()
-                            : L"\"" + executable + L"\" --minimized";
-}
-
 std::string ApplicationVersion() {
 #ifdef FLUTTER_VERSION
   std::string version = FLUTTER_VERSION;
 #else
-  std::string version = "1.0.1";
+  std::string version;
 #endif
   const auto build_separator = version.find('+');
   if (build_separator != std::string::npos) {
     version.erase(build_separator);
   }
-  return version.empty() ? "1.0.1" : version;
+  return version;
 }
 
 std::string WindowsVersionLabel() {
@@ -85,40 +76,34 @@ std::string WindowsVersionLabel() {
 }
 
 std::string DeviceName() {
-  return "FuzeVPN " + ApplicationVersion() + " -- " +
-         WindowsVersionLabel();
+  const auto version = ApplicationVersion();
+  return (version.empty() ? std::string("FuzeVPN") : "FuzeVPN " + version) +
+         " -- " + WindowsVersionLabel();
 }
 
 bool IsLaunchAtStartupEnabled() {
   wchar_t stored[32768] = {};
   DWORD size = sizeof(stored);
   const LSTATUS status = RegGetValueW(
-      HKEY_CURRENT_USER, kStartupRegistryPath, kStartupValueName,
-      RRF_RT_REG_SZ, nullptr, stored, &size);
-  return status == ERROR_SUCCESS && StartupCommand() == stored;
+      HKEY_CURRENT_USER, fuzevpn_startup::kRegistryPath, fuzevpn_startup::kValueName,
+      RRF_RT_REG_SZ | RRF_NOEXPAND, nullptr, stored, &size);
+  return status == ERROR_SUCCESS &&
+      fuzevpn_startup::Matches(fuzevpn_startup::Command(ExecutablePath()), stored, size);
 }
 
 bool SetLaunchAtStartupEnabled(bool enabled) {
+  const auto command = fuzevpn_startup::Command(ExecutablePath());
+  if (command.empty()) return false;
+  if (!enabled) return fuzevpn_startup::Remove(HKEY_CURRENT_USER, command) == ERROR_SUCCESS;
   HKEY key = nullptr;
   const LSTATUS open_status = RegCreateKeyExW(
-      HKEY_CURRENT_USER, kStartupRegistryPath, 0, nullptr, 0,
+      HKEY_CURRENT_USER, fuzevpn_startup::kRegistryPath, 0, nullptr, 0,
       KEY_SET_VALUE, nullptr, &key, nullptr);
   if (open_status != ERROR_SUCCESS) return false;
-  LSTATUS update_status = ERROR_SUCCESS;
-  if (enabled) {
-    const auto command = StartupCommand();
-    if (command.empty()) {
-      RegCloseKey(key);
-      return false;
-    }
-    update_status = RegSetValueExW(
-        key, kStartupValueName, 0, REG_SZ,
-        reinterpret_cast<const BYTE*>(command.c_str()),
-        static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
-  } else {
-    update_status = RegDeleteValueW(key, kStartupValueName);
-    if (update_status == ERROR_FILE_NOT_FOUND) update_status = ERROR_SUCCESS;
-  }
+  const LSTATUS update_status = RegSetValueExW(
+      key, fuzevpn_startup::kValueName, 0, REG_SZ,
+      reinterpret_cast<const BYTE*>(command.c_str()),
+      static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
   RegCloseKey(key);
   return update_status == ERROR_SUCCESS;
 }
@@ -154,12 +139,6 @@ const bool* BoolArgument(const flutter::EncodableValue* arguments,
   if (map == nullptr) return nullptr;
   const auto found = map->find(flutter::EncodableValue(key));
   return found == map->end() ? nullptr : std::get_if<bool>(&found->second);
-}
-
-bool StartedMinimized() {
-  const auto arguments = GetCommandLineArguments();
-  return std::find(arguments.begin(), arguments.end(), "--minimized") !=
-         arguments.end();
 }
 
 void CALLBACK ConnectivityHintChanged(
@@ -238,6 +217,11 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  // MSI registration may be temporarily unavailable while files are being
+  // replaced. Match the installer transaction's executable path directly.
+  maintenance_image_ = ExecutablePath();
+  if (maintenance_.ShouldExit(maintenance_image_)) return false;
+
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -261,17 +245,15 @@ bool FlutterWindow::OnCreate() {
   tls_trust_channel_ = std::make_unique<TlsTrustChannel>(
       flutter_controller_->engine(), GetHandle());
   connectivity_notification_ = RegisterConnectivityNotification(this);
-  // Setup holds the maintenance gate while it replaces files and waits for
-  // this app to exit. Quit like the tray's Quit as soon as a gate appears.
-  if (fuzevpn_distribution::CurrentMode() == fuzevpn_distribution::Mode::installed) {
-    maintenance_was_blocked_ = fuzevpn_maintenance::IsBlocked();
-    SetTimer(GetHandle(), kMaintenanceTimer, 1000, nullptr);
-  }
+  SetTimer(GetHandle(), kMaintenanceTimer, 1000, nullptr);
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  const bool started_minimized = StartedMinimized();
+  const bool started_minimized = FuzeVpnStartedMinimized(GetCommandLineArguments());
   flutter_controller_->engine()->SetNextFrameCallback([this, started_minimized]() {
     if (!started_minimized || !tray_available_) this->Show();
+    for (const auto& argument : GetCommandLineArguments()) {
+      if (fuzevpn_portable_update::SignalPortableFirstFrame(argument)) break;
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -325,8 +307,8 @@ void FlutterWindow::RegisterWindowChannel() {
       return;
     }
     if (call.method_name() == "quit") {
-      result->Success();
-      PostMessage(window, WM_APP + 98, 0, 0);
+      if (PostMessage(window, WM_APP + 98, 0, 0)) result->Success();
+      else result->Error("window_unavailable");
       return;
     }
     if (call.method_name() == "setTrayAvailable") {
@@ -521,9 +503,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       return 0;
     case WM_TIMER:
       if (wparam == kMaintenanceTimer) {
-        const bool blocked = fuzevpn_maintenance::IsBlocked();
-        if (blocked && !maintenance_was_blocked_) DestroyWindow(hwnd);
-        maintenance_was_blocked_ = blocked;
+        if (!waiting_for_session_end_ && maintenance_.ShouldExit(maintenance_image_))
+          DestroyWindow(hwnd);
         return 0;
       }
       break;

@@ -2065,7 +2065,7 @@ int InstallVpnService() {
   delayed.fDelayedAutostart = TRUE;
   SERVICE_DESCRIPTIONW description{};
   description.lpDescription = const_cast<LPWSTR>(
-      L"Gère uniquement les tunnels WireGuard et OpenVPN de FuzeVPN.");
+      L"Gère les tunnels de FuzeVPN.");
   SC_ACTION recovery_actions[3] = {
       {SC_ACTION_RESTART, 1000},
       {SC_ACTION_RESTART, 5000},

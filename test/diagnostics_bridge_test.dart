@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/diagnostics_bridge.dart';
 import 'package:fuzevpn_windows/core/diagnostics_support.dart';
 
+import 'support/backend_support_vocabulary.dart';
+
 /// Mirrors diagnostics_local.cpp for a well-formed line: the timestamp, then
 /// key=value tokens whose decimal values become integers.
 Map<String, Object?> _nativeLine(String line) {
@@ -33,7 +35,7 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test(
-    'the WireGuard attempt snapshot reaches the export with every field',
+    'WireGuard preserves the local attempt and exports only v1 fields',
     () async {
       const line =
           '2026-10-28T00:22:36.395Z area=wireguard '
@@ -69,8 +71,31 @@ void main() {
       expect(log['discarded_lines'], 0);
       final event = (log['events'] as List).single as Map<String, Object?>;
       expect(event, snapshot);
-      // A complete report validates timeline entries without losing a key.
-      expect(DiagnosticSupport.sanitizeNativeEvent(event), snapshot);
+      expect(DiagnosticSupport.sanitizeLocalNativeEvent(event), snapshot);
+      final exported = DiagnosticSupport.sanitizeNativeEvent(event)!;
+      expect(exported, {
+        'timestamp': snapshot['timestamp'],
+        'area': 'wireguard',
+        'event': 'connect_failed',
+        'stage': 'peer_ready',
+        'success': 0,
+        'elapsed_ms': 14300,
+        'budget_ms': 69000,
+      });
+      expect(
+        backendSupportViolations({'source': 'native', ...exported}),
+        isEmpty,
+      );
+      for (final fields in [
+        {'success': 1},
+        {'candidates': 2},
+        {'event': 'connect_succeeded'},
+      ]) {
+        expect(
+          DiagnosticSupport.sanitizeNativeEvent({...snapshot, ...fields}),
+          isNull,
+        );
+      }
 
       for (final stage in [
         'starting',
@@ -98,7 +123,7 @@ void main() {
     },
   );
 
-  test('every numeric field the native reader keeps survives in Dart', () {
+  test('all native numbers survive locally and only v1 numbers leave', () {
     final reader = File('windows/runner/diagnostics_local.cpp')
         .readAsStringSync();
     final start = reader.indexOf('Is(key, {"peer_ready"');
@@ -109,14 +134,38 @@ void main() {
         .toList();
     expect(keys, containsAll(['candidates', 'tx_bytes', 'rx_bytes']));
     for (final key in keys) {
-      final event = DiagnosticSupport.sanitizeNativeEvent({
+      final event = DiagnosticSupport.sanitizeLocalNativeEvent({
         'timestamp': '2026-10-28T00:22:36.395Z',
         'area': 'wireguard',
         'event': 'connection_attempt_snapshot',
         key: 7,
       });
       expect(event?[key], 7, reason: key);
+      final exported = DiagnosticSupport.sanitizeNativeEvent({
+        ...event!,
+        'event': 'native_error',
+      });
+      expect(
+        exported?[key],
+        backendNativeNumbers.contains(key) ? 7 : null,
+        reason: key,
+      );
     }
+  });
+
+  test('split tunnel resolver details stay out of support reports', () {
+    expect(
+      DiagnosticSupport.sanitizeNativeEvent({
+        'timestamp': '2026-10-28T00:22:36.395Z',
+        'area': 'split_tunnel_domains',
+        'event': 'attach_failed',
+        'owner': 'wireguard',
+        'mode': 'exclude',
+        'reason': 'listener_start_failed',
+        'domain_count': 3,
+      }),
+      isNull,
+    );
   });
 
   test(

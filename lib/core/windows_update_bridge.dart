@@ -36,6 +36,12 @@ class WindowsUpdateBridge {
 
   Future<void> installUpdate(String token) =>
       _channel.invokeMethod<void>('installUpdate', {'token': token});
+
+  /// The portable helper can replace the app only after this process exits.
+  /// A reply while the app is running means that the helper has stopped.
+  Future<void> waitForPortableExit({required bool cancel}) =>
+      _channel.invokeMethod<void>('waitForPortableExit', {'cancel': cancel});
+
   Future<void> discardUpdate(String token) =>
       _channel.invokeMethod<void>('discardUpdate', {'token': token});
 }

@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Dit installatieprogramma vereist Windows {Architecture}. Kies het pakket dat bij uw computer past.",
   "msi.Rollback": "Windows Installer-terugdraaien moet zijn ingeschakeld om FuzeVPN veilig te installeren of te verwijderen.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN-service",
-  "msi.ServiceDescription": "Beheert alleen de WireGuard- en OpenVPN-tunnels van FuzeVPN.",
+  "msi.ServiceDescription": "Beheert de tunnels van FuzeVPN.",
   "native.1": "FuzeVPN is geïnstalleerd, maar de service heeft de herstart niet bevestigd. Voer de installatie opnieuw uit om de toepassing te herstellen.",
   "native.2": "De Windows-versie of -architectuur kan niet worden gecontroleerd. Bekijk het installatielogboek.",
   "native.3": "FuzeVPN vereist Windows 10 of Windows 11.",

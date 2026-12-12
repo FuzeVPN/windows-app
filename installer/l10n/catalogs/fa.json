@@ -72,7 +72,7 @@
   "msi.WindowsX64": "این نصب‌کننده به Windows {Architecture} نیاز دارد. بستهٔ مناسب رایانهٔ خود را انتخاب کنید.",
   "msi.Rollback": "بازیابی Windows Installer باید برای نصب یا حذف نصب ایمن FuzeVPN فعال باشد.",
   "msi.ServiceDisplayName": "FuzeVPN — سرویس VPN",
-  "msi.ServiceDescription": "فقط تونل‌های WireGuard و OpenVPN مربوط به FuzeVPN را مدیریت می‌کند.",
+  "msi.ServiceDescription": "تونل‌های FuzeVPN را مدیریت می‌کند.",
   "native.1": "FuzeVPN نصب شده است، اما سرویس آن راه‌اندازی مجدد خود را تأیید نکرد. برای تعمیر برنامه، نصب را دوباره اجرا کنید.",
   "native.2": "بررسی نسخه یا معماری Windows ممکن نیست. گزارش نصب را ببینید",
   "native.3": "FuzeVPN به Windows 10 یا Windows 11 نیاز دارد.",

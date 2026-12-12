@@ -147,6 +147,25 @@ Future<void> _waitForDiagnostic(_UiController app) async {
 }
 
 void main() {
+  test(
+    'AUDIT-D05 cancelling a queued report clears its pending message',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final delivery = _Diagnostics();
+      final app = _UiController(delivery);
+      addTearDown(app.dispose);
+      await app.runCompleteDiagnostic();
+      expect(app.canSendCompleteDiagnostic, isTrue);
+      await app.sendCompleteDiagnostic();
+      final id = delivery.queued.single.reportId;
+      final pending = app.diagnosticMessage;
+      expect(pending, 'Diagnostic complet conservé, en attente d’envoi.');
+      await app.cancelDiagnostic(id);
+      expect(app.diagnosticDeliveries, isEmpty);
+      expect(app.diagnosticMessage, isNot(pending));
+    },
+  );
+
   testWidgets('paused delivery resumes the existing report from its card', (
     tester,
   ) async {

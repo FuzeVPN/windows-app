@@ -86,16 +86,17 @@ class WindowBridge {
   const WindowBridge();
 
   static const _channel = MethodChannel('fuzevpn/window');
-  static const _fallbackDeviceName = 'FuzeVPN 1.0.1 -- Windows';
+  // A missing native version must not label a new device as an old release.
+  static const fallbackDeviceName = 'FuzeVPN -- Windows';
 
   Future<String> deviceName() async {
-    if (!Platform.isWindows) return _fallbackDeviceName;
+    if (!Platform.isWindows) return fallbackDeviceName;
     try {
       final value = await _channel.invokeMethod<String>('getDeviceName');
       final name = value?.trim();
-      return name == null || name.isEmpty ? _fallbackDeviceName : name;
+      return name == null || name.isEmpty ? fallbackDeviceName : name;
     } catch (_) {
-      return _fallbackDeviceName;
+      return fallbackDeviceName;
     }
   }
 

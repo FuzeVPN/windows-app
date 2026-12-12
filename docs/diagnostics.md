@@ -59,6 +59,34 @@ rejected or timed-out source is identified in the report and does not erase the
 other sources. Current and persisted application events are deduplicated and
 merged with native events in a timestamped timeline with an explicit source.
 
+Starting a new collection clears the preceding checks and repair actions. A
+busy report has no check results. Finishing a disconnection creates a fresh
+manual report with the repair outcome, available for explicit delivery by
+the same account. Signing out or changing accounts clears the displayed report.
+
+### Local trace and export scope
+
+The version-1 support vocabulary limits the report shown, copied and sent.
+The application keeps additional detail in the local trace.
+
+- AmneziaWG shares the WireGuard channel. Its protocol is reported as
+  `unknown` until the contract supports it. Its `amneziawg` trace entries
+  stay local. The runtime snapshot can include counters for the active engine.
+- WireGuard candidate counts, handshake details, per-attempt byte counters
+  and timings specific to a candidate stay local. A failed final candidate
+  can provide a `connect_failed` event with the stage and overall timing.
+  Successful attempts and intermediate candidate failures are omitted.
+- OpenVPN traffic uses the same transport counters as the connection view.
+  Unavailable counters are omitted.
+- Fine-grained protected-storage stages stay local. The report can contain
+  the storage category and a numeric Windows error.
+- The native resolver's `split_tunnel_domains` events, including attachment,
+  listener and cleanup outcomes, stay in the local native trace. Neither
+  domain names nor resolver event details are included in support reports.
+
+Local observations are scoped to one collection. A late observation cannot
+be reused by the next collection.
+
 Complete manual Windows reports add the closed **`windows.support`** extension
 to **`POST /v1/diagnostics`**, with source availability, service state and exit
 codes, component versions and the merged timeline. Existing version-1 fields,
@@ -87,7 +115,8 @@ report requires an account. When readable filters show no FuzeVPN protection,
 the tunnel, VPN driver and kill switch checks are marked as not run with their
 reason (no active tunnel, active VPN connection required, or kill switch
 disabled) rather than as unknown. **Internet access** reuses the
-unauthenticated API request: any HTTP reply passes, a network-level failure
+unauthenticated API request. Any HTTP reply passes, even if its body is
+unreadable and the API check fails. A network-level failure
 fails, and a local resolver, broker or storage failure leaves it not run.
 
 For a public bug report, include:

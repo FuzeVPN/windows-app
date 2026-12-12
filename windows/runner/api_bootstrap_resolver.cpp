@@ -45,9 +45,10 @@ bool IsAutomaticIpv6DnsPlaceholder(const IN6_ADDR& address) {
       address.u.Byte[15] >= 1 && address.u.Byte[15] <= 3;
 }
 
-std::vector<Server> Servers(bool* ipv4_only_out = nullptr) {
+std::vector<Server> Servers(bool* ipv4_only_out = nullptr, bool require_ipv4 = false) {
   bool ipv4_only = false;
   const auto preferred_luid = NetworkProtectionBootstrapTunnelLuid(&ipv4_only);
+  ipv4_only = ipv4_only || require_ipv4;
   if (ipv4_only_out) *ipv4_only_out = ipv4_only;
   ULONG size = 15 * 1024;
   std::vector<BYTE> buffer;
@@ -197,7 +198,7 @@ bool Exchange(const Server& server, std::vector<std::uint8_t> query,
   response->resize(static_cast<std::size_t>(size));
   return true;
 }
-bool ResolveDirectAddresses(const std::string& host, bool public_only,
+bool ResolveDirectAddresses(const std::string& host, bool public_only, bool require_ipv4,
                             std::uint64_t connection_deadline,
                             std::vector<std::string>* addresses) {
   if (!addresses) return false;
@@ -220,18 +221,12 @@ bool ResolveDirectAddresses(const std::string& host, bool public_only,
   } crypto_cleanup{provider};
   std::vector<fuzevpn::bootstrap::Address> resolved;
   bool ipv4_only = false;
-  for (const auto& server : Servers(&ipv4_only)) {
-    if (!fuzevpn::bootstrap::LookupServer(canonical_host, public_only, deadline,
-        []() -> std::uint64_t { return GetTickCount64(); },
-        [provider](std::uint16_t* id) {
-          return CryptGenRandom(provider, sizeof(*id), reinterpret_cast<BYTE*>(id)) != FALSE;
-        },
-        [&server](const std::vector<std::uint8_t>& query, bool tcp,
-                  std::uint64_t attempt_deadline, std::vector<std::uint8_t>* response) {
-          return Exchange(server, query, tcp, attempt_deadline, response);
-        }, &resolved, ipv4_only && public_only)) return false;
-    if (!resolved.empty() || GetTickCount64() >= deadline) break;
-  }
+  const auto servers = Servers(&ipv4_only, require_ipv4);
+  if (!fuzevpn::bootstrap::LookupServers(servers, canonical_host, public_only, ipv4_only, deadline,
+      []() -> std::uint64_t { return GetTickCount64(); },
+      [provider](std::uint16_t* id) {
+        return CryptGenRandom(provider, sizeof(*id), reinterpret_cast<BYTE*>(id)) != FALSE;
+      }, Exchange, &resolved)) return false;
   for (const auto& address : resolved) {
     char text[INET6_ADDRSTRLEN]{};
     if (InetNtopA(address.ipv6 ? AF_INET6 : AF_INET, address.bytes.data(), text,
@@ -242,11 +237,12 @@ bool ResolveDirectAddresses(const std::string& host, bool public_only,
 }  // namespace
 
 bool ResolveApiBootstrapAddresses(std::vector<std::string>* addresses) {
-  return ResolveDirectAddresses(fuzevpn::bootstrap::kHost, true, 0, addresses);
+  return ResolveDirectAddresses(fuzevpn::bootstrap::kHost, true, false, 0, addresses);
 }
 
 bool ResolveWireGuardEndpointAddresses(const std::string& host,
                                       std::uint64_t connection_deadline,
+                                      bool ipv4_only,
                                       std::vector<std::string>* addresses) {
-  return ResolveDirectAddresses(host, false, connection_deadline, addresses);
+  return ResolveDirectAddresses(host, false, ipv4_only, connection_deadline, addresses);
 }

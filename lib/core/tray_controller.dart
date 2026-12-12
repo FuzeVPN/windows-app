@@ -31,6 +31,9 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   int _generation = 0;
   Future<void> _menuRefreshQueue = Future<void>.value();
   VpnStatus _previousStatus = VpnStatus.disconnected;
+  // A real resume began while reading the startup state. Remember it until
+  // initialization finishes, even if the command has already settled.
+  VpnStatus? _startupAttempt;
   // A stop on purpose was observed and the state has not settled since.
   bool _intentionalStop = false;
   // Whether the controller had an account profile at its last notification.
@@ -52,6 +55,8 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     tray.trayManager.addListener(this);
     _controller.addListener(_onControllerChanged);
     _previousStatus = _controller.vpnStatus;
+    _startupAttempt = null;
+    _intentionalStop = false;
     _hadProfile = _controller.profile != null;
     try {
       await tray.trayManager.setIcon(_iconPath());
@@ -136,10 +141,29 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     if (!stoppingOnPurpose && current != VpnStatus.disconnecting) {
       _intentionalStop = false;
     }
+    final startupAttempt = _startupAttempt;
+    final needsAttention =
+        current == VpnStatus.blocked || current == VpnStatus.error;
+    if (!_controller.isInitialized) {
+      if (intentional ||
+          !_controller.windowsNotificationsEnabled ||
+          _controller.runtimeVerificationPending) {
+        _startupAttempt = null;
+      } else if (_controller.isConnectionCommandRunning &&
+          (current == VpnStatus.preparing || current == VpnStatus.connecting)) {
+        _startupAttempt = current;
+      } else if (!needsAttention) {
+        _startupAttempt = null;
+      }
+      return;
+    }
+    _startupAttempt = null;
     if (!_isReady) return;
     if (_controller.runtimeVerificationPending) return;
     final event = vpnNotificationEventFor(
-      previous: previous,
+      previous: needsAttention && !intentional
+          ? startupAttempt ?? previous
+          : previous,
       current: current,
       initialized: _controller.isInitialized,
       enabled: _controller.windowsNotificationsEnabled,
@@ -199,6 +223,21 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
         _window.showNotification(
           title: strings.text('VPN : trafic bloqué'),
           message: strings.text(connectionCancelledBlockedMessage),
+        ),
+      );
+      return;
+    }
+    if (event == VpnNotificationEvent.stopFailed) {
+      unawaited(
+        _window.showNotification(
+          title: 'FuzeVPN',
+          message: current == VpnStatus.connected
+              ? strings.text(
+                  'Le tunnel VPN est toujours actif. Réessayez la déconnexion.',
+                )
+              : strings.text(
+                  'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.',
+                ),
         ),
       );
       return;

@@ -60,9 +60,16 @@ func serveTunnel(ctx context.Context, config *conf.Config, output io.Writer) str
 	if err := engine.Up(); err != nil {
 		return "engine_start"
 	}
-	iface, err := waitForAdapter(ctx, luid, windows.AF_INET, 10*time.Second)
+	iface, err := waitForAdapter(ctx, luid.IPInterface, windows.AF_INET, 10*time.Second)
 	if err == nil {
-		err = configureAdapter(ctx, iface, luid, config)
+		err = configureIPv4(iface, luid, config)
+	}
+	applyIPv6 := func(row *winipcfg.MibIPInterfaceRow) error {
+		return configureIPv6(row, luid, config)
+	}
+	ipv6Pending := false
+	if err == nil && len(familyEntries(config.Interface.Addresses, 128)) != 0 {
+		ipv6Pending, err = tryIPv6(ctx, luid.IPInterface, applyIPv6, 3*time.Second)
 	}
 	if ctx.Err() != nil {
 		return ""
@@ -103,6 +110,15 @@ func serveTunnel(ctx context.Context, config *conf.Config, output io.Writer) str
 				return ""
 			}
 		case <-ticker.C:
+			if ipv6Pending {
+				ipv6Pending, err = tryIPv6(ctx, luid.IPInterface, applyIPv6, 0)
+				if ctx.Err() != nil {
+					return ""
+				}
+				if err != nil {
+					return "adapter_config"
+				}
+			}
 			if bind.refreshRoute() != nil {
 				return "outer_route"
 			}
@@ -138,14 +154,22 @@ func (adapter *startupTUN) Read(buffers [][]byte, sizes []int, offset int) (int,
 	return adapter.Device.Read(buffers, sizes, offset)
 }
 
-func waitForAdapter(ctx context.Context, luid winipcfg.LUID, family winipcfg.AddressFamily,
+type interfaceLookup func(winipcfg.AddressFamily) (*winipcfg.MibIPInterfaceRow, error)
+
+func waitForAdapter(ctx context.Context, lookup interfaceLookup, family winipcfg.AddressFamily,
 	timeout time.Duration) (*winipcfg.MibIPInterfaceRow, error) {
+	if timeout == 0 {
+		return lookup(family)
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ticker := time.NewTicker(75 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		iface, err := luid.IPInterface(family)
+		iface, err := lookup(family)
+		if family == windows.AF_INET6 && err == windows.ERROR_NOT_SUPPORTED {
+			return nil, err
+		}
 		if err == nil && iface.InterfaceIndex != 0 {
 			return iface, nil
 		}
@@ -168,7 +192,7 @@ func familyEntries(entries []conf.IPCidr, bits uint8) []conf.IPCidr {
 	return matching
 }
 
-func configureAdapter(ctx context.Context, iface *winipcfg.MibIPInterfaceRow, luid winipcfg.LUID,
+func configureIPv4(iface *winipcfg.MibIPInterfaceRow, luid winipcfg.LUID,
 	config *conf.Config) error {
 	iface.NLMTU = tunnelMTU
 	iface.UseAutomaticMetric = false
@@ -187,15 +211,38 @@ func configureAdapter(ctx context.Context, iface *winipcfg.MibIPInterfaceRow, lu
 		// An IPv4 profile routes no IPv6: drop a default route that an
 		// interrupted dual-stack session may have left on this interface.
 		_ = luid.FlushRoutes(windows.AF_INET6)
-		return nil
 	}
-	// The IPv6 interface follows the IPv4 one. Where Windows has IPv6 unbound
-	// it never appears: there is then nothing to route, and the broker keeps
-	// IPv6 blocked on every other interface.
-	iface, err := waitForAdapter(ctx, luid, windows.AF_INET6, 3*time.Second)
-	if err != nil {
-		return ctx.Err()
+	return nil
+}
+
+// An unsupported family can stay off. An interface that Windows has not
+// published yet is retried once per status tick, even after the initial
+// startup wait expires. Only the tunnel loop applies and clears the routes.
+func tryIPv6(ctx context.Context, lookup interfaceLookup, apply func(*winipcfg.MibIPInterfaceRow) error,
+	wait time.Duration) (pending bool, err error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
 	}
+	iface, err := waitForAdapter(ctx, lookup, windows.AF_INET6, wait)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	switch err {
+	case windows.ERROR_NOT_SUPPORTED:
+		return false, nil
+	case context.DeadlineExceeded, windows.ERROR_NOT_FOUND, windows.ERROR_FILE_NOT_FOUND:
+		return true, nil
+	case nil:
+		if iface.InterfaceIndex == 0 {
+			return true, nil
+		}
+		return false, apply(iface)
+	default:
+		return false, err
+	}
+}
+
+func configureIPv6(iface *winipcfg.MibIPInterfaceRow, luid winipcfg.LUID, config *conf.Config) error {
 	iface.NLMTU = tunnelMTU
 	iface.UseAutomaticMetric = false
 	iface.Metric = 0

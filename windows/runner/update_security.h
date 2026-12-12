@@ -32,6 +32,9 @@ bool ValidToken(const std::string& value);
 std::string NewToken();
 std::wstring Wide(const std::string& value);
 std::filesystem::path CurrentExecutable();
+// Best-effort cleanup inside the application's own staging root. Only known
+// inactive files in old random generations are eligible.
+void PurgeOldPackages(const std::filesystem::path& root, bool machine);
 
 class PinnedFile final {
  public:

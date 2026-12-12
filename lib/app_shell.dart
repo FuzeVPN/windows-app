@@ -44,6 +44,9 @@ class _AppShellState extends State<AppShell> {
   bool _authenticationGateScheduled = false;
   bool _resumeConnectionAfterSignIn = false;
   String? _dismissedUpdateVersion;
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+  Object? _locationSearchRequest;
+  bool _openProtocolSettings = false;
 
   AppController get controller => widget.controller;
 
@@ -70,7 +73,21 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  void _handleControllerChanged() => _scheduleAuthenticationGate();
+  void _handleControllerChanged() {
+    if (controller.section != AppSection.settings) {
+      _openProtocolSettings = false;
+    }
+    if (controller.section != AppSection.locations) {
+      _locationSearchRequest = null;
+    }
+    _scheduleAuthenticationGate();
+  }
+
+  void _findLocation() {
+    _scaffoldKey.currentState?.closeDrawer();
+    _locationSearchRequest = Object();
+    controller.selectSection(AppSection.locations);
+  }
 
   bool get _needsAuthenticationGate =>
       mounted &&
@@ -84,7 +101,8 @@ class _AppShellState extends State<AppShell> {
 
   void _scheduleAuthenticationGate() {
     if (!_needsAuthenticationGate) return;
-    _resumeConnectionAfterSignIn |= controller.takeSignInPrompt();
+    _resumeConnectionAfterSignIn |= controller
+        .takeResumeConnectionAfterSignIn();
     if (_signInRequest case final request?) {
       request.merge(
         resumeConnection: _resumeConnectionAfterSignIn,
@@ -128,37 +146,40 @@ class _AppShellState extends State<AppShell> {
       builder: (context, constraints) {
         final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
         final desktop = constraints.maxWidth >= 1040 && textScale <= 1.35;
-        if (!desktop) {
-          return Scaffold(
-            appBar: AppBar(
-              toolbarHeight: 64,
-              title: const _FuzeBrand(),
-              actions: [
-                IconButton(
-                  tooltip: context.tr('Ouvrir l’aide'),
-                  onPressed: () => controller.selectSection(AppSection.help),
-                  icon: const Icon(Icons.help_outline),
-                ),
-                _AccountBlock(controller: controller, compact: true),
-                const SizedBox(width: 8),
-              ],
-            ),
-            drawer: Drawer(
-              backgroundColor: AppTheme.brand,
-              child: _Sidebar(
-                controller: controller,
-                compact: false,
-                closeOnSelect: true,
-              ),
-            ),
-            body: _body(),
-          );
-        }
+        // Keep the content under the same parents as the desktop sidebar
+        // becomes a drawer. Page fields, focus and scroll offsets survive.
         return Scaffold(
+          key: _scaffoldKey,
+          appBar: desktop
+              ? null
+              : AppBar(
+                  toolbarHeight: 64,
+                  title: const _FuzeBrand(),
+                  actions: [
+                    IconButton(
+                      tooltip: context.tr('Ouvrir l’aide'),
+                      onPressed: () =>
+                          controller.selectSection(AppSection.help),
+                      icon: const Icon(Icons.help_outline),
+                    ),
+                    _AccountBlock(controller: controller, compact: true),
+                    const SizedBox(width: 8),
+                  ],
+                ),
+          drawer: desktop
+              ? null
+              : Drawer(
+                  backgroundColor: AppTheme.brand,
+                  child: _Sidebar(
+                    controller: controller,
+                    compact: false,
+                    closeOnSelect: true,
+                  ),
+                ),
           body: SafeArea(
             child: Row(
               children: [
-                _Sidebar(controller: controller, compact: false),
+                if (desktop) _Sidebar(controller: controller, compact: false),
                 Expanded(child: _body()),
               ],
             ),
@@ -174,8 +195,8 @@ class _AppShellState extends State<AppShell> {
             controller.selectSection(AppSection.locations),
         const SingleActivator(LogicalKeyboardKey.comma, control: true): () =>
             controller.selectSection(AppSection.settings),
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
-            controller.selectSection(AppSection.locations),
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _findLocation,
       },
       child: FocusTraversalGroup(child: shell),
     );
@@ -215,7 +236,15 @@ class _AppShellState extends State<AppShell> {
           // scroll away instead of shrinking that viewport or overflowing.
           SizedBox(
             height: constraints.maxHeight,
-            child: _Content(controller: controller),
+            child: _Content(
+              controller: controller,
+              locationSearchRequest: _locationSearchRequest,
+              openProtocolSettings: _openProtocolSettings,
+              onChooseProtocol: () {
+                _openProtocolSettings = true;
+                controller.selectSection(AppSection.settings);
+              },
+            ),
           ),
         ],
       ),
@@ -683,9 +712,17 @@ class _AccountBlockState extends State<_AccountBlock> {
 }
 
 class _Content extends StatelessWidget {
-  const _Content({required this.controller});
+  const _Content({
+    required this.controller,
+    required this.locationSearchRequest,
+    required this.openProtocolSettings,
+    required this.onChooseProtocol,
+  });
 
   final AppController controller;
+  final Object? locationSearchRequest;
+  final bool openProtocolSettings;
+  final VoidCallback onChooseProtocol;
 
   @override
   Widget build(BuildContext context) => AnimatedSwitcher(
@@ -700,6 +737,8 @@ class _Content extends StatelessWidget {
       AppSection.locations => _LocationsPage(
         key: const ValueKey('locations'),
         controller: controller,
+        searchRequest: locationSearchRequest,
+        onChooseProtocol: onChooseProtocol,
       ),
       AppSection.devices => DevicesPage(
         key: const ValueKey('devices'),
@@ -708,6 +747,7 @@ class _Content extends StatelessWidget {
       AppSection.settings => _SettingsPage(
         key: const ValueKey('settings'),
         controller: controller,
+        openProtocolSettings: openProtocolSettings,
       ),
       AppSection.help => _DiagnosticsPage(
         key: const ValueKey('help'),
@@ -723,6 +763,7 @@ class _PageLayout extends StatelessWidget {
     required this.subtitle,
     required this.child,
     this.action,
+    this.notice,
     this.scrollController,
     this.maxWidth = 1040,
     this.centerContent = false,
@@ -732,6 +773,7 @@ class _PageLayout extends StatelessWidget {
   final String? subtitle;
   final Widget child;
   final Widget? action;
+  final Widget? notice;
   final ScrollController? scrollController;
   final double maxWidth;
   final bool centerContent;
@@ -759,6 +801,7 @@ class _PageLayout extends StatelessWidget {
               children: [
                 _PageHeading(title: title, subtitle: subtitle, action: action),
                 const SizedBox(height: 20),
+                if (notice != null) ...[notice!, const SizedBox(height: 12)],
                 child,
               ],
             ),
@@ -1051,12 +1094,19 @@ Future<void> _requestLocationChange(
   switch (preparation) {
     case LocationChangePreparation.selectedLocally:
     case LocationChangePreparation.alreadyOnTarget:
+    case LocationChangePreparation.saveFailed:
       return;
     case LocationChangePreparation.unavailable:
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            context.tr('Impossible de vérifier cet appareil pour le moment.'),
+            controller.locationLockedByAmneziaWg(target)
+                ? context.tr(
+                    'Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.',
+                  )
+                : context.tr(
+                    'Impossible de vérifier cet appareil pour le moment.',
+                  ),
           ),
         ),
       );
@@ -1962,6 +2012,11 @@ Future<void> _presentSignInDialog(
         ),
       );
       if (request.resumeConnection) await controller.quickConnect();
+    } else if (signedIn != true &&
+        request.authenticationRequired &&
+        navigator.mounted &&
+        _needsRuntimeAction(controller)) {
+      controller.selectSection(AppSection.connection);
     }
   } finally {
     if (identical(_activeSignInRequests[controller], request)) {
@@ -1969,6 +2024,13 @@ Future<void> _presentSignInDialog(
     }
   }
 }
+
+// A tunnel can become visible only after a sign-in attempt. The user must
+// be able to leave the prompt to stop it or retry Windows verification.
+bool _needsRuntimeAction(AppController controller) =>
+    controller.requiresExplicitDisconnect ||
+    controller.runtimeVerificationPending ||
+    controller.runtimeOwnedByAnotherUser;
 
 class _SignInRequest extends ChangeNotifier {
   _SignInRequest({
@@ -2017,7 +2079,8 @@ class _SignInRoute extends DialogRoute<bool> {
 
   @override
   bool get barrierDismissible =>
-      !request.authenticationRequired && !appController.browserSignInBusy;
+      (!request.authenticationRequired || _needsRuntimeAction(appController)) &&
+      !appController.browserSignInBusy;
 
   @override
   void dispose() {
@@ -2068,6 +2131,19 @@ class _SignInDialogState extends State<_SignInDialog> {
     super.dispose();
   }
 
+  void _completeSignIn() {
+    // Tray actions can cover this dialog while authentication is pending.
+    // A successful login must never answer a different confirmation.
+    final route = ModalRoute.of<bool>(context);
+    if (route == null || !route.isActive) return;
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop(true);
+    } else {
+      navigator.removeRoute(route, true);
+    }
+  }
+
   Future<void> _submit() async {
     if (_isSubmitting || _browserActive) return;
     setState(() {
@@ -2080,7 +2156,7 @@ class _SignInDialogState extends State<_SignInDialog> {
     );
     if (!mounted) return;
     if (success) {
-      Navigator.of(context).pop(true);
+      _completeSignIn();
     } else {
       setState(() {
         _isSubmitting = false;
@@ -2120,7 +2196,7 @@ class _SignInDialogState extends State<_SignInDialog> {
     if (!mounted || attempt != _browserAttempt) return;
     if (success) {
       _isBrowserSubmitting = false;
-      Navigator.of(context).pop(true);
+      _completeSignIn();
     } else {
       setState(() {
         _isBrowserSubmitting = false;
@@ -2168,10 +2244,13 @@ class _SignInDialogState extends State<_SignInDialog> {
 
   Widget _buildDialog(BuildContext context) {
     final busy = _isSubmitting || _browserActive;
+    final canDismiss =
+        !widget.authenticationRequired ||
+        _needsRuntimeAction(widget.controller);
     final compact = MediaQuery.sizeOf(context).height < 700;
     final sectionGap = compact ? 12.0 : 18.0;
     return PopScope(
-      canPop: !widget.authenticationRequired && !busy,
+      canPop: canDismiss && !busy,
       child: AlertDialog(
         scrollable: true,
         titlePadding: compact ? const EdgeInsets.fromLTRB(24, 20, 24, 0) : null,
@@ -2364,7 +2443,7 @@ class _SignInDialogState extends State<_SignInDialog> {
                 : () => requestAppExit(context, widget.controller),
             child: Text(context.tr('Quitter FuzeVPN')),
           ),
-          if (!widget.authenticationRequired && !_browserActive)
+          if (canDismiss && !_browserActive)
             TextButton(
               onPressed: _isSubmitting
                   ? null

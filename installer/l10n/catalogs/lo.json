@@ -72,7 +72,7 @@
   "msi.WindowsX64": "ຕົວຕິດຕັ້ງນີ້ຕ້ອງໃຊ້ Windows {Architecture}. ເລືອກແພັກເກັດທີ່ກົງກັບຄອມພິວເຕີຂອງທ່ານ.",
   "msi.Rollback": "ຕ້ອງເປີດໃຊ້ການຍ້ອນຄືນຂອງ Windows Installer ເພື່ອຕິດຕັ້ງ ຫຼື ຖອນ FuzeVPN ຢ່າງປອດໄພ.",
   "msi.ServiceDisplayName": "FuzeVPN — ບໍລິການ VPN",
-  "msi.ServiceDescription": "ຈັດການສະເພາະອຸໂມງ WireGuard ແລະ OpenVPN ຂອງ FuzeVPN.",
+  "msi.ServiceDescription": "ຈັດການອຸໂມງຂອງ FuzeVPN.",
   "native.1": "ຕິດຕັ້ງ FuzeVPN ແລ້ວ ແຕ່ບໍລິການບໍ່ຢືນຢັນວ່າຣີສະຕາດແລ້ວ. ເລີ່ມການຕິດຕັ້ງອີກຄັ້ງເພື່ອສ້ອມແປງແອັບ.",
   "native.2": "ບໍ່ສາມາດກວດສອບລຸ້ນ ຫຼື ສະຖາປັດຕະຍະກຳ Windows. ເບິ່ງບັນທຶກການຕິດຕັ້ງ.",
   "native.3": "FuzeVPN ຕ້ອງໃຊ້ Windows 10 ຫຼື Windows 11.",

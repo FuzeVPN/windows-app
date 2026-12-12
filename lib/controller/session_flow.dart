@@ -260,13 +260,13 @@ extension AccountSessionFlow on AppController {
       // [allowAutoConnect] was decided before the requests above: an
       // explicit stop made meanwhile still wins over the launch connection.
       if (_isCurrentSession(epoch, profile?.userId) &&
-          autoConnectOnLaunch &&
+          _canAutoConnectOnLaunch &&
           allowAutoConnect &&
-          !_userStoppedVpn &&
           vpnStatus == VpnStatus.disconnected &&
           !isLocationMigrationActive &&
           !isConnectionBusy) {
-        await quickConnect();
+        _deferredStartupAutoConnect = true;
+        await _resumeDeferredStartupAutoConnect();
       }
     } catch (error) {
       _traceControllerFailure(
@@ -437,7 +437,7 @@ extension AccountSessionFlow on AppController {
     // migration, no deferred launch connection.
     _cancelAutomaticReconnect();
     _migration.reconnectProtocol = null;
-    _deferredStartupAutoConnect = false;
+    _cancelStartupAutoConnect();
     final generation = ++_session.signInGeneration;
     // An older saved-session validation must not overwrite this new account.
     final sessionEpoch = ++_session.epoch;
@@ -503,6 +503,7 @@ extension AccountSessionFlow on AppController {
       }
       if (!current()) return false;
       profile = nextProfile;
+      _pendingSignIn = null;
       _session.validationPending = false;
       _session.storageUnavailable = false;
       _session.verificationErrorMessage = null;
@@ -639,11 +640,11 @@ extension AccountSessionFlow on AppController {
     }
   }
 
-  Future<void> _expireLocalSession() async {
+  Future<void> _expireLocalSession({bool resumeConnection = false}) async {
     if (_disposed || _session.isExpiring) return;
     _session.isExpiring = true;
     try {
-      _deferredStartupAutoConnect = false;
+      _cancelStartupAutoConnect();
       _suspendDiagnostics(purge: false);
       _session.epoch++;
       final expiringEpoch = _session.epoch;
@@ -672,9 +673,14 @@ extension AccountSessionFlow on AppController {
       currentDeviceId = null;
       profile = null;
       devices = const [];
+      // The old refresh can no longer clear its spinner after the epoch bump.
+      isLoadingDevices = false;
+      _amneziaWgProfile = null;
       deviceErrorMessage = null;
       section = AppSection.connection;
-      _signInPromptPending = true;
+      _pendingSignIn = resumeConnection
+          ? _SignInPrompt.connect
+          : _SignInPrompt.account;
       _notify();
       var cleanupFailed = false;
       try {

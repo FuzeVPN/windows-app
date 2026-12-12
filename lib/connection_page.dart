@@ -97,6 +97,13 @@ class _ConnectionPage extends StatelessWidget {
                   controller.locationMigrationMessage ??
                   controller.locationMigrationError ??
                   'Le changement de serveur est en cours.',
+              detail:
+                  controller.locationMigrationMessage != null &&
+                      controller.locationMigrationError != null &&
+                      controller.locationMigrationError !=
+                          controller.locationMigrationMessage
+                  ? context.tr(controller.locationMigrationError!)
+                  : null,
               actionLabel:
                   controller.locationMigration != null &&
                       controller.locationMigrationError != null

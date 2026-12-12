@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Det här installationsprogrammet kräver Windows {Architecture}. Välj paketet som passar din dator.",
   "msi.Rollback": "Windows Installer-återställning måste vara aktiverad för att säkert installera eller avinstallera FuzeVPN.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN-tjänst",
-  "msi.ServiceDescription": "Hanterar endast FuzeVPNs WireGuard- och OpenVPN-tunnlar.",
+  "msi.ServiceDescription": "Hanterar FuzeVPN:s tunnlar.",
   "native.1": "FuzeVPN är installerat, men tjänsten bekräftade inte omstarten. Kör installationen igen för att reparera programmet.",
   "native.2": "Det gick inte att verifiera Windows-versionen eller arkitekturen. Se installationsloggen.",
   "native.3": "FuzeVPN kräver Windows 10 eller Windows 11.",

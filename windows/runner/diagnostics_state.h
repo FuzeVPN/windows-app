@@ -51,6 +51,7 @@ struct EngineObservation {
   std::uint64_t generation = 0, configuration_generation = 0;  // Cache validation only.
   bool available = false;  // No evidence for this Windows account is not false.
   bool connected = false;
+  bool amneziawg = false;  // WireGuard-family channel, distinct transport.
   bool attempt_failed = false;
   bool cleanup_eligible = false;
   const char* cleanup_state = "unknown";
@@ -63,6 +64,21 @@ struct EngineObservation {
   std::string first_error, last_error;
   NetworkObservation network;
 };
+
+// Keep the UI and the diagnostic reader on the same transport counters.
+// A failed DCO observation must not fail the other diagnostic checks.
+template <class Client>
+bool ReadOpenVpnTraffic(const Client& source, std::uint64_t* received, std::uint64_t* sent) noexcept {
+  try {
+    const auto stats = source.transport_stats();
+    if (stats.bytesIn < 0 || stats.bytesOut < 0) return false;
+    *received = static_cast<std::uint64_t>(stats.bytesIn);
+    *sent = static_cast<std::uint64_t>(stats.bytesOut);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
 
 // Capture is observational and best effort; allocation failure must never turn
 // a successful VPN configuration into a failed connection.

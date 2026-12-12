@@ -94,7 +94,10 @@ int Hex(char c) {
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
   return -1;
 }
+}  // namespace
+
 void PurgeOldPackages(const std::filesystem::path& root, bool machine) {
+  if (!root.is_absolute() || root == root.root_path()) return;
   WIN32_FIND_DATAW entry{};
   HANDLE enumeration = FindFirstFileW((root / L"*").c_str(), &entry);
   if (enumeration == INVALID_HANDLE_VALUE) return;
@@ -115,20 +118,27 @@ void PurgeOldPackages(const std::filesystem::path& root, bool machine) {
     std::vector<HANDLE> pins;
     const auto directory = root / name;
     if (!PinDirectory(directory, &pins, machine)) continue;
-    const auto file = directory / L"FuzeVPN-Setup.exe";
-    // Exclusive access refuses open/running packages. Delete by the inspected
-    // handle, never recursively and never by following a reparse point.
-    HANDLE handle = CreateFileW(file.c_str(), DELETE | FILE_READ_ATTRIBUTES, 0, nullptr,
-        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (handle != INVALID_HANDLE_VALUE) {
-      BY_HANDLE_FILE_INFORMATION info{};
-      if (GetFileInformationByHandle(handle, &info) && SamePath(file, handle) &&
-          info.nNumberOfLinks == 1 &&
-          (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0) {
-        FILE_DISPOSITION_INFO disposition{TRUE};
-        SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition));
+    // The portable helper is mapped during handoff. Retry its removal at a
+    // later update, never recursing into unknown content in the generation.
+    const auto remove_inactive = [&](const wchar_t* leaf) {
+      const auto file = directory / leaf;
+      HANDLE handle = CreateFileW(file.c_str(), DELETE | FILE_READ_ATTRIBUTES, 0, nullptr,
+          OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (handle != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (GetFileInformationByHandle(handle, &info) && SamePath(file, handle) &&
+            info.nNumberOfLinks == 1 &&
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0) {
+          FILE_DISPOSITION_INFO disposition{TRUE};
+          SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition));
+        }
+        CloseHandle(handle);
       }
-      CloseHandle(handle);
+    };
+    remove_inactive(L"FuzeVPN-Setup.exe");
+    if (!machine) {
+      remove_inactive(L"fuzevpn-update.exe");
+      remove_inactive(L"FuzeVPN-Portable.zip");
     }
     for (HANDLE pin : pins) CloseHandle(pin);
     RemoveDirectoryW(directory.c_str()); // succeeds only if empty
@@ -136,6 +146,7 @@ void PurgeOldPackages(const std::filesystem::path& root, bool machine) {
   FindClose(enumeration);
 }
 
+namespace {
 void WarmMachineChain(PCCERT_CONTEXT certificate) {
   CERT_CHAIN_PARA parameters{};
   parameters.cbSize = sizeof(parameters);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -89,6 +90,36 @@ Future<void> _mount(WidgetTester tester, _UiController app) async {
 }
 
 void main() {
+  test('AUDIT-D09 HTTP 200 remains observed even when the locations body is malformed', () async {
+    final transport = _AuditD09Http();
+    final app = AppController(
+      api: ApiClient(
+        baseUri: Uri.parse('https://fixture.invalid'),
+        client: transport,
+      ),
+      store: fixtures.ProbeStore(),
+      window: fixtures.ProbeWindow(),
+      wireguard: fixtures.ProbeWireGuard(),
+      openVpn: fixtures.ProbeOpenVpn(),
+      diagnosticsBridge: _IdleSnapshot(),
+    );
+    addTearDown(app.dispose);
+    await app.runCompleteDiagnostic();
+    expect(transport.requests, 1);
+    expect(
+      DiagnosticLog.recentLines.any(
+        (line) =>
+            line.contains('event=response_received') &&
+            line.contains('http_status=200'),
+      ),
+      isTrue,
+    );
+    final checks = {for (final item in app.diagnosticChecks) item.id: item};
+    expect(checks['api_reachability']!.result, 'failed');
+    expect(checks['connectivity']!.result, 'passed');
+    expect(checks['api_reachability']!.httpStatus, 200);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   test('local TLS view admits canonical reasons only', () {
     const known = DiagnosticCheckView(
@@ -215,8 +246,7 @@ void main() {
           code: 'network_unreachable',
           windowsError: 10061,
           tlsReason: null,
-          message:
-              'La tentative de connexion réseau a échoué. Cela ne permet pas de déterminer si le service est indisponible.',
+          message: 'La tentative de connexion réseau a échoué. Cela ne permet pas de déterminer si le service est indisponible.',
         ),
         (
           failure: const HandshakeException(
@@ -292,9 +322,7 @@ void main() {
   testWidgets('a closed exchange is a failed attempt, not an unknown cause', (
     tester,
   ) async {
-    final app = _UiController(
-      const HttpException('secret-should-not-appear'),
-    );
+    final app = _UiController(const HttpException('secret-should-not-appear'));
     await tester.runAsync(app.runUserDiagnostic);
     final check = app.diagnosticChecks.singleWhere(
       (value) => value.id == 'api_reachability',
@@ -393,4 +421,61 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+}
+
+class _AuditD09Http implements HttpClient {
+  int requests = 0;
+  @override
+  set connectionTimeout(Duration? value) {}
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    requests++;
+    return _AuditD09Request();
+  }
+
+  @override
+  void close({bool force = false}) {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _AuditD09Request implements HttpClientRequest {
+  @override
+  final headers = _AuditD09Headers();
+  @override
+  set followRedirects(bool value) {}
+  @override
+  Future<HttpClientResponse> close() async => _AuditD09Response();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _AuditD09Headers implements HttpHeaders {
+  @override
+  set contentType(ContentType? value) {}
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _AuditD09Response implements HttpClientResponse {
+  @override
+  int get statusCode => 200;
+  @override
+  int get contentLength => 1;
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => Stream<List<int>>.value([123]).listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

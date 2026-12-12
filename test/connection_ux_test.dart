@@ -60,6 +60,55 @@ class ConnectionUxController extends AppController {
 }
 
 void main() {
+  testWidgets('AUDIT-U02 - migration warning is visible on Connection', (
+    tester,
+  ) async {
+    const warning =
+        'Le changement a bien démarré, mais sa reprise locale n’a pas pu être enregistrée. Laissez l’application ouverte jusqu’à la fin.';
+    final app = ConnectionUxController()
+      ..simulateMigration()
+      ..locationMigrationError = warning
+      ..errorMessage = warning;
+    try {
+      await tester.pumpWidget(FuzeVpnApp(controller: app));
+      await tester.pumpAndSettle();
+      expect(app.isLocationMigrationActive, isTrue);
+      expect(app.locationMigrationMessage, isNotNull);
+      expect(
+        find.textContaining('Laissez l’application ouverte'),
+        findsOneWidget,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.dispose();
+    }
+  });
+
+  testWidgets('AUDIT-U03 - migration warning is visible on Locations', (
+    tester,
+  ) async {
+    const warning =
+        'Le changement a bien démarré, mais sa reprise locale n’a pas pu être enregistrée. Laissez l’application ouverte jusqu’à la fin.';
+    final app = ConnectionUxController()
+      ..simulateMigration()
+      ..locationMigrationError = warning
+      ..errorMessage = warning
+      ..section = AppSection.locations;
+    try {
+      await tester.pumpWidget(FuzeVpnApp(controller: app));
+      await tester.pumpAndSettle();
+      expect(app.isLocationMigrationActive, isTrue);
+      expect(app.locationMigrationMessage, isNotNull);
+      expect(
+        find.textContaining('Laissez l’application ouverte'),
+        findsOneWidget,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.dispose();
+    }
+  });
+
   testWidgets('both progress notices fit the normal window without scrolling', (
     tester,
   ) async {

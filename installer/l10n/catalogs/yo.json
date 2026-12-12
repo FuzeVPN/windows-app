@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Insitola yìí nílò Windows {Architecture}. Yan àkójọpọ̀ tó bá kọ̀ǹpútà rẹ mu.",
   "msi.Rollback": "A gbọ́dọ̀ mú ìmúpadàbọ̀sípò Windows Installer ṣiṣẹ́ láti fi FuzeVPN sílẹ̀ tàbí yọ ọ́ kúrò láìléwu.",
   "msi.ServiceDisplayName": "FuzeVPN – iṣẹ́ VPN",
-  "msi.ServiceDescription": "Ó ń ṣàkóso àwọn ọ̀nà WireGuard àti OpenVPN ti FuzeVPN nìkan.",
+  "msi.ServiceDescription": "Ó ń ṣàkóso àwọn ọ̀nà ti FuzeVPN.",
   "native.1": "A ti fi FuzeVPN sílẹ̀, ṣùgbọ́n iṣẹ́ rẹ̀ kò fìdí múlẹ̀ pé ó tún bẹ̀rẹ̀. Tún fífi sílẹ̀ ṣe láti tún ohun èlò náà ṣe.",
   "native.2": "A kò lè ṣàyẹ̀wò ẹ̀dà tàbí ìtò ẹ̀rọ Windows. Wo àkọsílẹ̀ fífi sílẹ̀.",
   "native.3": "FuzeVPN nílò Windows 10 tàbí Windows 11.",

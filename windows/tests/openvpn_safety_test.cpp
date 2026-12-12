@@ -255,13 +255,13 @@ struct InaccessibleProcess {
     if (GetProcessTimes(process, &creation, &exit_time, &kernel, &user))
       created = (std::uint64_t(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
   }
-  void Terminate() {
-    if (process) {
-      TerminateProcess(process, 0);
-      WaitForSingleObject(process, 5000);
-      CloseHandle(process);
-      process = nullptr;
-    }
+  bool Terminate() {
+    if (!process) return true;
+    TerminateProcess(process, 0);
+    const bool exited = WaitForSingleObject(process, 5000) == WAIT_OBJECT_0;
+    CloseHandle(process);
+    process = nullptr;
+    return exited;
   }
   ~InaccessibleProcess() {
     Terminate();
@@ -354,8 +354,16 @@ void DcoAdapterReclaim(const std::wstring& executable) {
       entry(matching.pid, matching.created, adapter)}, adapter,
       [](const JournalOwner& owner) { return JournalOwnerGone(owner); }).empty(),
       "a live inaccessible owner still keeps the adapter");
-  child.Terminate();
-  Check(JournalOwnerGone(matching), "the same owner is gone once its process has exited");
+  Check(child.Terminate(), "fixture process signalled its exit");
+  // The process table snapshot can still include the just-signalled child.
+  // Keep the live checks above immediate and bound only this final observation.
+  const ULONGLONG deadline = GetTickCount64() + 2000;
+  bool gone = JournalOwnerGone(matching);
+  while (!gone && GetTickCount64() < deadline) {
+    Sleep(20);
+    gone = JournalOwnerGone(matching);
+  }
+  Check(gone, "the same owner is gone once its process has exited");
 }
 void NetworkPostconditions() {
   using namespace openvpn::Win;
@@ -562,12 +570,12 @@ int wmain(int argc, wchar_t** argv) try {
     return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), output.data(), static_cast<DWORD>(output.size()),
         &written, nullptr) && written == output.size() ? 17 : 18;
   }
-  Check(argc == 1, "fixtures cannot run arbitrary commands");
+  Check(argc == 2, "expected path to openvpn_core_module.cpp");
   OpenVpnFailureClassificationTests();
   OpenVpnAddressConfigurationTests();
   OpenVpnCleanupDiagnosticTests();
   OpenVpnNetworkContractTests();
-  OpenVpnConnectSequenceTests();
+  OpenVpnConnectSequenceTests(argv[1]);
   WorkerExceptions();
   OpenVpnDcoAdapterReuseTests();
   std::wstring executable(32768, L'\0');

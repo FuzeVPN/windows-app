@@ -11,14 +11,16 @@ import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
 import 'package:fuzevpn_windows/core/tray_controller.dart';
 import 'package:fuzevpn_windows/core/window_bridge.dart';
+import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 
 import 'support/audit_fixtures.dart' as fixtures;
 
 class _Window extends WindowBridge {
   final notifications = <String>[];
+  int shown = 0;
   @override
-  Future<void> show() async {}
+  Future<void> show() async => shown++;
   @override
   Future<void> setTrayAvailable(bool available) async {}
   @override
@@ -26,6 +28,24 @@ class _Window extends WindowBridge {
     required String title,
     required String message,
   }) async => notifications.add('$title|$message');
+}
+
+class _Store extends fixtures.ProbeStore {
+  @override
+  Future<String?> windowsNotifications() async => 'true';
+}
+
+class _MissingResume extends fixtures.ProbeWireGuard {
+  @override
+  Future<bool> reconnect() async {
+    reconnectCalls++;
+    return false;
+  }
+}
+
+class _NoUpdates extends WindowsUpdateController {
+  @override
+  Future<void> checkForUpdates() async {}
 }
 
 class _TrayApp extends AppController {
@@ -46,7 +66,10 @@ class _TrayApp extends AppController {
   bool signingOut = false;
   bool signingIn = false;
   bool stopping = false;
+  bool resuming = false;
 
+  @override
+  bool get isConnectionCommandRunning => resuming;
   @override
   bool get isSigningOut => signingOut;
   @override
@@ -63,35 +86,40 @@ void main() {
   late List<String> badges;
   late List<List<Map<Object?, Object?>>> menus;
 
-  Future<(_TrayApp, _Window, TrayController)> start(
-    WidgetTester tester, {
-    bool signedIn = true,
-  }) async {
+  void mockTray() {
     badges = [];
     menus = [];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('tray_manager'),
-      (call) async {
-        final arguments = call.arguments as Map<Object?, Object?>?;
-        if (call.method == 'setIconBadge') {
-          badges.add(arguments!['badge']! as String);
-        }
-        if (call.method == 'setContextMenu') {
-          final menu = arguments!['menu']! as Map<Object?, Object?>;
-          menus.add([
-            for (final item in menu['items']! as List<Object?>)
-              item! as Map<Object?, Object?>,
-          ]);
-        }
-        return null;
-      },
-    );
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel('tray_manager'), (
+      call,
+    ) async {
+      final arguments = call.arguments as Map<Object?, Object?>?;
+      if (call.method == 'setIconBadge') {
+        badges.add(arguments!['badge']! as String);
+      }
+      if (call.method == 'setContextMenu') {
+        final menu = arguments!['menu']! as Map<Object?, Object?>;
+        menus.add([
+          for (final item in menu['items']! as List<Object?>)
+            item! as Map<Object?, Object?>,
+        ]);
+      }
+      return null;
+    });
     addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      () => messenger.setMockMethodCallHandler(
         const MethodChannel('tray_manager'),
         null,
       ),
     );
+  }
+
+  Future<(_TrayApp, _Window, TrayController)> start(
+    WidgetTester tester, {
+    bool signedIn = true,
+  }) async {
+    mockTray();
     final app = _TrayApp(signedIn: signedIn);
     final window = _Window();
     final controller = TrayController(app, window: window);
@@ -144,6 +172,106 @@ void main() {
           'Internet est bloqué par les protections du VPN.',
     ]);
   });
+
+  testWidgets('a failed startup resume alerts once after initialization', (
+    tester,
+  ) async {
+    if (!Platform.isWindows) return;
+    final (app, window, _) = await start(tester, signedIn: false);
+    app.isInitialized = false;
+    await show(tester, app, VpnStatus.blocked);
+    app.resuming = true;
+    await show(tester, app, VpnStatus.preparing);
+    await show(tester, app, VpnStatus.connecting);
+    await show(tester, app, VpnStatus.blocked);
+    app.resuming = false;
+    app.changed();
+    await tester.pump();
+    expect(window.notifications, isEmpty);
+    app.isInitialized = true;
+    app.changed();
+    app.changed();
+    await tester.pump();
+    expect(window.notifications, [
+      'Connexion VPN impossible|Internet est bloqué par les protections du VPN.',
+    ]);
+  });
+
+  test(
+    'a hidden startup reports a missing resume once without opening the window',
+    () async {
+      if (!Platform.isWindows) return;
+      mockTray();
+      final wireGuard = _MissingResume()..protectionActive = true;
+      final app = AppController(
+        api: fixtures.ProbeApi(),
+        store: _Store(),
+        window: fixtures.ProbeWindow(),
+        wireguard: wireGuard,
+        openVpn: fixtures.ProbeOpenVpn(),
+        updates: _NoUpdates(),
+      );
+      final window = _Window();
+      final tray = TrayController(app, window: window);
+      addTearDown(app.dispose);
+      addTearDown(tray.dispose);
+      await tray.initialize();
+      await app.initialize();
+      await pumpEventQueue();
+      expect(wireGuard.reconnectCalls, 1);
+      expect(app.vpnStatus, VpnStatus.blocked);
+      expect(window.shown, 0);
+      expect(window.notifications, [
+        'Connexion VPN impossible|Internet est bloqué par les protections du VPN.',
+      ]);
+    },
+  );
+
+  for (final scenario in ['observation', 'recovered', 'disabled']) {
+    testWidgets('no startup alert after $scenario', (tester) async {
+      if (!Platform.isWindows) return;
+      final (app, window, _) = await start(tester, signedIn: false);
+      app.isInitialized = false;
+      if (scenario != 'observation') {
+        app.resuming = true;
+        await show(tester, app, VpnStatus.preparing);
+      }
+      await show(tester, app, VpnStatus.blocked);
+      app.resuming = false;
+      if (scenario == 'recovered') await show(tester, app, VpnStatus.connected);
+      if (scenario == 'disabled') app.windowsNotificationsEnabled = false;
+      app.isInitialized = true;
+      app.changed();
+      await tester.pump();
+      app.windowsNotificationsEnabled = true;
+      app.changed();
+      await tester.pump();
+      expect(window.notifications, isEmpty);
+    });
+  }
+
+  for (final outcome in [
+    VpnStatus.connected,
+    VpnStatus.error,
+    VpnStatus.disconnected,
+  ]) {
+    testWidgets(
+      'an intentional stop ending in $outcome reports the stop only',
+      (tester) async {
+        if (!Platform.isWindows) return;
+        final (app, window, _) = await start(tester);
+        await show(tester, app, VpnStatus.connected);
+        window.notifications.clear();
+        app.stopping = true;
+        await show(tester, app, VpnStatus.disconnecting);
+        await show(tester, app, outcome);
+        expect(window.notifications, [
+          if (outcome == VpnStatus.connected) 'FuzeVPN|Le tunnel VPN est toujours actif. Réessayez la déconnexion.',
+          if (outcome == VpnStatus.error) 'FuzeVPN|La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.',
+        ]);
+      },
+    );
+  }
 
   testWidgets('a cancelled connect that keeps its kill switch is notified '
       'calmly, never as a failed connection', (tester) async {

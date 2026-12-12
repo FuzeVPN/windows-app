@@ -28,7 +28,7 @@ inline constexpr Catalog catalogs[] = {
       L"This installer requires Windows {Architecture}. Choose the package that matches your computer.",
       L"Windows Installer rollback must be enabled to safely install or uninstall FuzeVPN.",
       L"FuzeVPN — VPN service",
-      L"Manages only FuzeVPN WireGuard and OpenVPN tunnels."
+      L"Manages FuzeVPN tunnels."
   } },
   { 3082, L"es", {
       L"FuzeVPN está instalado, pero su servicio no confirmó el reinicio. Vuelve a ejecutar la instalación para reparar la aplicación.",
@@ -51,7 +51,7 @@ inline constexpr Catalog catalogs[] = {
       L"Este instalador requiere Windows {Architecture}. Elige el paquete correspondiente a tu equipo.",
       L"La reversión de Windows Installer debe estar habilitada para instalar o desinstalar FuzeVPN de forma segura.",
       L"FuzeVPN — servicio VPN",
-      L"Gestiona únicamente los túneles WireGuard y OpenVPN de FuzeVPN."
+      L"Gestiona los túneles de FuzeVPN."
   } },
   { 1046, L"pt_BR", {
       L"O FuzeVPN está instalado, mas o serviço não confirmou a reinicialização. Execute a instalação novamente para reparar o aplicativo.",
@@ -74,7 +74,7 @@ inline constexpr Catalog catalogs[] = {
       L"Este instalador requer Windows {Architecture}. Escolha o pacote correspondente ao seu computador.",
       L"A reversão do Windows Installer deve estar habilitada para instalar ou desinstalar o FuzeVPN com segurança.",
       L"FuzeVPN — serviço VPN",
-      L"Gerencia apenas os túneis WireGuard e OpenVPN do FuzeVPN."
+      L"Gerencia os túneis do FuzeVPN."
   } },
   { 1031, L"de", {
       L"FuzeVPN ist installiert, aber der Dienst hat den Neustart nicht bestätigt. Führen Sie die Installation erneut aus, um die Anwendung zu reparieren.",
@@ -97,7 +97,7 @@ inline constexpr Catalog catalogs[] = {
       L"Dieses Installationsprogramm erfordert Windows {Architecture}. Wählen Sie das passende Paket für Ihren Computer.",
       L"Das Windows-Installer-Rollback muss aktiviert sein, um FuzeVPN sicher zu installieren oder zu deinstallieren.",
       L"FuzeVPN — VPN-Dienst",
-      L"Verwaltet ausschließlich die WireGuard- und OpenVPN-Tunnel von FuzeVPN."
+      L"Verwaltet die Tunnel von FuzeVPN."
   } },
   { 1036, L"fr", {
       L"FuzeVPN est installé, mais son service n'a pas confirmé sa relance. Relancez l'installation pour réparer l'application.",
@@ -120,7 +120,7 @@ inline constexpr Catalog catalogs[] = {
       L"Cet installateur nécessite Windows {Architecture}. Choisissez le paquet adapté à votre ordinateur.",
       L"La restauration Windows Installer doit être activée pour installer ou désinstaller FuzeVPN en toute sécurité.",
       L"FuzeVPN — service VPN",
-      L"Gère uniquement les tunnels WireGuard et OpenVPN de FuzeVPN."
+      L"Gère les tunnels de FuzeVPN."
   } },
   { 1025, L"ar", {
       L"تم تثبيت FuzeVPN، لكن خدمته لم تؤكد إعادة تشغيلها. أعد تشغيل التثبيت لإصلاح التطبيق.",
@@ -143,7 +143,7 @@ inline constexpr Catalog catalogs[] = {
       L"يتطلب هذا المثبّت Windows {Architecture}. اختر الحزمة المناسبة لجهاز الكمبيوتر الخاص بك.",
       L"يجب تفعيل استعادة Windows Installer لتثبيت FuzeVPN أو إلغاء تثبيته بأمان.",
       L"FuzeVPN — خدمة VPN",
-      L"تدير فقط قنوات WireGuard وOpenVPN الخاصة بـ FuzeVPN."
+      L"تدير أنفاق FuzeVPN."
   } },
   { 1055, L"tr", {
       L"FuzeVPN yüklü, ancak hizmeti yeniden başlatıldığını doğrulamadı. Uygulamayı onarmak için kurulumu yeniden çalıştırın.",
@@ -166,7 +166,7 @@ inline constexpr Catalog catalogs[] = {
       L"Bu yükleyici Windows {Architecture} gerektirir. Bilgisayarınıza uygun paketi seçin.",
       L"FuzeVPN’i güvenle yüklemek veya kaldırmak için Windows Installer geri yüklemesi etkinleştirilmelidir.",
       L"FuzeVPN — VPN hizmeti",
-      L"Yalnızca FuzeVPN’in WireGuard ve OpenVPN tünellerini yönetir."
+      L"FuzeVPN’in tünellerini yönetir."
   } },
   { 1041, L"ja", {
       L"FuzeVPNはインストールされていますが、サービスが再起動を確認しませんでした。アプリを修復するにはインストールを再実行してください。",
@@ -189,7 +189,7 @@ inline constexpr Catalog catalogs[] = {
       L"このインストーラーには Windows {Architecture} が必要です。お使いのコンピューターに対応するパッケージを選択してください。",
       L"FuzeVPNを安全にインストールまたはアンインストールするには、Windows Installerの復元を有効にする必要があります。",
       L"FuzeVPN — VPNサービス",
-      L"FuzeVPNのWireGuardおよびOpenVPNトンネルのみを管理します。"
+      L"FuzeVPNのトンネルを管理します。"
   } },
   { 1057, L"id", {
       L"FuzeVPN terinstal, tetapi layanannya tidak mengonfirmasi bahwa layanan telah dimulai ulang. Jalankan kembali instalasi untuk memperbaiki aplikasi.",
@@ -212,7 +212,7 @@ inline constexpr Catalog catalogs[] = {
       L"Penginstal ini memerlukan Windows {Architecture}. Pilih paket yang sesuai dengan komputer Anda.",
       L"Pemulihan Windows Installer harus diaktifkan agar FuzeVPN dapat diinstal atau dicopot dengan aman.",
       L"FuzeVPN — layanan VPN",
-      L"Hanya mengelola tunnel WireGuard dan OpenVPN FuzeVPN."
+      L"Mengelola tunnel FuzeVPN."
   } },
   { 1049, L"ru", {
       L"FuzeVPN установлен, но служба не подтвердила повторный запуск. Запустите установку снова, чтобы восстановить приложение.",
@@ -235,7 +235,7 @@ inline constexpr Catalog catalogs[] = {
       L"Для этого установщика требуется Windows {Architecture}. Выберите пакет, соответствующий вашему компьютеру.",
       L"Для безопасной установки или удаления FuzeVPN необходимо включить откат Windows Installer.",
       L"FuzeVPN — служба VPN",
-      L"Управляет только туннелями WireGuard и OpenVPN FuzeVPN."
+      L"Управляет туннелями FuzeVPN."
   } },
   { 1040, L"it", {
       L"FuzeVPN è installato, ma il servizio non ha confermato il riavvio. Esegui di nuovo l’installazione per riparare l’applicazione.",
@@ -258,7 +258,7 @@ inline constexpr Catalog catalogs[] = {
       L"Questo programma di installazione richiede Windows {Architecture}. Scegli il pacchetto adatto al tuo computer.",
       L"Il rollback di Windows Installer deve essere abilitato per installare o disinstallare FuzeVPN in sicurezza.",
       L"FuzeVPN — servizio VPN",
-      L"Gestisce esclusivamente i tunnel WireGuard e OpenVPN di FuzeVPN."
+      L"Gestisce i tunnel di FuzeVPN."
   } },
   { 1042, L"ko", {
       L"FuzeVPN이 설치되었지만 서비스가 다시 시작되었음을 확인하지 않았습니다. 앱을 복구하려면 설치를 다시 실행하세요.",
@@ -281,7 +281,7 @@ inline constexpr Catalog catalogs[] = {
       L"이 설치 프로그램에는 Windows {Architecture}가 필요합니다. 컴퓨터에 맞는 패키지를 선택하세요.",
       L"FuzeVPN을 안전하게 설치하거나 제거하려면 Windows Installer 복원이 활성화되어 있어야 합니다.",
       L"FuzeVPN — VPN 서비스",
-      L"FuzeVPN의 WireGuard 및 OpenVPN 터널만 관리합니다."
+      L"FuzeVPN 터널을 관리합니다."
   } },
   { 1045, L"pl", {
       L"FuzeVPN jest zainstalowany, ale usługa nie potwierdziła ponownego uruchomienia. Uruchom instalację ponownie, aby naprawić aplikację.",
@@ -304,7 +304,7 @@ inline constexpr Catalog catalogs[] = {
       L"Ten instalator wymaga systemu Windows {Architecture}. Wybierz pakiet odpowiedni dla swojego komputera.",
       L"Funkcja wycofywania Instalatora Windows musi być włączona, aby bezpiecznie zainstalować lub odinstalować FuzeVPN.",
       L"FuzeVPN — usługa VPN",
-      L"Zarządza wyłącznie tunelami WireGuard i OpenVPN aplikacji FuzeVPN."
+      L"Zarządza tunelami aplikacji FuzeVPN."
   } },
   { 1043, L"nl", {
       L"FuzeVPN is geïnstalleerd, maar de service heeft de herstart niet bevestigd. Voer de installatie opnieuw uit om de toepassing te herstellen.",
@@ -327,7 +327,7 @@ inline constexpr Catalog catalogs[] = {
       L"Dit installatieprogramma vereist Windows {Architecture}. Kies het pakket dat bij uw computer past.",
       L"Windows Installer-terugdraaien moet zijn ingeschakeld om FuzeVPN veilig te installeren of te verwijderen.",
       L"FuzeVPN — VPN-service",
-      L"Beheert alleen de WireGuard- en OpenVPN-tunnels van FuzeVPN."
+      L"Beheert de tunnels van FuzeVPN."
   } },
   { 1081, L"hi", {
       L"FuzeVPN इंस्टॉल है, लेकिन उसकी सेवा ने पुनः आरंभ की पुष्टि नहीं की। ऐप की मरम्मत के लिए इंस्टॉलेशन फिर चलाएँ।",
@@ -350,7 +350,7 @@ inline constexpr Catalog catalogs[] = {
       L"इस इंस्टॉलर के लिए Windows {Architecture} आवश्यक है। अपने कंप्यूटर के अनुरूप पैकेज चुनें।",
       L"FuzeVPN को सुरक्षित रूप से इंस्टॉल या अनइंस्टॉल करने के लिए Windows Installer पुनर्स्थापना सक्षम होनी चाहिए।",
       L"FuzeVPN — VPN सेवा",
-      L"केवल FuzeVPN के WireGuard और OpenVPN टनल प्रबंधित करता है।"
+      L"FuzeVPN के टनल प्रबंधित करता है।"
   } },
   { 1066, L"vi", {
       L"FuzeVPN đã được cài đặt nhưng dịch vụ chưa xác nhận khởi động lại. Hãy chạy lại trình cài đặt để sửa chữa ứng dụng.",
@@ -373,7 +373,7 @@ inline constexpr Catalog catalogs[] = {
       L"Trình cài đặt này yêu cầu Windows {Architecture}. Chọn gói phù hợp với máy tính của bạn.",
       L"Phải bật tính năng khôi phục Windows Installer để cài đặt hoặc gỡ cài đặt FuzeVPN an toàn.",
       L"FuzeVPN — dịch vụ VPN",
-      L"Chỉ quản lý các đường hầm WireGuard và OpenVPN của FuzeVPN."
+      L"Quản lý các đường hầm của FuzeVPN."
   } },
   { 1058, L"uk", {
       L"FuzeVPN встановлено, але служба не підтвердила повторний запуск. Запустіть установлення ще раз, щоб відновити програму.",
@@ -396,7 +396,7 @@ inline constexpr Catalog catalogs[] = {
       L"Для цього інсталятора потрібна Windows {Architecture}. Виберіть пакет, що відповідає вашому комп’ютеру.",
       L"Для безпечного встановлення або видалення FuzeVPN потрібно ввімкнути відновлення Windows Installer.",
       L"FuzeVPN — служба VPN",
-      L"Керує лише тунелями WireGuard і OpenVPN FuzeVPN."
+      L"Керує тунелями FuzeVPN."
   } },
   { 1054, L"th", {
       L"ติดตั้ง FuzeVPN แล้ว แต่บริการยังไม่ยืนยันการเริ่มใหม่ เรียกใช้การติดตั้งอีกครั้งเพื่อซ่อมแซมแอป",
@@ -419,7 +419,7 @@ inline constexpr Catalog catalogs[] = {
       L"ตัวติดตั้งนี้ต้องใช้ Windows {Architecture} โปรดเลือกแพ็กเกจที่ตรงกับคอมพิวเตอร์ของคุณ",
       L"ต้องเปิดใช้การคืนค่าของ Windows Installer เพื่อให้ติดตั้งหรือถอนการติดตั้ง FuzeVPN ได้อย่างปลอดภัย",
       L"FuzeVPN — บริการ VPN",
-      L"จัดการเฉพาะอุโมงค์ WireGuard และ OpenVPN ของ FuzeVPN"
+      L"จัดการอุโมงค์ของ FuzeVPN"
   } },
   { 2052, L"zh_Hans", {
       L"FuzeVPN 已安装，但其服务未确认重新启动。请重新运行安装以修复应用。",
@@ -442,7 +442,7 @@ inline constexpr Catalog catalogs[] = {
       L"此安装程序需要 Windows {Architecture}。请选择与您的计算机匹配的安装包。",
       L"必须启用 Windows Installer 恢复功能，才能安全安装或卸载 FuzeVPN。",
       L"FuzeVPN — VPN 服务",
-      L"仅管理 FuzeVPN 的 WireGuard 和 OpenVPN 隧道。"
+      L"管理 FuzeVPN 的隧道。"
   } },
   { 1028, L"zh_Hant", {
       L"FuzeVPN 已安裝，但其服務未確認重新啟動。請重新執行安裝以修復應用程式。",
@@ -465,7 +465,7 @@ inline constexpr Catalog catalogs[] = {
       L"此安裝程式需要 Windows {Architecture}。請選擇與您的電腦相符的安裝套件。",
       L"必須啟用 Windows Installer 還原功能，才能安全地安裝或解除安裝 FuzeVPN。",
       L"FuzeVPN — VPN 服務",
-      L"僅管理 FuzeVPN 的 WireGuard 和 OpenVPN 通道。"
+      L"管理 FuzeVPN 的通道。"
   } },
   { 1065, L"fa", {
       L"FuzeVPN نصب شده است، اما سرویس آن راه‌اندازی مجدد خود را تأیید نکرد. برای تعمیر برنامه، نصب را دوباره اجرا کنید.",
@@ -488,7 +488,7 @@ inline constexpr Catalog catalogs[] = {
       L"این نصب‌کننده به Windows {Architecture} نیاز دارد. بستهٔ مناسب رایانهٔ خود را انتخاب کنید.",
       L"بازیابی Windows Installer باید برای نصب یا حذف نصب ایمن FuzeVPN فعال باشد.",
       L"FuzeVPN — سرویس VPN",
-      L"فقط تونل‌های WireGuard و OpenVPN مربوط به FuzeVPN را مدیریت می‌کند."
+      L"تونل‌های FuzeVPN را مدیریت می‌کند."
   } },
   { 1056, L"ur", {
       L"FuzeVPN انسٹال ہے، لیکن اس کی سروس نے دوبارہ آغاز کی تصدیق نہیں کی۔ ایپ کی مرمت کے لیے انسٹالیشن دوبارہ چلائیں۔",
@@ -511,7 +511,7 @@ inline constexpr Catalog catalogs[] = {
       L"اس انسٹالر کے لیے Windows {Architecture} درکار ہے۔ اپنے کمپیوٹر کے مطابق پیکیج منتخب کریں۔",
       L"FuzeVPN کو محفوظ طریقے سے انسٹال یا ان انسٹال کرنے کے لیے Windows Installer بحالی فعال ہونی چاہیے۔",
       L"FuzeVPN — VPN سروس",
-      L"صرف FuzeVPN کے WireGuard اور OpenVPN ٹنلز کا انتظام کرتی ہے۔"
+      L"FuzeVPN کی ٹنلز کا انتظام کرتی ہے۔"
   } },
   { 1124, L"fil", {
       L"Naka-install ang FuzeVPN, ngunit hindi nakumpirma ng serbisyo nito ang pag-restart. Patakbuhin muli ang pag-install upang ayusin ang app.",
@@ -534,7 +534,7 @@ inline constexpr Catalog catalogs[] = {
       L"Kailangan ng installer na ito ang Windows {Architecture}. Piliin ang package na tugma sa iyong computer.",
       L"Dapat paganahin ang Windows Installer rollback upang ligtas na ma-install o ma-uninstall ang FuzeVPN.",
       L"FuzeVPN — serbisyo ng VPN",
-      L"Pinamamahalaan lamang ang WireGuard at OpenVPN tunnel ng FuzeVPN."
+      L"Pinamamahalaan ang mga tunnel ng FuzeVPN."
   } },
   { 1086, L"ms", {
       L"FuzeVPN dipasang, tetapi perkhidmatannya tidak mengesahkan pelancaran semula. Jalankan pemasangan semula untuk membaiki aplikasi.",
@@ -557,7 +557,7 @@ inline constexpr Catalog catalogs[] = {
       L"Pemasang ini memerlukan Windows {Architecture}. Pilih pakej yang sesuai dengan komputer anda.",
       L"Pemulihan Windows Installer mesti diaktifkan untuk memasang atau menyahpasang FuzeVPN dengan selamat.",
       L"FuzeVPN — perkhidmatan VPN",
-      L"Mengurus hanya terowong WireGuard dan OpenVPN FuzeVPN."
+      L"Mengurus terowong FuzeVPN."
   } },
   { 1048, L"ro", {
       L"FuzeVPN este instalat, dar serviciul său nu a confirmat repornirea. Relansați instalarea pentru a repara aplicația.",
@@ -580,7 +580,7 @@ inline constexpr Catalog catalogs[] = {
       L"Acest program de instalare necesită Windows {Architecture}. Alegeți pachetul corespunzător computerului dvs.",
       L"Restaurarea Windows Installer trebuie activată pentru a instala sau dezinstala FuzeVPN în siguranță.",
       L"FuzeVPN — serviciu VPN",
-      L"Gestionează doar tunelurile WireGuard și OpenVPN ale FuzeVPN."
+      L"Gestionează tunelurile FuzeVPN."
   } },
   { 1029, L"cs", {
       L"FuzeVPN je nainstalován, ale jeho služba nepotvrdila opětovné spuštění. Opravte aplikaci opětovným spuštěním instalace.",
@@ -603,7 +603,7 @@ inline constexpr Catalog catalogs[] = {
       L"Tento instalační program vyžaduje Windows {Architecture}. Vyberte balíček odpovídající vašemu počítači.",
       L"Aby bylo možné FuzeVPN bezpečně nainstalovat nebo odinstalovat, musí být povolena služba Windows Installer pro obnovení.",
       L"FuzeVPN — služba VPN",
-      L"Spravuje pouze tunely WireGuard a OpenVPN aplikace FuzeVPN."
+      L"Spravuje tunely aplikace FuzeVPN."
   } },
   { 1053, L"sv", {
       L"FuzeVPN är installerat, men tjänsten bekräftade inte omstarten. Kör installationen igen för att reparera programmet.",
@@ -626,7 +626,7 @@ inline constexpr Catalog catalogs[] = {
       L"Det här installationsprogrammet kräver Windows {Architecture}. Välj paketet som passar din dator.",
       L"Windows Installer-återställning måste vara aktiverad för att säkert installera eller avinstallera FuzeVPN.",
       L"FuzeVPN — VPN-tjänst",
-      L"Hanterar endast FuzeVPNs WireGuard- och OpenVPN-tunnlar."
+      L"Hanterar FuzeVPN:s tunnlar."
   } },
   { 1030, L"da", {
       L"FuzeVPN er installeret, men tjenesten bekræftede ikke genstarten. Kør installationen igen for at reparere programmet.",
@@ -649,7 +649,7 @@ inline constexpr Catalog catalogs[] = {
       L"Dette installationsprogram kræver Windows {Architecture}. Vælg den pakke, der passer til din computer.",
       L"Windows Installer-tilbageførsel skal være aktiveret for at installere eller afinstallere FuzeVPN sikkert.",
       L"FuzeVPN — VPN-tjeneste",
-      L"Administrerer kun FuzeVPNs WireGuard- og OpenVPN-tunneler."
+      L"Administrerer FuzeVPNs tunneler."
   } },
   { 1044, L"nb", {
       L"FuzeVPN er installert, men tjenesten bekreftet ikke omstarten. Start installasjonen på nytt for å reparere programmet.",
@@ -672,7 +672,7 @@ inline constexpr Catalog catalogs[] = {
       L"Dette installasjonsprogrammet krever Windows {Architecture}. Velg pakken som passer til datamaskinen din.",
       L"Windows Installer-gjenoppretting må være aktivert for å installere eller avinstallere FuzeVPN på en trygg måte.",
       L"FuzeVPN — VPN-tjeneste",
-      L"Administrerer bare FuzeVPNs WireGuard- og OpenVPN-tunneler."
+      L"Administrerer FuzeVPNs tunneler."
   } },
   { 1032, L"el", {
       L"Το FuzeVPN είναι εγκατεστημένο, αλλά η υπηρεσία του δεν επιβεβαίωσε την επανεκκίνηση. Εκτελέστε ξανά την εγκατάσταση για να επιδιορθώσετε την εφαρμογή.",
@@ -695,7 +695,7 @@ inline constexpr Catalog catalogs[] = {
       L"Αυτό το πρόγραμμα εγκατάστασης απαιτεί Windows {Architecture}. Επιλέξτε το πακέτο που ταιριάζει στον υπολογιστή σας.",
       L"Η επαναφορά του Windows Installer πρέπει να είναι ενεργοποιημένη για ασφαλή εγκατάσταση ή απεγκατάσταση του FuzeVPN.",
       L"FuzeVPN — υπηρεσία VPN",
-      L"Διαχειρίζεται μόνο τις σήραγγες WireGuard και OpenVPN του FuzeVPN."
+      L"Διαχειρίζεται τις σήραγγες του FuzeVPN."
   } },
   { 2117, L"bn", {
       L"FuzeVPN ইনস্টল হয়েছে, কিন্তু পরিষেবাটি পুনরায় চালু হওয়ার নিশ্চয়তা দেয়নি। অ্যাপ্লিকেশন মেরামত করতে আবার ইনস্টলেশন চালান।",
@@ -718,7 +718,7 @@ inline constexpr Catalog catalogs[] = {
       L"এই ইনস্টলারের জন্য Windows {Architecture} প্রয়োজন। আপনার কম্পিউটারের উপযুক্ত প্যাকেজ বেছে নিন।",
       L"FuzeVPN নিরাপদে ইনস্টল বা আনইনস্টল করতে Windows Installer রোলব্যাক সক্রিয় থাকতে হবে।",
       L"FuzeVPN — VPN পরিষেবা",
-      L"শুধু FuzeVPN-এর WireGuard ও OpenVPN টানেল পরিচালনা করে।"
+      L"FuzeVPN-এর টানেল পরিচালনা করে।"
   } },
   { 1089, L"sw", {
       L"FuzeVPN imesakinishwa, lakini huduma yake haikuthibitisha kuwa imeanzishwa upya. Endesha usakinishaji tena ili kurekebisha programu.",
@@ -741,7 +741,7 @@ inline constexpr Catalog catalogs[] = {
       L"Kisakinishi hiki kinahitaji Windows {Architecture}. Chagua kifurushi kinacholingana na kompyuta yako.",
       L"Urejeshaji wa Windows Installer lazima uwezeshwe ili kusakinisha au kuondoa FuzeVPN kwa usalama.",
       L"FuzeVPN — huduma ya VPN",
-      L"Hudhibiti tunnel za FuzeVPN WireGuard na OpenVPN pekee."
+      L"Hudhibiti tunnel za FuzeVPN."
   } },
   { 1109, L"my", {
       L"FuzeVPN ကို ထည့်သွင်းပြီးဖြစ်သော်လည်း ၎င်း၏ဝန်ဆောင်မှု ပြန်စတင်ကြောင်း အတည်မပြုနိုင်ပါ။ အက်ပ်ကို ပြုပြင်ရန် ထည့်သွင်းမှုကို ထပ်လုပ်ပါ။",
@@ -764,7 +764,7 @@ inline constexpr Catalog catalogs[] = {
       L"ဤထည့်သွင်းကိရိယာအတွက် Windows {Architecture} လိုအပ်သည်။ သင့်ကွန်ပျူတာနှင့် ကိုက်ညီသော ပက်ကေ့ခ်ျကို ရွေးပါ။",
       L"FuzeVPN ကို လုံခြုံစွာ ထည့်သွင်းရန် သို့မဟုတ် ဖြုတ်ရန် Windows Installer rollback ကို ဖွင့်ထားရမည်။",
       L"FuzeVPN — VPN ဝန်ဆောင်မှု",
-      L"FuzeVPN WireGuard နှင့် OpenVPN tunnel များကိုသာ စီမံသည်။"
+      L"FuzeVPN tunnel များကို စီမံသည်။"
   } },
   { 1107, L"km", {
       L"FuzeVPN ត្រូវបានដំឡើង ប៉ុន្តែសេវាកម្មមិនបានបញ្ជាក់ថាវាបានចាប់ផ្ដើមឡើងវិញទេ។ ដំណើរការការដំឡើងម្ដងទៀតដើម្បីជួសជុលកម្មវិធី។",
@@ -787,7 +787,7 @@ inline constexpr Catalog catalogs[] = {
       L"កម្មវិធីដំឡើងនេះត្រូវការ Windows {Architecture}។ ជ្រើសរើសកញ្ចប់ដែលត្រូវនឹងកុំព្យូទ័ររបស់អ្នក។",
       L"ត្រូវបើកការត្រឡប់ស្ថានភាពដើមរបស់ Windows Installer ដើម្បីដំឡើង ឬលុបការដំឡើង FuzeVPN ដោយសុវត្ថិភាព។",
       L"FuzeVPN — សេវាកម្ម VPN",
-      L"គ្រប់គ្រងតែបណ្ដាញរូង WireGuard និង OpenVPN របស់ FuzeVPN ប៉ុណ្ណោះ។"
+      L"គ្រប់គ្រងបណ្ដាញរូងរបស់ FuzeVPN។"
   } },
   { 1091, L"uz", {
       L"FuzeVPN o‘rnatildi, ammo uning xizmati qayta ishga tushganini tasdiqlamadi. Ilovani tuzatish uchun o‘rnatishni qayta ishga tushiring.",
@@ -810,7 +810,7 @@ inline constexpr Catalog catalogs[] = {
       L"Bu o‘rnatuvchi uchun Windows {Architecture} talab qilinadi. Kompyuteringizga mos paketni tanlang.",
       L"FuzeVPN’ni xavfsiz o‘rnatish yoki o‘chirish uchun Windows Installer’ning qaytarish funksiyasi yoqilgan bo‘lishi kerak.",
       L"FuzeVPN — VPN xizmati",
-      L"Faqat FuzeVPN WireGuard va OpenVPN tunnellarini boshqaradi."
+      L"FuzeVPN tunnellarini boshqaradi."
   } },
   { 1121, L"ne", {
       L"FuzeVPN स्थापना भयो, तर यसको सेवाले पुनः सुरु भएको पुष्टि गरेन। अनुप्रयोग मर्मत गर्न स्थापना फेरि चलाउनुहोस्।",
@@ -833,7 +833,7 @@ inline constexpr Catalog catalogs[] = {
       L"यस स्थापनाकर्तालाई Windows {Architecture} आवश्यक पर्छ। आफ्नो कम्प्युटरसँग मिल्ने प्याकेज छान्नुहोस्।",
       L"FuzeVPN सुरक्षित रूपमा स्थापना गर्न वा हटाउन Windows Installer rollback सक्षम हुनुपर्छ।",
       L"FuzeVPN — VPN सेवा",
-      L"FuzeVPN का WireGuard र OpenVPN टनेलहरू मात्र व्यवस्थापन गर्छ।"
+      L"FuzeVPN का टनेलहरू व्यवस्थापन गर्छ।"
   } },
   { 1115, L"si", {
       L"FuzeVPN ස්ථාපනය කර ඇත, නමුත් සේවාව නැවත ආරම්භ වූ බව තහවුරු කළේ නැත. යෙදුම අලුත්වැඩියා කිරීමට ස්ථාපනය නැවත ක්‍රියාත්මක කරන්න.",
@@ -856,7 +856,7 @@ inline constexpr Catalog catalogs[] = {
       L"මෙම ස්ථාපකයට Windows {Architecture} අවශ්‍යයි. ඔබේ පරිගණකයට ගැළපෙන පැකේජය තෝරන්න.",
       L"FuzeVPN ආරක්ෂිතව ස්ථාපනය කිරීමට හෝ අස්ථාපනය කිරීමට Windows Installer ප්‍රතිසාධනය සක්‍රීය කළ යුතුය.",
       L"FuzeVPN — VPN සේවාව",
-      L"FuzeVPN WireGuard සහ OpenVPN උමං පමණක් කළමනාකරණය කරයි."
+      L"FuzeVPN උමං කළමනාකරණය කරයි."
   } },
   { 1097, L"ta", {
       L"FuzeVPN நிறுவப்பட்டது, ஆனால் அதன் சேவை மறுதொடக்கம் செய்யப்பட்டதை உறுதிப்படுத்தவில்லை. பயன்பாட்டைப் பழுதுநீக்க நிறுவலை மீண்டும் இயக்கவும்.",
@@ -879,7 +879,7 @@ inline constexpr Catalog catalogs[] = {
       L"இந்த நிறுவிக்கு Windows {Architecture} தேவை. உங்கள் கணினிக்குப் பொருந்தும் தொகுப்பைத் தேர்ந்தெடுக்கவும்.",
       L"FuzeVPN ஐப் பாதுகாப்பாக நிறுவ அல்லது நீக்க Windows Installer மீட்டமைப்பு இயக்கப்பட்டிருக்க வேண்டும்.",
       L"FuzeVPN — VPN சேவை",
-      L"FuzeVPN WireGuard மற்றும் OpenVPN சுரங்கங்களை மட்டும் நிர்வகிக்கிறது."
+      L"FuzeVPN சுரங்கங்களை நிர்வகிக்கிறது."
   } },
   { 1098, L"te", {
       L"FuzeVPN ఇన్‌స్టాల్ చేయబడింది, కానీ దాని సేవ పునఃప్రారంభమైనట్లు నిర్ధారించలేదు. అనువర్తనాన్ని మరమ్మతు చేయడానికి ఇన్‌స్టాలేషన్‌ను మళ్లీ అమలు చేయండి.",
@@ -902,7 +902,7 @@ inline constexpr Catalog catalogs[] = {
       L"ఈ ఇన్‌స్టాలర్‌కు Windows {Architecture} అవసరం. మీ కంప్యూటర్‌కు సరిపోయే ప్యాకేజీని ఎంచుకోండి.",
       L"FuzeVPNను సురక్షితంగా ఇన్‌స్టాల్ లేదా అన్‌ఇన్‌స్టాల్ చేయడానికి Windows Installer రోల్‌బ్యాక్‌ను ప్రారంభించాలి.",
       L"FuzeVPN — VPN సేవ",
-      L"FuzeVPN WireGuard మరియు OpenVPN టన్నెల్‌లను మాత్రమే నిర్వహిస్తుంది."
+      L"FuzeVPN టన్నెల్‌లను నిర్వహిస్తుంది."
   } },
   { 1102, L"mr", {
       L"FuzeVPN स्थापित आहे, पण त्याची सेवा पुन्हा सुरू झाल्याची पुष्टी मिळाली नाही. अॅप दुरुस्त करण्यासाठी स्थापना पुन्हा चालवा.",
@@ -925,7 +925,7 @@ inline constexpr Catalog catalogs[] = {
       L"या इन्स्टॉलरला Windows {Architecture} आवश्यक आहे. तुमच्या संगणकाशी जुळणारे पॅकेज निवडा.",
       L"FuzeVPN सुरक्षितपणे स्थापित किंवा विस्थापित करण्यासाठी Windows Installer रोलबॅक सक्षम असणे आवश्यक आहे.",
       L"FuzeVPN — VPN सेवा",
-      L"केवळ FuzeVPN WireGuard आणि OpenVPN टनेल व्यवस्थापित करते."
+      L"FuzeVPN टनेल व्यवस्थापित करते."
   } },
   { 1095, L"gu", {
       L"FuzeVPN ઇન્સ્ટોલ થયું છે, પરંતુ તેની સેવા ફરી શરૂ થયાની પુષ્ટિ મળી નથી. એપ્લિકેશનનું સમારકામ કરવા ઇન્સ્ટોલેશન ફરી ચલાવો.",
@@ -948,7 +948,7 @@ inline constexpr Catalog catalogs[] = {
       L"આ ઇન્સ્ટોલર માટે Windows {Architecture} જરૂરી છે. તમારા કમ્પ્યુટર માટે યોગ્ય પેકેજ પસંદ કરો.",
       L"FuzeVPN સુરક્ષિત રીતે ઇન્સ્ટોલ અથવા અનઇન્સ્ટોલ કરવા Windows Installer રોલબેક સક્ષમ હોવું જરૂરી છે.",
       L"FuzeVPN — VPN સેવા",
-      L"માત્ર FuzeVPN WireGuard અને OpenVPN ટનલનું સંચાલન કરે છે."
+      L"FuzeVPN ટનલનું સંચાલન કરે છે."
   } },
   { 1128, L"ha", {
       L"An shigar da FuzeVPN, amma sabis ɗinsa bai tabbatar da sake kunnawa ba. Sake shigarwa don gyara manhajar.",
@@ -971,7 +971,7 @@ inline constexpr Catalog catalogs[] = {
       L"Wannan mai shigarwa yana buƙatar Windows {Architecture}. Zaɓi kunshin da ya dace da kwamfutarka.",
       L"Dole ne a kunna mayar da canje-canje na Windows Installer don shigarwa ko cire FuzeVPN lafiya.",
       L"FuzeVPN — sabis na VPN",
-      L"Yana sarrafa ramukan WireGuard da OpenVPN na FuzeVPN kawai."
+      L"Yana sarrafa ramukan FuzeVPN."
   } },
   { 1118, L"am", {
       L"FuzeVPN ተጭኗል፣ ነገር ግን አገልግሎቱ እንደገና መጀመሩን አላረጋገጠም። መተግበሪያውን ለመጠገን መጫኑን እንደገና ያሂዱ።",
@@ -994,7 +994,7 @@ inline constexpr Catalog catalogs[] = {
       L"ይህ መጫኛ Windows {Architecture} ይፈልጋል። ለኮምፒውተርዎ ተስማሚውን ጥቅል ይምረጡ።",
       L"FuzeVPN ን በደህና ለመጫን ወይም ለማራገፍ የ Windows Installer መመለስ መንቃት አለበት።",
       L"FuzeVPN — የ VPN አገልግሎት",
-      L"የ FuzeVPN WireGuard እና OpenVPN ዋሻዎችን ብቻ ያስተዳድራል።"
+      L"የFuzeVPN ዋሻዎችን ያስተዳድራል።"
   } },
   { 1038, L"hu", {
       L"A FuzeVPN telepítve van, de a szolgáltatás nem igazolta vissza az újraindulását. Az alkalmazás javításához futtassa újra a telepítőt.",
@@ -1017,7 +1017,7 @@ inline constexpr Catalog catalogs[] = {
       L"A telepítő Windows {Architecture} rendszert igényel. Válassza ki a számítógépének megfelelő csomagot.",
       L"A FuzeVPN biztonságos telepítéséhez vagy eltávolításához engedélyezni kell a Windows Installer visszaállítását.",
       L"FuzeVPN — VPN-szolgáltatás",
-      L"Csak a FuzeVPN WireGuard- és OpenVPN-alagútjait kezeli."
+      L"A FuzeVPN alagútjait kezeli."
   } },
   { 1026, L"bg", {
       L"FuzeVPN е инсталиран, но услугата му не потвърди рестартирането си. Стартирайте инсталацията отново, за да поправите приложението.",
@@ -1040,7 +1040,7 @@ inline constexpr Catalog catalogs[] = {
       L"Този инсталатор изисква Windows {Architecture}. Изберете пакета, който съответства на компютъра ви.",
       L"Връщането на промените в Windows Installer трябва да е включено за безопасно инсталиране или деинсталиране на FuzeVPN.",
       L"FuzeVPN — VPN услуга",
-      L"Управлява само тунели на FuzeVPN с WireGuard и OpenVPN."
+      L"Управлява тунелите на FuzeVPN."
   } },
   { 1035, L"fi", {
       L"FuzeVPN on asennettu, mutta sen palvelu ei vahvistanut uudelleenkäynnistystä. Korjaa sovellus suorittamalla asennus uudelleen.",
@@ -1063,7 +1063,7 @@ inline constexpr Catalog catalogs[] = {
       L"Tämä asennusohjelma edellyttää Windows {Architecture} -järjestelmää. Valitse tietokonettasi vastaava paketti.",
       L"Windows Installerin palautuksen on oltava käytössä, jotta FuzeVPN voidaan asentaa tai poistaa turvallisesti.",
       L"FuzeVPN – VPN-palvelu",
-      L"Hallitsee vain FuzeVPN:n WireGuard- ja OpenVPN-tunneleita."
+      L"Hallitsee FuzeVPN:n tunneleita."
   } },
   { 1051, L"sk", {
       L"FuzeVPN je nainštalovaný, ale jeho služba nepotvrdila opätovné spustenie. Spustite inštaláciu znova a opravte aplikáciu.",
@@ -1086,7 +1086,7 @@ inline constexpr Catalog catalogs[] = {
       L"Tento inštalačný program vyžaduje Windows {Architecture}. Vyberte balík zodpovedajúci vášmu počítaču.",
       L"Ak chcete bezpečne nainštalovať alebo odinštalovať FuzeVPN, musí byť povolené vrátenie zmien programu Windows Installer.",
       L"FuzeVPN — služba VPN",
-      L"Spravuje iba tunely WireGuard a OpenVPN aplikácie FuzeVPN."
+      L"Spravuje tunely aplikácie FuzeVPN."
   } },
   { 1050, L"hr", {
       L"FuzeVPN je instaliran, ali njegova usluga nije potvrdila ponovno pokretanje. Ponovno pokrenite instalaciju kako biste popravili aplikaciju.",
@@ -1109,7 +1109,7 @@ inline constexpr Catalog catalogs[] = {
       L"Ovaj instalacijski program zahtijeva Windows {Architecture}. Odaberite paket koji odgovara vašem računalu.",
       L"Vraćanje promjena u programu Windows Installer mora biti omogućeno za sigurnu instalaciju ili deinstalaciju FuzeVPN-a.",
       L"FuzeVPN – VPN usluga",
-      L"Upravlja samo FuzeVPN WireGuard i OpenVPN tunelima."
+      L"Upravlja tunelima aplikacije FuzeVPN."
   } },
   { 10266, L"sr", {
       L"FuzeVPN је инсталиран, али његова услуга није потврдила поновно покретање. Поново покрените инсталацију да бисте поправили апликацију.",
@@ -1132,7 +1132,7 @@ inline constexpr Catalog catalogs[] = {
       L"Овај инсталатер захтева Windows {Architecture}. Изаберите пакет који одговара вашем рачунару.",
       L"Враћање претходног стања у Windows Installer-у мора бити омогућено за безбедно инсталирање или деинсталирање FuzeVPN-а.",
       L"FuzeVPN — VPN услуга",
-      L"Управља само FuzeVPN WireGuard и OpenVPN тунелима."
+      L"Управља FuzeVPN тунелима."
   } },
   { 1037, L"he", {
       L"FuzeVPN מותקן, אך השירות שלו לא אישר שהופעל מחדש. יש להפעיל שוב את ההתקנה כדי לתקן את היישום.",
@@ -1155,7 +1155,7 @@ inline constexpr Catalog catalogs[] = {
       L"תוכנית התקנה זו דורשת Windows {Architecture}. יש לבחור את החבילה המתאימה למחשב.",
       L"יש להפעיל את אפשרות ביטול הפעולות של Windows Installer כדי להתקין או להסיר את FuzeVPN בבטחה.",
       L"FuzeVPN — שירות VPN",
-      L"מנהל רק מנהרות WireGuard ו-OpenVPN של FuzeVPN."
+      L"מנהל את המנהרות של FuzeVPN."
   } },
   { 1094, L"pa", {
       L"FuzeVPN ਇੰਸਟਾਲ ਹੋ ਗਿਆ ਹੈ, ਪਰ ਇਸ ਦੀ ਸੇਵਾ ਨੇ ਮੁੜ ਚਾਲੂ ਹੋਣ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਕੀਤੀ। ਐਪ ਦੀ ਮੁਰੰਮਤ ਲਈ ਇੰਸਟਾਲੇਸ਼ਨ ਦੁਬਾਰਾ ਚਲਾਓ।",
@@ -1178,7 +1178,7 @@ inline constexpr Catalog catalogs[] = {
       L"ਇਸ ਇੰਸਟਾਲਰ ਲਈ Windows {Architecture} ਲੋੜੀਂਦਾ ਹੈ। ਆਪਣੇ ਕੰਪਿਊਟਰ ਲਈ ਢੁਕਵਾਂ ਪੈਕੇਜ ਚੁਣੋ।",
       L"FuzeVPN ਨੂੰ ਸੁਰੱਖਿਅਤ ਢੰਗ ਨਾਲ ਇੰਸਟਾਲ ਜਾਂ ਅਣਇੰਸਟਾਲ ਕਰਨ ਲਈ Windows Installer ਰੋਲਬੈਕ ਚਾਲੂ ਹੋਣਾ ਲਾਜ਼ਮੀ ਹੈ।",
       L"FuzeVPN — VPN ਸੇਵਾ",
-      L"ਸਿਰਫ਼ FuzeVPN ਦੀਆਂ WireGuard ਅਤੇ OpenVPN ਟਨਲਾਂ ਦਾ ਪ੍ਰਬੰਧ ਕਰਦੀ ਹੈ।"
+      L"FuzeVPN ਦੀਆਂ ਟਨਲਾਂ ਦਾ ਪ੍ਰਬੰਧ ਕਰਦੀ ਹੈ।"
   } },
   { 1099, L"kn", {
       L"FuzeVPN ಸ್ಥಾಪಿಸಲಾಗಿದೆ, ಆದರೆ ಅದರ ಸೇವೆ ಮರುಪ್ರಾರಂಭವನ್ನು ಖಚಿತಪಡಿಸಿಲ್ಲ. ಅಪ್ಲಿಕೇಶನ್ ದುರಸ್ತಿ ಮಾಡಲು ಸ್ಥಾಪನೆಯನ್ನು ಮತ್ತೆ ನಡೆಸಿ.",
@@ -1201,7 +1201,7 @@ inline constexpr Catalog catalogs[] = {
       L"ಈ ಸ್ಥಾಪಕಕ್ಕೆ Windows {Architecture} ಅಗತ್ಯವಿದೆ. ನಿಮ್ಮ ಕಂಪ್ಯೂಟರ್‌ಗೆ ಹೊಂದುವ ಪ್ಯಾಕೇಜ್ ಆಯ್ಕೆಮಾಡಿ.",
       L"FuzeVPN ಅನ್ನು ಸುರಕ್ಷಿತವಾಗಿ ಸ್ಥಾಪಿಸಲು ಅಥವಾ ಅಸ್ಥಾಪಿಸಲು Windows Installer ರೋಲ್‌ಬ್ಯಾಕ್ ಸಕ್ರಿಯವಾಗಿರಬೇಕು.",
       L"FuzeVPN — VPN ಸೇವೆ",
-      L"FuzeVPN ನ WireGuard ಮತ್ತು OpenVPN ಟನಲ್‌ಗಳನ್ನು ಮಾತ್ರ ನಿರ್ವಹಿಸುತ್ತದೆ."
+      L"FuzeVPN ನ ಟನಲ್‌ಗಳನ್ನು ನಿರ್ವಹಿಸುತ್ತದೆ."
   } },
   { 1100, L"ml", {
       L"FuzeVPN ഇൻസ്റ്റാൾ ചെയ്തെങ്കിലും അതിന്റെ സേവനം പുനരാരംഭിച്ചത് സ്ഥിരീകരിച്ചില്ല. ആപ്പ് നന്നാക്കാൻ ഇൻസ്റ്റാളേഷൻ വീണ്ടും പ്രവർത്തിപ്പിക്കുക.",
@@ -1224,7 +1224,7 @@ inline constexpr Catalog catalogs[] = {
       L"ഈ ഇൻസ്റ്റാളറിന് Windows {Architecture} ആവശ്യമാണ്. നിങ്ങളുടെ കമ്പ്യൂട്ടറിന് അനുയോജ്യമായ പാക്കേജ് തിരഞ്ഞെടുക്കുക.",
       L"FuzeVPN സുരക്ഷിതമായി ഇൻസ്റ്റാൾ ചെയ്യാനോ അൺഇൻസ്റ്റാൾ ചെയ്യാനോ Windows Installer റോൾബാക്ക് പ്രവർത്തനക്ഷമമാക്കണം.",
       L"FuzeVPN — VPN സേവനം",
-      L"FuzeVPN WireGuard, OpenVPN ടണലുകൾ മാത്രം നിയന്ത്രിക്കുന്നു."
+      L"FuzeVPN ടണലുകൾ നിയന്ത്രിക്കുന്നു."
   } },
   { 1096, L"or", {
       L"FuzeVPN ସ୍ଥାପିତ, କିନ୍ତୁ ଏହାର ସେବା ପୁନଃଚାଲୁ ହୋଇଥିବା ନିଶ୍ଚିତ କରିନାହିଁ। ଆପ୍ ମରାମତି ପାଇଁ ସ୍ଥାପନ ପୁଣି ଚଲାନ୍ତୁ।",
@@ -1247,7 +1247,7 @@ inline constexpr Catalog catalogs[] = {
       L"ଏହି ସ୍ଥାପକ ପାଇଁ Windows {Architecture} ଆବଶ୍ୟକ। ଆପଣଙ୍କ କମ୍ପ୍ୟୁଟର ପାଇଁ ଉପଯୁକ୍ତ ପ୍ୟାକେଜ୍ ବାଛନ୍ତୁ।",
       L"FuzeVPN ସୁରକ୍ଷିତ ଭାବେ ସ୍ଥାପନ କିମ୍ବା ହଟାଇବା ପାଇଁ Windows Installer ର ପୁନରୁଦ୍ଧାର ସକ୍ରିୟ ହେବା ଆବଶ୍ୟକ।",
       L"FuzeVPN — VPN ସେବା",
-      L"କେବଳ FuzeVPN ର WireGuard ଏବଂ OpenVPN ଟନେଲ ପରିଚାଳନା କରେ।"
+      L"FuzeVPN ର ଟନେଲ ପରିଚାଳନା କରେ।"
   } },
   { 1123, L"ps", {
       L"FuzeVPN نصب شو، خو خدمت یې خپل بیا پیل تایید نه کړ. د اپ د ترمیم لپاره نصب بیا اجرا کړئ.",
@@ -1270,7 +1270,7 @@ inline constexpr Catalog catalogs[] = {
       L"دا نصب کوونکی Windows {Architecture} ته اړتیا لري. هغه بسته غوره کړئ چې له خپل کمپیوټر سره سمون لري.",
       L"د FuzeVPN د خوندي نصب یا لیرې کولو لپاره باید د Windows Installer بېرته راګرځول فعال وي.",
       L"FuzeVPN – د VPN خدمت",
-      L"یوازې د FuzeVPN د WireGuard او OpenVPN تونلونه اداره کوي."
+      L"د FuzeVPN تونلونه اداره کوي."
   } },
   { 1063, L"lt", {
       L"FuzeVPN įdiegta, tačiau jos tarnyba nepatvirtino, kad buvo paleista iš naujo. Paleiskite diegimą dar kartą, kad pataisytumėte programą.",
@@ -1293,7 +1293,7 @@ inline constexpr Catalog catalogs[] = {
       L"Šiai diegimo programai reikia Windows {Architecture}. Pasirinkite jūsų kompiuterį atitinkantį paketą.",
       L"Norint saugiai įdiegti arba pašalinti FuzeVPN, turi būti įjungtas Windows Installer ankstesnės būsenos atkūrimas.",
       L"FuzeVPN — VPN tarnyba",
-      L"Tvarko tik FuzeVPN WireGuard ir OpenVPN tunelius."
+      L"Tvarko „FuzeVPN“ tunelius."
   } },
   { 1062, L"lv", {
       L"FuzeVPN ir instalēts, taču tā pakalpojums neapstiprināja restartēšanos. Palaidiet instalēšanu vēlreiz, lai labotu lietotni.",
@@ -1316,7 +1316,7 @@ inline constexpr Catalog catalogs[] = {
       L"Šim instalētājam nepieciešama Windows {Architecture}. Izvēlieties datoram atbilstošu pakotni.",
       L"Lai droši instalētu vai atinstalētu FuzeVPN, jāiespējo Windows Installer atcelšana.",
       L"FuzeVPN — VPN pakalpojums",
-      L"Pārvalda tikai FuzeVPN WireGuard un OpenVPN tuneļus."
+      L"Pārvalda FuzeVPN tuneļus."
   } },
   { 1061, L"et", {
       L"FuzeVPN on installitud, kuid selle teenus ei kinnitanud taaskäivitamist. Rakenduse parandamiseks käivitage installimine uuesti.",
@@ -1339,7 +1339,7 @@ inline constexpr Catalog catalogs[] = {
       L"See installer nõuab Windowsi {Architecture} versiooni. Valige oma arvutile vastav pakett.",
       L"FuzeVPN-i turvaliseks installimiseks või desinstallimiseks peab Windows Installeri tagasipööramine olema lubatud.",
       L"FuzeVPN — VPN-teenus",
-      L"Haldab ainult FuzeVPN-i WireGuardi ja OpenVPN-i tunneleid."
+      L"Haldab FuzeVPN-i tunneleid."
   } },
   { 1060, L"sl", {
       L"FuzeVPN je nameščen, vendar storitev ni potrdila ponovnega zagona. Za popravilo aplikacije znova zaženite namestitev.",
@@ -1362,7 +1362,7 @@ inline constexpr Catalog catalogs[] = {
       L"Ta namestitveni program zahteva Windows {Architecture}. Izberite paket, ki ustreza vašemu računalniku.",
       L"Za varno namestitev ali odstranitev FuzeVPN mora biti omogočena povrnitev programa Windows Installer.",
       L"FuzeVPN — storitev VPN",
-      L"Upravlja samo predore WireGuard in OpenVPN za FuzeVPN."
+      L"Upravlja predore za FuzeVPN."
   } },
   { 1052, L"sq", {
       L"FuzeVPN është instaluar, por shërbimi i tij nuk e konfirmoi rinisjen. Kryeni përsëri instalimin për të riparuar aplikacionin.",
@@ -1385,7 +1385,7 @@ inline constexpr Catalog catalogs[] = {
       L"Ky instalues kërkon Windows {Architecture}. Zgjidhni paketën që përputhet me kompjuterin tuaj.",
       L"Rikthimi i Windows Installer duhet të jetë aktiv për të instaluar ose çinstaluar në mënyrë të sigurt FuzeVPN.",
       L"FuzeVPN – shërbimi VPN",
-      L"Menaxhon vetëm tunelet FuzeVPN WireGuard dhe OpenVPN."
+      L"Menaxhon tunelet e FuzeVPN."
   } },
   { 1087, L"kk", {
       L"FuzeVPN орнатылды, бірақ қызметі қайта іске қосылғанын растамады. Қолданбаны жөндеу үшін орнатуды қайта іске қосыңыз.",
@@ -1408,7 +1408,7 @@ inline constexpr Catalog catalogs[] = {
       L"Бұл орнатқышқа Windows {Architecture} қажет. Компьютеріңізге сәйкес пакетті таңдаңыз.",
       L"FuzeVPN қауіпсіз орнату немесе жою үшін Windows Installer кері қайтару мүмкіндігі қосулы болуы керек.",
       L"FuzeVPN — VPN қызметі",
-      L"Тек FuzeVPN WireGuard және OpenVPN туннельдерін басқарады."
+      L"FuzeVPN туннельдерін басқарады."
   } },
   { 1068, L"az", {
       L"FuzeVPN quraşdırılıb, lakin onun xidməti yenidən başladığını təsdiqləmədi. Tətbiqi təmir etmək üçün quraşdırmanı yenidən başladın.",
@@ -1431,7 +1431,7 @@ inline constexpr Catalog catalogs[] = {
       L"Bu quraşdırıcı üçün Windows {Architecture} tələb olunur. Kompüterinizə uyğun paketi seçin.",
       L"FuzeVPN-i təhlükəsiz quraşdırmaq və ya silmək üçün Windows Installer geri qaytarma funksiyası aktiv olmalıdır.",
       L"FuzeVPN — VPN xidməti",
-      L"Yalnız FuzeVPN WireGuard və OpenVPN tunellərini idarə edir."
+      L"FuzeVPN tunellərini idarə edir."
   } },
   { 1067, L"hy", {
       L"FuzeVPN-ը տեղադրված է, սակայն ծառայությունը չի հաստատել իր վերագործարկումը։ Հավելվածը վերանորոգելու համար կրկին գործարկեք տեղադրումը։",
@@ -1454,7 +1454,7 @@ inline constexpr Catalog catalogs[] = {
       L"Այս տեղադրիչը պահանջում է Windows {Architecture}։ Ընտրեք ձեր համակարգչին համապատասխան փաթեթը։",
       L"FuzeVPN-ն անվտանգ տեղադրելու կամ հեռացնելու համար Windows Installer-ի հետարկումը պետք է միացված լինի։",
       L"FuzeVPN՝ VPN ծառայություն",
-      L"Կառավարում է միայն FuzeVPN-ի WireGuard և OpenVPN թունելները։"
+      L"Կառավարում է FuzeVPN-ի թունելները։"
   } },
   { 1079, L"ka", {
       L"FuzeVPN დაინსტალირებულია, მაგრამ მისმა სერვისმა ხელახალი გაშვება არ დაადასტურა. აპლიკაციის შესაკეთებლად ხელახლა გაუშვით ინსტალაცია.",
@@ -1477,7 +1477,7 @@ inline constexpr Catalog catalogs[] = {
       L"ამ ინსტალერს Windows {Architecture} სჭირდება. აირჩიეთ თქვენი კომპიუტერის შესაბამისი პაკეტი.",
       L"FuzeVPN-ის უსაფრთხოდ ინსტალაციის ან წაშლისთვის Windows Installer-ის აღდგენა ჩართული უნდა იყოს.",
       L"FuzeVPN — VPN სერვისი",
-      L"მართავს მხოლოდ FuzeVPN-ის WireGuard და OpenVPN გვირაბებს."
+      L"მართავს FuzeVPN-ის გვირაბებს."
   } },
   { 1108, L"lo", {
       L"ຕິດຕັ້ງ FuzeVPN ແລ້ວ ແຕ່ບໍລິການບໍ່ຢືນຢັນວ່າຣີສະຕາດແລ້ວ. ເລີ່ມການຕິດຕັ້ງອີກຄັ້ງເພື່ອສ້ອມແປງແອັບ.",
@@ -1500,7 +1500,7 @@ inline constexpr Catalog catalogs[] = {
       L"ຕົວຕິດຕັ້ງນີ້ຕ້ອງໃຊ້ Windows {Architecture}. ເລືອກແພັກເກັດທີ່ກົງກັບຄອມພິວເຕີຂອງທ່ານ.",
       L"ຕ້ອງເປີດໃຊ້ການຍ້ອນຄືນຂອງ Windows Installer ເພື່ອຕິດຕັ້ງ ຫຼື ຖອນ FuzeVPN ຢ່າງປອດໄພ.",
       L"FuzeVPN — ບໍລິການ VPN",
-      L"ຈັດການສະເພາະອຸໂມງ WireGuard ແລະ OpenVPN ຂອງ FuzeVPN."
+      L"ຈັດການອຸໂມງຂອງ FuzeVPN."
   } },
   { 0, L"mg", {
       L"Tafapetraka i FuzeVPN, saingy tsy nanamafy ny fanombohany indray ny serivisy. Alefaso indray ny fametrahana mba hanamboarana ny fampiharana.",
@@ -1523,7 +1523,7 @@ inline constexpr Catalog catalogs[] = {
       L"Mila Windows {Architecture} ity installer ity. Fidio ny fonosana mifanaraka amin'ny solosainao.",
       L"Tsy maintsy alefa ny famerenan'ny Windows Installer ny toe-javatra teo aloha mba hametrahana na hanesorana an'i FuzeVPN am-pilaminana.",
       L"FuzeVPN – serivisy VPN",
-      L"Ny tonelina WireGuard sy OpenVPN an'ny FuzeVPN ihany no tantaniny."
+      L"Mitantana ny tonelina an'ny FuzeVPN."
   } },
   { 1143, L"so", {
       L"FuzeVPN waa rakiban yahay, balse adeeggiisu ma xaqiijin inuu dib u bilaabmay. Mar kale wad rakibidda si aad u hagaajiso app-ka.",
@@ -1546,7 +1546,7 @@ inline constexpr Catalog catalogs[] = {
       L"Rakibahani wuxuu u baahan yahay Windows {Architecture}. Dooro xirmada ku habboon kombiyuutarkaaga.",
       L"Dib u celinta Windows Installer waa in la hawlgeliyaa si FuzeVPN si ammaan ah loo rakibo ama looga saaro.",
       L"FuzeVPN – adeegga VPN",
-      L"Wuxuu maamulaa tunnel-yada FuzeVPN WireGuard iyo OpenVPN oo keliya."
+      L"Wuxuu maamulaa tunnel-yada FuzeVPN."
   } },
   { 1130, L"yo", {
       L"A ti fi FuzeVPN sílẹ̀, ṣùgbọ́n iṣẹ́ rẹ̀ kò fìdí múlẹ̀ pé ó tún bẹ̀rẹ̀. Tún fífi sílẹ̀ ṣe láti tún ohun èlò náà ṣe.",
@@ -1569,7 +1569,7 @@ inline constexpr Catalog catalogs[] = {
       L"Insitola yìí nílò Windows {Architecture}. Yan àkójọpọ̀ tó bá kọ̀ǹpútà rẹ mu.",
       L"A gbọ́dọ̀ mú ìmúpadàbọ̀sípò Windows Installer ṣiṣẹ́ láti fi FuzeVPN sílẹ̀ tàbí yọ ọ́ kúrò láìléwu.",
       L"FuzeVPN – iṣẹ́ VPN",
-      L"Ó ń ṣàkóso àwọn ọ̀nà WireGuard àti OpenVPN ti FuzeVPN nìkan."
+      L"Ó ń ṣàkóso àwọn ọ̀nà ti FuzeVPN."
   } },
   { 1136, L"ig", {
       L"Arụnyela FuzeVPN, mana ọrụ ya ekwenyeghị na ọ malitegharịrị. Gbaa nrụnye ọzọ iji rụzie ngwa ahụ.",
@@ -1592,7 +1592,7 @@ inline constexpr Catalog catalogs[] = {
       L"Ngwa nrụnye a chọrọ Windows {Architecture}. Họrọ ngwugwu dabara na kọmputa gị.",
       L"A ga-agbanye mweghachi Windows Installer iji wụnye ma ọ bụ wepụ FuzeVPN n'enweghị nsogbu.",
       L"FuzeVPN – ọrụ VPN",
-      L"Ọ na-ejikwa naanị ọwara FuzeVPN WireGuard na OpenVPN."
+      L"Ọ na-ejikwa ọwara FuzeVPN."
   } },
   { 1159, L"rw", {
       L"FuzeVPN yashyizweho, ariko serivisi yayo ntiyemeje ko yongeye gutangira. Ongera ukore ishyirwaho kugira ngo usane porogaramu.",
@@ -1615,7 +1615,7 @@ inline constexpr Catalog catalogs[] = {
       L"Iyi porogaramu ishyiraho isaba Windows {Architecture}. Hitamo paki ijyanye na mudasobwa yawe.",
       L"Uburyo bwa Windows Installer bwo gusubiza uko byari bimeze bugomba gukora kugira ngo ushyireho cyangwa ukureho FuzeVPN mu buryo butekanye.",
       L"FuzeVPN — serivisi ya VPN",
-      L"Icunga gusa imiyoboro ya WireGuard na OpenVPN ya FuzeVPN."
+      L"Icunga imiyoboro ya FuzeVPN."
   } },
 };
 struct Alias { unsigned language_id; const wchar_t* code; };

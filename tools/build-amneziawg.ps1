@@ -4,7 +4,10 @@ param(
   [Parameter(Mandatory, ParameterSetName='Bootstrap')][switch]$Initialize,
   [Parameter(ParameterSetName='Bootstrap')][switch]$Offline,
   [Parameter(ParameterSetName='Bootstrap')][string[]]$DownloadSeeds = @(),
-  [Parameter(Mandatory, ParameterSetName='Build')][ValidateSet('x64','arm64')][string]$Architecture,
+  [Parameter(Mandatory, ParameterSetName='Build')]
+  [Parameter(Mandatory, ParameterSetName='Test')][ValidateSet('x64','arm64')][string]$Architecture,
+  [Parameter(Mandatory, ParameterSetName='Test')][switch]$Test,
+  [Parameter(ParameterSetName='Test')][string]$TestOutputDirectory,
   [Parameter(Mandatory, ParameterSetName='Build')][string]$BundleDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -54,11 +57,25 @@ try {
     # dependency changes explicit in go.mod and go.sum.
     foreach ($arch in @('amd64', 'arm64')) {
       $env:GOARCH = $arch
-      Invoke-FuzeChecked $go @('list', '-deps', '-mod=readonly', '.') | Out-Null
+      Invoke-FuzeChecked $go @('list', '-test', '-deps', '-mod=readonly', './...') | Out-Null
     }
   }
   Invoke-FuzeChecked $go @('mod', 'verify')
   if ($Initialize) { return }
+  if ($Test) {
+    if ($Architecture -eq 'x64') {
+      Invoke-FuzeChecked $go @('vet', '-mod=readonly', './...')
+      Invoke-FuzeChecked $go @('test', '-mod=readonly', '-count=1', '-v', './...')
+    } else {
+      if (-not $TestOutputDirectory) {
+        $TestOutputDirectory = Join-Path $root 'build/windows/arm64/native-tests/Release'
+      }
+      [void][IO.Directory]::CreateDirectory($TestOutputDirectory)
+      $binary = Join-Path $TestOutputDirectory 'fuzevpn_amneziawg_test.exe'
+      Invoke-FuzeChecked $go @('test', '-mod=readonly', '-c', '-o', $binary, '.')
+    }
+    return
+  }
 
   $wintunDll = Join-Path $wintunRoot "bin/$env:GOARCH/wintun.dll"
   $wintunLicense = Join-Path $wintunRoot 'LICENSE.txt'

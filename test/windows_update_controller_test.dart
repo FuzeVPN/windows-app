@@ -28,7 +28,81 @@ WindowsUpdateRelease _msiRelease(String version, {int? minWindowsBuild}) =>
     });
 
 void main() {
-  for (final mode in WindowsInstallationMode.values) {
+  test(
+    'AUDIT-V1 retry discovery after a temporary unavailable result',
+    () async {
+      final bridge = _Bridge()
+        ..installationMode = WindowsInstallationMode.unavailable;
+      final controller = WindowsUpdateController(api: _Api(), bridge: bridge);
+      addTearDown(controller.dispose);
+      await controller.ensureInstallationMode();
+      expect(controller.canUseInstaller, isFalse);
+      bridge.installationMode = WindowsInstallationMode.installed;
+      await controller.checkForUpdates();
+      expect(controller.canUseInstaller, isTrue);
+      await controller.checkForUpdates();
+      expect(bridge.environmentReads, 2);
+    },
+  );
+
+  test('a second discovery can identify a portable copy and discard the installer offer', () async {
+    final bridge = _Bridge()
+      ..installationMode = WindowsInstallationMode.unavailable;
+    final api = _Api();
+    final controller = WindowsUpdateController(api: api, bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.checkForUpdates();
+    expect(controller.release?.package, WindowsUpdatePackage.installer);
+    expect(controller.installationModeKnown, isFalse);
+    bridge.installationMode = WindowsInstallationMode.portable;
+    await controller.ensureInstallationMode();
+    expect(controller.installationModeKnown, isTrue);
+    expect(controller.isPortable, isTrue);
+    expect(controller.release, isNull);
+    expect(controller.status, WindowsUpdateStatus.idle);
+    api.candidate = _release('1.2.3', WindowsUpdatePackage.portable);
+    await controller.checkForUpdates();
+    expect(controller.canAutomaticallyUpdate, isTrue);
+    expect(api.packages, [
+      WindowsUpdatePackage.installer,
+      WindowsUpdatePackage.portable,
+    ]);
+    expect(bridge.environmentReads, 2);
+  });
+
+  test('AUDIT-V2 a failed refresh cannot offer an older release', () async {
+    final bridge = _Bridge()..currentVersion = '1.0.5';
+    final api = _Api()..candidate = _release('1.0.3');
+    final controller = WindowsUpdateController(api: api, bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.checkForUpdates();
+    expect(controller.status, WindowsUpdateStatus.noUpdate);
+    api.failure = const SocketException('offline');
+    await controller.checkForUpdates();
+    expect(controller.status, WindowsUpdateStatus.error);
+    expect(controller.release, isNull);
+    expect(controller.canAutomaticallyUpdate, isFalse);
+  });
+
+  for (final (version, newer) in [('1.0.5', false), ('1.0.6', true)]) {
+    test('an offline check retains only a newer release ($version)', () async {
+      final bridge = _Bridge()..currentVersion = '1.0.5';
+      final api = _Api()..candidate = _release(version);
+      final controller = WindowsUpdateController(api: api, bridge: bridge);
+      addTearDown(controller.dispose);
+      await controller.checkForUpdates();
+      api.failure = const SocketException('offline');
+      await controller.checkForUpdates();
+      expect(controller.status, WindowsUpdateStatus.error);
+      expect(controller.release, newer ? api.candidate : null);
+      expect(controller.canAutomaticallyUpdate, newer);
+    });
+  }
+
+  for (final mode in [
+    WindowsInstallationMode.installed,
+    WindowsInstallationMode.portable,
+  ]) {
     test('the installation mode can be read without an update check '
         '(${mode.name})', () async {
       final bridge = _Bridge()..installationMode = mode;

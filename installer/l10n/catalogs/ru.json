@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Для этого установщика требуется Windows {Architecture}. Выберите пакет, соответствующий вашему компьютеру.",
   "msi.Rollback": "Для безопасной установки или удаления FuzeVPN необходимо включить откат Windows Installer.",
   "msi.ServiceDisplayName": "FuzeVPN — служба VPN",
-  "msi.ServiceDescription": "Управляет только туннелями WireGuard и OpenVPN FuzeVPN.",
+  "msi.ServiceDescription": "Управляет туннелями FuzeVPN.",
   "native.1": "FuzeVPN установлен, но служба не подтвердила повторный запуск. Запустите установку снова, чтобы восстановить приложение.",
   "native.2": "Невозможно проверить версию или архитектуру Windows. Просмотрите журнал установки.",
   "native.3": "Для FuzeVPN требуется Windows 10 или Windows 11.",

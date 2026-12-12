@@ -597,11 +597,30 @@ void WireGuardBehavior() {
   Check(fuzevpn::WireGuardRoutes({"10.20.0.0/16"}, false) ==
         std::vector<std::string>{"10.20.0.0/16"}, "specific route is unchanged");
   fuzevpn::WireGuardPeerHealth health;
+  // AUDIT-N2: one send followed by an idle link, with no keepalive.
+  Check(health.Observe({20, 30, 100}, 0) && health.Observe({40, 30, 100}, 1000),
+        "establish a peer and send a single packet");
+  for (unsigned ms = 5000; ms <= 241000; ms += 4000)
+    Check(health.Observe({40, 30, 100}, ms), "one TX followed by silence must never time out");
+  Check(health.Observe({60, 30, 100}, 245000), "traffic after idle starts a new grace period");
+  Check(health.Observe({80, 30, 100}, 545000), "a gap in observations cannot prove continuous TX");
+  health.Reset();
+  for (const unsigned period : {4000U, 25000U}) {
+    Check(health.Observe({20, 30, 100}, 0), "establish peer before continuous TX");
+    for (unsigned ms = 0; ms < 240000; ms += period)
+      Check(health.Observe({40 + ms, 30, 100}, 1000 + ms), "grace period for repeated TX");
+    Check(!health.Observe({260000, 30, 100}, 251000), "continuous unanswered TX detects stall");
+    Check(!health.Observe({260000, 30, 100}, 351000), "absence of traffic cannot prove recovery");
+    Check(health.Observe({260000, 50, 100}, 351001), "late RX restores health");
+    health.Reset();
+  }
   Check(!health.Observe({20, 0, 0}, 0), "SCM up without handshake is not connected");
   Check(health.Observe({20, 30, 100}, 10), "authenticated handshake establishes connection");
   Check(health.Observe({20, 30, 100}, 86400000), "idle link does not expire by handshake age");
   Check(health.Observe({40, 30, 100}, 86400001), "first unanswered traffic starts grace period");
-  Check(!health.Observe({60, 30, 100}, 86700001), "stalled peer is detected after grace period");
+  for (unsigned i = 1; i < 12; ++i)
+    Check(health.Observe({40 + i, 30, 100}, 86400001 + i * 20000), "ongoing TX within grace period");
+  Check(!health.Observe({60, 30, 100}, 86640001), "stalled peer is detected exactly at grace period");
   Check(health.Observe({60, 50, 100}, 86700002), "received traffic restores health");
   Check(health.Observe({80, 50, 100}, 86700003), "new transmission starts new grace period");
   Check(health.Observe({100, 50, 200}, 87000003), "new handshake restores health");

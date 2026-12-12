@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "win32_window.h"
+#include "maintenance_state.h"
 #include "update_channel.h"
 #include "diagnostics_store.h"
 #include "tls_trust_channel.h"
@@ -45,7 +46,8 @@ class FlutterWindow : public Win32Window {
       window_channel_;
   HANDLE connectivity_notification_ = nullptr;
   bool tray_available_ = false;
-  bool maintenance_was_blocked_ = false;
+  fuzevpn_maintenance::UiMaintenance maintenance_;
+  std::wstring maintenance_image_;
   bool session_ending_ = false;
   bool session_end_acknowledged_ = false;
   bool session_cleanup_running_ = false;

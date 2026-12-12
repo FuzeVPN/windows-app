@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Šiai diegimo programai reikia Windows {Architecture}. Pasirinkite jūsų kompiuterį atitinkantį paketą.",
   "msi.Rollback": "Norint saugiai įdiegti arba pašalinti FuzeVPN, turi būti įjungtas Windows Installer ankstesnės būsenos atkūrimas.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN tarnyba",
-  "msi.ServiceDescription": "Tvarko tik FuzeVPN WireGuard ir OpenVPN tunelius.",
+  "msi.ServiceDescription": "Tvarko „FuzeVPN“ tunelius.",
   "native.1": "FuzeVPN įdiegta, tačiau jos tarnyba nepatvirtino, kad buvo paleista iš naujo. Paleiskite diegimą dar kartą, kad pataisytumėte programą.",
   "native.2": "Nepavyko patikrinti Windows versijos arba architektūros. Žr. diegimo žurnalą.",
   "native.3": "FuzeVPN reikia Windows 10 arba Windows 11.",

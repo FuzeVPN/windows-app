@@ -95,6 +95,35 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
 const _forgetLabel = 'Se déconnecter et oublier cet appareil';
 
 void main() {
+  testWidgets(
+    'AUDIT-U11 - a newly observed running VPN must remain stoppable',
+    (tester) async {
+      final controller = _Controller()..profile = null;
+      await _pump(tester, controller);
+      final submit = find.widgetWithText(FilledButton, 'Se connecter');
+      expect(submit, findsOneWidget);
+      // Same observed state as test/audit_v131_controller_test.dart:250-270.
+      // No tunnel or service is started here.
+      controller
+        ..vpnStatus = VpnStatus.connected
+        ..activeProtocol = VpnProtocol.wireGuard
+        ..errorMessage =
+            'Déconnectez le VPN avant de vous connecter à votre compte.'
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      expect(controller.canDisconnectVpn, isTrue);
+      if (submit.evaluate().isNotEmpty) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      expect(
+        find.text('Déconnecter').hitTestable(),
+        findsWidgets,
+        reason: 'The controller now requires an explicit Disconnect.',
+      );
+    },
+  );
+
   group('sign out and forget this device', () {
     for (final (result, message) in [
       (

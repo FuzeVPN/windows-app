@@ -30,7 +30,7 @@ int main() {
             catalog.updates[0] && catalog.error_code[0] &&
             catalog.windows_error[0] && catalog.close[0],
             "native dialog has an empty translation");
-      const auto message = PortableUpdateFailureText(catalog, 1234567890);
+      const auto message = PortableUpdateFailureText(catalog, 1234567890, "update_portable_replace_failed");
       Check(message.find(L"1234567890") != std::wstring::npos &&
             message.find(L"{code}") == std::wstring::npos &&
             message.find(L"update_portable_replace_failed") != std::wstring::npos,
@@ -38,6 +38,11 @@ int main() {
       Check(message.find(catalog.portable_update_failure) != std::wstring::npos &&
             message.find(catalog.error_code) != std::wstring::npos,
             "portable failure omitted localized content");
+      const auto restart = PortableUpdateFailureText(catalog, ERROR_TIMEOUT, "update_install_failed");
+      Check(restart.find(L"\u2066update_install_failed\u2069") != std::wstring::npos &&
+            restart.find(L"update_portable_replace_failed") == std::wstring::npos &&
+            restart.find(std::to_wstring(ERROR_TIMEOUT)) != std::wstring::npos,
+            "first-frame timeout reported a directory replacement failure");
       if (NativeRightToLeft(catalog)) ++right_to_left;
     }
     Check(right_to_left == 5, "right-to-left languages must match Flutter");
@@ -49,6 +54,10 @@ int main() {
     Selected(L"", L"", L"fr");
     Selected(L"pt", L"en-US", L"pt_BR");
     Selected(L"no", L"en-US", L"nb");
+    Selected(L"system", L"nb-NO", L"nb");
+    Selected(L"system", L"nn-NO", L"nb");
+    Selected(L"system", L"no", L"nb");
+    Selected(L"fr", L"nn-NO", L"fr");
     Selected(L"tl", L"en-US", L"fil");
     Selected(L"iw", L"en-US", L"he");
     Selected(L"pa_Guru", L"en-US", L"pa");

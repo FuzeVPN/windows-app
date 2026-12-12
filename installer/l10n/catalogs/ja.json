@@ -72,7 +72,7 @@
   "msi.WindowsX64": "このインストーラーには Windows {Architecture} が必要です。お使いのコンピューターに対応するパッケージを選択してください。",
   "msi.Rollback": "FuzeVPNを安全にインストールまたはアンインストールするには、Windows Installerの復元を有効にする必要があります。",
   "msi.ServiceDisplayName": "FuzeVPN — VPNサービス",
-  "msi.ServiceDescription": "FuzeVPNのWireGuardおよびOpenVPNトンネルのみを管理します。",
+  "msi.ServiceDescription": "FuzeVPNのトンネルを管理します。",
   "native.1": "FuzeVPNはインストールされていますが、サービスが再起動を確認しませんでした。アプリを修復するにはインストールを再実行してください。",
   "native.2": "Windowsのバージョンまたはアーキテクチャを確認できません。インストールログを確認してください",
   "native.3": "FuzeVPNにはWindows 10またはWindows 11が必要です。",

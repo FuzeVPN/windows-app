@@ -535,6 +535,7 @@ bool GetCsr(const std::string& account, const std::string& device, bool renew, s
 // else in this file makes those calls.
 struct CoreProtectionMachine {
   const NetworkProtectionOptions* protection = nullptr;
+  bool domain_cleanup_failed = false;
   bool PrepareProtection();
   bool PromoteProtection(std::uint64_t interface_luid);
   bool ReleaseProtection();
@@ -958,9 +959,12 @@ bool CoreProtectionMachine::PromoteProtection(std::uint64_t interface_luid) {
 }
 // OpenVpnCoreDisconnect only, after a complete stop.
 bool CoreProtectionMachine::ReleaseProtection() {
-  // Best effort, as for WireGuard: never keeps the tunnel or its policy up.
-  fuzevpn::StopSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
-  return DisableNetworkProtection(NetworkProtectionOwner::open_vpn);
+  // Still release protection after an explicit disconnect. Report pending
+  // resolver work so that a later disconnect can finish the cleanup.
+  const bool cleaned = fuzevpn::StopSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
+  if (!DisableNetworkProtection(NetworkProtectionOwner::open_vpn)) return false;
+  domain_cleanup_failed = !cleaned;
+  return cleaned;
 }
 // END CoreProtectionMachine
 
@@ -1118,11 +1122,7 @@ bool OpenVpnCoreTrafficStatistics(std::uint64_t* received, std::uint64_t* sent) 
   if (!client || !client->connected() ||
       !IsTunnelNetworkProtectionActive(NetworkProtectionOwner::open_vpn)) return false;
   // With DCO the core refreshes these from the driver before answering.
-  const auto stats = client->transport_stats();
-  if (stats.bytesIn < 0 || stats.bytesOut < 0) return false;
-  *received = static_cast<std::uint64_t>(stats.bytesIn);
-  *sent = static_cast<std::uint64_t>(stats.bytesOut);
-  return true;
+  return fuzevpn_diagnostics::ReadOpenVpnTraffic(*client, received, sent);
 }
 bool OpenVpnCoreStopped() {
   std::lock_guard<std::mutex> lock(core_mutex);
@@ -1153,7 +1153,14 @@ fuzevpn_diagnostics::EngineObservation OpenVpnCoreDiagnostics(const std::string&
     if (out.connected) {
       out.phase = "completed";
       out.connection_duration_ms = BoundedAge(GetTickCount64(), client->diagnostic_connected_at);
-      if (observe_owned_network) expected = client->network_configuration.Read();
+      if (observe_owned_network) {
+        expected = client->network_configuration.Read();
+        std::uint64_t received = 0, sent = 0;
+        if (ReadOpenVpnTraffic(*client, &received, &sent)) {
+          out.bytes_received = received;
+          out.bytes_sent = sent;
+        }
+      }
       out.configuration_generation = expected.generation;
       out.freshness_ms = 0;
     }
@@ -1182,7 +1189,9 @@ bool OpenVpnCoreDisconnect() {
   std::lock_guard<std::mutex> lock(core_mutex);
   reconnect_cache.reset();
   CoreProtectionMachine machine;
-  return fuzevpn::RunOpenVpnMachineDisconnect(machine, [](const char* code) { SetFailure(code); });
+  return fuzevpn::RunOpenVpnMachineDisconnect(machine, [&](const char* code) {
+    SetFailure(machine.domain_cleanup_failed ? "openvpn_cleanup_failed" : code);
+  });
 }
 bool OpenVpnCoreDeleteIdentity() { std::lock_guard<std::mutex> lock(core_mutex); reconnect_cache.reset(); if (!Stop()) return false; const bool active = DeleteIdentity(false); const bool pending = DeleteIdentity(true); return active && pending; }
 

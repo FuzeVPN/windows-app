@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Tento inštalačný program vyžaduje Windows {Architecture}. Vyberte balík zodpovedajúci vášmu počítaču.",
   "msi.Rollback": "Ak chcete bezpečne nainštalovať alebo odinštalovať FuzeVPN, musí byť povolené vrátenie zmien programu Windows Installer.",
   "msi.ServiceDisplayName": "FuzeVPN — služba VPN",
-  "msi.ServiceDescription": "Spravuje iba tunely WireGuard a OpenVPN aplikácie FuzeVPN.",
+  "msi.ServiceDescription": "Spravuje tunely aplikácie FuzeVPN.",
   "native.1": "FuzeVPN je nainštalovaný, ale jeho služba nepotvrdila opätovné spustenie. Spustite inštaláciu znova a opravte aplikáciu.",
   "native.2": "Verziu alebo architektúru systému Windows sa nepodarilo overiť. Pozrite si záznam inštalácie.",
   "native.3": "FuzeVPN vyžaduje Windows 10 alebo Windows 11.",

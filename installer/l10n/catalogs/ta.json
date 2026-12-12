@@ -72,7 +72,7 @@
   "msi.WindowsX64": "இந்த நிறுவிக்கு Windows {Architecture} தேவை. உங்கள் கணினிக்குப் பொருந்தும் தொகுப்பைத் தேர்ந்தெடுக்கவும்.",
   "msi.Rollback": "FuzeVPN ஐப் பாதுகாப்பாக நிறுவ அல்லது நீக்க Windows Installer மீட்டமைப்பு இயக்கப்பட்டிருக்க வேண்டும்.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN சேவை",
-  "msi.ServiceDescription": "FuzeVPN WireGuard மற்றும் OpenVPN சுரங்கங்களை மட்டும் நிர்வகிக்கிறது.",
+  "msi.ServiceDescription": "FuzeVPN சுரங்கங்களை நிர்வகிக்கிறது.",
   "native.1": "FuzeVPN நிறுவப்பட்டது, ஆனால் அதன் சேவை மறுதொடக்கம் செய்யப்பட்டதை உறுதிப்படுத்தவில்லை. பயன்பாட்டைப் பழுதுநீக்க நிறுவலை மீண்டும் இயக்கவும்.",
   "native.2": "Windows பதிப்பு அல்லது கட்டமைப்பைச் சரிபார்க்க முடியவில்லை. நிறுவல் பதிவைப் பார்க்கவும்.",
   "native.3": "FuzeVPN க்கு Windows 10 அல்லது Windows 11 தேவை.",

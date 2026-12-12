@@ -48,6 +48,8 @@ part 'diagnostic_integration.dart';
 
 enum AppSection { connection, locations, devices, settings, help }
 
+enum _SignInPrompt { account, connect }
+
 enum DeviceRevocationResult { revoked, revokedWithLocalCleanupWarning, failed }
 
 /// Outcome of [AppController.signOutAndForgetDevice].
@@ -80,6 +82,7 @@ enum BrowserSignInStatus {
 
 enum LocationChangePreparation {
   selectedLocally,
+  saveFailed,
   alreadyOnTarget,
   confirmationRequired,
   unavailable,
@@ -197,10 +200,11 @@ class AppController extends ChangeNotifier {
   Future<String>? _diagnosticExport;
   bool _completeDiagnosticRunning = false;
   bool diagnosticSendRunning = false;
-  // A complete diagnostic collected without automatic consent waits here
+  // A complete diagnostic always waits here
   // until one explicit send action; any new run replaces or clears it.
   String? _unsentCompleteDiagnosticId;
   String? _unsentCompleteDiagnosticAccount;
+  String? _pendingCompleteDiagnosticId;
   String? diagnosticMessage;
   int _diagnosticGeneration = 0;
   DiagnosticError? _diagnosticCandidate;
@@ -278,6 +282,17 @@ class AppController extends ChangeNotifier {
     _cancelAutomaticReconnect();
     _migration.reconnectProtocol = null;
     notifyListeners();
+    void resumeAfterFailure() {
+      _isInstallingUpdate = false;
+      if (_disposed) return;
+      updateInstallationError = null;
+      _restoreReconnectAfterAbandonedUpdate(
+        intent: suspendedReconnect,
+        migrationReconnect: suspendedMigrationReconnect,
+        tunnelBeforeUpdate: tunnelBeforeUpdate,
+      );
+    }
+
     var launched = false;
     try {
       launched = await updates.installPreparedUpdate(
@@ -318,25 +333,32 @@ class AppController extends ChangeNotifier {
       if (launched && !_disposed) {
         // Release the executable before either MSI or the portable helper
         // replaces it. Keep reconnect disabled while either updater is waiting.
-        try {
-          await _window.quit();
-        } catch (_) {
-          updateInstallationError = updates.isPortable
-              ? 'Fermez FuzeVPN pour terminer la mise à jour.'
-              : 'L’installateur est ouvert. Fermez FuzeVPN pour continuer.';
+        if (updates.isPortable) {
+          var cancel = false;
+          try {
+            // The window channel acknowledges the queued close request
+            // without waiting for process termination.
+            await _window.quit().timeout(const Duration(seconds: 5));
+          } catch (_) {
+            cancel = true;
+          }
+          unawaited(
+            updates.watchPortableExit(
+              cancel: cancel,
+              onAbandoned: resumeAfterFailure,
+            ),
+          );
+        } else {
+          try {
+            await _window.quit();
+          } catch (_) {
+            updateInstallationError =
+                'L’installateur est ouvert. Fermez FuzeVPN pour continuer.';
+          }
         }
       }
     } finally {
-      if (!launched) {
-        _isInstallingUpdate = false;
-        if (!_disposed) {
-          _restoreReconnectAfterAbandonedUpdate(
-            intent: suspendedReconnect,
-            migrationReconnect: suspendedMigrationReconnect,
-            tunnelBeforeUpdate: tunnelBeforeUpdate,
-          );
-        }
-      }
+      if (!launched) resumeAfterFailure();
       if (!_disposed) notifyListeners();
     }
   }
@@ -423,6 +445,8 @@ class AppController extends ChangeNotifier {
   set splitTunnelSettingsError(String? value) =>
       _preferences.splitTunnelSettingsError = value;
   String? get experienceSettingsError => _preferences.experienceSettingsError;
+  String? get settingsPageError => _preferences.settingsPageError;
+  String? get locationSettingsError => _preferences.locationSettingsError;
   set experienceSettingsError(String? value) =>
       _preferences.experienceSettingsError = value;
   bool isInitialized = false;
@@ -480,6 +504,7 @@ class AppController extends ChangeNotifier {
   // Whether an explicit stop may interrupt the running command. A command
   // that only disconnects is joined instead.
   bool _connectionCommandCancellable = false;
+  bool _connectionRequestedByUser = false;
   // The explicit stop in progress: the window, the notification-area menu
   // and the Quit dialog all share it.
   Future<void>? _stopRequest;
@@ -590,6 +615,12 @@ class AppController extends ChangeNotifier {
     if (_session.profile?.userId != value?.userId) {
       _clearSubscriptionState();
       _clearDnsFilterState();
+      if (_session.profile != null) {
+        // A subsequent read failure may retain a snapshot only for its owner.
+        devices = const [];
+        isLoadingDevices = false;
+        deviceErrorMessage = null;
+      }
     }
     _session.profile = value;
   }
@@ -660,7 +691,10 @@ class AppController extends ChangeNotifier {
       _migration.migration = value;
   String? get locationMigrationMessage => _migration.message;
   set locationMigrationMessage(String? value) => _migration.message = value;
-  String? get locationMigrationError => _migration.error;
+  String? get locationMigrationError =>
+      _migration.resumeMarkerMissing && isLocationMigrationActive
+      ? 'Le changement a bien démarré, mais sa reprise locale n’a pas pu être enregistrée. Laissez l’application ouverte jusqu’à la fin.'
+      : _migration.error;
   set locationMigrationError(String? value) => _migration.error = value;
   bool get isPollingLocationMigration => _migration.isPolling;
   set isPollingLocationMigration(bool value) => _migration.isPolling = value;
@@ -680,11 +714,26 @@ class AppController extends ChangeNotifier {
             location.supportedProtocols.contains(VpnProtocol.amneziaWg),
       );
 
-  String? _amneziaWgProfileDeviceId;
+  // An unknown profile is distinct from a confirmed absence on this device.
+  ({String deviceId, bool present})? _amneziaWgProfile;
   ({String userId, DateTime until})? _amneziaWgRetry;
   bool isRevokingAmneziaWgProfile = false;
-  bool get currentDeviceHasAmneziaWgProfile =>
-      currentDeviceId != null && currentDeviceId == _amneziaWgProfileDeviceId;
+  bool? get _currentAmneziaWgPresence {
+    final known = _amneziaWgProfile;
+    if (known != null && currentDeviceId == known.deviceId) {
+      return known.present;
+    }
+    return _deviceRegistry.current?.hasAmneziaWgProfile == true ? true : null;
+  }
+
+  bool get currentDeviceHasAmneziaWgProfile => _currentAmneziaWgPresence == true;
+
+  bool locationLockedByAmneziaWg(Location target) =>
+      currentDeviceHasAmneziaWgProfile &&
+      (_deviceRegistry.current?.location?.id ??
+              realDeviceLocation?.id ??
+              tunnelLocationId) !=
+          target.id;
 
   static const _amneziaWgConnectionFailedMessage =
       'La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.';
@@ -711,8 +760,9 @@ class AppController extends ChangeNotifier {
   int? verificationEmailRetryAfterSeconds;
 
   String? get diagnosticLogPath => DiagnosticLog.filePath;
-  bool _signInPromptPending = false;
+  _SignInPrompt? _pendingSignIn;
   Timer? _automaticReconnectTimer;
+  int _reconnectGeneration = 0;
   bool _automaticReconnectInProgress = false;
   int _automaticReconnectAttempts = 0;
   static const _reconnectDelays = [3, 6, 12, 24, 48];
@@ -765,7 +815,18 @@ class AppController extends ChangeNotifier {
     30000,
     30000,
   ];
+  // A launch request belongs to this startup. Enabling the preference while
+  // offline applies to the next launch, never to an account check in flight.
+  bool _startupAutoConnectRequested = false;
   bool _deferredStartupAutoConnect = false;
+  bool get _canAutoConnectOnLaunch =>
+      _startupAutoConnectRequested && autoConnectOnLaunch && !_userStoppedVpn;
+
+  void _cancelStartupAutoConnect() {
+    _startupAutoConnectRequested = false;
+    _deferredStartupAutoConnect = false;
+  }
+
   static const _runtimeVerificationMessage =
       'FuzeVPN ne peut pas vérifier l’état du VPN. Réessayez la vérification.';
   Timer? _tunnelHealthTimer;
@@ -839,15 +900,21 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return Future<void>.value();
     }
-    _deferredStartupAutoConnect = false;
+    _cancelStartupAutoConnect();
     if (_runtimeVerificationPending && !fromStop) {
       return retryRuntimeVerification();
     }
     final running = _connectionCommand;
     if (running != null) return running;
 
-    // The user connects again: automatic connections resume with it.
-    if (userConnect) _userStoppedVpn = false;
+    if (userConnect) {
+      _cancelAutomaticReconnect();
+      _userStoppedVpn = false;
+      // A new attempt can fail before enrollment (e.g. incompatible
+      // protocol). A previous enrollment card must not hide that reason.
+      deviceEnrollmentIssue = null;
+      errorMessage = null;
+    }
     final firstState =
         initialState ??
         (requiresExplicitDisconnect
@@ -865,6 +932,7 @@ class AppController extends ChangeNotifier {
     final completion = Completer<void>();
     _connectionCommand = completion.future;
     _connectionCommandCancellable = cancellable;
+    _connectionRequestedByUser = userConnect;
     notifyListeners();
     unawaited(_executeConnectionCommand(operationId, action, completion));
     return completion.future;
@@ -893,7 +961,9 @@ class AppController extends ChangeNotifier {
       if (identical(_connectionCommand, completion.future)) {
         _connectionCommand = null;
         _connectionCommandCancellable = false;
+        _connectionRequestedByUser = false;
         _connectionTargetLocation = null;
+        _refreshMissingDeviceOnDisplay();
         if (_bootstrapInvalidationDeferred) {
           _bootstrapInvalidationDeferred = false;
           if (!_disposed) _api.invalidateBootstrapCache();
@@ -1007,9 +1077,16 @@ class AppController extends ChangeNotifier {
   }
 
   bool takeSignInPrompt() {
-    if (!_signInPromptPending) return false;
-    _signInPromptPending = false;
-    return true;
+    final pending = _pendingSignIn;
+    _pendingSignIn = null;
+    return pending != null;
+  }
+
+  /// The account gate can also be opened by a passive request (billing,
+  /// devices, etc.). Only a request to connect can resume a VPN command.
+  bool takeResumeConnectionAfterSignIn() {
+    final resume = _pendingSignIn == _SignInPrompt.connect;
+    return takeSignInPrompt() && resume;
   }
 
   VpnDevice? get penultimateDevice => _deviceRegistry.penultimate;
@@ -1051,6 +1128,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _initialize() async {
     await _preferences.load();
+    _startupAutoConnectRequested = autoConnectOnLaunch;
     _traceControllerPhase('startup', 'native_preferences', 'begin');
     _preferences.configureNative(_wireguard, _openVpn);
     _traceControllerPhase('startup', 'native_preferences', 'completed');
@@ -1063,6 +1141,7 @@ class AppController extends ChangeNotifier {
       _store.selectedLocation(),
       stage: 'preferences_selected_location',
     );
+    _unavailableLocationId = savedLocation;
     currentDeviceId = await _traceOptionalLoad<String?>(
       _store.currentDeviceId(),
       stage: 'stored_device_binding',
@@ -1088,9 +1167,9 @@ class AppController extends ChangeNotifier {
     // A connectivity hint received during this startup deferred it too (see
     // [_handleWindowsConnectivityEvent]).
     if (currentStartupSession()) {
+      if (token == null) _cancelStartupAutoConnect();
       _deferredStartupAutoConnect =
-          autoConnectOnLaunch &&
-          token != null &&
+          _canAutoConnectOnLaunch &&
           (_deferredStartupAutoConnect ||
               (_runtimeVerificationPending &&
                   _runtimeVerificationFailureCode == 'broker_unavailable'));
@@ -1153,7 +1232,14 @@ class AppController extends ChangeNotifier {
     // a launch connection for a session that does not exist: nothing is left
     // for a later retry to start after a manual sign-in.
     if (profile == null && !savedSessionVerificationPending) {
-      _deferredStartupAutoConnect = false;
+      _cancelStartupAutoConnect();
+    } else if (_canAutoConnectOnLaunch &&
+        profile != null &&
+        vpnStatus == VpnStatus.disconnected &&
+        !apiReachable) {
+      // The account may have loaded successfully while the catalogue failed.
+      // Retry the catalogue before letting quickConnect choose a server.
+      _deferredStartupAutoConnect = true;
     }
     _scheduleRuntimeVerificationRetry();
     _scheduleSavedSessionVerificationRetry();
@@ -1162,13 +1248,13 @@ class AppController extends ChangeNotifier {
     // An unavailable update endpoint never blocks account or VPN startup.
     unawaited(updates.checkForUpdates());
     if (currentStartupSession() &&
-        autoConnectOnLaunch &&
-        !_userStoppedVpn &&
+        _canAutoConnectOnLaunch &&
+        apiReachable &&
         profile != null &&
         vpnStatus == VpnStatus.disconnected &&
         !isLocationMigrationActive &&
         !isConnectionBusy) {
-      await quickConnect();
+      await _startQuickConnect(requestedByUser: false);
     }
   }
 
@@ -1583,6 +1669,11 @@ class AppController extends ChangeNotifier {
 
   Future<void> refreshLocations([String? savedLocation]) async {
     if (_disposed) return;
+    // Keep an unresolved preference through a failed or superseded fetch.
+    // A successful explicit selection supersedes it, even during the fetch.
+    if (selectedLocation == null && savedLocation != null) {
+      _unavailableLocationId = savedLocation;
+    }
     final clock = Stopwatch()..start();
     _traceControllerPhase('locations', 'catalogue_refresh', 'begin');
     final epoch = ++_locationsRefreshEpoch;
@@ -1605,15 +1696,10 @@ class AppController extends ChangeNotifier {
         );
         return;
       }
-      final preferredId =
-          selectedLocation?.id ?? savedLocation ?? _unavailableLocationId;
+      final preferredId = selectedLocation?.id ?? _unavailableLocationId;
       locations = refreshed;
       selectedLocation = preferredId == null
-          ? preferredLocationForGroup(
-              locations,
-              protocolPreference: protocolPreference,
-              openVpnRuntimeAvailable: openVpnRuntimeAvailable,
-            )
+          ? preferredLocation(locations)
           : locations.where((item) => item.id == preferredId).firstOrNull;
       _locationSelectionUnavailable =
           preferredId != null && selectedLocation == null;
@@ -2343,7 +2429,7 @@ class AppController extends ChangeNotifier {
   /// after confirming that both tunnels and their filters are absent. Explicit
   /// retries cancel that launch request and remain passive.
   Future<void> retryRuntimeVerification({bool automatic = false}) async {
-    if (!automatic) _deferredStartupAutoConnect = false;
+    if (!automatic) _cancelStartupAutoConnect();
     if (_disposed ||
         _session.isSigningOut ||
         !_runtimeVerificationPending ||
@@ -2397,14 +2483,12 @@ class AppController extends ChangeNotifier {
     if (!_deferredStartupAutoConnect || _disposed || _session.isSigningOut) {
       return;
     }
-    if (!autoConnectOnLaunch ||
-        // An explicit stop outlives the launch request it interrupted.
-        _userStoppedVpn ||
+    if (!_canAutoConnectOnLaunch ||
         runtimeOwnedByAnotherUser ||
         requiresExplicitDisconnect ||
         vpnStatus == VpnStatus.connected ||
         (profile == null && !savedSessionVerificationPending)) {
-      _deferredStartupAutoConnect = false;
+      _cancelStartupAutoConnect();
       return;
     }
     if (_runtimeVerificationPending ||
@@ -2418,13 +2502,14 @@ class AppController extends ChangeNotifier {
         vpnStatus != VpnStatus.disconnected) {
       return;
     }
-    _deferredStartupAutoConnect = false;
+    _cancelStartupAutoConnect();
     _cancelSavedSessionVerificationRetry();
-    await quickConnect();
+    await _startQuickConnect(requestedByUser: false);
   }
 
   void selectSection(AppSection value) {
     section = value;
+    if (value == AppSection.devices) _refreshMissingDeviceOnDisplay();
     notifyListeners();
   }
 
@@ -2445,6 +2530,7 @@ class AppController extends ChangeNotifier {
         }
       },
       'Le serveur choisi n’a pas pu être enregistré sur cet ordinateur.',
+      locationPreference: true,
     );
     return saved;
   }
@@ -2457,7 +2543,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> setAutoConnectOnLaunch(bool value) async {
     if (await _preferences.setAutoConnectOnLaunch(value) && !value) {
-      _deferredStartupAutoConnect = false;
+      _cancelStartupAutoConnect();
     }
   }
 
@@ -2522,9 +2608,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _checkTunnelHealth() async {
-    if (_disposed) return;
+    // A skipped timer tick is not a new observation. In particular it
+    // cannot break a sequence of negative replies from a slow runtime.
+    if (_disposed || _tunnelHealthCheckInProgress || isConnectionBusy) return;
     if (runtimeOwnedByAnotherUser) {
-      if (_tunnelHealthCheckInProgress || isConnectionBusy) return;
       _tunnelHealthCheckInProgress = true;
       try {
         // Ownership can be released from the other desktop. Refresh the
@@ -2536,9 +2623,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     final protocol = activeProtocol;
-    if (_tunnelHealthCheckInProgress ||
-        isConnectionBusy ||
-        (vpnStatus != VpnStatus.connected && !_tunnelHealthUnconfirmed) ||
+    if ((vpnStatus != VpnStatus.connected && !_tunnelHealthUnconfirmed) ||
         protocol == null) {
       _consecutiveDisconnectedChecks = 0;
       return;
@@ -2548,12 +2633,12 @@ class AppController extends ChangeNotifier {
     try {
       final connected = await _isTunnelStillConnected(protocol);
       if (!_isCurrentConnectionGeneration(generation) ||
-          isConnectionBusy ||
           (vpnStatus != VpnStatus.connected && !_tunnelHealthUnconfirmed) ||
           activeProtocol != protocol) {
         _consecutiveDisconnectedChecks = 0;
         return;
       }
+      if (isConnectionBusy) return;
       if (connected) {
         _consecutiveDisconnectedChecks = 0;
         _consecutiveHealthFailures = 0;
@@ -2649,6 +2734,12 @@ class AppController extends ChangeNotifier {
     if (isLocationMigrationActive) {
       return LocationChangePreparation.migrationInProgress;
     }
+    if (locationLockedByAmneziaWg(target)) {
+      pendingTargetLocation = null;
+      errorMessage = _amneziaWgLocationLockedMessage;
+      notifyListeners();
+      return LocationChangePreparation.unavailable;
+    }
     if (vpnStatus == VpnStatus.connected) {
       final activeLocationId = tunnelLocationId;
       if (activeLocationId == target.id) {
@@ -2665,14 +2756,14 @@ class AppController extends ChangeNotifier {
     if (vpnProtocol == VpnProtocol.wireGuard) {
       return await _selectLocation(target)
           ? LocationChangePreparation.selectedLocally
-          : LocationChangePreparation.unavailable;
+          : LocationChangePreparation.saveFailed;
     }
     // While disconnected, choosing an OpenVPN location is only a local UI
     // preference. Pressing Connect is the explicit action that starts the
     // server-side drain/activation workflow.
     if (vpnStatus != VpnStatus.connected) {
       if (!await _selectLocation(target)) {
-        return LocationChangePreparation.unavailable;
+        return LocationChangePreparation.saveFailed;
       }
       pendingTargetLocation = target;
       locationMigrationError = null;
@@ -2838,6 +2929,11 @@ class AppController extends ChangeNotifier {
           VpnProtocolPreference.amneziaWg => 'amneziawg',
         }),
         () {
+          // The write queue blocks starts until this choice is durable.
+          // Keep tracking any server-side move, without reconnecting the
+          // protocol that the user just replaced.
+          _cancelAutomaticReconnect();
+          _migration.reconnectProtocol = null;
           protocolPreference = value;
           vpnProtocol = switch (value) {
             VpnProtocolPreference.openVpn => VpnProtocol.openVpn,
@@ -3007,6 +3103,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _cancelAutomaticReconnect() {
+    _reconnectGeneration++;
     _automaticReconnectTimer?.cancel();
     _automaticReconnectTimer = null;
     _automaticReconnectIntent = null;
@@ -3030,9 +3127,14 @@ class AppController extends ChangeNotifier {
         _automaticReconnectTimer != null) {
       return;
     }
+    final generation = ++_reconnectGeneration;
     _automaticReconnectTimer = Timer(
       delay ?? Duration(seconds: _reconnectDelays[_automaticReconnectAttempts]),
-      () => unawaited(_reconnectAfterWindowsEvent()),
+      () {
+        if (generation == _reconnectGeneration) {
+          unawaited(_reconnectAfterWindowsEvent());
+        }
+      },
     );
   }
 
@@ -3040,7 +3142,7 @@ class AppController extends ChangeNotifier {
   /// tunnel reconnection or a location migration. Only confirmed authentication
   /// rejection may remove the saved credential.
   Future<void> retrySavedSessionVerification() {
-    _deferredStartupAutoConnect = false;
+    _cancelStartupAutoConnect();
     _cancelSavedSessionVerificationRetry();
     _api.invalidateBootstrapCache();
     return _recoverSavedSession(allowAutoConnect: false);
@@ -3061,7 +3163,7 @@ class AppController extends ChangeNotifier {
     if (_isInstallingUpdate) return;
     // Without a saved session, the startup assignment (before it) or the end
     // of initialization (after it) clears this flag again.
-    if (!isInitialized && autoConnectOnLaunch && !_userStoppedVpn) {
+    if (!isInitialized && _canAutoConnectOnLaunch) {
       // Before initialization ends, this hint cannot let the saved session
       // be verified nor the launch connection start, and the startup request
       // it may have disturbed fails meanwhile. The launch connection is
@@ -3163,6 +3265,7 @@ class AppController extends ChangeNotifier {
     _automaticReconnectInProgress = true;
     _ignoreConnectivityEvents(const Duration(seconds: 12));
     vpnProtocol = protocol;
+    deviceEnrollmentIssue = null;
     errorMessage = null;
     notifyListeners();
     try {
@@ -3567,7 +3670,6 @@ class AppController extends ChangeNotifier {
       await _explicitDisconnect(operationId);
       return;
     }
-    _cancelAutomaticReconnect();
     _ignoreConnectivityEvents(const Duration(seconds: 12));
     await _startDeviceConnection(
       identityWasReset: false,
@@ -3664,6 +3766,8 @@ class AppController extends ChangeNotifier {
     if (!cancelRunning &&
         !requiresExplicitDisconnect &&
         !_runtimeVerificationPending) {
+      // An offline launch may still be waiting for its account or catalogue.
+      _cancelStartupAutoConnect();
       return Future<void>.value();
     }
     final completion = Completer<void>();
@@ -3694,7 +3798,7 @@ class AppController extends ChangeNotifier {
   /// Returns whether the disconnected state was confirmed.
   Future<bool> _stopVpn({required bool cancelRunning}) async {
     final stateUnknown = _runtimeVerificationPending;
-    _deferredStartupAutoConnect = false;
+    _cancelStartupAutoConnect();
     _userStoppedVpn = true;
     // Before the invalidation: the cancelled command then finds no intent
     // to schedule another attempt from, nor a migration to reconnect after.
@@ -3765,13 +3869,16 @@ class AppController extends ChangeNotifier {
   /// Connects with the selected compatible location. A first compatible
   /// location is chosen only when the user has never selected one; an
   /// incompatible existing selection is never replaced silently.
-  Future<void> quickConnect() {
+  Future<void> quickConnect() => _startQuickConnect(requestedByUser: true);
+
+  Future<void> _startQuickConnect({required bool requestedByUser}) {
     final disconnect = requiresExplicitDisconnect;
+    if (!requestedByUser && disconnect) return Future<void>.value();
     return _runConnectionCommand(
       (operationId) => _quickConnect(operationId, disconnect: disconnect),
       initialState: disconnect ? VpnStatus.disconnecting : VpnStatus.preparing,
       cancellable: !disconnect,
-      userConnect: !disconnect,
+      userConnect: requestedByUser && !disconnect,
     );
   }
 
@@ -3784,14 +3891,16 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (profile == null) {
-      _signInPromptPending = true;
+      _pendingSignIn = _connectionRequestedByUser
+          ? _SignInPrompt.connect
+          : _SignInPrompt.account;
       _transitionConnection(operationId, VpnStatus.disconnected);
       errorMessage = null;
       notifyListeners();
       return;
     }
     if (selectedLocation != null &&
-        !_locationSupportsPreference(selectedLocation!)) {
+        preferredLocation([selectedLocation!]) == null) {
       _transitionConnection(operationId, VpnStatus.error);
       errorMessage = 'Cet emplacement n’est pas compatible avec le protocole choisi. Sélectionnez un autre emplacement.';
       section = AppSection.locations;
@@ -3806,16 +3915,7 @@ class AppController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      final fallback = protocolPreference == VpnProtocolPreference.automatic
-          ? locations
-                    .where(
-                      (location) => location.supportedProtocols.contains(
-                        VpnProtocol.wireGuard,
-                      ),
-                    )
-                    .firstOrNull ??
-                locations.where(_locationSupportsPreference).firstOrNull
-          : locations.where(_locationSupportsPreference).firstOrNull;
+      final fallback = preferredLocation(locations);
       if (fallback == null) {
         _transitionConnection(operationId, VpnStatus.error);
         errorMessage =
@@ -3833,22 +3933,14 @@ class AppController extends ChangeNotifier {
     await _toggleConnection(operationId, disconnect: false);
   }
 
-  bool _locationSupportsPreference(Location location) =>
-      switch (protocolPreference) {
-        VpnProtocolPreference.automatic =>
-          location.supportedProtocols.contains(VpnProtocol.wireGuard) ||
-              (openVpnRuntimeAvailable &&
-                  location.supportedProtocols.contains(VpnProtocol.openVpn)),
-        VpnProtocolPreference.wireGuard => location.supportedProtocols.contains(
-          VpnProtocol.wireGuard,
-        ),
-        VpnProtocolPreference.openVpn =>
-          openVpnRuntimeAvailable &&
-              location.supportedProtocols.contains(VpnProtocol.openVpn),
-        VpnProtocolPreference.amneziaWg =>
-          _amneziaWgRuntimeAvailable &&
-              location.supportedProtocols.contains(VpnProtocol.amneziaWg),
-      };
+  /// The directory and Quick Connect use the same local engines and catalogue.
+  Location? preferredLocation(List<Location> group) => preferredLocationForGroup(
+    group,
+    selectedLocationId: selectedLocation?.id,
+    protocolPreference: protocolPreference,
+    openVpnRuntimeAvailable: openVpnRuntimeAvailable,
+    amneziaWgRuntimeAvailable: _amneziaWgRuntimeAvailable,
+  );
 
   VpnProtocol? _protocolForLocation(Location location) {
     if (protocolPreference == VpnProtocolPreference.automatic) {
@@ -4047,8 +4139,10 @@ class AppController extends ChangeNotifier {
         return true;
       }
       final marker = await _safe(_store.locationMigration());
+      if (!_acceptConnectionOperation(operationId)) return true;
       if (marker != null &&
-          marker.userId == profile!.userId &&
+          marker.targetLocationId == desired.id &&
+          marker.userId == profile?.userId &&
           marker.deviceId == device.deviceId) {
         pendingTargetLocation =
             locations
@@ -4074,8 +4168,10 @@ class AppController extends ChangeNotifier {
       errorMessage = locationMigrationMessage;
     } else {
       final marker = await _safe(_store.locationMigration());
+      if (!_acceptConnectionOperation(operationId)) return true;
       if (marker != null &&
-          marker.userId == profile!.userId &&
+          marker.targetLocationId == desired.id &&
+          marker.userId == profile?.userId &&
           marker.deviceId == device.deviceId) {
         pendingTargetLocation =
             locations
@@ -4129,7 +4225,6 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _retryConnection(int operationId) async {
-    _cancelAutomaticReconnect();
     _ignoreConnectivityEvents(const Duration(seconds: 12));
     await _startDeviceConnection(
       identityWasReset: false,
@@ -4371,6 +4466,7 @@ class AppController extends ChangeNotifier {
     }
     if (vpnProtocol == VpnProtocol.amneziaWg &&
         !await _checkAmneziaWgDeviceLocation(operationId)) {
+      if (!_acceptConnectionOperation(operationId)) return;
       await _restoreRetainedNetworkProtection(
         operationId: operationId,
         message: errorMessage,
@@ -4379,14 +4475,12 @@ class AppController extends ChangeNotifier {
     }
     final device = _deviceRegistry.current;
     final wireGuardAttachmentDeviceId =
-        vpnProtocol == VpnProtocol.wireGuard &&
-            (currentDeviceHasAmneziaWgProfile ||
-                device?.hasAmneziaWgProfile == true)
+        vpnProtocol == VpnProtocol.wireGuard && currentDeviceHasAmneziaWgProfile
         ? currentDeviceId
         : null;
     if (wireGuardAttachmentDeviceId != null) {
       final deviceLocation = device?.location ?? realDeviceLocation;
-      if (deviceLocation?.id != _requestedLocation!.id) {
+      if (locationLockedByAmneziaWg(_requestedLocation!)) {
         final message = deviceLocation == null
             ? 'Impossible de vérifier l’emplacement de cet appareil.'
             : 'Sélectionnez le serveur actuel de cet appareil.';
@@ -4877,7 +4971,7 @@ class AppController extends ChangeNotifier {
         durationMs: clock.elapsedMilliseconds,
       );
       if (error.isUnauthorized) {
-        await _expireLocalSession();
+        await _expireLocalSession(resumeConnection: _connectionRequestedByUser);
       }
       return false;
     } catch (error) {
@@ -5942,7 +6036,6 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _replaceRevokedOpenVpnProfile(int operationId) async {
-    _cancelAutomaticReconnect();
     _ignoreConnectivityEvents(const Duration(seconds: 12));
     if (profile == null || currentDeviceId == null) {
       _transitionConnection(operationId, VpnStatus.error);
@@ -6252,7 +6345,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (error.isUnauthorized) {
-      await _expireLocalSession();
+      await _expireLocalSession(resumeConnection: _connectionRequestedByUser);
       deviceEnrollmentIssue = const DeviceEnrollmentIssue(
         kind: DeviceEnrollmentIssueKind.sessionExpired,
         title: 'Session expirée',

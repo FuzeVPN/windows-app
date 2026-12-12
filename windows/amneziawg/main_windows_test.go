@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
@@ -187,6 +188,75 @@ func TestFamilyRoutesAreSetBeforeItsAddresses(t *testing.T) {
 		if !slices.Equal(target.calls, expected) {
 			t.Errorf("family %d: got %q, expected %q", family, target.calls, expected)
 		}
+	}
+}
+
+func TestLateIPv6Adapter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		lookup := func(family winipcfg.AddressFamily) (*winipcfg.MibIPInterfaceRow, error) {
+			if family != windows.AF_INET6 {
+				t.Fatal("only the missing IPv6 family should be configured")
+			}
+			if time.Since(start) < 3100*time.Millisecond {
+				return nil, windows.ERROR_NOT_FOUND
+			}
+			return &winipcfg.MibIPInterfaceRow{InterfaceIndex: 42}, nil
+		}
+		config, err := readConfig(framedReader(dualStackFixture()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var applied recordedFamily
+		apply := func(row *winipcfg.MibIPInterfaceRow) error {
+			if row.InterfaceIndex != 42 {
+				t.Fatal("unexpected interface")
+			}
+			return setFamily(&applied, windows.AF_INET6, config)
+		}
+		pending, err := tryIPv6(t.Context(), lookup, apply, 3*time.Second)
+		if err != nil || !pending || len(applied.calls) != 0 || time.Since(start) != 3*time.Second {
+			t.Fatalf("expected a pending family at the initial deadline: %t %v", pending, err)
+		}
+		time.Sleep(time.Second) // next status tick, interface now available
+		pending, err = tryIPv6(t.Context(), lookup, apply, 0)
+		if err != nil || pending || !slices.Equal(applied.calls,
+			[]string{"routes ::/0", "addresses fd0d:295d:995b:1234::2/128"}) {
+			t.Fatalf("late IPv6 family was not installed: %t %v %v", pending, err, applied.calls)
+		}
+	})
+}
+
+func TestIPv6UnsupportedPendingAndCancelled(t *testing.T) {
+	apply := func(*winipcfg.MibIPInterfaceRow) error {
+		t.Fatal("must not configure a missing interface")
+		return nil
+	}
+	for _, tt := range []struct {
+		lookupErr error
+		pending   bool
+		wantErr   error
+	}{
+		{windows.ERROR_NOT_SUPPORTED, false, nil},
+		{windows.ERROR_NOT_FOUND, true, nil},
+		{windows.ERROR_ACCESS_DENIED, false, windows.ERROR_ACCESS_DENIED},
+	} {
+		lookup := func(winipcfg.AddressFamily) (*winipcfg.MibIPInterfaceRow, error) {
+			return nil, tt.lookupErr
+		}
+		pending, err := tryIPv6(t.Context(), lookup, apply, 0)
+		if pending != tt.pending || err != tt.wantErr {
+			t.Errorf("lookup %v: got pending=%t, err=%v", tt.lookupErr, pending, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lookup := func(winipcfg.AddressFamily) (*winipcfg.MibIPInterfaceRow, error) {
+		cancel()
+		return nil, windows.ERROR_NOT_FOUND
+	}
+	if pending, err := tryIPv6(ctx, lookup, apply, 3*time.Second); pending || err != context.Canceled {
+		t.Fatalf("expected cancellation, got pending=%t, err=%v", pending, err)
 	}
 }
 

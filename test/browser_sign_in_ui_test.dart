@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
+import 'package:fuzevpn_windows/app_exit.dart' show requestAppExit;
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/main.dart';
 
@@ -125,8 +126,7 @@ Future<void> _loadPreviewFonts(WidgetTester tester) async {
       'Segoe UI': 'C:/Windows/Fonts/segoeui.ttf',
       'Roboto': 'C:/Windows/Fonts/segoeui.ttf',
       'Tahoma': 'C:/Windows/Fonts/tahoma.ttf',
-      'MaterialIcons':
-          '.toolchain/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+      'MaterialIcons': '.toolchain/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
     }.entries) {
       final file = File(entry.value);
       if (!await file.exists()) continue;
@@ -184,6 +184,55 @@ Future<void> _close(
 }
 
 void main() {
+  testWidgets('AUDIT-U01 - authentication success cannot confirm Quit', (
+    tester,
+  ) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final controller = _BrowserUiController();
+    const window = MethodChannel('fuzevpn/window');
+    const update = MethodChannel('fuzevpn/update');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var quitCalls = 0;
+    messenger.setMockMethodCallHandler(window, (call) async {
+      if (call.method == 'quit') quitCalls++;
+      return null;
+    });
+    messenger.setMockMethodCallHandler(update, (call) async => null);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(window, null);
+      messenger.setMockMethodCallHandler(update, null);
+    });
+    try {
+      await _openSignIn(tester, controller);
+      await _tap(tester, _browserStart);
+      expect(find.byKey(_browserWaiting), findsOneWidget);
+      // Same entry point as the notification-area Quit action in main().
+      final context = tester.element(find.byType(Navigator).first);
+      final decision = requestAppExit(context, controller);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final quit = find.byKey(const ValueKey('exit-quit'));
+      expect(quit.hitTestable(), findsOneWidget);
+      expect(quitCalls, 0);
+      controller.finish(success: true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+      expect(controller.profile, fixture.account);
+      expect(quitCalls, 0, reason: 'No click on Quit was made.');
+      expect(quit.hitTestable(), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Annuler').last);
+      await tester.pumpAndSettle();
+      await decision;
+      expect(quitCalls, 0);
+      expect(find.byType(AlertDialog), findsNothing);
+    } finally {
+      await _close(tester, controller);
+    }
+  });
+
   testWidgets('browser option preserves the email and password route', (
     tester,
   ) async {

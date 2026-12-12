@@ -450,9 +450,9 @@ Limites connues :
   échec garde la session précédente et toutes ses exceptions). Le moteur
   WireGuard l’appelle dès sa résolution, avant le premier candidat
   (`ConnectTunnel`) ; s’il échoue, la connexion échoue sans démarrer de
-  tunnel et la politique préparée reste en place. Les caches de
-  reconnexion ne vivent qu’en mémoire du service, comme ces liaisons : aucune
-  reconnexion depuis le cache n’a lieu après un redémarrage du service. Tant
+  tunnel et la politique préparée reste en place. Ces liaisons vivent en
+  mémoire du service. La conservation des profils de reprise dépend du
+  protocole, comme indiqué ci-dessous. Tant
   qu’aucune demande de connexion d’un protocole n’a atteint sa préparation
   dans le processus, son transport garde l’ancienne autorisation (tout UDP).
   Aucune connexion TCP
@@ -465,6 +465,25 @@ Limites connues :
   l’interface que les adresses que l’exception admet déjà
   (`RecordNetworkProtectionApiAddresses`, paramètre `permitted`), et échoue
   s’il n’en reste aucune, plutôt que de lui donner une adresse bloquée.
+
+## Reprise après un arrêt du service
+
+| Protocole | État disponible au redémarrage | Reprise |
+| --- | --- | --- |
+| WireGuard | Le cache de connexion est perdu. | Une nouvelle configuration doit être obtenue auprès de l’API. |
+| OpenVPN | Le cache de connexion est perdu. L’identité locale peut subsister. | Une nouvelle activation doit être obtenue auprès de l’API. |
+| AmneziaWG | Le service enregistre aussi le profil dans le stockage protégé lors de la connexion initiale. | Si le cache mémoire est vide, le service peut relire le profil pour reprendre une protection AmneziaWG conservée. |
+
+Pour AmneziaWG, le service vérifie que la protection conservée appartient
+à l’utilisateur Windows actuel. Il valide à nouveau le profil et exige
+que l’identité locale corresponde au compte et à la clé publique mémorisés.
+La reprise doit ensuite réussir la négociation et la sonde réseau. Si le
+profil est absent, illisible ou incompatible, la reprise locale est indisponible.
+
+Une déconnexion explicite réussie vide le cache mémoire et libère la
+protection. Le profil AmneziaWG peut rester enregistré, mais sa présence
+seule ne permet pas de reprendre le tunnel. Le retrait du profil suivi
+d’une réinitialisation locale réussie efface le profil et son identité.
 
 ## Descripteurs de sécurité WFP
 

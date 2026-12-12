@@ -11,6 +11,7 @@ import 'app_shell.dart';
 import 'app_theme.dart';
 import 'brand_config.dart';
 import 'core/diagnostic_log.dart';
+import 'core/models.dart' show VpnStatus;
 import 'core/tray_controller.dart';
 import 'core/window_bridge.dart';
 import 'l10n/app_localizations.dart';
@@ -81,12 +82,14 @@ Future<void> cleanUpForSessionEnd(
   Duration deadline = const Duration(seconds: 18),
 }) async {
   final portable = !controller.updates.canUseInstaller;
-  final engaged =
+  bool engaged() =>
+      controller.isStoppingVpn ||
+      controller.vpnStatus == VpnStatus.disconnecting ||
       controller.canCancelConnection ||
       controller.requiresExplicitDisconnect ||
       controller.retainsBlockingProtection ||
       controller.runtimeVerificationPending;
-  if (!portable || !engaged) return;
+  if (!portable || !engaged()) return;
   final language = controller.language == AppLanguage.system
       ? AppLanguageLocale.fromLocale(PlatformDispatcher.instance.locale)
       : controller.language;
@@ -96,11 +99,34 @@ Future<void> cleanUpForSessionEnd(
     ),
   );
   unawaited(() async {
+    // A revocation owns the VPN before the server replies. If it is refused,
+    // the explicit stop is still owed. Sign-out and installation likewise
+    // take over the stop and make an immediate disconnectVpn() a no-op.
+    final ready = Completer<void>();
+    void checkOwner() {
+      if (ready.isCompleted) return;
+      if (!engaged() ||
+          (!controller.isRevokingCurrentDevice &&
+              !controller.isSigningOut &&
+              !controller.isInstallingUpdate)) {
+        ready.complete();
+      }
+    }
+
+    controller.addListener(checkOwner);
     try {
-      await controller.disconnectVpn().timeout(deadline);
+      checkOwner();
+      // Share one deadline across the wait for the owner and the actual
+      // disconnect. A disconnect already in flight returns its own future.
+      await ready.future
+          .then((_) async {
+            if (engaged()) await controller.disconnectVpn();
+          })
+          .timeout(deadline);
     } catch (_) {
       // The native deadline ends the wait; the outcome is in the log.
     } finally {
+      controller.removeListener(checkOwner);
       await window.endSessionEndCleanup();
     }
   }());

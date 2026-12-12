@@ -103,6 +103,55 @@ function Assert-FuzeCompiledBuildPolicy {
   }
 }
 
+function Assert-FuzePackagePaths {
+  param([Parameter(Mandatory)][object[]]$Inventory,
+    [Parameter(Mandatory)][ValidateSet('x64','arm64')][string]$Architecture)
+  # A build receipt captures what was on disk. Check it against the package
+  # inputs as well, so stale linker and test outputs cannot become payload.
+  $Architecture=$Architecture.ToLowerInvariant()
+  $pins=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'dependency-pins.json') -Raw | ConvertFrom-Json
+  $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $required=$script:applicationNames + @(
+    'fuzevpn-amneziawg.exe','fuzevpn_tray.ico','flutter_windows.dll','tray_manager_plugin.dll',
+    'url_launcher_windows_plugin.dll','tunnel.dll','wireguard.dll','wintun.dll','lz4.dll',
+    "libssl-3-$Architecture.dll","libcrypto-3-$Architecture.dll",
+    'concrt140.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll',
+    'msvcp140_codecvt_ids.dll','vcruntime140.dll','THIRD_PARTY_NOTICES.md','WIREGUARD_NOTICE.md',
+    'data/app.so','data/icudtl.dat','data/flutter_assets/AssetManifest.bin',
+    'data/flutter_assets/FontManifest.json','data/flutter_assets/NativeAssetsManifest.json',
+    'data/flutter_assets/NOTICES.Z','data/flutter_assets/assets/branding/fuzevpn-emblem-512.png',
+    'data/flutter_assets/assets/fonts/Archivo-OFL.txt','data/flutter_assets/assets/fonts/Archivo-Variable.ttf',
+    'data/flutter_assets/fonts/MaterialIcons-Regular.otf','data/flutter_assets/shaders/ink_sparkle.frag',
+    'data/flutter_assets/shaders/stretch_effect.frag',
+    'licenses/AmneziaWG-NOTICES.txt','licenses/Flutter-BSD-3-Clause.txt','licenses/miniz-LICENSE.txt',
+    'licenses/OpenVPN3-corresponding-source.zip','licenses/OpenVPN3-MPL-2.0.txt','licenses/OpenVPN3-version.txt',
+    'licenses/tray_manager-LICENSE.txt','licenses/tray_manager-local-changes.md',
+    'licenses/Wintun-LICENSE.txt','licenses/Wintun-README.md','licenses/WireGuard-NOTICE.md',
+    'licenses/wireguard-windows-1.1.1-source.zip','licenses/WireGuardNT-LICENSE.txt',
+    'licenses/WireGuardWindows-LICENSE.txt','openvpn-dco/LICENSE.txt','openvpn-dco/NOTICE.md',
+    "openvpn-dco/source-$($pins.openvpn_dco.version).zip"
+  )
+  if($Architecture -eq 'x64'){$required+='vcruntime140_1.dll'}
+  foreach($name in $required){[void]$expected.Add($name)}
+  foreach($component in @('asio','fmt','jsoncpp','lz4','openssl','tap-windows6','xxhash')){
+    [void]$expected.Add("licenses/$component-copyright.txt")
+  }
+  foreach($variant in @('win10','win11')){
+    foreach($suffix in @('cat','inf','sys')){[void]$expected.Add("openvpn-dco/$variant/ovpn-dco.$suffix")}
+  }
+  foreach($flag in Get-ChildItem -LiteralPath (Join-Path $script:projectRoot 'assets/flags') -File){
+    if($flag.Name -cmatch '^[a-z]{2}\.png$'){[void]$expected.Add('data/flutter_assets/assets/flags/'+$flag.Name)}
+  }
+  # The Flutter native asset sidecar is optional. Packaging creates the
+  # portable manifest after the compilation receipt has been written.
+  foreach($entry in $Inventory){
+    $name=$entry.Path.Replace('\','/')
+    if($name -cin @('native_assets.json','portable-runtime.manifest')){continue}
+    if(-not $expected.Remove($name)){throw "Unexpected file in the release payload: $name"}
+  }
+  if($expected.Count){throw "Missing release payload: $($expected -join ', ')"}
+}
+
 function Get-FuzeProvenanceInventory {
   param([Parameter(Mandatory)][string]$ReleaseDirectory)
   Initialize-FuzeBuildProvenanceApi
@@ -216,4 +265,4 @@ function Update-FuzeSignedBuildReceipt {
   Write-FuzeBuildReceiptFile $receipt $ReceiptPath
 }
 
-Export-ModuleMember -Function ConvertFrom-FuzeBuildPolicy,Get-FuzeCompiledBuildPolicy,Assert-FuzeCompiledBuildPolicy,New-FuzeBuildReceipt,Suspend-FuzeBuildReceipt,Assert-FuzeBuildReceipt,Update-FuzeSignedBuildReceipt,Get-FuzeProvenanceInventory,Assert-FuzeReceiptInventory
+Export-ModuleMember -Function ConvertFrom-FuzeBuildPolicy,Get-FuzeCompiledBuildPolicy,Assert-FuzeCompiledBuildPolicy,New-FuzeBuildReceipt,Suspend-FuzeBuildReceipt,Assert-FuzeBuildReceipt,Update-FuzeSignedBuildReceipt,Get-FuzeProvenanceInventory,Assert-FuzeReceiptInventory,Assert-FuzePackagePaths

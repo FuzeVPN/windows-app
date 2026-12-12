@@ -122,6 +122,30 @@ void main() {
     },
   );
 
+  test('Norwegian system locales share the installer Bokmål fallback', () {
+    for (final locale in const [
+      Locale('nb', 'NO'),
+      Locale('nn', 'NO'),
+      Locale('no'),
+    ]) {
+      expect(AppStrings.resolveLocale(locale), const Locale('nb'));
+    }
+  });
+
+  test('migration stages have standalone text for a missing server name', () {
+    const removing = 'Retrait de l’accès au serveur VPN…';
+    const activating = 'Activation sur le serveur VPN…';
+    final french = AppStrings.forLanguage(AppLanguage.french);
+    final english = AppStrings.forLanguage(AppLanguage.english);
+    expect(french.text(removing), removing);
+    expect(french.text(activating), activating);
+    expect(english.text(removing), 'Removing access to the VPN server…');
+    expect(english.text(activating), 'Activating on the VPN server…');
+    for (final catalog in translationCatalogs.values) {
+      expect(catalog[removing], isNot(catalog[activating]));
+    }
+  });
+
   test(
     'Chinese script takes precedence over region; system regions resolve correctly',
     () {

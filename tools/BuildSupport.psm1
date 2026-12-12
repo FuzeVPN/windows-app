@@ -9,6 +9,23 @@ function Get-FuzeDependencyPins {
   Get-Content -LiteralPath (Join-Path $PSScriptRoot 'dependency-pins.json') -Raw | ConvertFrom-Json
 }
 
+function Get-FuzeBuildPlan {
+  param([Parameter(Mandatory)][ValidateSet('x64','arm64','both')][string]$Architecture)
+  $names = if ($Architecture -eq 'both') { 'x64','arm64' } else { $Architecture.ToLowerInvariant() }
+  $targets = foreach ($name in $names) {
+    [pscustomobject]@{
+      Architecture = $name
+      FlutterPlatform = "windows-$name"
+      GeneratorPlatform = if ($name -eq 'arm64') { 'ARM64' } else { 'x64' }
+    }
+  }
+  [pscustomobject]@{
+    # Flutter configures the x64 host even for an ARM64-only output.
+    BootstrapArchitecture = if ('arm64' -in $names) { 'both' } else { 'x64' }
+    Targets = @($targets)
+  }
+}
+
 function Invoke-FuzeChecked {
   param([Parameter(Mandatory)][string]$FilePath, [string[]]$Arguments = @())
   & $FilePath @Arguments
@@ -541,8 +558,11 @@ function Initialize-FuzeGitDependency {
     if ($Offline) { throw "Offline bootstrap is missing source checkout $Directory." }
     if (Test-Path -LiteralPath $Directory) { throw "Dependency folder already exists without Git metadata: $Directory" }
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Directory))
-    $arguments = @('-c','credential.helper=','-c','core.longpaths=true','clone','--filter=blob:none')
+    $arguments = @('-c','credential.helper=','-c','core.longpaths=true','clone')
+    # A shallow tagged checkout needs every file at that tag. Fetch them
+    # with the commit so checkout needs no second request to the remote.
     if ($Tag) { $arguments += @('--depth','1','--branch',$Tag) }
+    else { $arguments += '--filter=blob:none' }
     $arguments += @($Repository,$Directory)
     Invoke-FuzeChecked $git $arguments
     Invoke-FuzeChecked $git @('-C',$Directory,'config','--local','core.longpaths','true')
@@ -572,7 +592,7 @@ function Publish-FuzeNativeTriplet {
   # Separate vcpkg manifest install roots prevent its prune phase from
   # removing the other architecture. Publish only the selected built triplet.
   $root = Get-FuzeProjectRoot
-  $triplet = "$Architecture-windows"
+  $triplet = $Architecture.ToLowerInvariant() + '-windows'
   $source = [IO.Path]::GetFullPath((Join-Path $InstallRoot $triplet))
   $checkoutPrefix = $root + [IO.Path]::DirectorySeparatorChar
   if (-not $source.StartsWith($checkoutPrefix,[StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $source -PathType Container)) { throw 'A native dependency triplet must be built inside this checkout.' }
@@ -582,15 +602,49 @@ function Publish-FuzeNativeTriplet {
   $id = [guid]::NewGuid().ToString('N')
   $candidate = Join-Path $publishRoot "$triplet.fuze-bootstrap-$id"
   $target = Join-Path $publishRoot $triplet
-  $backupRoot = Join-Path $root '.toolchain/vcpkg-published-previous'
+  $backupRoot = [IO.Path]::GetFullPath((Join-Path $root '.toolchain/vcpkg-published-previous'))
   [void][IO.Directory]::CreateDirectory($backupRoot)
+  foreach ($directory in @((Join-Path $root '.toolchain'), $backupRoot, $target, $source)) {
+    if ((Test-Path -LiteralPath $directory) -and
+        ((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Native dependency publication cannot use a reparse directory: $directory"
+    }
+  }
   $backup = Join-Path $backupRoot "$triplet-$id"
-  Copy-Item -LiteralPath $source -Destination $candidate -Recurse
-  if (Test-Path -LiteralPath $target) { Move-Item -LiteralPath $target -Destination $backup }
-  try { Move-Item -LiteralPath $candidate -Destination $target }
-  catch {
-    if (-not (Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $backup)) { Move-Item -LiteralPath $backup -Destination $target }
-    throw
+  try {
+    Copy-Item -LiteralPath $source -Destination $candidate -Recurse -ErrorAction Stop
+    # Validate the staged copy before touching either the current or the last
+    # known-good publication. Failed replacements must leave both available.
+    $openssl = Join-Path $candidate 'share/openssl/OpenSSLConfigVersion.cmake'
+    if (-not (Test-Path -LiteralPath $openssl -PathType Leaf) -or
+        (Get-Content -LiteralPath $openssl -Raw) -notmatch 'set\(PACKAGE_VERSION 3\.5\.10\)') {
+      throw "The pinned OpenSSL 3.5.10 build is missing for $triplet."
+    }
+    if (Test-Path -LiteralPath $target) { Move-Item -LiteralPath $target -Destination $backup -ErrorAction Stop }
+    try { Move-Item -LiteralPath $candidate -Destination $target -ErrorAction Stop }
+    catch {
+      if (-not (Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $backup)) { Move-Item -LiteralPath $backup -Destination $target -ErrorAction Stop }
+      throw
+    }
+  } finally {
+    if (Test-Path -LiteralPath $candidate -PathType Container) {
+      $leftover = Get-Item -LiteralPath $candidate -Force
+      if ($leftover.Parent.FullName -ieq $publishRoot -and -not ($leftover.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Remove-Item -LiteralPath $leftover.FullName -Recurse -Force -ErrorAction Stop
+      }
+    }
+  }
+  # Keep the immediately previous copy per architecture. Never prune on a
+  # failed publication, or if there was no current installation to back up.
+  if (Test-Path -LiteralPath $backup -PathType Container) {
+    foreach ($old in Get-ChildItem -LiteralPath $backupRoot -Directory) {
+      if ($old.Name -cnotmatch "^$triplet-[0-9a-f]{32}$" -or $old.FullName -ieq $backup) { continue }
+      if ($old.Parent.FullName -ine $backupRoot -or
+          ($old.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Unexpected backup directory: $($old.FullName)"
+      }
+      Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction Stop
+    }
   }
 }
 
@@ -627,4 +681,4 @@ function Initialize-FuzeWixSource {
   return $true
 }
 
-Export-ModuleMember -Function Get-FuzeProjectRoot,Get-FuzeDependencyPins,Invoke-FuzeChecked,Assert-FuzeHash,Assert-FuzeDcoDependency,Get-FuzePinnedDownload,Expand-FuzeZip,Initialize-FuzeGitDependency,Get-FuzeVisualStudioTools,Publish-FuzeNativeTriplet,Initialize-FuzeWixSource,Get-FuzeWireGuardPins,Assert-FuzeWireGuardSignature,Assert-FuzeWireGuardDependency,Assert-FuzeVcpkgTool,Initialize-FuzeVcpkgTool,Get-FuzeArtifactTreeFiles,Get-FuzeArtifactTreeDigest,Get-FuzeArtifactTreeProblem,Get-FuzePinnedArtifactGroupDigest,Sync-FuzePinnedArtifactTrees,Get-FuzeFlutterArtifactPins,Initialize-FuzePinnedDartSdk,Sync-FuzeFlutterArtifacts,Get-FuzeNuGetPackageFileName,Initialize-FuzeNuGetPinnedFeed,Assert-FuzeNuGetPackageCache
+Export-ModuleMember -Function Get-FuzeProjectRoot,Get-FuzeDependencyPins,Get-FuzeBuildPlan,Invoke-FuzeChecked,Assert-FuzeHash,Assert-FuzeDcoDependency,Get-FuzePinnedDownload,Expand-FuzeZip,Initialize-FuzeGitDependency,Get-FuzeVisualStudioTools,Publish-FuzeNativeTriplet,Initialize-FuzeWixSource,Get-FuzeWireGuardPins,Assert-FuzeWireGuardSignature,Assert-FuzeWireGuardDependency,Assert-FuzeVcpkgTool,Initialize-FuzeVcpkgTool,Get-FuzeArtifactTreeFiles,Get-FuzeArtifactTreeDigest,Get-FuzeArtifactTreeProblem,Get-FuzePinnedArtifactGroupDigest,Sync-FuzePinnedArtifactTrees,Get-FuzeFlutterArtifactPins,Initialize-FuzePinnedDartSdk,Sync-FuzeFlutterArtifacts,Get-FuzeNuGetPackageFileName,Initialize-FuzeNuGetPinnedFeed,Assert-FuzeNuGetPackageCache

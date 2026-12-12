@@ -72,7 +72,7 @@
   "msi.WindowsX64": "Bu quraşdırıcı üçün Windows {Architecture} tələb olunur. Kompüterinizə uyğun paketi seçin.",
   "msi.Rollback": "FuzeVPN-i təhlükəsiz quraşdırmaq və ya silmək üçün Windows Installer geri qaytarma funksiyası aktiv olmalıdır.",
   "msi.ServiceDisplayName": "FuzeVPN — VPN xidməti",
-  "msi.ServiceDescription": "Yalnız FuzeVPN WireGuard və OpenVPN tunellərini idarə edir.",
+  "msi.ServiceDescription": "FuzeVPN tunellərini idarə edir.",
   "native.1": "FuzeVPN quraşdırılıb, lakin onun xidməti yenidən başladığını təsdiqləmədi. Tətbiqi təmir etmək üçün quraşdırmanı yenidən başladın.",
   "native.2": "Windows versiyasını və ya arxitekturasını yoxlamaq mümkün deyil. Quraşdırma jurnalına baxın.",
   "native.3": "FuzeVPN üçün Windows 10 və ya Windows 11 tələb olunur.",

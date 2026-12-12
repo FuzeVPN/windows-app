@@ -320,7 +320,7 @@ bool RecordNetworkProtectionApiAddresses(const std::vector<std::string>& a, std:
   if (p) *p = a;
   return true;
 }
-bool ResolveWireGuardEndpointAddresses(const std::string& host, std::uint64_t,
+bool ResolveWireGuardEndpointAddresses(const std::string& host, std::uint64_t, bool,
                                       std::vector<std::string>* addresses) {
   if (fixture::connect_flow) {
     ++fixture::resolutions;
@@ -1031,6 +1031,10 @@ int main() {
           restored_dual->configuration->address_ipv6 == "fd0d:295d:995b:1234::2/128" &&
           restored_dual->configuration->protection.amneziawg_ipv6,
         "AmneziaWG restores a dual-stack profile with both families");
+    fixture::amneziawg_protection_owner.clear();
+    Check(fixture::store.count(kAmneziaWgProfileStoreKey) == 1 && !ReadAmneziaWgReconnectProfile(),
+        "after protection is released a stored profile alone cannot resume AmneziaWG");
+    fixture::amneziawg_protection_owner = ProtectedStoreUserId();
   }
   const std::string other_account = "account-b";
   Check(ResetAmneziaWgIdentity(&other_account) &&
@@ -1038,6 +1042,8 @@ int main() {
       "an unrelated account cannot remove the stored AmneziaWG profile");
   Check(ResetAmneziaWgIdentity(nullptr) && fixture::store == installed_wireguard,
       "AmneziaWG revocation removes its identity and profile only");
+  Check(!ReadAmneziaWgReconnectProfile(),
+      "AmneziaWG cannot restore a revoked profile even with its former owner present");
   SecureErase(&awg_private);
   fixture::CheckLocalOnly();
 
@@ -1052,6 +1058,50 @@ int main() {
       awg_state.initial_stats.rx == 10 && awg_state.initial_stats.tx == 5 &&
       awg_state.stats.rx == 41 && awg_state.stats.tx == 16,
       "AmneziaWG accepts readiness, baseline peer counters, and a separate probe result");
+
+  {
+    using fuzevpn_awg::ReadEngineRecord;
+    using fuzevpn_awg::State;
+    using Failure = TunnelFailure;
+    for (const auto& [record, expected] : std::vector<std::pair<std::string, Failure>>{
+             {"ERROR invalid_config", Failure::kAwgConfiguration},
+             {"ERROR engine_config", Failure::kAwgConfiguration},
+             {"ERROR adapter_create", Failure::kAwgAdapterCreate},
+             {"ERROR adapter_config", Failure::kAwgAdapterConfig},
+             {"ERROR engine_start", Failure::kServiceFailure},
+             {"ERROR engine_stopped", Failure::kServiceFailure},
+             {"ERROR engine_stats", Failure::kServiceFailure},
+             {"ERROR status_pipe", Failure::kServiceFailure},
+             {"ERROR outer_route", Failure::kAwgOuterRoute}}) {
+      State state;
+      Check(ReadEngineRecord(record, &state) && state.failed &&
+            AmneziaWgFailure(state, false, 120, 130) == expected &&
+            AmneziaWgFailureStage(expected) &&
+            AmneziaWgFailure(state, true, 120, 130) == Failure::kConnectionCancelled &&
+            !ReadEngineRecord("READY 42", &state),
+          "AmneziaWG terminal status retains its category and cancellation wins");
+    }
+    State state;
+    Check(!ReadEngineRecord("ERROR unknown_text", &state) &&
+          AmneziaWgFailure(state, false, 120, 130) == Failure::kServiceFailure,
+        "missing startup records are not a handshake timeout");
+    Check(ReadEngineRecord("READY 42", &state) && ReadEngineRecord("STATS 0 0 0", &state) &&
+          AmneziaWgFailure(state, false, 120, 130) == Failure::kHandshakeFailure &&
+          ReadEngineRecord("STATS 119 10 5", &state) &&
+          AmneziaWgFailure(state, false, 120, 130) == Failure::kHandshakeFailure &&
+          ReadEngineRecord("STATS 123 10 5", &state) &&
+          AmneziaWgFailure(state, false, 120, 130) == Failure::kAwgProbe &&
+          std::string_view(AmneziaWgFailureStage(Failure::kAwgProbe)) == "network_check",
+        "a successful handshake separates the probe timeout from a handshake timeout");
+    Check(ReadEngineRecord("ERROR outer_route", &state) &&
+          AmneziaWgFailure(state, false, 120, 130) == Failure::kAwgOuterRoute,
+        "a terminal route failure wins over the pending probe");
+    State no_traffic;
+    Check(ReadEngineRecord("READY 42", &no_traffic) &&
+          ReadEngineRecord("STATS 123 10 5", &no_traffic) && ReadEngineRecord("PROBE", &no_traffic) &&
+          AmneziaWgFailure(no_traffic, false, 120, 130) == Failure::kAwgCounters,
+        "a probe without counter progress fails the final data-plane checks");
+  }
 
   // Only the dedicated tunnel service host (fuzevpn-tunnel.exe) loads
   // tunnel.dll, through wireguard_tunnel_host.h. The loader keeps process-wide

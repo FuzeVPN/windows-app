@@ -20,6 +20,8 @@ class LocationMigrationTracker {
   String? message;
   String? error;
   bool isPolling = false;
+  bool resumeMarkerMissing = false;
+  Set<VpnProtocol> restoredProtocols = const {};
 
   /// The protocol to reconnect once the migration is ready, if any.
   VpnProtocol? reconnectProtocol;
@@ -36,9 +38,9 @@ class LocationMigrationTracker {
   static const fastPollingWindow = Duration(seconds: 120);
   static const slowPollSeconds = 30;
 
-  /// A migration is followed and still refuses connections.
-  bool get isActive =>
-      migration != null && migration!.status != LocationMigrationStatus.blocked;
+  /// Even a terminal response needs to be reconciled with the device and
+  /// its durable marker before a different move may start.
+  bool get isActive => migration != null;
 
   /// Polls the server's migration until it ends. Every path that keeps a
   /// migration (and therefore refuses connections) keeps following it: past
@@ -83,6 +85,8 @@ class LocationMigrationTracker {
     pendingTargetLocation = null;
     message = null;
     error = null;
+    resumeMarkerMissing = false;
+    restoredProtocols = const {};
     reconnectProtocol = null;
     pollingStartedAt = null;
   }

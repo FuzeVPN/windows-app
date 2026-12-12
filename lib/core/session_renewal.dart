@@ -178,9 +178,12 @@ class SessionRenewal {
   final Future<void> Function(Duration) _wait;
   final Random _random;
   final SessionRevocationStore _revocations;
-  // Serializes every read-modify-write of the revocation record and every
-  // attempt to send its entries.
+  // Serialize the local record independently of the network. A slow replay
+  // must not delay recording another sign-out before clearing its session.
   Future<void> _revocationQueue = Future.value();
+  Future<void> _revocationSends = Future.value();
+  void Function()? _releaseRotationWait;
+  int _pendingSignOuts = 0;
   DateTime? _nextRevocationAttempt;
   // Entries the native store refused to keep: still sent again in this run.
   final _unstoredRevocations = <PendingRevocation>[];
@@ -267,22 +270,41 @@ class SessionRenewal {
   /// [signOutRevocationWait] (unreachable, timeout, 429, 5xx) stays stored
   /// and is sent again by a later sign-in or authenticated call, or by
   /// [replayRevocations] at startup.
-  Future<void> signOut() => _replace(() async {
-    try {
-      final revocation = await _revocationForStoredSession();
-      if (revocation != null) {
-        await _enqueueRevocation(revocation);
-        _nextRevocationAttempt = _now().add(revocationRetryPause);
-        await _sendRevocations().timeout(
-          signOutRevocationWait,
-          onTimeout: () {},
-        );
-      }
-    } catch (_) {
-      // The local session ends now whatever happened on the server.
+  Future<void> signOut({Duration elapsed = Duration.zero}) {
+    // Include time already spent stopping the VPN or queued behind a
+    // renewal. Durable local writes are never interrupted by this deadline.
+    _pendingSignOuts++;
+    final deadline = Completer<void>();
+    void expireWait() {
+      deadline.complete();
+      _releaseRotationWait?.call();
     }
-    await _store.clearToken();
-  });
+
+    Timer? timer;
+    if (elapsed < signOutRevocationWait) {
+      timer = Timer(signOutRevocationWait - elapsed, expireWait);
+    } else {
+      expireWait();
+    }
+    return _replace(() async {
+      try {
+        final revocation = await _revocationForStoredSession();
+        if (revocation != null) {
+          await _enqueueRevocation(revocation);
+          if (!deadline.isCompleted) {
+            _nextRevocationAttempt = _now().add(revocationRetryPause);
+            await Future.any([_sendRevocations(), deadline.future]);
+          }
+        }
+      } catch (_) {
+        // The local session ends now whatever happened on the server.
+      }
+      await _store.clearToken();
+    }).whenComplete(() {
+      timer?.cancel();
+      _pendingSignOuts--;
+    });
+  }
 
   /// Sends again the sign-outs the server has not confirmed. At most once
   /// per [revocationRetryPause] unless [force]; never throws.
@@ -368,20 +390,34 @@ class SessionRenewal {
         await _writeRevocations(entries);
       });
 
-  Future<void> _sendRevocations() => _serialRevocations(() async {
-    final entries = await _readRevocations();
-    if (entries.isEmpty) return;
-    final remaining = <PendingRevocation>[];
-    for (final entry in entries) {
-      final next = await _revoke(entry);
-      if (next != null) remaining.add(next);
-      // Each answer is recorded at once: a later timeout or exit keeps it.
-      await _writeRevocations([
-        ...remaining,
-        ...entries.skip(entries.indexOf(entry) + 1),
-      ]);
-    }
-  });
+  Future<void> _sendRevocations() {
+    final sending = _revocationSends.then((_) async {
+      final entries = await _serialRevocations(_readRevocations);
+      for (final entry in entries) {
+        final next = await _revoke(entry);
+        // Other sign-outs can be stored during the network call. Apply
+        // only this answer to the corresponding request in the latest list.
+        await _serialRevocations(() async {
+          final latest = await _readRevocations();
+          final index = latest.indexWhere(
+            (item) =>
+                item.token == entry.token &&
+                item.requestId == entry.requestId &&
+                item.renewsFirst == entry.renewsFirst,
+          );
+          if (index < 0) return;
+          if (next == null) {
+            latest.removeAt(index);
+          } else {
+            latest[index] = next;
+          }
+          await _writeRevocations(latest);
+        });
+      }
+    });
+    _revocationSends = sending.catchError((Object _) {});
+    return sending;
+  }
 
   /// Null once the server ended the session, or can never be asked to;
   /// otherwise the request to send again.
@@ -485,14 +521,16 @@ class SessionRenewal {
   // Concurrent callers share one operation. A conversion is queued on its own.
   Future<_Outcome> _settle({required bool upgrade}) {
     if (upgrade) return _serial(() => _run(upgrade: true));
-    return _settling ??= _serial(
-      () => _run(upgrade: false),
-    ).whenComplete(() => _settling = null);
+    return _settling ??= _serial(() => _run(upgrade: false))
+        .whenComplete(() => _settling = null);
   }
 
   /// [expired]: an access token the server refused, renewed even when the
   /// local clock does not call it due, if it is still the stored one.
   Future<_Outcome> _run({required bool upgrade, String? expired}) async {
+    // A caller queued before sign-out may start after its deadline. It must
+    // not start a second renewal while sign-out is waiting to clear storage.
+    if (_pendingSignOuts > 0) return (token: null, failure: null);
     final generation = _generation;
     var session = await _store.renewableSession();
     final classic = session == null ? await _store.token() : null;
@@ -586,6 +624,21 @@ class SessionRenewal {
     return (token: session?.accessToken ?? classic, failure: failure);
   }
 
+  // Only network waits are interruptible. The rotation's request ID is
+  // already durable. On timeout sign-out retains that pending request for
+  // later replay, and a late answer cannot restore the cleared session.
+  Future<T?> _waitForRotation<T>(Future<T> operation) async {
+    final interrupted = Completer<T?>();
+    _releaseRotationWait = () {
+      if (!interrupted.isCompleted) interrupted.complete(null);
+    };
+    try {
+      return await Future.any<T?>([operation, interrupted.future]);
+    } finally {
+      _releaseRotationWait = null;
+    }
+  }
+
   Future<(_Answer, SessionTokens?)> _send(
     PendingSessionRequest pending,
     int generation,
@@ -594,18 +647,17 @@ class SessionRenewal {
       return (_Answer.unavailable, null);
     }
     final started = _now();
-    for (
-      var attempt = 0;
-      attempt == 0 || generation == _generation;
-      attempt++
-    ) {
+    for (var attempt = 0; generation == _generation; attempt++) {
       Duration? retryAfter;
       try {
-        final tokens = await _api.rotateSession(
-          upgrade: pending.upgrade,
-          token: pending.token,
-          requestId: pending.requestId,
+        final tokens = await _waitForRotation(
+          _api.rotateSession(
+            upgrade: pending.upgrade,
+            token: pending.token,
+            requestId: pending.requestId,
+          ),
         );
+        if (tokens == null) return (_Answer.unavailable, null);
         _retryAt = null;
         _failure = null;
         return (_Answer.renewed, tokens);
@@ -644,7 +696,7 @@ class SessionRenewal {
         _retryAt = _now().add(delay);
         break;
       }
-      await _wait(delay);
+      if (generation == _generation) await _waitForRotation(_wait(delay));
     }
     return (_Answer.unavailable, null);
   }

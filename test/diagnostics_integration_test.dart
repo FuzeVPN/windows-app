@@ -186,6 +186,106 @@ class _SwitchAccountStore extends fixtures.ProbeStore {
 }
 
 void main() {
+  test(
+    'AUDIT-D01 AmneziaWG must not be diagnosed as classic WireGuard',
+    () async {
+      final app = _UiController(_Snapshot())
+        ..activeProtocol = VpnProtocol.amneziaWg
+        ..vpnStatus = VpnStatus.connected;
+      addTearDown(app.dispose);
+      await app.runCompleteDiagnostic();
+      final report = app.preparedDiagnosticReport!.json;
+      expect(report['state'], 'connected');
+      expect(report['protocol'], anyOf('amneziawg', 'unknown'));
+    },
+  );
+
+  test('AUDIT-D02 a busy report cannot display the preceding checks', () async {
+    final bridge = _Snapshot()..cleanup = true;
+    final app = _BusyAfterRepairController(_CleanupWireGuard(), bridge);
+    addTearDown(app.dispose);
+    await app.runCompleteDiagnostic();
+    expect(app.diagnosticChecks, isNotEmpty);
+    expect(app.canRepairDiagnosticCleanup, isTrue);
+    final oldId = app.preparedDiagnosticReport!.reportId;
+    app.blockRecollection = true;
+    await app.runCompleteDiagnostic();
+    final report = app.preparedDiagnosticReport!;
+    expect(report.reportId, isNot(oldId));
+    final support = (report.json['windows'] as Map)['support'] as Map;
+    expect((support['collection'] as Map)['report'], 'busy');
+    expect(report.json['checks'], isNull);
+    app.blockRecollection = false;
+    expect(app.diagnosticChecks.map((c) => c.id).toList(), isEmpty);
+    expect(app.canRepairDiagnosticCleanup, isFalse);
+  });
+
+  test('AUDIT-D03 repair evidence should be sendable before another diagnostic replaces it', () async {
+    final bridge = _Snapshot()..cleanup = true;
+    final wg = _CleanupWireGuard()
+      ..connected = true
+      ..protectionActive = true;
+    final app = _BusyAfterRepairController(wg, bridge)
+      ..activeProtocol = VpnProtocol.wireGuard
+      ..profile = fixtures.account;
+    addTearDown(app.dispose);
+    await app.runCompleteDiagnostic();
+    expect(app.canSendCompleteDiagnostic, isTrue);
+    expect(app.canRepairDiagnosticCleanup, isTrue);
+    final previous = app.preparedDiagnosticReport!.reportId;
+    bridge.cleanup = false;
+    await app.repairDiagnosticCleanup();
+    final report = app.preparedDiagnosticReport!;
+    expect(report.reportId, isNot(previous));
+    expect(
+      (report.json['repairs'] as List).single,
+      containsPair('after', 'passed'),
+    );
+    expect(app.canSendCompleteDiagnostic, isTrue);
+  });
+
+  test(
+    'AUDIT-D04 sign-out invalidates the displayed report confirmation',
+    () async {
+      final app = _UiController(_Snapshot())..profile = fixtures.account;
+      addTearDown(app.dispose);
+      await app.runCompleteDiagnostic();
+      expect(app.preparedDiagnosticReport, isNotNull);
+      final confirmation = app.diagnosticMessage;
+      expect(confirmation, isNotNull);
+      await app.signOut();
+      expect(app.profile, isNull);
+      expect(app.preparedDiagnosticReport, isNull);
+      expect(app.diagnosticMessage, isNot(confirmation));
+    },
+  );
+
+  test('AUDIT-D06 an anonymous report cannot still prompt sign-in after successful login', () async {
+    final app = AppController(
+      api: _SwitchAccountApi(),
+      store: _SwitchAccountStore(),
+      window: fixtures.ProbeWindow(),
+      wireguard: _CleanupWireGuard(),
+      openVpn: fixtures.ProbeOpenVpn(),
+      updates: _NoUpdateChecks(),
+      diagnosticsBridge: _Snapshot(),
+    );
+    addTearDown(app.dispose);
+    await app.runCompleteDiagnostic();
+    final prompt = app.diagnosticMessage;
+    expect(prompt, isNotNull);
+    expect(app.hasUnsentCompleteDiagnostic, isFalse);
+    expect(
+      await app.signIn(email: 'second@example.invalid', password: 'synthetic'),
+      isTrue,
+    );
+    expect(app.profile, isNotNull);
+    expect(
+      app.hasUnsentCompleteDiagnostic || app.diagnosticMessage != prompt,
+      isTrue,
+    );
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

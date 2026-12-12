@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 [CmdletBinding()]
-param([string]$OutputDirectory)
+param([string]$OutputDirectory,[switch]$IncludeArm64)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $projectRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -13,7 +13,9 @@ $checks=0
 function Check([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};$script:checks++}
 function Reject([scriptblock]$Action,[string]$Message){$failed=$false;try{& $Action|Out-Null}catch{$failed=$true};Check $failed $Message}
 $fixtures=@{}
-foreach($arch in @('x64','arm64')){
+$architectures=@('x64')
+if($IncludeArm64){$architectures+='arm64'}
+foreach($arch in $architectures){
   foreach($dev in @($false,$true)){
     $mode=if($dev){'dev'}else{'prod'}
     $fixtureDir=Join-Path $OutputDirectory "$arch-$mode"
@@ -83,7 +85,10 @@ Reject {Assert-FuzeBuildReceipt -ReleaseDirectory $release -ReceiptPath $receipt
 Copy-Item -LiteralPath $fixtures['x64-dev'] -Destination (Join-Path $release 'fuzevpn-service.exe') -Force
 Reject {New-FuzeBuildReceipt -ReleaseDirectory $release -SourceBuildCache $cache} 'A production cache must not attest an executable compiled for development.'
 Copy-Item -LiteralPath $fixtures['x64-prod'] -Destination (Join-Path $release 'fuzevpn-service.exe') -Force
-Copy-Item -LiteralPath $fixtures['arm64-prod'] -Destination (Join-Path $release 'fuzevpn-update.exe') -Force
+# Check a real ARM64 PE even on hosts without a cross compiler. CI also
+# checks the exact same policy resources compiled for both architectures.
+$wrongMachine=if($IncludeArm64){$fixtures['arm64-prod']}else{Join-Path $wireGuardSource 'arm64/tunnel.dll'}
+Copy-Item -LiteralPath $wrongMachine -Destination (Join-Path $release 'fuzevpn-update.exe') -Force
 Reject {Assert-FuzeBuildReceipt -ReleaseDirectory $release -ReceiptPath $receiptPath} 'A mismatched actual PE architecture must fail.'
 Copy-Item -LiteralPath $fixtures['x64-prod'] -Destination (Join-Path $release 'fuzevpn-update.exe') -Force
 [void](Assert-FuzeBuildReceipt -ReleaseDirectory $release -ReceiptPath $receiptPath)
@@ -135,4 +140,4 @@ Check (-not (Test-Path -LiteralPath $receiptPath)) 'A new build attempt must inv
 $previous=@(Get-ChildItem -LiteralPath $build -Filter 'build-provenance.previous-*.json' -File)
 Check ($previous.Count -eq 1 -and (Get-FileHash -LiteralPath $previous[0].FullName -Algorithm SHA256).Hash -ceq $savedReceiptHash) 'The prior successful receipt must be preserved as historical evidence.'
 
-Write-Host "Compiled policy and build receipt tests passed ($checks checks; x64/ARM64, production/development, neutral resource language). Only synthetic no-entry-point DLLs were built, never loaded as code."
+Write-Host "Compiled policy and build receipt tests passed ($checks checks; $($architectures -join '/'), production/development, neutral resource language). Only synthetic no-entry-point DLLs were built, never loaded as code."
