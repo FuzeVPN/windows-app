@@ -36,7 +36,7 @@ jobs:
       DART_SUPPRESS_ANALYTICS: 'true'
     steps:
       - name: Check out source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -91,7 +91,7 @@ jobs:
       FUZZ_SECONDS: ${{ github.event.inputs.seconds || '1800' }}
     steps:
       - name: Check out source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -104,7 +104,7 @@ jobs:
       # The work corpus grows across scheduled runs. It only ever contains
       # inputs produced by the harnesses themselves.
       - name: Restore fuzzing corpus
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/fuzz/work/${{ matrix.harness }}
           key: fuzz-corpus-${{ matrix.harness }}-${{ github.run_id }}
@@ -141,13 +141,13 @@ jobs:
       DART_SUPPRESS_ANALYTICS: 'true'
     steps:
       - name: Check out source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # Same verified public downloads and vcpkg binaries as the CI build.
       - name: Restore public dependency cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .toolchain/downloads
