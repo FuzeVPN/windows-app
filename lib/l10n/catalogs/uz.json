@@ -299,7 +299,7 @@
   "Réglages": "Sozlamalar",
   "Résultats du diagnostic": "Diagnostika natijalari",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Hisobingizga bog‘langan natijalar, versiyalar va texnik vaqt jadvali. Serverda 30 kun saqlanadi. Xom jurnallar, maxfiy ma’lumotlar va ko‘rish tarixi kiritilmaydi.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Uyqu rejimidan uyg‘onganda yoki tarmoq o‘zgarganda ayni protokolni tiklaydi.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Uyqu rejimidan chiqqanda yoki tarmoq o‘zgarganda VPN ulanishini tiklaydi.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Yaroqli IP manzil yoki CIDR diapazonini kiriting.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Yaroqli IP manzil, CIDR diapazoni yoki domen nomini kiriting.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Oxirgi ishlatilgan joylashuvga avtomatik ulanadi.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows zarur ruxsatlarni tasdiqlamadi. Ularni tekshirish uchun yordam xizmatiga murojaat qiling.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows OpenVPN tunneli uchun DNS’ni sozlay olmadi.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows OpenVPN tunneli uchun tarmoq sozlamalarini yakunlay olmadi.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard afzal ko‘riladi. WireGuard ishga tushmasa, OpenVPN bir marta sinab ko‘riladi.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN bir xil serverda mavjudligiga qarab avval WireGuard, keyin AmneziaWG va oxirida yashirin rejimni sinab ko‘radi. OpenVPN faqat qo‘lda tanlanadi.",
   "{count} serveurs": "{count} ta server",
   "{count} villes": "{count} ta shahar",
   "À vérifier": "Tekshirish kerak",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Faqat IPv4",
   "Bloque l’IPv6 pendant le VPN.": "VPN faol bo‘lganda IPv6 trafikini bloklaydi.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 serveri yoki DNS mavjud emas.",
-  "Réglage IPv4 illisible.": "IPv4 sozlamasini o‘qib bo‘lmadi."
+  "Réglage IPv4 illisible.": "IPv4 sozlamasini o‘qib bo‘lmadi.",
+  "Furtif": "Yashirin",
+  "Le mode furtif est indisponible.": "Yashirin rejim mavjud emas.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Yashirin rejimdan foydalanish uchun FuzeVPN ilovasini yangilang.",
+  "La connexion en mode furtif a échoué.": "Yashirin rejimda ulanib bo‘lmadi.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Yashirin rejimda WireGuard TCP ulanishidan foydalanadi.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Bu tarmoqda ko‘pi bilan 24 soat davomida avval oxirgi marta ishlagan protokol sinab ko‘riladi."
 }

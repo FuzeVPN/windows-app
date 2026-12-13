@@ -299,7 +299,7 @@
   "Réglages": "సెట్టింగ్‌లు",
   "Résultats du diagnostic": "నిర్ధారణ ఫలితాలు",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "మీ ఖాతాకు సంబంధించిన ఫలితాలు, వెర్షన్‌లు మరియు సాంకేతిక కాలక్రమం. సర్వర్‌లో 30 రోజులు నిల్వ ఉంటాయి. ముడి లాగ్‌లు, రహస్యాలు లేదా బ్రౌజింగ్ చరిత్ర ఉండవు.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "మేల్కొన్న తర్వాత లేదా నెట్‌వర్క్ మారిన తర్వాత అదే ప్రోటోకాల్‌ను పునరుద్ధరిస్తుంది.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "కంప్యూటర్ మేల్కొన్న తర్వాత లేదా నెట్‌వర్క్ మారిన తర్వాత VPN కనెక్షన్‌ను పునరుద్ధరిస్తుంది.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "చెల్లుబాటు అయ్యే IP చిరునామా లేదా CIDR పరిధిని నమోదు చేయండి.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "చెల్లుబాటు అయ్యే IP చిరునామా, CIDR పరిధి లేదా డొమైన్ పేరును నమోదు చేయండి.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "చివరిగా ఉపయోగించిన స్థానానికి స్వయంచాలకంగా కనెక్ట్ అవుతుంది.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "అవసరమైన అనుమతులను Windows నిర్ధారించలేదు. వాటిని తనిఖీ చేయడానికి సహాయ బృందాన్ని సంప్రదించండి.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "OpenVPN టన్నెల్ కోసం Windows DNSను కాన్ఫిగర్ చేయలేకపోయింది.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "OpenVPN టన్నెల్ కోసం Windows నెట్‌వర్క్ కాన్ఫిగరేషన్‌ను పూర్తి చేయలేకపోయింది.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuardకు ప్రాధాన్యత ఉంది. WireGuard ప్రారంభం కాకపోతే మాత్రమే OpenVPNను ఒకసారి ప్రయత్నిస్తుంది.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "అదే సర్వర్‌లో అందుబాటును బట్టి FuzeVPN ముందుగా WireGuard, తర్వాత AmneziaWG, చివరిగా రహస్య మోడ్‌ను ప్రయత్నిస్తుంది. OpenVPNను మీరు మాన్యువల్‌గా మాత్రమే ఎంచుకోవచ్చు.",
   "{count} serveurs": "{count} సర్వర్లు",
   "{count} villes": "{count} నగరాలు",
   "À vérifier": "తనిఖీ చేయాలి",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 మాత్రమే",
   "Bloque l’IPv6 pendant le VPN.": "VPN సక్రియంగా ఉన్నప్పుడు IPv6ను నిరోధిస్తుంది.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 సర్వర్ లేదా DNS అందుబాటులో లేదు.",
-  "Réglage IPv4 illisible.": "IPv4 సెట్టింగ్‌ను చదవలేకపోయాము."
+  "Réglage IPv4 illisible.": "IPv4 సెట్టింగ్‌ను చదవలేకపోయాము.",
+  "Furtif": "రహస్యం",
+  "Le mode furtif est indisponible.": "రహస్య మోడ్ అందుబాటులో లేదు.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "రహస్య మోడ్‌ను ఉపయోగించడానికి FuzeVPNను అప్‌డేట్ చేయండి.",
+  "La connexion en mode furtif a échoué.": "రహస్య మోడ్‌లో కనెక్ట్ కావడం విఫలమైంది.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "రహస్య మోడ్‌లో WireGuard TCP కనెక్షన్‌ను ఉపయోగిస్తుంది.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ఈ నెట్‌వర్క్‌లో చివరిగా పనిచేసిన ప్రోటోకాల్‌ను గరిష్ఠంగా 24 గంటల వరకు ముందుగా ప్రయత్నిస్తారు."
 }

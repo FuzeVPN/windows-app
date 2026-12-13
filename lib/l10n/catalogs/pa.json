@@ -299,7 +299,7 @@
   "Réglages": "ਸੈਟਿੰਗਾਂ",
   "Résultats du diagnostic": "ਜਾਂਚ ਦੇ ਨਤੀਜੇ",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "ਤੁਹਾਡੇ ਖਾਤੇ ਨਾਲ ਜੁੜੇ ਨਤੀਜੇ, ਸੰਸਕਰਣ ਅਤੇ ਤਕਨੀਕੀ ਸਮਾਂਰੇਖਾ। ਸਰਵਰ 'ਤੇ 30 ਦਿਨਾਂ ਲਈ ਸੰਭਾਲੇ ਜਾਂਦੇ ਹਨ। ਕੋਈ ਕੱਚੇ ਲੌਗ, ਗੁਪਤ ਜਾਣਕਾਰੀ ਜਾਂ ਬ੍ਰਾਊਜ਼ਿੰਗ ਇਤਿਹਾਸ ਨਹੀਂ।",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "ਸਲੀਪ ਤੋਂ ਜਾਗਣ ਜਾਂ ਨੈੱਟਵਰਕ ਬਦਲਣ ਤੋਂ ਬਾਅਦ ਉਹੀ ਪ੍ਰੋਟੋਕੋਲ ਬਹਾਲ ਕਰਦਾ ਹੈ।",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "ਸਲੀਪ ਤੋਂ ਜਾਗਣ ਜਾਂ ਨੈੱਟਵਰਕ ਬਦਲਣ ਤੋਂ ਬਾਅਦ VPN ਕਨੈਕਸ਼ਨ ਬਹਾਲ ਕਰਦਾ ਹੈ।",
   "Saisissez une adresse IP ou une plage CIDR valide.": "ਵੈਧ IP ਪਤਾ ਜਾਂ CIDR ਰੇਂਜ ਦਰਜ ਕਰੋ।",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "ਵੈਧ IP ਪਤਾ, CIDR ਰੇਂਜ ਜਾਂ ਡੋਮੇਨ ਨਾਮ ਦਰਜ ਕਰੋ।",
   "Se connecte automatiquement au dernier emplacement utilisé.": "ਪਿਛਲੀ ਵਾਰ ਵਰਤੇ ਟਿਕਾਣੇ ਨਾਲ ਆਟੋਮੈਟਿਕ ਕਨੈਕਟ ਕਰਦਾ ਹੈ।",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows ਨੇ ਲੋੜੀਂਦੀਆਂ ਇਜਾਜ਼ਤਾਂ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਕੀਤੀ। ਇਨ੍ਹਾਂ ਦੀ ਜਾਂਚ ਲਈ ਸਹਾਇਤਾ ਨਾਲ ਸੰਪਰਕ ਕਰੋ।",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows OpenVPN ਟਨਲ ਲਈ DNS ਸੰਰਚਿਤ ਨਹੀਂ ਕਰ ਸਕਿਆ।",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows OpenVPN ਟਨਲ ਲਈ ਨੈੱਟਵਰਕ ਸੰਰਚਨਾ ਪੂਰੀ ਨਹੀਂ ਕਰ ਸਕਿਆ।",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard ਨੂੰ ਤਰਜੀਹ ਦਿੱਤੀ ਜਾਂਦੀ ਹੈ। ਜੇ WireGuard ਸ਼ੁਰੂ ਨਹੀਂ ਹੋ ਸਕਦਾ ਤਾਂ OpenVPN ਨੂੰ ਸਿਰਫ਼ ਇੱਕ ਵਾਰ ਅਜ਼ਮਾਇਆ ਜਾਂਦਾ ਹੈ।",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "ਉਪਲਬਧਤਾ ਦੇ ਮੁਤਾਬਕ FuzeVPN ਇੱਕੋ ਸਰਵਰ ’ਤੇ ਪਹਿਲਾਂ WireGuard, ਫਿਰ AmneziaWG ਅਤੇ ਅੰਤ ਵਿੱਚ ਗੁਪਤ ਮੋਡ ਅਜ਼ਮਾਉਂਦਾ ਹੈ। OpenVPN ਤੁਹਾਨੂੰ ਖ਼ੁਦ ਚੁਣਨਾ ਪਵੇਗਾ।",
   "{count} serveurs": "{count} ਸਰਵਰ",
   "{count} villes": "{count} ਸ਼ਹਿਰ",
   "À vérifier": "ਜਾਂਚ ਦੀ ਲੋੜ ਹੈ",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "ਸਿਰਫ਼ IPv4",
   "Bloque l’IPv6 pendant le VPN.": "VPN ਸਰਗਰਮ ਹੋਣ ਦੌਰਾਨ IPv6 ਨੂੰ ਬਲੌਕ ਕਰਦਾ ਹੈ।",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 ਸਰਵਰ ਜਾਂ DNS ਉਪਲਬਧ ਨਹੀਂ ਹੈ।",
-  "Réglage IPv4 illisible.": "IPv4 ਸੈਟਿੰਗ ਪੜ੍ਹੀ ਨਹੀਂ ਜਾ ਸਕੀ।"
+  "Réglage IPv4 illisible.": "IPv4 ਸੈਟਿੰਗ ਪੜ੍ਹੀ ਨਹੀਂ ਜਾ ਸਕੀ।",
+  "Furtif": "ਗੁਪਤ",
+  "Le mode furtif est indisponible.": "ਗੁਪਤ ਮੋਡ ਉਪਲਬਧ ਨਹੀਂ ਹੈ।",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ਗੁਪਤ ਮੋਡ ਵਰਤਣ ਲਈ FuzeVPN ਨੂੰ ਅੱਪਡੇਟ ਕਰੋ।",
+  "La connexion en mode furtif a échoué.": "ਗੁਪਤ ਮੋਡ ਵਿੱਚ ਕਨੈਕਸ਼ਨ ਅਸਫਲ ਰਿਹਾ।",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "ਗੁਪਤ ਮੋਡ ਵਿੱਚ WireGuard ਇੱਕ TCP ਕਨੈਕਸ਼ਨ ਵਰਤਦਾ ਹੈ।",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ਇਸ ਨੈੱਟਵਰਕ ’ਤੇ ਵੱਧ ਤੋਂ ਵੱਧ 24 ਘੰਟਿਆਂ ਤੱਕ ਪਿਛਲੀ ਵਾਰ ਕੰਮ ਕਰਨ ਵਾਲਾ ਪ੍ਰੋਟੋਕੋਲ ਪਹਿਲਾਂ ਅਜ਼ਮਾਇਆ ਜਾਂਦਾ ਹੈ।"
 }

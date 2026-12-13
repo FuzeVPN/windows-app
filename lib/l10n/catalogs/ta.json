@@ -299,7 +299,7 @@
   "Réglages": "அமைப்புகள்",
   "Résultats du diagnostic": "கண்டறிதல் முடிவுகள்",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "உங்கள் கணக்குடன் தொடர்புடைய முடிவுகள், பதிப்புகள் மற்றும் தொழில்நுட்ப நிகழ்வுகள். சேவையகத்தில் 30 நாட்கள் சேமிக்கப்படும். மூலப் பதிவுகள், ரகசியங்கள் அல்லது உலாவல் வரலாறு இல்லை.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "உறக்கத்திலிருந்து விழித்ததும் அல்லது பிணையம் மாறியதும் அதே நெறிமுறையை மீட்டமைக்கிறது.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "உறக்கத்திலிருந்து விழித்ததும் அல்லது நெட்வொர்க் மாறியதும் VPN இணைப்பை மீண்டும் நிறுவுகிறது.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "செல்லுபடியான IP முகவரி அல்லது CIDR வரம்பை உள்ளிடவும்.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "செல்லுபடியான IP முகவரி, CIDR வரம்பு அல்லது டொமைன் பெயரை உள்ளிடவும்.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "கடைசியாகப் பயன்படுத்திய இடத்துடன் தானாக இணைக்கிறது.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "தேவையான அனுமதிகளை Windows உறுதிப்படுத்தவில்லை. அவற்றைச் சரிபார்க்க உதவியைத் தொடர்புகொள்ளவும்.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "OpenVPN சுரங்கத்திற்கான DNS ஐ Windows ஆல் கட்டமைக்க முடியவில்லை.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "OpenVPN சுரங்கத்திற்கான பிணையக் கட்டமைப்பை Windows ஆல் முடிக்க முடியவில்லை.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard முன்னுரிமை பெறுகிறது. WireGuard தொடங்க முடியாவிட்டால் மட்டுமே OpenVPN ஒருமுறை முயற்சிக்கப்படும்.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "ஒரே சேவையகத்தில் கிடைக்கும் விருப்பங்களுக்கு ஏற்ப FuzeVPN முதலில் WireGuard, பின்னர் AmneziaWG, இறுதியாக மறைநிலை என வரிசையாக முயற்சிக்கும். OpenVPN ஐ நீங்கள் கைமுறையாக மட்டுமே தேர்ந்தெடுக்க முடியும்.",
   "{count} serveurs": "{count} சேவையகங்கள்",
   "{count} villes": "{count} நகரங்கள்",
   "À vérifier": "சரிபார்க்க வேண்டும்",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 மட்டும்",
   "Bloque l’IPv6 pendant le VPN.": "VPN செயலில் இருக்கும்போது IPv6 ஐத் தடுக்கிறது.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 சேவையகம் அல்லது DNS கிடைக்கவில்லை.",
-  "Réglage IPv4 illisible.": "IPv4 அமைப்பைப் படிக்க முடியவில்லை."
+  "Réglage IPv4 illisible.": "IPv4 அமைப்பைப் படிக்க முடியவில்லை.",
+  "Furtif": "மறைநிலை",
+  "Le mode furtif est indisponible.": "மறைநிலை கிடைக்கவில்லை.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "மறைநிலையைப் பயன்படுத்த FuzeVPN ஐப் புதுப்பிக்கவும்.",
+  "La connexion en mode furtif a échoué.": "மறைநிலையில் இணைக்க முடியவில்லை.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "மறைநிலையில் WireGuard ஒரு TCP இணைப்பைப் பயன்படுத்துகிறது.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "இந்த நெட்வொர்க்கில் கடைசியாகச் செயல்பட்ட நெறிமுறை அதிகபட்சம் 24 மணிநேரம் வரை முதலில் முயற்சிக்கப்படும்."
 }

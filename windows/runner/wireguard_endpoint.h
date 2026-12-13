@@ -136,7 +136,6 @@ enum class WireGuardAttemptResult { connected, retry, failed };
 
 // All candidates share one deadline. A dead first address cannot consume the
 // entire handshake budget and prevent a reachable later address being tried.
-// The attempt also receives its candidate index to choose its handshake window.
 template <typename Now, typename Attempt>
 bool TryWireGuardEndpoints(const std::vector<std::string>& endpoints,
                           std::uint64_t deadline, Now now, Attempt attempt) {
@@ -152,23 +151,14 @@ bool TryWireGuardEndpoints(const std::vector<std::string>& endpoints,
   return false;
 }
 
-// WireGuard retransmits an unanswered initiation every REKEY_TIMEOUT (5 s plus
-// up to 333 ms of jitter). Earlier addresses of a multi-address hostname keep
-// two initiations so failover stays fast. The last or only candidate has no
-// alternative: four initiations tolerate lost or early ones, e.g. while a peer
-// relocated by POST /v1/devices is still being applied on the exit node.
-inline constexpr std::uint64_t kWireGuardFailoverHandshakeWaitMs = 8000;
-inline constexpr std::uint64_t kWireGuardFinalHandshakeWaitMs = 20000;
-
-inline std::uint64_t WireGuardHandshakeWindow(std::size_t candidate_index,
-                                              std::size_t candidates) {
-  return candidate_index + 1 >= candidates ? kWireGuardFinalHandshakeWaitMs
-                                           : kWireGuardFailoverHandshakeWaitMs;
-}
+// Initial qualification windows shared by all WireGuard transports, including
+// the last address. Eight seconds accommodates one retransmission (5 s + jitter).
+inline constexpr std::uint64_t kWireGuardHandshakeWaitMs = 8000;
+inline constexpr std::uint64_t kWireGuardInitialTrafficWaitMs = 15000;
 
 // The handshake wait used by ConnectTunnel. The tunnel service keeps running
 // for the whole window; restarting it would reset the retransmission timer.
-// Success is only an authenticated driver handshake reported by `read`.
+// Only the driver's state can qualify a handshake or its subsequent traffic.
 template <typename Now, typename Solicit, typename ReadHandshake, typename Running,
           typename SleepFor>
 bool WaitForWireGuardHandshake(std::uint64_t window_ms, std::uint64_t attempt_deadline,
@@ -203,6 +193,24 @@ bool ObserveWireGuardPeer(ReadStats read, WireGuardPeerStats* observed,
   *observed = stats;
   ++*successful_reads;
   return stats.handshake != 0;
+}
+
+// A handshake itself increments rx. Capture that first authenticated sample,
+// then solicit fresh traffic through the verified interface. An otherwise idle
+// tunnel can qualify immediately. Outbound traffic alone never proves that
+// packets are coming back. Neither phase extends the broker's deadline.
+template <typename Now, typename Solicit, typename ReadStats, typename Running, typename SleepFor>
+bool WaitForWireGuardTraffic(std::uint64_t attempt_deadline, Now now, Solicit solicit,
+                             ReadStats read, Running running, SleepFor sleep,
+                             WireGuardPeerStats* observed, std::uint64_t* reads) {
+  const auto observe = [&] { return ObserveWireGuardPeer(read, observed, reads); };
+  if (!WaitForWireGuardHandshake(kWireGuardHandshakeWaitMs, attempt_deadline,
+                                 now, solicit, observe, running, sleep)) return false;
+  const auto first = *observed;
+  return running() && WaitForWireGuardHandshake(kWireGuardInitialTrafficWaitMs, attempt_deadline,
+      now, solicit, [&] {
+        return observe() && observed->handshake == first.handshake && observed->rx > first.rx;
+      }, running, sleep);
 }
 
 // Times only the SCM start of the already written configuration, so a slow

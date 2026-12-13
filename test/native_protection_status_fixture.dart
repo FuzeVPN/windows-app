@@ -4,6 +4,9 @@ import 'package:fuzevpn_windows/core/models.dart';
 /// Shared contract for local bridge doubles. WFP presence and its full IPv4
 /// block are separate values, just as they are in the native lifecycle.
 mixin NativeProtectionStatusFixture {
+  // Only fixtures exercising the transport expose the embedded engine.
+  Future<String?> stealthEngineVersion() async => null;
+
   bool appliedKillSwitch = true;
   bool ownedByAnotherUser = false;
   Future<bool> isNetworkProtectionActive();

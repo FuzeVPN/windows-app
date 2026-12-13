@@ -299,7 +299,7 @@
   "Réglages": "Подешавања",
   "Résultats du diagnostic": "Резултати дијагностике",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Резултати, верзије и техничка хронологија повезани са вашим налогом. Чувају се на серверу 30 дана. Без необрађених дневника, тајних података или историје прегледања.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Враћа исти протокол након буђења или промене мреже.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Поново успоставља VPN везу након буђења или промене мреже.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Унесите важећу IP адресу или CIDR опсег.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Унесите важећу IP адресу, CIDR опсег или име домена.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Аутоматски се повезује на последњу коришћену локацију.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows није потврдио потребне дозволе. Обратите се подршци ради провере.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows није могао да конфигурише DNS за OpenVPN тунел.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows није могао да доврши мрежну конфигурацију за OpenVPN тунел.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "Предност има WireGuard. OpenVPN се покушава само једном ако WireGuard не може да се покрене.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "На истом серверу FuzeVPN редом испробава WireGuard, AmneziaWG и скривени режим, у зависности од доступности. OpenVPN можете изабрати само ручно.",
   "{count} serveurs": "{count} сервера",
   "{count} villes": "{count} градова",
   "À vérifier": "За проверу",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Само IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Блокира IPv6 док је VPN активан.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 сервер или DNS није доступан.",
-  "Réglage IPv4 illisible.": "Није могуће прочитати IPv4 подешавање."
+  "Réglage IPv4 illisible.": "Није могуће прочитати IPv4 подешавање.",
+  "Furtif": "Скривени",
+  "Le mode furtif est indisponible.": "Скривени режим није доступан.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Ажурирајте FuzeVPN да бисте користили скривени режим.",
+  "La connexion en mode furtif a échoué.": "Повезивање у скривеном режиму није успело.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "У скривеном режиму WireGuard користи TCP везу.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "На овој мрежи се највише 24 сата прво испробава протокол који је последњи пут радио."
 }

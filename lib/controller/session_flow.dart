@@ -117,6 +117,7 @@ extension AccountSessionFlow on AppController {
     }
     // Keep the rejected credential's cleanup in the same exclusion window as
     // account expiry. A newer login must never be erased by an older deletion.
+    _resetStealthAccount();
     _session.isExpiring = true;
     try {
       await _sessions.clear();

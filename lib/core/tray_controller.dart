@@ -178,10 +178,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
         : _controller.language;
     final strings = AppStrings.forLanguage(language);
     if (event == VpnNotificationEvent.connected) {
-      final location = _controller.locations
-          .where((item) => item.id == _controller.tunnelLocationId)
-          .firstOrNull
-          ?.displayName;
+      final location = _controller.tunnelLocation?.displayName;
       unawaited(
         _window.showNotification(
           title: strings.text('VPN connecté'),
@@ -297,7 +294,8 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     final offersForcedStop =
         verificationPending && _controller.canDisconnectVpn;
     final isBusy = _controller.isConnectionBusy;
-    final signedIn = _controller.profile != null;
+    final canQuickConnect =
+        _controller.profile != null || _controller.canResumeOffline;
     final trayLanguage = _controller.language == AppLanguage.system
         ? AppLanguageLocale.fromLocale(
             WidgetsBinding.instance.platformDispatcher.locale,
@@ -365,7 +363,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
               ),
               _ConnectionItemIntent.stop => strings.text('Déconnecter'),
               _ConnectionItemIntent.connect =>
-                signedIn
+                canQuickConnect
                     ? strings.text('Connexion rapide')
                     : strings.text('Se connecter'),
             },

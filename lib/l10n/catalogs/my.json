@@ -299,7 +299,7 @@
   "Réglages": "ဆက်တင်များ",
   "Résultats du diagnostic": "ပြဿနာရှာဖွေမှု ရလဒ်များ",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "သင့်အကောင့်နှင့် ဆက်စပ်သော ရလဒ်များ၊ ဗားရှင်းများနှင့် နည်းပညာဆိုင်ရာ အချိန်ဇယား။ ဆာဗာတွင် ရက် ၃၀ သိမ်းဆည်းသည်။ မူရင်းမှတ်တမ်း၊ လျှို့ဝှက်ချက် သို့မဟုတ် ဝင်ကြည့်မှုမှတ်တမ်း မပါဝင်ပါ။",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "စက်ပြန်နိုးပြီးနောက် သို့မဟုတ် ကွန်ရက်ပြောင်းပြီးနောက် protocol တစ်ခုတည်းကို ပြန်လည်အသုံးပြုသည်။",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "စက်ပြန်နိုးပြီးနောက် သို့မဟုတ် ကွန်ရက်ပြောင်းပြီးနောက် VPN ကို ပြန်လည်ချိတ်ဆက်သည်။",
   "Saisissez une adresse IP ou une plage CIDR valide.": "မှန်ကန်သော IP လိပ်စာ သို့မဟုတ် CIDR အပိုင်းအခြားကို ထည့်ပါ။",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "မှန်ကန်သော IP လိပ်စာ၊ CIDR အပိုင်းအခြား သို့မဟုတ် ဒိုမိန်းအမည်ကို ထည့်ပါ။",
   "Se connecte automatiquement au dernier emplacement utilisé.": "နောက်ဆုံးအသုံးပြုခဲ့သော တည်နေရာသို့ အလိုအလျောက် ချိတ်ဆက်သည်။",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows က လိုအပ်သော ခွင့်ပြုချက်များကို အတည်မပြုရသေးပါ။ စစ်ဆေးရန် အကူအညီဌာနကို ဆက်သွယ်ပါ။",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows သည် OpenVPN tunnel အတွက် DNS ကို မပြင်ဆင်နိုင်ပါ။",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows သည် OpenVPN tunnel ၏ ကွန်ရက်ဖွဲ့စည်းမှုကို အပြီးမလုပ်နိုင်ပါ။",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard ကို ဦးစားပေးသည်။ WireGuard မစတင်နိုင်မှသာ OpenVPN ကို တစ်ကြိမ် ကြိုးစားမည်။",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN သည် ဆာဗာတစ်ခုတည်းတွင် WireGuard၊ AmneziaWG နှင့် အကွယ်မုဒ်တို့ထဲမှ ရရှိနိုင်သည်များကို အစဉ်လိုက် စမ်းကြည့်ပါသည်။ OpenVPN ကို ကိုယ်တိုင်ရွေးချယ်ရပါမည်။",
   "{count} serveurs": "ဆာဗာ {count} ခု",
   "{count} villes": "မြို့ {count} မြို့",
   "À vérifier": "စစ်ဆေးရန် လိုအပ်သည်",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 သာ",
   "Bloque l’IPv6 pendant le VPN.": "VPN အသုံးပြုနေစဉ် IPv6 ကို ပိတ်ဆို့သည်။",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 ဆာဗာ သို့မဟုတ် DNS ကို အသုံးမပြုနိုင်ပါ။",
-  "Réglage IPv4 illisible.": "IPv4 ဆက်တင်ကို ဖတ်၍မရပါ။"
+  "Réglage IPv4 illisible.": "IPv4 ဆက်တင်ကို ဖတ်၍မရပါ။",
+  "Furtif": "အကွယ်",
+  "Le mode furtif est indisponible.": "အကွယ်မုဒ်ကို အသုံးပြု၍ မရပါ။",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "အကွယ်မုဒ်ကို အသုံးပြုရန် FuzeVPN ကို အပ်ဒိတ်လုပ်ပါ။",
+  "La connexion en mode furtif a échoué.": "အကွယ်မုဒ်ဖြင့် ချိတ်ဆက်မှု မအောင်မြင်ပါ။",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "အကွယ်မုဒ်တွင် WireGuard သည် TCP ချိတ်ဆက်မှုကို အသုံးပြုသည်။",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ဤကွန်ရက်တွင် နောက်ဆုံးအကြိမ် ချိတ်ဆက်မှုအောင်မြင်ခဲ့သော ပရိုတိုကောကို အများဆုံး 24 နာရီအထိ ဦးစွာ စမ်းကြည့်ပါမည်။"
 }

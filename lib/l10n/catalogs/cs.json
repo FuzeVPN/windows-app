@@ -299,7 +299,7 @@
   "Réglages": "Nastavení",
   "Résultats du diagnostic": "Výsledky diagnostiky",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Výsledky, verze a technická časová osa související s vaším účtem. Uchovávání na serveru: 30 dní. Žádné nezpracované protokoly, tajné údaje ani historie prohlížení.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Po probuzení nebo změně sítě obnoví stejný protokol.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Po probuzení nebo změně sítě obnoví připojení VPN.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Zadejte platnou adresu IP nebo rozsah CIDR.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Zadejte platnou adresu IP, rozsah CIDR nebo název domény.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Automaticky se připojí k naposledy použitému umístění.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows nepotvrdil potřebná oprávnění. Ověření oprávnění konzultujte s podporou.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows nemohl nakonfigurovat DNS tunelu OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows nemohl dokončit konfiguraci sítě tunelu OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard má přednost. Pokud WireGuard nelze spustit, OpenVPN se zkusí pouze jednou.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN na stejném serveru podle dostupnosti vyzkouší nejprve WireGuard, poté AmneziaWG a nakonec skrytý režim. OpenVPN lze zvolit pouze ručně.",
   "{count} serveurs": "{count} serverů",
   "{count} villes": "{count} měst",
   "À vérifier": "Je třeba ověřit",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Pouze IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blokuje IPv6, když je VPN aktivní.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Server IPv4 nebo DNS není dostupný.",
-  "Réglage IPv4 illisible.": "Nastavení IPv4 nelze přečíst."
+  "Réglage IPv4 illisible.": "Nastavení IPv4 nelze přečíst.",
+  "Furtif": "Skrytý",
+  "Le mode furtif est indisponible.": "Skrytý režim není k dispozici.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Chcete-li používat skrytý režim, aktualizujte FuzeVPN.",
+  "La connexion en mode furtif a échoué.": "Připojení ve skrytém režimu se nezdařilo.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Ve skrytém režimu používá WireGuard připojení TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "V této síti se po dobu nejvýše 24 hodin zkouší jako první protokol, který fungoval naposledy."
 }

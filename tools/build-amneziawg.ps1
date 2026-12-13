@@ -43,6 +43,7 @@ $environment = @{
   GOPROXY=$(if ($Initialize -and -not $Offline) { 'https://proxy.golang.org' } else { 'off' }); GOSUMDB='sum.golang.org'
 }
 $saved = @{}
+$stage = $null
 Push-Location $module
 try {
   foreach ($name in $environment.Keys) {
@@ -62,17 +63,39 @@ try {
   }
   Invoke-FuzeChecked $go @('mod', 'verify')
   if ($Initialize) { return }
+
+  # Apply the Xray changes to a private, disposable copy. Keep both
+  # go.sum and the shared module cache pristine. Use a relative replace so
+  # the helper embeds neither a build path nor a random directory name.
+  $xray = & $go mod download -json github.com/xtls/xray-core | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0 -or $xray.Version -cne 'v1.260327.1-0.20261109052709-676eaf66f8f0') {
+    throw 'The stealth engine does not match the pinned Xray-core 26.11.9.'
+  }
+  $relative = '.toolchain/xray-build-' + [Guid]::NewGuid().ToString('N')
+  $stage = Join-Path $root $relative
+  $source = Join-Path $stage 'xray'
+  Expand-FuzeZip -Archive $xray.Zip -Destination $source -Prefix "github.com/xtls/xray-core@$($xray.Version)/"
+  $patch = Join-Path $stage 'xray-windows.patch'
+  [IO.File]::WriteAllText($patch, [IO.File]::ReadAllText((Join-Path $module 'xray-windows.patch')).Replace("`r`n", "`n"))
+  Invoke-FuzeChecked 'git.exe' @('-C', $root, '-c', 'core.autocrlf=false', 'apply', '--unidiff-zero', "--directory=$relative/xray", $patch)
+  Assert-FuzeHash -Path (Join-Path $source 'app/proxyman/inbound/worker.go') -Hash '111c19dfda5e299a091f0c66380a5d84a250c2cee1849a5636ae1795f016ca44'
+  Assert-FuzeHash -Path (Join-Path $source 'transport/internet/reality/reality.go') -Hash '5e71e68a5bc8ec366f9b9da48499aab04f23dd5a982f0300fcbb3129bf68e3f8'
+  Assert-FuzeHash -Path (Join-Path $source 'common/platform/platform.go') -Hash '6132f452cb905065675e7c5bcb5de1a99cf39f3ac03f34bfe36d7c6a586828c5'
+  Copy-Item -Path '*.go','go.mod','go.sum' -Destination $stage
+  Set-Location -LiteralPath $stage
+  Invoke-FuzeChecked $go @('mod', 'edit', '-replace=github.com/xtls/xray-core=./xray')
+  $stamp = '-X main.stealthBuild=26.11.9'
   if ($Test) {
     if ($Architecture -eq 'x64') {
       Invoke-FuzeChecked $go @('vet', '-mod=readonly', './...')
-      Invoke-FuzeChecked $go @('test', '-mod=readonly', '-count=1', '-v', './...')
+      Invoke-FuzeChecked $go @('test', '-mod=readonly', "-ldflags=$stamp", '-count=1', '-v', './...')
     } else {
       if (-not $TestOutputDirectory) {
         $TestOutputDirectory = Join-Path $root 'build/windows/arm64/native-tests/Release'
       }
       [void][IO.Directory]::CreateDirectory($TestOutputDirectory)
       $binary = Join-Path $TestOutputDirectory 'fuzevpn_amneziawg_test.exe'
-      Invoke-FuzeChecked $go @('test', '-mod=readonly', '-c', '-o', $binary, '.')
+      Invoke-FuzeChecked $go @('test', '-mod=readonly', "-ldflags=$stamp", '-c', '-o', $binary, '.')
     }
     return
   }
@@ -91,6 +114,7 @@ try {
   $modules = @(& $go list -deps -mod=readonly -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}|{{.Dir}}{{end}}{{end}}' .)
   if ($LASTEXITCODE -ne 0) { throw 'Could not list linked AmneziaWG dependencies.' }
   $notices = [Collections.Generic.List[string]]::new()
+  $notices.Add("This helper includes AmneziaWG and Xray-core 26.11.9. FuzeVPN changes to Xray-core: windows/amneziawg/xray-windows.patch.`n")
   $notices.Add("Go $($pins.go.version)`n")
   $notices.Add([IO.File]::ReadAllText((Join-Path $goRoot 'LICENSE')))
   foreach ($entry in @($modules | Where-Object { $_ } | Sort-Object -Unique)) {
@@ -110,8 +134,13 @@ try {
   Copy-Item -LiteralPath $wintunDll -Destination (Join-Path $bundle 'wintun.dll') -Force
   Copy-Item -LiteralPath $wintunLicense -Destination (Join-Path $licenses 'Wintun-LICENSE.txt') -Force
   Copy-Item -LiteralPath $wintunReadme -Destination (Join-Path $licenses 'Wintun-README.md') -Force
-  Invoke-FuzeChecked $go @('build', '-trimpath', '-buildvcs=false', '-mod=readonly', '-ldflags=-H=windowsgui', '-o', (Join-Path $bundle 'fuzevpn-amneziawg.exe'), '.')
+  Invoke-FuzeChecked $go @('build', '-trimpath', '-buildvcs=false', '-mod=readonly', "-ldflags=-H=windowsgui $stamp", '-o', (Join-Path $bundle 'fuzevpn-amneziawg.exe'), '.')
 } finally {
   foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
   Pop-Location
+  if ($stage -and (Test-Path -LiteralPath $stage) -and
+      [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($stage)) -eq $toolchain -and
+      [IO.Path]::GetFileName($stage) -match '^xray-build-[a-f0-9]{32}$') {
+    Remove-Item -LiteralPath $stage -Recurse -Force
+  }
 }

@@ -299,7 +299,7 @@
   "Réglages": "الإعدادات",
   "Résultats du diagnostic": "نتائج التشخيص",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "النتائج والإصدارات والجدول الزمني التقني المرتبط بحسابك. الاحتفاظ على الخادم: 30 يومًا. لا توجد سجلات خام أو أسرار أو سجل لتصفحك.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "يعيد البروتوكول نفسه بعد الخروج من وضع السكون أو تغيير الشبكة.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "يعيد الاتصال بشبكة VPN بعد الخروج من وضع السكون أو تغيير الشبكة.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "أدخل عنوان IP أو نطاق CIDR صالحًا.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "أدخل عنوان IP أو نطاق CIDR أو اسم نطاق صالحًا.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "يتصل تلقائيًا بآخر موقع تم استخدامه.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "لم يؤكد Windows الأذونات اللازمة. اتصل بالدعم للتحقق من الصلاحيات.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "تعذّر على Windows إعداد DNS لقناة OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "تعذّر على Windows إكمال إعداد شبكة قناة OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard له الأولوية. ستتم تجربة OpenVPN مرة واحدة فقط إذا تعذّر بدء WireGuard.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "يجرّب FuzeVPN على الخادم نفسه WireGuard أولًا، ثم AmneziaWG، ثم وضع التخفّي، بحسب توفر كل منها. يظل اختيار OpenVPN يدويًا فقط.",
   "{count} serveurs": "{count} خادمًا",
   "{count} villes": "{count} مدينة",
   "À vérifier": "بحاجة إلى التحقق",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 فقط",
   "Bloque l’IPv6 pendant le VPN.": "يحظر IPv6 أثناء استخدام VPN.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: خادم IPv4 أو DNS غير متاح.",
-  "Réglage IPv4 illisible.": "تعذّرت قراءة إعداد IPv4."
+  "Réglage IPv4 illisible.": "تعذّرت قراءة إعداد IPv4.",
+  "Furtif": "التخفّي",
+  "Le mode furtif est indisponible.": "وضع التخفّي غير متاح.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "حدّث FuzeVPN لاستخدام وضع التخفّي.",
+  "La connexion en mode furtif a échoué.": "فشل الاتصال في وضع التخفّي.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "في وضع التخفّي، يمرّ اتصال WireGuard عبر اتصال TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "على هذه الشبكة، يُجرَّب آخر بروتوكول نجح في الاتصال أولًا لمدة تصل إلى 24 ساعة."
 }

@@ -299,7 +299,7 @@
   "Réglages": "Einstellungen",
   "Résultats du diagnostic": "Diagnoseergebnisse",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Ergebnisse, Versionen und technischer Ablauf, Ihrem Konto zugeordnet. Speicherung auf dem Server: 30 Tage. Keine Rohprotokolle, Geheimnisse oder Browserverläufe.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Stellt nach dem Aufwachen oder einem Netzwerkwechsel dasselbe Protokoll wieder her.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Stellt nach dem Aufwachen oder einem Netzwerkwechsel die VPN-Verbindung wieder her.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Geben Sie eine gültige IP-Adresse oder einen gültigen CIDR-Bereich ein.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Geben Sie eine gültige IP-Adresse, einen gültigen CIDR-Bereich oder einen gültigen Domainnamen ein.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Verbindet sich automatisch mit dem zuletzt verwendeten Standort.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows hat die erforderlichen Berechtigungen nicht bestätigt. Wenden Sie sich zur Überprüfung an den Support.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows konnte DNS für den OpenVPN-Tunnel nicht konfigurieren.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows konnte die Netzwerkkonfiguration des OpenVPN-Tunnels nicht abschließen.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard wird bevorzugt. OpenVPN wird nur einmal versucht, falls WireGuard nicht starten kann.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN versucht auf demselben Server je nach Verfügbarkeit zuerst WireGuard, dann AmneziaWG und zuletzt den Tarnmodus. OpenVPN kannst du nur manuell auswählen.",
   "{count} serveurs": "{count} Server",
   "{count} villes": "{count} Städte",
   "À vérifier": "Bitte überprüfen",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Nur IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blockiert IPv6, solange das VPN aktiv ist.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-Server oder DNS nicht verfügbar.",
-  "Réglage IPv4 illisible.": "IPv4-Einstellung kann nicht gelesen werden."
+  "Réglage IPv4 illisible.": "IPv4-Einstellung kann nicht gelesen werden.",
+  "Furtif": "Tarnmodus",
+  "Le mode furtif est indisponible.": "Der Tarnmodus ist nicht verfügbar.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Aktualisiere FuzeVPN, um den Tarnmodus zu verwenden.",
+  "La connexion en mode furtif a échoué.": "Die Verbindung im Tarnmodus ist fehlgeschlagen.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Im Tarnmodus nutzt WireGuard eine TCP-Verbindung.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "In diesem Netzwerk wird bis zu 24 Stunden lang zuerst das Protokoll ausprobiert, das zuletzt funktioniert hat."
 }

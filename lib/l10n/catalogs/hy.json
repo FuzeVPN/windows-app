@@ -299,7 +299,7 @@
   "Réglages": "Կարգավորումներ",
   "Résultats du diagnostic": "Ախտորոշման արդյունքներ",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Ձեր հաշվին կապված արդյունքներ, տարբերակներ և տեխնիկական ժամանակագրություն։ Պահվում են սերվերում 30 օր։ Չեն ներառում չմշակված մատյաններ, գաղտնի տվյալներ կամ զննարկման պատմություն։",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Արթնացումից կամ ցանցի փոփոխությունից հետո վերականգնում է նույն արձանագրությունը։",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Քնի ռեժիմից դուրս գալուց կամ ցանցը փոխելուց հետո վերականգնում է VPN կապը։",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Մուտքագրեք վավեր IP հասցե կամ CIDR տիրույթ։",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Մուտքագրեք վավեր IP հասցե, CIDR տիրույթ կամ դոմենի անուն։",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Ավտոմատ միանում է վերջին օգտագործված տեղադրությանը։",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows-ը չի հաստատել պահանջվող թույլտվությունները։ Դրանք ստուգելու համար դիմեք աջակցությանը։",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows-ը չկարողացավ կազմաձևել DNS-ը OpenVPN թունելի համար։",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows-ը չկարողացավ ավարտել OpenVPN թունելի ցանցային կազմաձևումը։",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "Նախընտրելի է WireGuard-ը։ OpenVPN-ը փորձվում է մեկ անգամ միայն, եթե WireGuard-ը չի կարող գործարկվել։",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Նույն սերվերում FuzeVPN-ը, ըստ հասանելիության, նախ փորձում է WireGuard-ը, ապա AmneziaWG-ն և վերջում՝ քողարկման ռեժիմը։ OpenVPN-ը կարելի է ընտրել միայն ձեռքով։",
   "{count} serveurs": "{count} սերվեր",
   "{count} villes": "{count} քաղաք",
   "À vérifier": "Ստուգման ենթակա",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Միայն IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Արգելափակում է IPv6-ը, երբ VPN-ն ակտիվ է։",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard. IPv4 սերվերը կամ DNS-ը հասանելի չէ։",
-  "Réglage IPv4 illisible.": "Հնարավոր չէ կարդալ IPv4-ի կարգավորումը։"
+  "Réglage IPv4 illisible.": "Հնարավոր չէ կարդալ IPv4-ի կարգավորումը։",
+  "Furtif": "Քողարկում",
+  "Le mode furtif est indisponible.": "Քողարկման ռեժիմը հասանելի չէ։",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Քողարկման ռեժիմն օգտագործելու համար թարմացրեք FuzeVPN-ը։",
+  "La connexion en mode furtif a échoué.": "Չհաջողվեց միանալ քողարկման ռեժիմում։",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Քողարկման ռեժիմում WireGuard-ն օգտագործում է TCP կապ։",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Այս ցանցում առավելագույնը 24 ժամ առաջինը փորձարկվում է այն արձանագրությունը, որը գործել է վերջին անգամ։"
 }

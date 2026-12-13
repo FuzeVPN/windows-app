@@ -299,7 +299,7 @@
   "Réglages": "ቅንብሮች",
   "Résultats du diagnostic": "የምርመራ ውጤቶች",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "ከመለያዎ ጋር የተያያዙ ውጤቶች፣ ስሪቶች እና የቴክኒክ የጊዜ መስመር። በአገልጋዩ ላይ ለ30 ቀናት ይቀመጣሉ። ጥሬ ምዝግቦች፣ ሚስጥሮች ወይም የአሰሳ ታሪክ አይካተቱም።",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "መሣሪያው ከእንቅልፍ ሲነቃ ወይም ኔትወርክ ሲቀየር ተመሳሳዩን ፕሮቶኮል እንደገና ያስጀምራል።",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "መሣሪያው ከእንቅልፍ ሲነቃ ወይም አውታረ መረቡ ሲቀየር የVPN ግንኙነቱን ያድሳል።",
   "Saisissez une adresse IP ou une plage CIDR valide.": "ትክክለኛ የ IP አድራሻ ወይም የ CIDR ክልል ያስገቡ።",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "ትክክለኛ የ IP አድራሻ፣ የ CIDR ክልል ወይም የጎራ ስም ያስገቡ።",
   "Se connecte automatiquement au dernier emplacement utilisé.": "በመጨረሻ ወደተጠቀሙበት ቦታ በራስ-ሰር ይገናኛል።",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows አስፈላጊዎቹን ፈቃዶች አላረጋገጠም። ፈቃዶቹን ለማረጋገጥ ድጋፍን ያነጋግሩ።",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows የ OpenVPN ዋሻ DNS ማዋቀር አልቻለም።",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows የ OpenVPN ዋሻ ኔትወርክ ውቅርን ማጠናቀቅ አልቻለም።",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard ቅድሚያ አለው። WireGuard መጀመር ካልቻለ OpenVPN አንድ ጊዜ ብቻ ይሞከራል።",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN በተመሳሳይ አገልጋይ ላይ እንደ ተገኝነታቸው መጀመሪያ WireGuardን፣ ቀጥሎ AmneziaWGን፣ ከዚያም ስውር ሁነታን ይሞክራል። OpenVPNን በእጅ ብቻ መምረጥ ይችላሉ።",
   "{count} serveurs": "{count} አገልጋዮች",
   "{count} villes": "{count} ከተሞች",
   "À vérifier": "ማረጋገጥ ያስፈልጋል",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 ብቻ",
   "Bloque l’IPv6 pendant le VPN.": "VPN ንቁ ሲሆን IPv6ን ያግዳል።",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard፦ የIPv4 አገልጋይ ወይም DNS አይገኝም።",
-  "Réglage IPv4 illisible.": "የIPv4 ቅንብር ሊነበብ አይችልም።"
+  "Réglage IPv4 illisible.": "የIPv4 ቅንብር ሊነበብ አይችልም።",
+  "Furtif": "ስውር",
+  "Le mode furtif est indisponible.": "ስውር ሁነታ አይገኝም።",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ስውር ሁነታን ለመጠቀም FuzeVPNን ያዘምኑ።",
+  "La connexion en mode furtif a échoué.": "በስውር ሁነታ መገናኘት አልተሳካም።",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "በስውር ሁነታ WireGuard የTCP ግንኙነት ይጠቀማል።",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "በዚህ አውታረ መረብ ላይ ለመጨረሻ ጊዜ የሰራው ፕሮቶኮል እስከ 24 ሰዓታት ድረስ በቅድሚያ ይሞከራል።"
 }

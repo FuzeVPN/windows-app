@@ -284,9 +284,25 @@ class _SettingsPageState extends State<_SettingsPage> {
           _SplitTunnelPanel(controller: controller),
         ];
 
-        final amneziaWgUnavailable =
-            controller.protocolPreference == VpnProtocolPreference.amneziaWg &&
-            !controller.amneziaWgAvailable;
+        final amneziaWgAvailable = controller.amneziaWgAvailable;
+        final stealthAvailable = controller.stealthAvailable;
+        final preference = controller.protocolPreference;
+        final choiceAvailable = switch (preference) {
+          VpnProtocolPreference.amneziaWg => amneziaWgAvailable,
+          VpnProtocolPreference.stealth => stealthAvailable,
+          _ => true,
+        };
+        final protocolHint = switch (preference) {
+          VpnProtocolPreference.automatic => 'FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.',
+          VpnProtocolPreference.amneziaWg when !amneziaWgAvailable =>
+            'Aucun emplacement compatible n’est disponible pour ce protocole.',
+          VpnProtocolPreference.stealth when stealthAvailable =>
+            'En mode furtif, WireGuard passe par une connexion TCP.',
+          VpnProtocolPreference.stealth
+              when !controller.stealthUpdateRequired =>
+            'Le mode furtif est indisponible.',
+          _ => null,
+        };
         final connection = <Widget>[
           _SettingsPanel(
             icon: Icons.sync_outlined,
@@ -311,7 +327,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                 title: Text(context.tr('Reconnexion automatique')),
                 subtitle: Text(
                   context.tr(
-                    'Rétablit le même protocole après une sortie de veille ou un changement de réseau.',
+                    'Rétablit le VPN après une sortie de veille ou un changement de réseau.',
                   ),
                 ),
                 value: controller.automaticReconnectEnabled,
@@ -354,45 +370,53 @@ class _SettingsPageState extends State<_SettingsPage> {
                     value: VpnProtocolPreference.wireGuard,
                     label: Text('WireGuard'),
                   ),
-                  const ButtonSegment(
-                    value: VpnProtocolPreference.openVpn,
-                    label: Text('OpenVPN'),
-                  ),
-                  if (controller.amneziaWgAvailable)
+                  if (amneziaWgAvailable)
                     const ButtonSegment(
                       value: VpnProtocolPreference.amneziaWg,
                       label: Text('AmneziaWG'),
                     ),
+                  const ButtonSegment(
+                    value: VpnProtocolPreference.openVpn,
+                    label: Text('OpenVPN'),
+                  ),
+                  if (stealthAvailable)
+                    ButtonSegment(
+                      value: VpnProtocolPreference.stealth,
+                      label: Text(context.tr('Furtif')),
+                    ),
                 ],
-                selected: {
-                  if (!amneziaWgUnavailable) controller.protocolPreference,
-                },
+                selected: {if (choiceAvailable) preference},
                 onSelectionChanged:
                     controller.requiresExplicitDisconnect ||
                         controller.isConnectionBusy
                     ? null
                     : (value) => controller.setProtocolPreference(value.first),
               ),
-              if (amneziaWgUnavailable) ...[
+              if (protocolHint != null) ...[
                 const SizedBox(height: 16),
                 Text(
-                  context.tr(
-                    'Aucun emplacement compatible n’est disponible pour ce protocole.',
-                  ),
+                  [
+                    context.tr(protocolHint),
+                    if (preference == VpnProtocolPreference.automatic)
+                      context.tr(
+                        'Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.',
+                      ),
+                  ].join(' '),
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],
-              if (controller.protocolPreference ==
-                  VpnProtocolPreference.automatic) ...[
+              if (controller.stealthUpdateRequired) ...[
                 const SizedBox(height: 16),
-                Text(
-                  context.tr(
-                    'WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.',
-                  ),
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                Text(context.tr(stealthUpdateRequiredMessage)),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    key: const ValueKey('stealth-show-updates'),
+                    onPressed: () => _showUpdatesDialog(context, controller),
+                    icon: const Icon(Icons.system_update_alt),
+                    label: Text(context.tr('Mises à jour')),
                   ),
                 ),
               ],

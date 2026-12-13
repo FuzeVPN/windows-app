@@ -299,7 +299,7 @@
   "Réglages": "Igenamiterere",
   "Résultats du diagnostic": "Ibisubizo by'isuzuma",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Ibisubizo, verisiyo n'amateka ya tekiniki bifitanye isano na konti yawe. Bibikwa kuri seriveri iminsi 30. Nta nyandiko mbisi, ibanga cyangwa amateka yo gushakisha.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Yongera gukoresha porotokole imwe nyuma yo kuva mu gusinzira cyangwa guhindura urusobe.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Yongera guhuza VPN nyuma y’uko mudasobwa ivuye mu buryo bwo gusinzira cyangwa umuyoboro uhindutse.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Andika aderesi ya IP cyangwa urukurikirane rwa CIDR byemewe.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Andika aderesi ya IP, urukurikirane rwa CIDR cyangwa izina rya domeni byemewe.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Yihuza byikora n'ahantu haherukaga gukoreshwa.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows ntiyemeje uburenganzira bukenewe. Hamagara ubufasha kugira ngo bugenzurwe.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows ntiyashoboye gushyiraho DNS y'umuyoboro wa OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows ntiyashoboye kurangiza igenamiterere ry'urusobe ry'umuyoboro wa OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard ni yo ihitwamo mbere. OpenVPN igeragezwa rimwe gusa niba WireGuard idashobora gutangira.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Kuri seriveri imwe, FuzeVPN igerageza WireGuard, igakurikizaho AmneziaWG, hanyuma uburyo bwihishe, bitewe n’ibihari. OpenVPN itoranywa n’ukoresha gusa.",
   "{count} serveurs": "Seriveri {count}",
   "{count} villes": "Imijyi {count}",
   "À vérifier": "Bikeneye kwitabwaho",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 gusa",
   "Bloque l’IPv6 pendant le VPN.": "Ihagarika IPv6 igihe VPN ikora.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Seriveri ya IPv4 cyangwa DNS ntiboneka.",
-  "Réglage IPv4 illisible.": "Igenamiterere rya IPv4 ntirishobora gusomwa."
+  "Réglage IPv4 illisible.": "Igenamiterere rya IPv4 ntirishobora gusomwa.",
+  "Furtif": "Ihishe",
+  "Le mode furtif est indisponible.": "Uburyo bwihishe ntibuboneka.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Vugurura FuzeVPN kugira ngo ukoreshe uburyo bwihishe.",
+  "La connexion en mode furtif a échoué.": "Kwihuza mu buryo bwihishe byanze.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Mu buryo bwihishe, WireGuard ikoresha ihuza rya TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Kuri uyu muyoboro, mu gihe kitarenze amasaha 24, porotokole iheruka gukora ni yo ibanza kugeragezwa."
 }

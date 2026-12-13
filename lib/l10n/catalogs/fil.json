@@ -299,7 +299,7 @@
   "Réglages": "Mga setting",
   "Résultats du diagnostic": "Mga resulta ng diagnostic",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Mga resulta, bersyon, at teknikal na timeline na kaugnay ng iyong account. Itinatago sa server: 30 araw. Walang raw log, lihim, o kasaysayan ng pagba-browse.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Ibinabalik ang parehong protocol pagkatapos magising mula sa sleep o magpalit ng network.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Ibinabalik ang koneksyon sa VPN kapag nagising ang computer mula sa sleep mode o nagbago ang network.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Maglagay ng wastong IP address o CIDR range.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Maglagay ng wastong IP address, CIDR range o domain name.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Awtomatikong kumokonekta sa huling ginamit na lokasyon.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Hindi nakumpirma ng Windows ang mga kinakailangang pahintulot. Makipag-ugnayan sa support upang ma-verify ang permissions.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Hindi na-configure ng Windows ang DNS ng OpenVPN tunnel.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Hindi nakumpleto ng Windows ang network configuration ng OpenVPN tunnel.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "Priyoridad ang WireGuard. Isang beses lang susubukan ang OpenVPN kung hindi makapagsimula ang WireGuard.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Sa parehong server, susubukan ng FuzeVPN ang WireGuard, kasunod ang AmneziaWG, at panghuli ang stealth mode, depende sa kung ano ang available. Manu-mano lang mapipili ang OpenVPN.",
   "{count} serveurs": "{count} server",
   "{count} villes": "{count} lungsod",
   "À vérifier": "Susuriin",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 lang",
   "Bloque l’IPv6 pendant le VPN.": "Bina-block ang IPv6 habang aktibo ang VPN.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Hindi available ang IPv4 server o DNS.",
-  "Réglage IPv4 illisible.": "Hindi mabasa ang setting ng IPv4."
+  "Réglage IPv4 illisible.": "Hindi mabasa ang setting ng IPv4.",
+  "Furtif": "Stealth",
+  "Le mode furtif est indisponible.": "Hindi available ang stealth mode.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "I-update ang FuzeVPN para magamit ang stealth mode.",
+  "La connexion en mode furtif a échoué.": "Nabigo ang koneksyon sa stealth mode.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Sa stealth mode, gumagamit ang WireGuard ng koneksyong TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Sa network na ito, ang huling protocol na gumana ang unang susubukan sa loob ng hanggang 24 na oras."
 }

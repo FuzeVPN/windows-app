@@ -299,7 +299,7 @@
   "Réglages": "امستنې",
   "Résultats du diagnostic": "د تشخیص پایلې",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "ستاسو له حساب سره تړلې پایلې، نسخې او تخنیکي مهالویش. په سرور کې د ۳۰ ورځو لپاره ساتل کېږي. خام ثبتونه، رازونه او د لټون تاریخ پکې نشته.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "له خوبه تر راویښېدو یا د شبکې تر بدلون وروسته هماغه پروتوکول بېرته فعالوي.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "له خوبه تر راویښېدو یا د شبکې تر بدلون وروسته د VPN پیوستون بېرته ټینګوي.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "د IP سمه پته یا د CIDR سمه لړۍ ولیکئ.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "د IP سمه پته، د CIDR سمه لړۍ یا سم ډومېن نوم ولیکئ.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "له وروستي کارول شوي ځای سره په اتومات ډول نښلېږي.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows اړینې اجازې نه دي تایید کړې. د ارزولو لپاره یې له ملاتړ سره اړیکه ونیسئ.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows د OpenVPN تونل لپاره DNS تنظیم نه کړای شو.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows د OpenVPN تونل د شبکې تنظیمات بشپړ نه کړای شو.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard لومړیتوب لري. که WireGuard پیل نه شي، OpenVPN یوازې یو ځل ازمویل کېږي.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN په هماغه سرور کې د شتون له مخې لومړی WireGuard، بیا AmneziaWG او بیا پټ حالت ازمويي. OpenVPN یوازې په لاسي ډول ټاکل کېږي.",
   "{count} serveurs": "{count} سرورونه",
   "{count} villes": "{count} ښارونه",
   "À vérifier": "ارزونې ته اړتیا لري",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "یوازې IPv4",
   "Bloque l’IPv6 pendant le VPN.": "کله چې VPN فعال وي، IPv6 بندوي.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: د IPv4 سرور یا DNS شتون نه لري.",
-  "Réglage IPv4 illisible.": "د IPv4 امستنه نه شي لوستل کېدای."
+  "Réglage IPv4 illisible.": "د IPv4 امستنه نه شي لوستل کېدای.",
+  "Furtif": "پټ",
+  "Le mode furtif est indisponible.": "پټ حالت شتون نه لري.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "د پټ حالت کارولو لپاره FuzeVPN تازه کړئ.",
+  "La connexion en mode furtif a échoué.": "په پټ حالت کې پیوستون ناکام شو.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "په پټ حالت کې WireGuard د TCP پیوستون کاروي.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "په دې شبکه کې تر ډېره د 24 ساعتونو لپاره لومړی هغه پروتوکول ازمویل کېږي چې وروستی ځل یې کار کړی و."
 }

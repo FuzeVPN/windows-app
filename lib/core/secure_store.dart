@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'models.dart';
 import 'split_tunnel.dart';
+import 'stealth_cache.dart';
 
 class SecuritySettings {
   const SecuritySettings({
@@ -80,6 +81,7 @@ class SecureStore {
   static const _selectedLocation = 'selected_location';
   static const _themeMode = 'theme_mode';
   static const _vpnProtocol = 'vpn_protocol';
+  static const _automaticNetworkMemory = 'automatic_network_memory';
   static const _appLanguage = 'app_language';
   static const _killSwitch = 'kill_switch';
   static const _dnsProtection = 'dns_protection';
@@ -92,6 +94,7 @@ class SecureStore {
   static const _ipv4Only = 'ipv4_only';
   static const _splitTunnelSettings = 'split_tunnel_settings';
   static const _currentDeviceId = 'current_device_id';
+  static const _stealthCache = 'stealth_cache';
   static const _migrationId = 'location_migration_id';
   static const _migrationDeviceId = 'location_migration_device_id';
   static const _migrationTargetLocationId =
@@ -142,6 +145,10 @@ class SecureStore {
   Future<void> saveThemeMode(String value) => _write(_themeMode, value);
   Future<String?> vpnProtocol() => _read(_vpnProtocol);
   Future<void> saveVpnProtocol(String value) => _write(_vpnProtocol, value);
+  Future<String?> automaticNetworkMemory() => _read(_automaticNetworkMemory);
+  Future<void> saveAutomaticNetworkMemory(String? value) => value == null
+      ? _delete(_automaticNetworkMemory)
+      : _write(_automaticNetworkMemory, value);
   Future<String?> appLanguage() => _read(_appLanguage);
   Future<void> saveAppLanguage(String value) => _write(_appLanguage, value);
   Future<String?> killSwitch() => _read(_killSwitch);
@@ -248,6 +255,26 @@ class SecureStore {
   Future<void> saveCurrentDeviceId(String value) =>
       _write(_currentDeviceId, value);
   Future<void> clearCurrentDeviceId() => _delete(_currentDeviceId);
+
+  /// One DPAPI record so a refresh or location change cannot leave a grant
+  /// paired with another activation, even if Windows interrupts the write.
+  Future<StealthCache?> stealthCache() async {
+    final value = await _read(_stealthCache);
+    if (value == null) return null;
+    try {
+      final json = jsonDecode(value);
+      if (json is Map<String, dynamic>) return StealthCache.fromJson(json);
+    } on FormatException {
+      // The decoder attaches the original JSON to its exception.
+    }
+    throw const FormatException('Cache du mode furtif invalide.');
+  }
+
+  Future<void> saveStealthCache(StealthCache value) =>
+      _write(_stealthCache, jsonEncode(value.toJson()));
+
+  Future<void> clearStealthCache() => _delete(_stealthCache);
+
   Future<StoredLocationMigration?> locationMigration() async {
     final state = await _read(_migrationState);
     if (state != null) {

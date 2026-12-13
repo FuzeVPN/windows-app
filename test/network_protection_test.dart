@@ -636,19 +636,38 @@ void main() {
     final openVpn = File('windows/runner/openvpn_core_module.cpp')
         .readAsStringSync();
 
-    final wireGuardPrepare = wireGuard.indexOf(
-      'fuzevpn::PrepareWireGuardEndpoints(configuration.endpoint',
-    );
-    expect(wireGuardPrepare, greaterThanOrEqualTo(0));
-    final wireGuardServiceStart = wireGuard.indexOf(
+    final start = wireGuard.indexOf('bool ConnectTunnel(');
+    expect(start, greaterThanOrEqualTo(0));
+    final end = wireGuard.indexOf('bool DisconnectTunnel(', start);
+    expect(end, greaterThan(start));
+    final connect = wireGuard
+        .substring(start, end)
+        .replaceAll(RegExp(r'\s+'), ' ');
+    expect('PromoteNetworkProtection('.allMatches(connect), hasLength(1));
+    // Both branches arm the same WFP owner. Only the direct branch allows
+    // the external UDP endpoints. Both join the authenticated adapter path.
+    var position = 0;
+    for (final step in [
+      'PrepareNetworkProtection(kWireGuardOwner, configuration.protection)',
+      'DeclareStealthTransport(transport.address, transport.port)',
+      'if (!declaration.declared || !prepare())',
+      'if (!stop_previous())',
+      'StartStealthTransport(transport, configuration.endpoint',
+      'numeric_endpoints.push_back(std::move(loopback))',
+      'PrepareWireGuardEndpoints(configuration.endpoint, prepare, stop_previous',
+      'if (!stealth && !ApplyNetworkProtectionEngineEndpoints(kWireGuardOwner, numeric_endpoints))',
       'StartServiceForConfig(*path, failure, attempt_deadline)',
-      wireGuardPrepare,
-    );
-    expect(wireGuardServiceStart, greaterThan(wireGuardPrepare));
-    final wireGuardPromote = wireGuard.indexOf(
-      '!PromoteNetworkProtection(NetworkProtectionOwner::wire_guard',
-      wireGuardServiceStart,
-    );
+      'TunnelRuntime::AdapterLuid(&interface_luid, attempt_deadline)',
+      'authenticated = WaitForAuthenticatedPeer(resolved, interface_luid',
+      'if (!authenticated || fuzevpn_cancel::ConnectCancellationRequested())',
+      'PromoteNetworkProtection(kWireGuardOwner, interface_luid, configuration.protection)',
+      'const bool attached = promoted &&',
+      'active_peer.Activate(',
+    ]) {
+      final next = connect.indexOf(step, position);
+      expect(next, greaterThanOrEqualTo(position), reason: step);
+      position = next + step.length;
+    }
     final openVpnPrepare = openVpn.indexOf(
       '!PrepareNetworkProtection(NetworkProtectionOwner::open_vpn',
     );
@@ -664,9 +683,6 @@ void main() {
       'PromoteNetworkProtection(NetworkProtectionOwner::open_vpn',
     );
 
-    expect(wireGuardPrepare, greaterThanOrEqualTo(0));
-    expect(wireGuardServiceStart, greaterThan(wireGuardPrepare));
-    expect(wireGuardPromote, greaterThan(wireGuardServiceStart));
     expect(openVpnPrepare, greaterThanOrEqualTo(0));
     expect(openVpnDriver, greaterThan(openVpnPrepare));
     expect(openVpnConnect, greaterThan(openVpnDriver));

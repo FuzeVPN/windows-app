@@ -1,0 +1,33 @@
+--- a/app/proxyman/inbound/worker.go
++++ b/app/proxyman/inbound/worker.go
+@@ -289 +289 @@
+-	pReader, pWriter := pipe.New(pipe.DiscardOverflow(), pipe.WithSizeLimit(16*1024))
++	pReader, pWriter := pipe.New(pipe.DiscardOverflow(), pipe.WithSizeLimit(1024*1024))
+@@ -416 +416 @@
+-	h, err := udp.ListenUDP(ctx, w.address, w.port, w.stream, udp.HubCapacity(256))
++	h, err := udp.ListenUDP(ctx, w.address, w.port, w.stream, udp.HubCapacity(2048))
+--- a/transport/internet/reality/reality.go
++++ b/transport/internet/reality/reality.go
+@@ -142 +142,7 @@
+-func UClient(c net.Conn, config *Config, ctx context.Context, dest net.Destination) (net.Conn, error) {
++func UClient(c net.Conn, config *Config, ctx context.Context, dest net.Destination) (conn net.Conn, err error) {
++	// FuzeVPN: return the connection slot on every failed handshake.
++	defer func() {
++		if conn == nil {
++			c.Close()
++		}
++	}()
+@@ -206,0 +213,5 @@
++	// FuzeVPN supplies an empty SpiderX. A genuine certificate does not
++	// authenticate our entry. Do not fetch any pages over this connection.
++	if !uConn.Verified && config.SpiderX == "" {
++		return nil, errors.New("REALITY: processed invalid connection")
++	}
+--- a/common/platform/platform.go
++++ b/common/platform/platform.go
+@@ -42,0 +43,5 @@
++	// FuzeVPN: never enable a browser listener, logging or custom
++	// XUDP settings from the environment, even during package init.
++	if strings.HasPrefix(f.Name, "xray.") {
++		return defaultValue()
++	}

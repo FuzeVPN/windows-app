@@ -128,8 +128,17 @@ extension DeviceFlow on AppController {
         if (!current()) return;
       }
       final currentLocation = _deviceRegistry.current?.location;
+      if (_deviceRegistry.current?.hasWireGuardProfile == false) {
+        // A missing profile invalidates the grant that depended on it.
+        // Preparation will attach WireGuard again to this same device.
+        _forgetStealthActivation();
+      }
       if (currentLocation != null) {
         realDeviceLocation = currentLocation;
+        if (_stealth.cache != null &&
+            _stealth.cache!.location.id != currentLocation.id) {
+          _forgetStealthActivation();
+        }
       }
       await _refreshCurrentAmneziaWgProfile(
         token,

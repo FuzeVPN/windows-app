@@ -478,13 +478,32 @@ void main() {
       expect(file, isNot(contains('FreeLibrary(loaded)')));
       expect(file, isNot(contains('FreeLibrary(runtime_module)')));
     }
-    // The last or only candidate gets the long handshake window.
+    // Every candidate gets the same handshake window, then a bounded wait
+    // for traffic beyond the handshake bytes. The simulated-clock native
+    // tests exercise both timeouts and early success on received packets.
+    final endpoints = source('windows/runner/wireguard_endpoint.h');
+    expect(endpoints, contains('kWireGuardHandshakeWaitMs = 8000;'));
+    expect(endpoints, contains('kWireGuardInitialTrafficWaitMs = 15000;'));
+    final handshake = endpoints.indexOf(
+      'WaitForWireGuardHandshake(kWireGuardHandshakeWaitMs, attempt_deadline',
+    );
+    final traffic = endpoints.indexOf(
+      'WaitForWireGuardHandshake(kWireGuardInitialTrafficWaitMs, attempt_deadline',
+    );
+    expect(handshake, greaterThanOrEqualTo(0));
+    expect(traffic, greaterThan(handshake));
+    expect(endpoints.indexOf('observed->rx > first.rx'), greaterThan(traffic));
     expect(
       tunnel,
-      contains(
-        'WireGuardHandshakeWindow(candidate_index, numeric_endpoints.size())',
-      ),
+      contains('fuzevpn::WaitForWireGuardTraffic(connection_deadline,'),
     );
+    expect(
+      tunnel,
+      contains('SolicitTunnelTraffic(configuration, interface_luid)'),
+    );
+    expect(tunnel, contains('tick + fuzevpn::kWireGuardHandshakeWaitMs'));
+    expect(tunnel, contains('tick + fuzevpn::kWireGuardInitialTrafficWaitMs'));
+    expect(tunnel, isNot(contains('WireGuardHandshakeWindow(')));
     expect(tunnel, isNot(contains('8000, connection_deadline')));
     // A stuck adapter lookup is reported as adapter_open, not starting.
     final adapterStage = tunnel.indexOf(
@@ -496,10 +515,19 @@ void main() {
     expect(adapterStage, isNot(-1));
     expect(adapterLookup, greaterThan(adapterStage));
     // Every exit of a candidate attempt writes its snapshot.
-    final attempt = tunnel.substring(
-      tunnel.indexOf('[&](const std::string& endpoint'),
-      tunnel.indexOf('SecureErase(&private_key)', adapterLookup),
+    final attemptStart = tunnel.indexOf('[&](const std::string& endpoint');
+    final attemptEnd = tunnel.indexOf(
+      'if (!connected && *failure',
+      adapterLookup,
     );
+    expect(attemptStart, greaterThanOrEqualTo(0));
+    expect(attemptEnd, greaterThan(adapterLookup));
+    final attempt = tunnel.substring(attemptStart, attemptEnd);
+    expect(
+      attempt,
+      contains('WaitForAuthenticatedPeer(resolved, interface_luid'),
+    );
+    expect(attempt, contains('WriteAttemptSnapshot(snapshot);'));
     expect('return finish('.allMatches(attempt), hasLength(5));
     expect(attempt, isNot(contains('return Outcome::')));
   });

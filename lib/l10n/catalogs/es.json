@@ -299,7 +299,7 @@
   "Réglages": "Ajustes",
   "Résultats du diagnostic": "Resultados del diagnóstico",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Resultados, versiones y cronología técnica vinculados a su cuenta. Conservación en el servidor: 30 días. Sin registros brutos, secretos ni historial de navegación.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Restablece el mismo protocolo después de reanudar o cambiar de red.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Restablece la conexión VPN al salir del modo de suspensión o cambiar de red.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Introduce una dirección IP o un rango CIDR válido.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Introduce una dirección IP, un rango CIDR o un nombre de dominio válido.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Se conecta automáticamente a la última ubicación utilizada.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows no ha confirmado los permisos necesarios. Contacte con asistencia para revisarlos.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows no ha podido configurar el DNS del túnel OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows no ha podido completar la configuración de red del túnel OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard tiene prioridad. OpenVPN se intenta una sola vez si WireGuard no puede iniciarse.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN prueba primero WireGuard, luego AmneziaWG y por último el modo sigiloso en el mismo servidor, según su disponibilidad. OpenVPN solo se puede seleccionar manualmente.",
   "{count} serveurs": "{count} servidores",
   "{count} villes": "{count} ciudades",
   "À vérifier": "Requiere atención",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Solo IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Bloquea IPv6 mientras la VPN está activa.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: servidor o DNS IPv4 no disponible.",
-  "Réglage IPv4 illisible.": "No se puede leer el ajuste de IPv4."
+  "Réglage IPv4 illisible.": "No se puede leer el ajuste de IPv4.",
+  "Furtif": "Sigiloso",
+  "Le mode furtif est indisponible.": "El modo sigiloso no está disponible.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Actualiza FuzeVPN para usar el modo sigiloso.",
+  "La connexion en mode furtif a échoué.": "Ha fallado la conexión en modo sigiloso.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "En modo sigiloso, WireGuard usa una conexión TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "En esta red, durante un máximo de 24 horas, se prueba primero el último protocolo que funcionó."
 }

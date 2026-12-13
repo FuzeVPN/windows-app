@@ -299,7 +299,7 @@
   "Réglages": "Beállítások",
   "Résultats du diagnostic": "Diagnosztikai eredmények",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "A fiókjához kapcsolódó eredmények, verziók és műszaki idővonal. Szerveres tárolás: 30 nap. Nyers naplókat, titkos adatokat és böngészési előzményeket nem tartalmaz.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Visszaállítja ugyanazt a protokollt ébresztés vagy hálózatváltás után.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Ébresztés vagy hálózatváltás után helyreállítja a VPN-kapcsolatot.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Adjon meg egy érvényes IP-címet vagy CIDR-tartományt.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Adjon meg egy érvényes IP-címet, CIDR-tartományt vagy domainnevet.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Automatikusan csatlakozik az utoljára használt helyhez.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "A Windows nem erősítette meg a szükséges engedélyeket. Az ellenőrzéshez vegye fel a kapcsolatot az ügyfélszolgálattal.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "A Windows nem tudta konfigurálni az OpenVPN-alagút DNS-ét.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "A Windows nem tudta befejezni az OpenVPN-alagút hálózati konfigurációját.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "A WireGuard élvez elsőbbséget. Ha nem indul el, a rendszer egyszer megpróbálja az OpenVPN-t.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "A FuzeVPN ugyanazon a szerveren az elérhetőségtől függően először a WireGuardot, majd az AmneziaWG-t, végül a rejtett módot próbálja ki. Az OpenVPN csak kézzel választható ki.",
   "{count} serveurs": "{count} szerver",
   "{count} villes": "{count} város",
   "À vérifier": "Figyelmet igényel",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Csak IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blokkolja az IPv6-ot, amíg a VPN aktív.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Az IPv4-kiszolgáló vagy a DNS nem érhető el.",
-  "Réglage IPv4 illisible.": "Az IPv4-beállítás nem olvasható."
+  "Réglage IPv4 illisible.": "Az IPv4-beállítás nem olvasható.",
+  "Furtif": "Rejtett",
+  "Le mode furtif est indisponible.": "A rejtett mód nem érhető el.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "A rejtett mód használatához frissítse a FuzeVPN-t.",
+  "La connexion en mode furtif a échoué.": "Nem sikerült csatlakozni rejtett módban.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Rejtett módban a WireGuard TCP-kapcsolatot használ.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Ezen a hálózaton legfeljebb 24 órán át a legutóbb bevált protokollt próbálja ki először az alkalmazás."
 }

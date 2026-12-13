@@ -299,7 +299,7 @@
   "Réglages": "Réglages",
   "Résultats du diagnostic": "Résultats du diagnostic",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Rétablit le même protocole après une sortie de veille ou un changement de réseau.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Rétablit le VPN après une sortie de veille ou un changement de réseau.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Saisissez une adresse IP ou une plage CIDR valide.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Se connecte automatiquement au dernier emplacement utilisé.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.",
   "{count} serveurs": "{count} serveurs",
   "{count} villes": "{count} villes",
   "À vérifier": "À vérifier",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 uniquement",
   "Bloque l’IPv6 pendant le VPN.": "Bloque l’IPv6 pendant le VPN.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard : serveur ou DNS IPv4 indisponible.",
-  "Réglage IPv4 illisible.": "Réglage IPv4 illisible."
+  "Réglage IPv4 illisible.": "Réglage IPv4 illisible.",
+  "Furtif": "Furtif",
+  "Le mode furtif est indisponible.": "Le mode furtif est indisponible.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Mettez à jour FuzeVPN pour utiliser le mode furtif.",
+  "La connexion en mode furtif a échoué.": "La connexion en mode furtif a échoué.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "En mode furtif, WireGuard passe par une connexion TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum."
 }

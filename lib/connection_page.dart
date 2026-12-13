@@ -9,6 +9,8 @@ class _ConnectionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final subscriptionRequired = _showsSubscriptionRequiredHero(controller);
+    final needsStealthUpdate =
+        controller.errorMessage == stealthUpdateRequiredMessage;
     final switchingWhileBlocked = controller.canSwitchFromBlockedAmneziaWg;
     final availableLocations = switchingWhileBlocked
         ? [if (controller.selectedLocation case final location?) location]
@@ -146,11 +148,15 @@ class _ConnectionPage extends StatelessWidget {
                   : controller.errorMessage!,
               actionLabel: _isInformationalNotice(controller)
                   ? null
+                  : needsStealthUpdate
+                  ? 'Mises à jour'
                   : alternatives.isNotEmpty
                   ? 'Protocole VPN'
                   : 'Diagnostic',
               onAction: _isInformationalNotice(controller)
                   ? null
+                  : needsStealthUpdate
+                  ? () => _showUpdatesDialog(context, controller)
                   : alternatives.isNotEmpty
                   ? () => _selectAlternativeProtocol(context, alternatives)
                   : () => controller.selectSection(AppSection.help),
@@ -301,6 +307,9 @@ class _ConnectionHero extends StatelessWidget {
       // case (a location change that begins by disconnecting, a renewal of a
       // tunnel that is up, a retained protection) it disconnects.
       final stopsOperation = controller.canCancelConnection;
+      final retrySession =
+          controller.savedSessionVerificationPending &&
+          !controller.canResumeOffline;
       final cancelsBeforeProtection =
           stopsOperation &&
           !controller.requiresExplicitDisconnect &&
@@ -343,7 +352,7 @@ class _ConnectionHero extends StatelessWidget {
               ? Icons.account_circle_outlined
               : stopsOperation || controller.requiresExplicitDisconnect
               ? Icons.lock_open_outlined
-              : controller.savedSessionVerificationPending
+              : retrySession
               ? Icons.refresh
               : Icons.power_settings_new,
         ),
@@ -357,7 +366,7 @@ class _ConnectionHero extends StatelessWidget {
                 ? 'Mon compte'
                 : stopsOperation || controller.requiresExplicitDisconnect
                 ? 'Déconnecter'
-                : controller.savedSessionVerificationPending
+                : retrySession
                 ? 'Réessayer'
                 : 'Connexion rapide',
           ),
@@ -623,6 +632,9 @@ class _ConnectionSummaryState extends State<_ConnectionSummary> {
     final protocol = connected
         ? controller.activeProtocol ?? controller.vpnProtocol
         : controller.vpnProtocol;
+    final showAutomatic =
+        controller.vpnStatus == VpnStatus.disconnected &&
+        controller.protocolPreference == VpnProtocolPreference.automatic;
     final traffic =
         connected && _trafficRead && _trafficSession == controller.connectedAt
         ? _traffic
@@ -731,11 +743,14 @@ class _ConnectionSummaryState extends State<_ConnectionSummary> {
               _ConnectionDetail(
                 icon: Icons.vpn_key_outlined,
                 label: context.tr('Protocole VPN'),
-                value: switch (protocol) {
-                  VpnProtocol.wireGuard => 'WireGuard',
-                  VpnProtocol.openVpn => 'OpenVPN',
-                  VpnProtocol.amneziaWg => 'AmneziaWG',
-                },
+                value: showAutomatic
+                    ? context.tr('Automatique')
+                    : switch (protocol) {
+                        VpnProtocol.wireGuard => 'WireGuard',
+                        VpnProtocol.openVpn => 'OpenVPN',
+                        VpnProtocol.amneziaWg => 'AmneziaWG',
+                        VpnProtocol.stealth => context.tr('Furtif'),
+                      },
               ),
               if (connected && controller.connectedAt != null)
                 _ConnectionDetail(

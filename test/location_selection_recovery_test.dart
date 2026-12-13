@@ -100,6 +100,7 @@ class _Harness {
   }
 
   Future<void> pendingMigration() async {
+    app.protocolPreference = VpnProtocolPreference.openVpn;
     app.vpnProtocol = VpnProtocol.openVpn;
     api.startResult = _migration(
       _openVpnOnly.id,
@@ -154,7 +155,7 @@ void main() {
   );
 
   test(
-    'AUDIT-M2 automatic fallback also works after confirming a new server',
+    'AUDIT-M2 automatic keeps the confirmed server after key failure',
     () async {
       const otherDual = Location(
         id: 'dual-2',
@@ -176,8 +177,10 @@ void main() {
       await h.app.prepareLocationChange(otherDual);
       await h.app.confirmPreparedLocationChange();
       expect(h.app.selectedLocation?.id, otherDual.id);
-      expect(h.api.startCalls, 1);
-      expect(h.app.isLocationMigrationActive, isTrue);
+      expect(h.api.startCalls, 0);
+      expect(h.openVpn.importCalls, 0);
+      expect(h.app.isLocationMigrationActive, isFalse);
+      expect(h.app.vpnStatus, VpnStatus.blocked);
     },
   );
 
@@ -237,10 +240,13 @@ void main() {
     expect(h.openVpn.importCalls, 0);
   });
 
-  test('LOC01 automatic WireGuard to OpenVPN resolves destination before stopping source', () async {
+  test('LOC01 manual OpenVPN resolves destination before stopping WireGuard', () async {
     final h = _Harness();
     addTearDown(h.dispose);
     h.connected(VpnProtocol.wireGuard);
+    h.app
+      ..protocolPreference = VpnProtocolPreference.openVpn
+      ..vpnProtocol = VpnProtocol.openVpn;
     h.api.startResult = _migration(_openVpnOnly.id);
     h.api.deviceAfterStart = _device(_openVpnOnly);
     expect(
@@ -259,7 +265,7 @@ void main() {
   });
 
   test(
-    'LOC01 automatic OpenVPN to WireGuard suspends the actual source',
+    'LOC01 switching from manual OpenVPN to automatic suspends the actual source',
     () async {
       final h = _Harness();
       addTearDown(h.dispose);
@@ -285,6 +291,9 @@ void main() {
       final h = _Harness();
       addTearDown(h.dispose);
       h.connected(VpnProtocol.wireGuard);
+      h.app
+        ..protocolPreference = VpnProtocolPreference.openVpn
+        ..vpnProtocol = VpnProtocol.openVpn;
       h.api.startFailure = const ApiException(
         statusCode: 503,
         observedHttpStatus: 503,
@@ -1012,9 +1021,8 @@ void main() {
     expect(h.app.tunnelLocationId, isNull);
   });
 
-  // Audit v1.3.1: the automatic WireGuard to OpenVPN fallback.
-  test('AUD the automatic OpenVPN fallback confirms the selected location '
-      'before connecting', () async {
+  test('AUD automatic never requests an OpenVPN migration after a key '
+      'failure at a new location', () async {
     const otherDual = Location(
       id: 'dual-2',
       city: 'Amsterdam',
@@ -1039,8 +1047,9 @@ void main() {
     await h.app.quickConnect();
     expect(h.wireguard.connectCalls, 0);
     expect(h.openVpn.importCalls, 0);
-    expect(h.api.startCalls, 1);
-    expect(h.app.isLocationMigrationActive, isTrue);
+    expect(h.api.startCalls, 0);
+    expect(h.app.isLocationMigrationActive, isFalse);
+    expect(h.app.selectedLocation, same(otherDual));
     expect(h.app.vpnStatus, isNot(VpnStatus.connected));
     expect(h.app.tunnelLocationId, isNull);
   });

@@ -299,7 +299,7 @@
   "Réglages": "Cài đặt",
   "Résultats du diagnostic": "Kết quả chẩn đoán",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Kết quả, phiên bản và dòng thời gian kỹ thuật liên quan đến tài khoản của bạn. Lưu trên máy chủ: 30 ngày. Không lưu nhật ký thô, bí mật hoặc lịch sử duyệt web.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Khôi phục cùng giao thức sau khi thoát chế độ ngủ hoặc thay đổi mạng.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Khôi phục kết nối VPN sau khi thoát chế độ ngủ hoặc thay đổi mạng.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Nhập địa chỉ IP hoặc dải CIDR hợp lệ.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Nhập địa chỉ IP, dải CIDR hoặc tên miền hợp lệ.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Tự động kết nối đến địa điểm được sử dụng gần nhất.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows chưa xác nhận các quyền cần thiết. Hãy liên hệ bộ phận hỗ trợ để kiểm tra quyền.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows không thể cấu hình DNS của đường hầm OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows không thể hoàn tất cấu hình mạng của đường hầm OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard được ưu tiên. OpenVPN chỉ được thử một lần nếu WireGuard không thể khởi động.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Trên cùng một máy chủ, FuzeVPN lần lượt thử WireGuard, AmneziaWG rồi đến chế độ ẩn mình, bỏ qua các tùy chọn không khả dụng. Bạn chỉ có thể chọn OpenVPN theo cách thủ công.",
   "{count} serveurs": "{count} máy chủ",
   "{count} villes": "{count} thành phố",
   "À vérifier": "Cần kiểm tra",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Chỉ dùng IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Chặn IPv6 khi VPN đang hoạt động.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Không có máy chủ hoặc DNS IPv4.",
-  "Réglage IPv4 illisible.": "Không thể đọc tùy chọn IPv4."
+  "Réglage IPv4 illisible.": "Không thể đọc tùy chọn IPv4.",
+  "Furtif": "Ẩn mình",
+  "Le mode furtif est indisponible.": "Chế độ ẩn mình không khả dụng.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Hãy cập nhật FuzeVPN để sử dụng chế độ ẩn mình.",
+  "La connexion en mode furtif a échoué.": "Không thể kết nối ở chế độ ẩn mình.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Ở chế độ ẩn mình, WireGuard sử dụng kết nối TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Trên mạng này, giao thức kết nối thành công gần nhất sẽ được thử trước trong tối đa 24 giờ."
 }

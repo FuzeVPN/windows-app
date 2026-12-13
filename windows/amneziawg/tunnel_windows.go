@@ -86,7 +86,7 @@ func serveTunnel(ctx context.Context, config *conf.Config, output io.Writer) str
 	}
 
 	// WFP is owned by the broker for the entire handover, including teardown.
-	// The HTTPS probe uses only the broker-authorized tunnel interface, over
+	// Both probes use only the broker-authorized tunnel interface, over
 	// IPv4: the resolvers are IPv4 and a profile always carries that family.
 	probeCtx, stopProbe := context.WithCancel(ctx)
 	defer stopProbe()

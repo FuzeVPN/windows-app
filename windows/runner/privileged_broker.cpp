@@ -863,7 +863,7 @@ bool IsAdministratorReleaseMethod(const std::string& name) {
 // Requests whose bounded connect wait the owner may interrupt (L-Cancel).
 bool IsCancellableConnectMethod(const std::string& name) {
   return name == "wireguard.connect" || name == "wireguard.reconnect" ||
-      name == "wireguard.connectAmneziaWg" ||
+      name == "wireguard.connectAmneziaWg" || name == "wireguard.connectStealth" ||
       name == "openvpn.importAndConnect" || name == "openvpn.reconnect";
 }
 
@@ -929,7 +929,8 @@ fuzevpn_authz::Policy (*server_authorization_policy)() = fuzevpn_authz::Producti
 fuzevpn_authz::Rejection AuthorizeConnectServer(
     const std::string& name, const flutter::EncodableValue* arguments,
     std::optional<flutter::EncodableValue>* sanitized = nullptr) {
-  const bool wireguard = name == "wireguard.connect" || name == "wireguard.connectAmneziaWg";
+  const bool wireguard = name == "wireguard.connect" || name == "wireguard.connectAmneziaWg" ||
+                         name == "wireguard.connectStealth";
   if (!wireguard && name != "openvpn.importAndConnect") return fuzevpn_authz::Rejection::none;
   const auto* map = arguments == nullptr ? nullptr :
       std::get_if<flutter::EncodableMap>(arguments);
@@ -976,6 +977,8 @@ fuzevpn_authz::Rejection AuthorizeConnectServer(
 // malformed value declares nothing: the engine refuses that request itself.
 // True for a connect request (whose declaration must be withdrawn after it).
 bool DeclareConnectEndpoint(const std::string& name, const flutter::EncodableValue* arguments) {
+  // AmneziaWG and stealth declare and withdraw their own validated transport.
+  // In stealth the original WireGuard endpoint is never a direct destination.
   const bool wireguard = name == "wireguard.connect";
   if (!wireguard && name != "openvpn.importAndConnect") return false;
   const auto* map = arguments == nullptr ? nullptr : std::get_if<flutter::EncodableMap>(arguments);

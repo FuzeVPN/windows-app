@@ -33,7 +33,7 @@ class AppPreferences {
 
   ThemeMode themeMode = ThemeMode.light;
   AppLanguage language = AppLanguage.system;
-  VpnProtocolPreference protocolPreference = VpnProtocolPreference.wireGuard;
+  VpnProtocolPreference protocolPreference = VpnProtocolPreference.automatic;
   VpnProtocol vpnProtocol = VpnProtocol.wireGuard;
   bool killSwitchEnabled = true;
   bool dnsProtectionEnabled = true;
@@ -118,13 +118,16 @@ class AppPreferences {
     );
     protocolPreference = switch (savedProtocol) {
       'auto' => VpnProtocolPreference.automatic,
+      'wireguard' => VpnProtocolPreference.wireGuard,
       'openvpn' => VpnProtocolPreference.openVpn,
       'amneziawg' => VpnProtocolPreference.amneziaWg,
-      _ => VpnProtocolPreference.wireGuard,
+      'stealth' => VpnProtocolPreference.stealth,
+      _ => VpnProtocolPreference.automatic,
     };
     vpnProtocol = switch (protocolPreference) {
       VpnProtocolPreference.openVpn => VpnProtocol.openVpn,
       VpnProtocolPreference.amneziaWg => VpnProtocol.amneziaWg,
+      VpnProtocolPreference.stealth => VpnProtocol.stealth,
       VpnProtocolPreference.automatic ||
       VpnProtocolPreference.wireGuard => VpnProtocol.wireGuard,
     };

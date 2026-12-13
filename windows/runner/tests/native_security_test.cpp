@@ -468,7 +468,8 @@ void HandleWireGuardPrivilegedCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     flutter::MethodResult<flutter::EncodableValue>* result) {
   if (test_wireguard_hook) test_wireguard_hook(call.method_name());
-  if (call.method_name() == "connect" && call.arguments() != nullptr)
+  if ((call.method_name() == "connect" || call.method_name() == "connectStealth") &&
+      call.arguments() != nullptr)
     test_wireguard_connect_arguments = *call.arguments();
   if (call.method_name() == "networkProtectionStatus") {
     result->Success(flutter::EncodableValue(flutter::EncodableMap{
@@ -751,63 +752,113 @@ struct HandshakeWait {
 
 void TestWireGuardHandshakeWait() {
   using namespace fuzevpn;
-  // Four initiations, each up to REKEY_TIMEOUT plus jitter apart, must fit.
-  Check(kWireGuardFinalHandshakeWaitMs >= 3 * 5333 + 1000 &&
-        kWireGuardFailoverHandshakeWaitMs >= 5333 + 1000 &&
-        kWireGuardFailoverHandshakeWaitMs < kWireGuardFinalHandshakeWaitMs,
-        "handshake windows cover the intended WireGuard initiations");
-  Check(WireGuardHandshakeWindow(0, 1) == kWireGuardFinalHandshakeWaitMs &&
-        WireGuardHandshakeWindow(0, 2) == kWireGuardFailoverHandshakeWaitMs &&
-        WireGuardHandshakeWindow(1, 2) == kWireGuardFinalHandshakeWaitMs &&
-        WireGuardHandshakeWindow(6, 8) == kWireGuardFailoverHandshakeWaitMs &&
-        WireGuardHandshakeWindow(7, 8) == kWireGuardFinalHandshakeWaitMs,
-        "only the last or only candidate gets the long handshake window");
+  Check(kWireGuardHandshakeWaitMs == 8000 && kWireGuardInitialTrafficWaitMs == 15000,
+        "every candidate has eight seconds to authenticate and fifteen more to receive traffic");
   HandshakeWait late;
-  late.handshake_at = 15400;  // Third retransmission after a relocated peer.
-  Check(late.Run(WireGuardHandshakeWindow(0, 1), 70000) && late.now == 15400,
-        "the only candidate tolerates two unanswered initiations");
-  Check(!late.probes.empty() && late.probes.front() == 0 && late.probes.size() == 16,
+  late.handshake_at = 7900;
+  Check(late.Run(kWireGuardHandshakeWaitMs, 70000) && late.now == 7900,
+        "a successful retransmission before the deadline is accepted");
+  Check(!late.probes.empty() && late.probes.front() == 0 && late.probes.size() == 8,
         "tunneled traffic is solicited once per second while waiting");
   HandshakeWait failover;
-  failover.handshake_at = 15400;
-  Check(!failover.Run(WireGuardHandshakeWindow(0, 2), 35000) && failover.now == 8000,
-        "an earlier address still fails over after the short window");
+  failover.handshake_at = 8000;
+  Check(!failover.Run(kWireGuardHandshakeWaitMs, 35000) && failover.now == 8000,
+        "a handshake arriving at the deadline is too late");
   HandshakeWait silent;
-  Check(!silent.Run(kWireGuardFinalHandshakeWaitMs, 70000) &&
-        silent.now == kWireGuardFinalHandshakeWaitMs,
-        "an unanswered last candidate gives up exactly at its window");
+  Check(!silent.Run(kWireGuardHandshakeWaitMs, 70000) && silent.now == kWireGuardHandshakeWaitMs,
+        "an unanswered candidate gives up exactly at its window");
   HandshakeWait bounded;
-  bounded.now = 61250;
-  Check(!bounded.Run(kWireGuardFinalHandshakeWaitMs, 70000) && bounded.now == 70000,
-        "the long window never exceeds the attempt deadline");
+  bounded.now = 63250;
+  Check(!bounded.Run(kWireGuardHandshakeWaitMs, 70000) && bounded.now == 70000,
+        "the handshake wait never exceeds the attempt deadline");
   HandshakeWait expired;
   expired.now = 70000;
-  Check(!expired.Run(kWireGuardFinalHandshakeWaitMs, 70000) && expired.probes.empty(),
+  Check(!expired.Run(kWireGuardHandshakeWaitMs, 70000) && expired.probes.empty(),
         "an expired attempt neither solicits nor waits");
   HandshakeWait stopped;
   stopped.stopped_at = 3000;
-  Check(!stopped.Run(kWireGuardFinalHandshakeWaitMs, 70000) && stopped.now == 3000,
+  Check(!stopped.Run(kWireGuardHandshakeWaitMs, 70000) && stopped.now == 3000,
         "a stopped tunnel service ends the wait at once");
   HandshakeWait immediate;
   immediate.handshake_at = 0;
-  Check(immediate.Run(kWireGuardFinalHandshakeWaitMs, 70000) && immediate.now == 0 &&
+  Check(immediate.Run(kWireGuardHandshakeWaitMs, 70000) && immediate.now == 0 &&
         immediate.probes.size() == 1, "an existing handshake succeeds without waiting");
+
+  // The handshake itself adds 92 received bytes. Only a later increase
+  // establishes that the newly authenticated tunnel carries return traffic.
+  struct TrafficWait : HandshakeWait {
+    std::uint64_t reply_at = UINT64_MAX;
+    std::uint64_t rekey_at = UINT64_MAX;
+    bool sending = false;
+    WireGuardPeerStats stats;
+    std::uint64_t samples = 0;
+    bool RunTraffic(std::uint64_t deadline = 70000) {
+      return WaitForWireGuardTraffic(deadline, [&] { return now; },
+          [&] { probes.push_back(now); },
+          [&](WireGuardPeerStats* sample) {
+            sample->handshake = now >= handshake_at ? 1u : 0u;
+            if (now >= rekey_at) sample->handshake = 2;
+            sample->tx = sending ? 148 + now : 148;
+            sample->rx = sample->handshake ? 92u : 0u;
+            if (now >= reply_at) sample->rx += 64;
+            return true;
+          },
+          [&] { return now < stopped_at; },
+          [&](std::uint64_t milliseconds) { now += milliseconds; }, &stats, &samples);
+    }
+  };
+  TrafficWait frozen;
+  frozen.handshake_at = 2300;
+  Check(!frozen.RunTraffic() && frozen.now == 17300 && frozen.stats.rx == 92 &&
+        frozen.probes.size() == 18 && frozen.probes[3] == 2300,
+        "a handshake starts a fresh probe and a separate fifteen-second reply deadline");
+  TrafficWait receiving;
+  receiving.handshake_at = 2300;
+  receiving.reply_at = 2400;
+  Check(receiving.RunTraffic() && receiving.now == 2400 && receiving.stats.rx == 156 &&
+        receiving.samples == 26,
+        "the first inbound progress completes the wait with readings from both phases");
+  TrafficWait outbound;
+  outbound.handshake_at = 0;
+  outbound.sending = true;
+  Check(!outbound.RunTraffic() && outbound.now == 15000 && outbound.stats.tx > 148,
+        "outbound progress alone cannot establish return traffic");
+  TrafficWait rekeyed;
+  rekeyed.handshake_at = 0;
+  rekeyed.reply_at = rekeyed.rekey_at = 100;
+  Check(!rekeyed.RunTraffic() && rekeyed.stats.handshake == 2 && rekeyed.stats.rx == 156,
+        "bytes from a different handshake cannot validate the original session");
+  TrafficWait unauthenticated;
+  unauthenticated.reply_at = 100;
+  Check(!unauthenticated.RunTraffic() && unauthenticated.now == 8000 &&
+        unauthenticated.stats.rx == 64 && unauthenticated.probes.size() == 8,
+        "no traffic window starts without an authenticated handshake");
+  TrafficWait interrupted;
+  interrupted.handshake_at = 1000;
+  interrupted.stopped_at = 1200;
+  Check(!interrupted.RunTraffic() && interrupted.now == 1200,
+        "a stopped service interrupts the return traffic wait immediately");
+  TrafficWait truncated;
+  truncated.handshake_at = 7900;
+  truncated.reply_at = 8100;
+  Check(!truncated.RunTraffic(8050) && truncated.now == 8050,
+        "the attempt deadline also truncates the return traffic window");
 
   WireGuardAttemptSnapshot snapshot;
   snapshot.candidates = 2;
   snapshot.candidate_index = 1;
   snapshot.stage = WireGuardAttemptStage::peer_ready;
-  snapshot.elapsed_ms = 21543;
+  snapshot.elapsed_ms = 9543;
   snapshot.budget_ms = 61200;
   snapshot.service_start_ms = 402;
-  snapshot.handshake_wait_ms = 20000;
+  snapshot.handshake_wait_ms = 8000;
   snapshot.stop_ms = 1100;
   snapshot.tx_bytes = 592;
-  snapshot.stats_reads = 197;
+  snapshot.stats_reads = 77;
   Check(FormatWireGuardAttemptSnapshot(snapshot) ==
-        "candidates=2 candidate_index=1 stage=peer_ready handshake=0 success=0 elapsed_ms=21543 "
-        "budget_ms=61200 service_start_ms=402 handshake_wait_ms=20000 stop_ms=1100 "
-        "tx_bytes=592 rx_bytes=0 stats_reads=197", "attempt snapshot is numeric with a closed stage");
+        "candidates=2 candidate_index=1 stage=peer_ready handshake=0 success=0 elapsed_ms=9543 "
+        "budget_ms=61200 service_start_ms=402 handshake_wait_ms=8000 stop_ms=1100 "
+        "tx_bytes=592 rx_bytes=0 stats_reads=77", "attempt snapshot is numeric with a closed stage");
   snapshot.stage = WireGuardAttemptStage::adapter_open;
   Check(FormatWireGuardAttemptSnapshot(snapshot).find("stage=adapter_open ") != std::string::npos,
         "adapter-open failure is distinguishable from the handshake wait");
@@ -830,23 +881,23 @@ void TestWireGuardHandshakeWait() {
           stats->tx = 740; stats->rx = 92; stats->handshake = 1; return true;
         }, &observed, &reads) && reads == 2 && observed.rx == 92,
         "an authenticated driver reading ends the wait");
-  // Polled every 100 ms until the handshake at 15.4 s: 155 readings, of which
-  // the 15 at x.5 s are refused by the driver and must not be counted.
+  // Polled every 100 ms until the handshake at 7.4 s: 75 readings, of which
+  // the 7 at x.5 s are refused by the driver and must not be counted.
   std::uint64_t wait_now = 0;
   std::uint64_t counted_reads = 0;
   WireGuardPeerStats last;
-  Check(WaitForWireGuardHandshake(kWireGuardFinalHandshakeWaitMs, 70000,
+  Check(WaitForWireGuardHandshake(kWireGuardHandshakeWaitMs, 70000,
             [&] { return wait_now; }, [] {},
             [&] {
               return ObserveWireGuardPeer([&](WireGuardPeerStats* stats) {
                 if (wait_now % 1000 == 500) return false;
                 stats->tx = wait_now / 100;
-                stats->handshake = wait_now >= 15400 ? 1u : 0u;
+                stats->handshake = wait_now >= 7400 ? 1u : 0u;
                 return true;
               }, &last, &counted_reads);
             },
             [] { return true; }, [&](std::uint64_t milliseconds) { wait_now += milliseconds; }) &&
-        wait_now == 15400 && counted_reads == 140 && last.handshake == 1 && last.tx == 154,
+        wait_now == 7400 && counted_reads == 68 && last.handshake == 1 && last.tx == 74,
         "the wait counts exactly its successful driver readings");
 
   // service_start_ms covers the SCM start alone, not the configuration write.
@@ -2247,6 +2298,90 @@ flutter::EncodableValue WireGuardConnectArguments(const flutter::EncodableList& 
   });
 }
 
+void TestStealthDispatch() {
+  using Value = flutter::EncodableValue;
+  using Map = flutter::EncodableMap;
+  constexpr auto method = "wireguard.connectStealth";
+  auto arguments = WireGuardConnectArguments({Value("0.0.0.0/0")},
+      {Value("10.10.0.1"), Value("2001:db8::53")}, "198.51.100.10:51820");
+  auto& config = std::get<Map>(arguments);
+  config[Value("accountId")] = Value("account-a");
+  config[Value("clientPublicKey")] = Value(std::string(43, 'B') + "=");
+  config[Value("deviceId")] = Value("dev_test");
+  config[Value("stealth")] = Value(Map{
+      {Value("address"), Value("2001:db8::20")}, {Value("port"), Value(int32_t{443})},
+      {Value("type"), Value("vless-reality-raw")},
+      {Value("uuid"), Value("12345678-9abc-4023-8123-456789012345")},
+      {Value("serverName"), Value("example.test")},
+      {Value("publicKey"), Value(std::string(43, 'A'))}, {Value("shortId"), Value("abcd")},
+      {Value("fingerprint"), Value("chrome")}, {Value("maxParallelConnections"), Value(int32_t{3})},
+      {Value("persistentKeepalive"), Value(int32_t{25})}});
+  const auto accepts = [](const char* name, const Value& value) {
+    const auto request = EncodedCall(name, &value);
+    return fuzevpn_ipc::ValidateMethodRequest(request.data(), request.size());
+  };
+  const Value prepare(Map{{Value("stealth"), Value(true)}, {Value("killSwitch"), Value(true)}});
+  const Value malformed_prepare(Map{{Value("stealth"), Value("true")}});
+  Check(accepts("wireguard.prepareConnection", prepare) &&
+        !accepts("openvpn.prepareConnection", prepare) &&
+        !accepts("wireguard.prepareAmneziaWgConnection", prepare) &&
+        !accepts("wireguard.prepareConnection", malformed_prepare),
+        "only WireGuard preparation accepts a typed stealth flag");
+  Check(accepts(method, arguments) && !accepts("wireguard.connect", arguments),
+        "a stealth attempt cannot be forwarded as a plain WireGuard connect");
+  for (const char* key : {"deviceId", "accountId", "clientPublicKey", "stealth"}) {
+    auto missing = config;
+    missing.erase(Value(key));
+    Check(!accepts(method, Value(missing)), "a stealth attempt requires its full device binding");
+  }
+  auto& attempt = std::get<Map>(config.at(Value("stealth")));
+  attempt[Value("type")] = Value("vless-reality-xhttp");
+  attempt[Value("path")] = Value("/private-path");
+  attempt[Value("mode")] = Value("auto");
+  Check(accepts(method, arguments), "XHTTP fields fit the bounded request schema");
+  for (const auto& [key, value] : Map{{Value("path"), Value(std::string(66, '/'))},
+                                      {Value("port"), Value("443")},
+                                      {Value("outbounds"), Value(flutter::EncodableList{})}}) {
+    auto malformed = config;
+    std::get<Map>(malformed.at(Value("stealth")))[key] = value;
+    Check(!accepts(method, Value(malformed)), "stealth rejects mistyped, oversized and extra options");
+  }
+
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  ResetSyntheticRuntime();
+  test_runtime_user = "account-a";
+  test_declared_endpoints.clear();
+  test_endpoint_withdrawals = 0;
+  test_written_diagnostic.clear();
+  auto refused = arguments;
+  std::get<Map>(refused)[Value("endpoint")] = Value("127.0.0.1:51820");
+  std::vector<uint8_t> raw;
+  const auto reply = DispatchAs(method, &refused, false, &raw);
+  Check(reply.code == "invalid_configuration" && DetailText(reply, "reason") == "hostile_endpoint" &&
+        test_native_mutations == 0 && !runtime_ownership.HasOwner() &&
+        std::string(raw.begin(), raw.end()).find("private-path") == std::string::npos,
+        "stealth authorizes the inner WireGuard endpoint without echoing relay credentials");
+  bool cancelled = false;
+  test_wireguard_hook = [&](const std::string& dispatched) {
+    cancelled = dispatched == "connectStealth" &&
+        RequestConnectCancellation("account-b", false) == CancellationAnswer::another_user &&
+        RequestConnectCancellation("account-a", false) == CancellationAnswer::cancelled;
+  };
+  test_wireguard_connect_arguments.reset();
+  Check(DispatchAs(method, &arguments, false).code == "success" && cancelled &&
+        test_declared_endpoints.empty() && test_endpoint_withdrawals == 0 &&
+        !fuzevpn_cancel::ConnectCancellation::Instance().InFlight(),
+        "stealth is cancellable and never declares a direct WireGuard transport");
+  const auto* received = test_wireguard_connect_arguments
+      ? std::get_if<Map>(&*test_wireguard_connect_arguments) : nullptr;
+  Check(received && MapTextList(*received, "dns") == std::vector<std::string>{"10.10.0.1"} &&
+        received->contains(Value("stealth")) && test_written_diagnostic.find("private-path") == std::string::npos,
+        "stealth preserves the attempt while filtering unsupported resolvers and logging no path");
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  test_runtime_user = "S-1-5-21-1-2-3-1001";
+}
+
 // Audit M4 and L-Cancel at the dispatcher boundary.
 void TestServerAuthorizationAndCancellation() {
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
@@ -2750,6 +2885,7 @@ int main() {
   TestUnownedRetainedBlock();
   TestOwnerLogoffRelease();
   TestServerAuthorizationAndCancellation();
+  TestStealthDispatch();
   TestServerInspectionRights();
   TestScopedInspectionPrivilege();
   TestIoAndAuthentication();

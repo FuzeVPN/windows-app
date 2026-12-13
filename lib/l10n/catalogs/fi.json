@@ -299,7 +299,7 @@
   "Réglages": "Asetukset",
   "Résultats du diagnostic": "Diagnostiset tulokset",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Tiliisi linkitetyt tulokset, versiot ja tekninen aikajana. Tallennettu palvelimelle 30 päiväksi. Ei raakalokeja, salaisuuksia tai selaushistoriaa.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Palauttaa saman protokollan herätyksen tai verkkomuutoksen jälkeen.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Palauttaa VPN-yhteyden, kun tietokone herää lepotilasta tai verkko vaihtuu.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Anna kelvollinen IP-osoite tai CIDR-alue.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Anna kelvollinen IP-osoite, CIDR-alue tai verkkotunnus.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Yhdistää automaattisesti viimeksi käytettyyn sijaintiin.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows ei ole vahvistanut vaadittuja käyttöoikeuksia. Ota yhteyttä tukeen tarkistaaksesi ne.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows ei voinut määrittää OpenVPN-tunnelin DNS-asetuksia.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows ei voinut suorittaa OpenVPN-tunnelin verkkokonfigurointia.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard on ensisijainen. OpenVPN:ää kokeillaan vain kerran, jos WireGuard ei voi käynnistyä.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN kokeilee samalla palvelimella saatavuuden mukaan ensin WireGuardia, sitten AmneziaWG:tä ja lopuksi häivetilaa. OpenVPN:n voi valita vain manuaalisesti.",
   "{count} serveurs": "{count} palvelinta",
   "{count} villes": "{count} kaupunkia",
   "À vérifier": "Tarvitsee huomiota",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Vain IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Estää IPv6:n, kun VPN on käytössä.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-palvelin tai DNS ei ole käytettävissä.",
-  "Réglage IPv4 illisible.": "IPv4-asetusta ei voi lukea."
+  "Réglage IPv4 illisible.": "IPv4-asetusta ei voi lukea.",
+  "Furtif": "Häivetila",
+  "Le mode furtif est indisponible.": "Häivetila ei ole käytettävissä.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Päivitä FuzeVPN, jotta voit käyttää häivetilaa.",
+  "La connexion en mode furtif a échoué.": "Yhteyden muodostaminen häivetilassa epäonnistui.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Häivetilassa WireGuard käyttää TCP-yhteyttä.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Tässä verkossa viimeksi toiminutta protokollaa kokeillaan ensin enintään 24 tunnin ajan."
 }

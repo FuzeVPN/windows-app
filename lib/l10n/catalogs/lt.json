@@ -299,7 +299,7 @@
   "Réglages": "Nustatymai",
   "Résultats du diagnostic": "Diagnostikos rezultatai",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Su jūsų paskyra susieti rezultatai, versijos ir techninių įvykių seka. Serveryje saugoma 30 dienų. Neapdoroti žurnalai, slapta informacija ir naršymo istorija nesaugomi.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Atkuria tą patį protokolą po pažadinimo arba tinklo pakeitimo.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Atkuria VPN ryšį pažadinus kompiuterį arba pakeitus tinklą.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Įveskite tinkamą IP adresą arba CIDR diapazoną.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Įveskite tinkamą IP adresą, CIDR diapazoną arba domeno vardą.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Automatiškai prisijungia prie paskutinės naudotos vietovės.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows nepatvirtino reikiamų leidimų. Kreipkitės į pagalbos tarnybą, kad juos patikrintų.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows nepavyko sukonfigūruoti OpenVPN tunelio DNS.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows nepavyko užbaigti OpenVPN tunelio tinklo konfigūracijos.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "Pirmenybė teikiama WireGuard. OpenVPN bandomas tik kartą, jei WireGuard nepavyksta paleisti.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Tame pačiame serveryje „FuzeVPN“ išbando prieinamus variantus tokia tvarka – „WireGuard“, „AmneziaWG“, tada slaptąjį režimą. „OpenVPN“ galima pasirinkti tik rankiniu būdu.",
   "{count} serveurs": "{count} serverių",
   "{count} villes": "{count} miestų",
   "À vérifier": "Reikia dėmesio",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Tik IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blokuoja IPv6, kol VPN aktyvus.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 serveris arba DNS nepasiekiamas.",
-  "Réglage IPv4 illisible.": "Nepavyko perskaityti IPv4 nustatymo."
+  "Réglage IPv4 illisible.": "Nepavyko perskaityti IPv4 nustatymo.",
+  "Furtif": "Slaptasis",
+  "Le mode furtif est indisponible.": "Slaptasis režimas nepasiekiamas.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Norėdami naudoti slaptąjį režimą, atnaujinkite „FuzeVPN“.",
+  "La connexion en mode furtif a échoué.": "Nepavyko prisijungti slaptuoju režimu.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Slaptuoju režimu „WireGuard“ naudoja TCP ryšį.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Šiame tinkle iki 24 valandų pirmiausia bandomas protokolas, kuriuo paskutinį kartą pavyko prisijungti."
 }

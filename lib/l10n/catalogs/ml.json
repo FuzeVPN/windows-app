@@ -299,7 +299,7 @@
   "Réglages": "ക്രമീകരണങ്ങൾ",
   "Résultats du diagnostic": "പരിശോധനാ ഫലങ്ങൾ",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "നിങ്ങളുടെ അക്കൗണ്ടുമായി ബന്ധപ്പെട്ട ഫലങ്ങളും പതിപ്പുകളും സാങ്കേതിക സമയരേഖയും. സെർവറിൽ 30 ദിവസം സൂക്ഷിക്കുന്നു. അസംസ്കൃത ലോഗുകളോ രഹസ്യങ്ങളോ ബ്രൗസിംഗ് ചരിത്രമോ ഇല്ല.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "ഉറക്കത്തിൽ നിന്ന് ഉണർന്ന ശേഷമോ നെറ്റ്‌വർക്ക് മാറിയ ശേഷമോ അതേ പ്രോട്ടോക്കോൾ പുനഃസ്ഥാപിക്കുന്നു.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "കമ്പ്യൂട്ടർ സ്ലീപ് മോഡിൽ നിന്ന് പുറത്തുവരുമ്പോഴോ നെറ്റ്‌വർക്ക് മാറുമ്പോഴോ VPN കണക്ഷൻ പുനഃസ്ഥാപിക്കുന്നു.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "സാധുവായ IP വിലാസമോ CIDR ശ്രേണിയോ നൽകുക.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "സാധുവായ IP വിലാസമോ CIDR ശ്രേണിയോ ഡൊമെയ്ൻ നാമമോ നൽകുക.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "അവസാനമായി ഉപയോഗിച്ച ലൊക്കേഷനിലേക്ക് സ്വയമേവ കണക്റ്റ് ചെയ്യുന്നു.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "ആവശ്യമായ അനുമതികൾ Windows സ്ഥിരീകരിച്ചിട്ടില്ല. പരിശോധിക്കാൻ പിന്തുണയുമായി ബന്ധപ്പെടുക.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "OpenVPN ടണലിനായി DNS ക്രമീകരിക്കാൻ Windows-ന് കഴിഞ്ഞില്ല.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "OpenVPN ടണലിനായുള്ള നെറ്റ്‌വർക്ക് ക്രമീകരണം പൂർത്തിയാക്കാൻ Windows-ന് കഴിഞ്ഞില്ല.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard-നാണ് മുൻഗണന. WireGuard ആരംഭിക്കാനാവാത്തപ്പോൾ മാത്രം OpenVPN ഒരു തവണ പരീക്ഷിക്കും.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "ലഭ്യത അനുസരിച്ച് FuzeVPN ഒരേ സെർവറിൽ ആദ്യം WireGuard, തുടർന്ന് AmneziaWG, ഒടുവിൽ രഹസ്യ മോഡ് എന്നിവ പരീക്ഷിക്കുന്നു. OpenVPN നിങ്ങൾ തന്നെ തിരഞ്ഞെടുക്കണം.",
   "{count} serveurs": "{count} സെർവറുകൾ",
   "{count} villes": "{count} നഗരങ്ങൾ",
   "À vérifier": "പരിശോധിക്കേണ്ടത്",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 മാത്രം",
   "Bloque l’IPv6 pendant le VPN.": "VPN സജീവമായിരിക്കുമ്പോൾ IPv6 തടയുന്നു.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 സെർവറോ DNS-ഓ ലഭ്യമല്ല.",
-  "Réglage IPv4 illisible.": "IPv4 ക്രമീകരണം വായിക്കാനാവുന്നില്ല."
+  "Réglage IPv4 illisible.": "IPv4 ക്രമീകരണം വായിക്കാനാവുന്നില്ല.",
+  "Furtif": "രഹസ്യം",
+  "Le mode furtif est indisponible.": "രഹസ്യ മോഡ് ലഭ്യമല്ല.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "രഹസ്യ മോഡ് ഉപയോഗിക്കാൻ FuzeVPN അപ്‌ഡേറ്റ് ചെയ്യുക.",
+  "La connexion en mode furtif a échoué.": "രഹസ്യ മോഡിൽ കണക്ഷൻ പരാജയപ്പെട്ടു.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "രഹസ്യ മോഡിൽ WireGuard ഒരു TCP കണക്ഷൻ ഉപയോഗിക്കുന്നു.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ഈ നെറ്റ്‌വർക്കിൽ പരമാവധി 24 മണിക്കൂർ വരെ അവസാനമായി പ്രവർത്തിച്ച പ്രോട്ടോക്കോൾ ആദ്യം പരീക്ഷിക്കും."
 }

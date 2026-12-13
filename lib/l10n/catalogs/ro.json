@@ -299,7 +299,7 @@
   "Réglages": "Setări",
   "Résultats du diagnostic": "Rezultatele diagnosticării",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Rezultate, versiuni și cronologie tehnică asociate contului dvs. Păstrare pe server: 30 de zile. Fără jurnale brute, secrete sau istoric de navigare.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Restabilește același protocol după revenirea din repaus sau schimbarea rețelei.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Restabilește conexiunea VPN după revenirea din repaus sau schimbarea rețelei.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Introduceți o adresă IP sau un interval CIDR valid.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Introduceți o adresă IP, un interval CIDR sau un nume de domeniu valid.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Se conectează automat la ultima locație utilizată.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows nu a confirmat permisiunile necesare. Contactați asistența pentru verificarea permisiunilor.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows nu a putut configura DNS-ul tunelului OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows nu a putut finaliza configurarea de rețea a tunelului OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard are prioritate. OpenVPN este încercat o singură dată dacă WireGuard nu poate porni.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Pe același server, FuzeVPN încearcă pe rând WireGuard, AmneziaWG și modul discret, în funcție de disponibilitate. OpenVPN se selectează doar manual.",
   "{count} serveurs": "{count} servere",
   "{count} villes": "{count} orașe",
   "À vérifier": "De verificat",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Doar IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blochează IPv6 cât timp VPN-ul este activ.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: serverul sau DNS-ul IPv4 este indisponibil.",
-  "Réglage IPv4 illisible.": "Setarea IPv4 nu poate fi citită."
+  "Réglage IPv4 illisible.": "Setarea IPv4 nu poate fi citită.",
+  "Furtif": "Discret",
+  "Le mode furtif est indisponible.": "Modul discret nu este disponibil.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Actualizează FuzeVPN pentru a folosi modul discret.",
+  "La connexion en mode furtif a échoué.": "Conectarea în modul discret a eșuat.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "În modul discret, WireGuard folosește o conexiune TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "În această rețea, ultimul protocol care a funcționat este încercat primul timp de cel mult 24 de ore."
 }

@@ -12,7 +12,7 @@ client; the hosted FuzeVPN API and VPN servers are separate services.
 | Portable helper | `fuzevpn_runtime` target | Privileged runtime for portable mode |
 | Update helper | `fuzevpn_update` target | Validated package handoff and portable replacement |
 | WireGuard tunnel host | `fuzevpn_tunnel` target | Hosts the embedded WireGuard tunnel service |
-| AmneziaWG engine | `windows/amneziawg/` and `fuzevpn_amneziawg` target | Separate Go process using Wintun |
+| Go helper | `windows/amneziawg/` and `fuzevpn_amneziawg` target | Runs AmneziaWG with Wintun or Xray-core for Stealth |
 | Installer and maintenance | `installer/` | WiX packages, installation checks and cleanup |
 
 The interface ordinarily runs without administrator privileges. Installed mode
@@ -21,9 +21,9 @@ through elevation. Native boundaries validate the installation or distribution
 mode, callers and operation inputs. Runtime package signatures and architecture
 checks are part of production distribution policy.
 
-The broker starts `fuzevpn-amneziawg.exe` for AmneziaWG connections. This
-process uses `wintun.dll`. The client tracks the active protocol separately
-even though AmneziaWG and WireGuard share a native channel. See
+The broker starts `fuzevpn-amneziawg.exe` in one mode per process. Only
+AmneziaWG uses `wintun.dll`. The client tracks WireGuard, AmneziaWG and
+Stealth separately on their shared native channel. See
 [diagnostics](diagnostics.md) for the protocol values sent to the v1 API.
 
 OpenVPN 3 Core is compiled into the GUI and broker. WireGuard's embeddable
@@ -45,6 +45,87 @@ account can read them). Preferences use application storage; they are not a
 substitute for protected secret storage. Diagnostic reports and local traces
 have separate bounded storage and consent rules.
 
+## Protocol selection and preparation
+
+**Automatic** is the default. The other choices, in display order, are
+**WireGuard**, **AmneziaWG**, **OpenVPN** and **Stealth**. OpenVPN requires
+an explicit selection. The automatic sequence stays on the selected node
+and stops at the first working connection.
+
+1. Direct WireGuard.
+2. AmneziaWG when supported by the node and local settings.
+3. Stealth using the active WireGuard profile and eligible entries.
+
+When the API is reachable, the client can prepare profiles before the first
+connection. It enrolls a new device on the selected node if quota permits.
+For an existing device it uses the device's current node. It can attach a
+missing profile through
+`POST /v1/devices/{id}/profiles/wireguard` or
+`POST /v1/devices/{id}/profiles/amneziawg`. The two profiles use distinct
+key pairs and share one device ID. Attaching a profile consumes no extra
+quota slot. Once the WireGuard profile is active, the client can fetch
+Stealth entries independently of AmneziaWG attachment. A single DPAPI
+record ties the available profiles and entries to the account, device,
+local public keys and node. Private keys remain in native storage.
+
+An attached AmneziaWG profile can lock the location (`device_location_locked`).
+The user can remove that profile from **Devices** before changing servers.
+
+Automatic remembers the successful step for the current network and node.
+It stores the SHA-256 digest of the Windows network profile ID, the node,
+the step and its initial timestamp. A different or ambiguous network, a
+different node or a 24-hour-old result starts the sequence at WireGuard.
+Repeated successes do not extend that window. The client never remembers
+a preferred Stealth entry or transport.
+
+### Connection checks
+
+After adapter setup each candidate has about 8 seconds to complete an
+authenticated handshake, then up to 15 seconds to demonstrate return
+traffic. Both checks can finish early and share the broker's deadline.
+These initial timings are subject to
+[Windows qualification](development.md#stealth-windows-qualification).
+
+- For direct WireGuard and Stealth, the broker sends DNS questions through
+  the tunnel to generate traffic. It records the driver's receive counter at
+  the handshake and requires an increase for the same handshake.
+- For AmneziaWG, the broker requires a fresh handshake and an increase in
+  both transmit and receive counters. The helper also checks
+  `https://api.fuzevpn.com/healthz`.
+  If HTTPS fails, a matching DNS reply from the VPN resolver can confirm
+  traffic, including a valid NXDOMAIN response. Both probes use the tunnel
+  interface and its assigned address.
+
+A handshake or traffic timeout lets Automatic try the next available step.
+Cancellation, key failures and network protection failures stop the sequence.
+
+## Stealth mode
+
+The client uses `GET /v1/me/stealth` to check availability and the minimum
+Xray-core version. HTTP 404 hides the option. With `available: false`, only
+a device with valid cached entries can use Stealth. With `available: true`,
+`location_ids` identifies eligible new locations. A device already enrolled on
+a node can request entries for that node even when the list is empty.
+Enrollment still uses WireGuard.
+`POST /v1/devices/{id}/stealth` supplies the entries and keepalive interval
+for that activation. The client stores them with the activation under DPAPI.
+
+Selecting Stealth directly runs only step 3. In both modes Flutter starts
+from the first entry on every connection and reconnection, even after a
+successful relay attempt. It follows API order (node, then relay). For each
+entry it tries the usable addresses with VLESS/REALITY over RAW, then over
+XHTTP when offered. The broker receives one attempt per `wireguard.connectStealth`
+call. It passes the parameters to the Go helper over a pipe, with only
+`--fuzevpn-stealth-tunnel` on the command line. The helper selects the
+physical interface before tunnel setup, binds outbound TCP sockets to it
+and limits their number according to the response policy.
+
+The helper returns a UDP port on `127.0.0.1`. The broker starts WireGuardNT
+with that local endpoint. Xray forwards the packets to the original
+WireGuard endpoint through the chosen entry. The broker runs the same
+handshake and traffic checks as for direct WireGuard. Each retry
+keeps the original tunnel addresses, peer key, DNS and routing policy.
+
 ## Service boundary
 
 The installed service publishes a random pipe name in a protected HKLM key and
@@ -62,7 +143,8 @@ administrator) cancel it. A cancelled connection returns
 
 The UI image check alone cannot prove that the UI is not controlled by another
 program running as the same user. The service therefore checks every
-`wireguard.connect`, `wireguard.connectAmneziaWg` and `openvpn.importAndConnect`
+`wireguard.connect`, `wireguard.connectStealth`, `wireguard.connectAmneziaWg`
+and `openvpn.importAndConnect`
 request itself. The checks require a full tunnel, resolvers carried by the
 tunnel and an endpoint outside local and link-local networks. Verification
 of a configuration signed by the API is implemented but stays disabled until

@@ -79,9 +79,18 @@ struct TransportDeclaration {
   NetworkProtectionOwner owner = NetworkProtectionOwner::wire_guard;
   bool amneziawg = false;
   std::vector<TransportEndpoint> endpoints;
+  bool stealth = false;
 
-  bool Matches(NetworkProtectionOwner expected_owner, bool expected_amneziawg) const {
-    return declared && owner == expected_owner && amneziawg == expected_amneziawg;
+  bool Matches(NetworkProtectionOwner expected_owner, bool expected_amneziawg,
+               bool expected_stealth = false) const {
+    return declared && owner == expected_owner && amneziawg == expected_amneziawg &&
+           stealth == expected_stealth;
+  }
+
+  bool IsStealthRelay(bool ipv4_only) const {
+    return Matches(NetworkProtectionOwner::wire_guard, false, true) &&
+           endpoints.size() == 1 && !endpoints.front().any_address &&
+           !(ipv4_only && endpoints.front().address.ipv6);
   }
 };
 // Three bindings, so that a declaration only ever reaches the attempt that
@@ -1098,6 +1107,23 @@ bool AddTunnelHostPermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* ho
                              L"FuzeVPN — moteur VPN, tunnel WireGuard");
 }
 
+// WireGuardNT and the helper exchange UDP on loopback, already outside the
+// confinement blocks. The only external flow starts in the helper. Replies
+// follow its TCP flow, so no inbound listener exception is necessary.
+bool AddStealthPermit(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* helper,
+                      const TransportEndpoint& relay) {
+  AddressMask storage;
+  FWPM_FILTER_CONDITION0 conditions[]{
+      AppCondition(helper), ProtocolCondition(IPPROTO_TCP),
+      NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, relay.port),
+      PrefixCondition(FWPM_CONDITION_IP_REMOTE_ADDRESS, relay.address, &storage)};
+  const GUID& layer = relay.address.ipv6 ? FWPM_LAYER_ALE_AUTH_CONNECT_V6
+                                        : FWPM_LAYER_ALE_AUTH_CONNECT_V4;
+  return AddPermitFilter(engine, layer, sublayer, conditions,
+                         static_cast<UINT32>(std::size(conditions)),
+                         L"FuzeVPN — moteur VPN, transport furtif");
+}
+
 // The prepared UI only calls the API: outbound HTTPS to the addresses the
 // engine's own bootstrap resolver gave it (RecordNetworkProtectionApiAddresses),
 // or to any address until one is known. It resolves nothing itself, accepts
@@ -1284,6 +1310,11 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   if (options.amneziawg &&
       (owner != NetworkProtectionOwner::wire_guard || options.split.active())) return false;
   if (options.amneziawg_ipv6 && !options.amneziawg) return false;
+  if (options.stealth) {
+    if (owner != NetworkProtectionOwner::wire_guard || options.amneziawg) return false;
+    if ((!prepared || attempt_transport.declared) && !attempt_transport.IsStealthRelay(options.ipv4_only))
+      return false;
+  }
   // `transient_only` rebuilds the dynamic session alone, against the
   // persistent part already published (which it leaves untouched).
   if (transient_only && (!enable_transient || reset_provider)) return false;
@@ -1382,12 +1413,11 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   }
   AppId app_id(raw_app_id);
 
-  // The WireGuard tunnel service image beside this engine (never a path the
-  // caller chooses). Only a WireGuard policy permits it.
+  // Only the transport image beside this engine, never a path the caller
+  // chooses. The same helper hosts either AmneziaWG or the stealth transport.
   AppId tunnel_host_app_id;
-  if (options.amneziawg && enable_transient && attempt_transport.Matches(owner, true)) {
-    // The helper alone carries this attempt's outer UDP, to this one
-    // validated endpoint. An initial preparation may have no profile yet.
+  if (enable_transient && ((options.amneziawg && attempt_transport.Matches(owner, true)) ||
+                           (options.stealth && attempt_transport.IsStealthRelay(options.ipv4_only)))) {
     const auto tunnel_host = std::filesystem::path(executable).parent_path() / L"fuzevpn-amneziawg.exe";
     FWP_BYTE_BLOB* raw_tunnel_host_app_id = nullptr;
     if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(tunnel_host.c_str(),
@@ -1395,7 +1425,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
       return fail();
     }
     tunnel_host_app_id.reset(raw_tunnel_host_app_id);
-  } else if (owner == NetworkProtectionOwner::wire_guard && !options.amneziawg) {
+  } else if (owner == NetworkProtectionOwner::wire_guard && !options.amneziawg && !options.stealth) {
     const std::wstring tunnel_host = fuzevpn_tunnel_host::ExecutableBeside(executable).wstring();
     FWP_BYTE_BLOB* raw_tunnel_host_app_id = nullptr;
     if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(tunnel_host.c_str(),
@@ -1505,9 +1535,12 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   if (plan.permit_tunnel)
     success = success && AddTunnelPermits(transient, sublayer, &interface_luid.Value,
                                           options.amneziawg && !options.amneziawg_ipv6);
-  // The VPN transport, limited to the declared endpoints (W-EnginePermit):
-  // the engine's own UDP and, for WireGuard, the tunnel service host's.
-  if (options.amneziawg) {
+  // A stealth attempt never installs the direct WireGuard UDP exception.
+  if (options.stealth) {
+    if (tunnel_host_app_id)
+      success = success && AddStealthPermit(transient, sublayer, tunnel_host_app_id.get(),
+                                           attempt_transport.endpoints.front());
+  } else if (options.amneziawg) {
     if (tunnel_host_app_id)
       success = success && AddTransportPermits(transient, sublayer, tunnel_host_app_id.get(), owner,
                                                L"FuzeVPN — moteur VPN, tunnel AmneziaWG", true);
@@ -1611,8 +1644,13 @@ bool PrepareAfterTunnelLossLocked(NetworkProtectionOwner owner) {
   HANDLE unused = nullptr;
   HANDLE prepared = nullptr;
   NET_LUID none{};
+  const auto previous = attempt_transport;
+  if (options.stealth) attempt_transport = {};
   if (!InstallFiltersLocked(true, none, owner, options, &unused, &prepared,
-                            false, true, false, true)) return false;
+                            false, true, false, true)) {
+    attempt_transport = previous;
+    return false;
+  }
   SwapTransientLocked(prepared);
   protection_lifecycle.ActivatePrepared(owner, options);
   protected_tunnel_luid = 0;
@@ -1640,15 +1678,25 @@ bool RecordEstablishedLocked(NetworkProtectionOwner owner, const NetworkProtecti
 // endpoints the broker declared for this request, or else those of the last
 // attempt of this owner that reached its tunnel (a cached reconnect, or the
 // UI's prepareConnection ahead of its connect request).
-void BeginTransportAttemptLocked(NetworkProtectionOwner owner, bool amneziawg) {
-  if (pending_transport.Matches(owner, amneziawg)) {
+bool BeginTransportAttemptLocked(NetworkProtectionOwner owner, const NetworkProtectionOptions& options) {
+  // The initial stealth preparation has no transport exception. Even on
+  // reconnect, only a new declaration can authorize a helper destination.
+  if (options.stealth) {
+    const bool valid = owner == NetworkProtectionOwner::wire_guard && !options.amneziawg &&
+        (!pending_transport.declared || pending_transport.IsStealthRelay(options.ipv4_only));
+    if (valid) attempt_transport = pending_transport;
+    pending_transport = {};
+    return valid;
+  }
+  if (pending_transport.Matches(owner, options.amneziawg)) {
     attempt_transport = pending_transport;
-  } else if (established_transport.Matches(owner, amneziawg)) {
+  } else if (established_transport.Matches(owner, options.amneziawg)) {
     attempt_transport = established_transport;
-  } else if (!attempt_transport.Matches(owner, amneziawg)) {
+  } else if (!attempt_transport.Matches(owner, options.amneziawg)) {
     attempt_transport = {};
   }
   pending_transport = {};
+  return true;
 }
 
 }  // namespace
@@ -1683,10 +1731,34 @@ bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
   return valid;
 }
 
+bool DeclareStealthTransport(const std::string& address, std::uint16_t port) {
+  if (!CanManageNetworkProtection()) return false;
+  fuzevpn::IpPrefix host;
+  const bool valid = port != 0 && address.find('/') == std::string::npos &&
+      fuzevpn::ParseIpPrefix(address, &host) && fuzevpn::IsAllowedSplitTunnelPrefix(host) &&
+      !fuzevpn::IpPrefixContains(fuzevpn::MakeIpPrefix("169.254.0.0/16"), host) &&
+      !fuzevpn::IpPrefixContains(fuzevpn::MakeIpPrefix("fe80::/10"), host);
+  std::lock_guard<std::mutex> lock(protection_mutex);
+  pending_transport = {};
+  if (valid)
+    pending_transport = {true, NetworkProtectionOwner::wire_guard, false, {{false, host, port}}, true};
+  return valid;
+}
+
 void WithdrawNetworkProtectionEngineEndpoints() {
   if (!CanManageNetworkProtection()) return;
   std::lock_guard<std::mutex> lock(protection_mutex);
   pending_transport = {};
+  // A failed or cancelled attempt leaves the prepared protections in place
+  // but no longer needs its relay. Rebuild only the dynamic session. During
+  // a successful connection the tunnel still needs the exact same permit.
+  constexpr auto owner = NetworkProtectionOwner::wire_guard;
+  if (attempt_transport.stealth && !protection_lifecycle.IsTunnel(owner)) {
+    if (transient_engine_handle && protection_lifecycle.options().stealth)
+      PrepareAfterTunnelLossLocked(owner);
+    else
+      attempt_transport = {};
+  }
 }
 
 bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
@@ -1703,7 +1775,8 @@ bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
       (amneziawg && !IsAmneziaWgTransport(owner, parsed))) return false;
   std::lock_guard<std::mutex> lock(protection_mutex);
   if (engine_handle && protection_lifecycle.IsActive(owner) &&
-      protection_lifecycle.options().amneziawg != amneziawg) return false;
+      (protection_lifecycle.options().amneziawg != amneziawg ||
+       protection_lifecycle.options().stealth)) return false;
   const auto previous = attempt_transport;
   attempt_transport = {true, owner, amneziawg, std::move(parsed)};
   // Nothing of this owner is live: the next installation of this attempt
@@ -1837,10 +1910,10 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
     // attempt replaces the tunnel a previous kill-switch-off policy of this
     // owner confined; release that policy rather than leave its confinement
     // blocking every connection while no tunnel carries it.
-    if (!CanManageNetworkProtection()) return true;
+    if (!CanManageNetworkProtection()) return !options.stealth;
     std::lock_guard<std::mutex> lock(protection_mutex);
     // Its promotion installs the transport of this attempt.
-    BeginTransportAttemptLocked(owner, options.amneziawg);
+    if (!BeginTransportAttemptLocked(owner, options)) return false;
     if (engine_handle && !protection_intent.kill_switch && protection_lifecycle.IsActive(owner))
       return CloseEngineLocked();
     return true;
@@ -1855,10 +1928,10 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
   std::lock_guard<std::mutex> lock(protection_mutex);
   // W-EnginePermit: this attempt admits the transport its request declared.
   const auto previous_transport = attempt_transport;
-  BeginTransportAttemptLocked(owner, options.amneziawg);
   // The attempt belongs to the account the broker bound for this request,
   // even though that account is persisted only once the tunnel is up.
   if (!fuzevpn_network_persistence::ValidUser(protection_intent.user)) return false;
+  if (!BeginTransportAttemptLocked(owner, options)) return false;
 
   // Rebuild even when the owner/options are unchanged. Candidate-first
   // replacement preserves the active policy through each reconnect attempt.
@@ -1897,6 +1970,8 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
     return false;
   }
   std::lock_guard<std::mutex> lock(protection_mutex);
+  if (options.stealth != attempt_transport.stealth ||
+      (options.stealth && !attempt_transport.IsStealthRelay(options.ipv4_only))) return false;
   if (options.amneziawg && (!attempt_transport.Matches(owner, true) ||
       !IsAmneziaWgTransport(owner, attempt_transport.endpoints))) return false;
   if ((engine_handle == nullptr || !VerifyFiltersLocked()) &&
@@ -1977,7 +2052,9 @@ bool DisableNetworkProtection(NetworkProtectionOwner owner) {
   if (internal_stop_depth != 0) return true;
   std::lock_guard<std::mutex> lock(protection_mutex);
   if (protection_lifecycle.IsActive(owner)) {
-    return CloseEngineLocked();
+    if (!CloseEngineLocked()) return false;
+    if (owner == NetworkProtectionOwner::wire_guard && attempt_transport.stealth)
+      attempt_transport = {};
   }
   return true;
 }
@@ -2072,6 +2149,13 @@ bool IsAmneziaWgNetworkProtection() {
   std::lock_guard<std::mutex> lock(protection_mutex);
   ReleaseVanishedTunnelLocked(false);
   return engine_handle && protection_intent.amneziawg && VerifyFiltersLocked();
+}
+
+bool IsStealthNetworkProtection() {
+  if (!CanManageNetworkProtection()) return false;
+  std::lock_guard<std::mutex> lock(protection_mutex);
+  ReleaseVanishedTunnelLocked(false);
+  return engine_handle && protection_lifecycle.options().stealth && VerifyFiltersLocked();
 }
 
 bool IsNetworkProtectionObservationCurrent(const NetworkProtectionObservation& observation) {

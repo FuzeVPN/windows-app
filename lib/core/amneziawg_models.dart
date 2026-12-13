@@ -130,7 +130,11 @@ class AmneziaWgProfile {
       deviceId: deviceId,
       locationId: locationId,
       configuration: state == 'ready'
-          ? AmneziaWgConfiguration._fromJson(json, deviceId: deviceId)
+          ? AmneziaWgConfiguration._fromJson(
+              json,
+              deviceId: deviceId,
+              locationId: locationId,
+            )
           : null,
       retryAfterSeconds: retryAfterSeconds,
       createdByRequest: createdByRequest,
@@ -138,11 +142,12 @@ class AmneziaWgProfile {
   }
 }
 
-/// Validated profile data is passed to the broker transiently. The header
-/// protection key belongs to the node, while the broker holds the private key.
+/// The header protection key belongs to the node. Cache it only in protected
+/// storage. The private key remains in the broker.
 class AmneziaWgConfiguration {
   const AmneziaWgConfiguration._({
     required this.deviceId,
+    required this.locationId,
     required this.addresses,
     required this.dns,
     required this.serverPublicKey,
@@ -154,6 +159,7 @@ class AmneziaWgConfiguration {
   });
 
   final String deviceId;
+  final String locationId;
   final List<String> addresses;
   final List<String> dns;
   final String serverPublicKey;
@@ -166,6 +172,28 @@ class AmneziaWgConfiguration {
   /// The tunnel carries IPv6 beside IPv4. The endpoint and the resolvers stay
   /// IPv4 in both shapes.
   bool get dualStack => addresses.length == 2;
+
+  /// Preserve the ready profile for validation by [AmneziaWgProfile.fromJson]
+  /// on reload. A cached profile never conveys creation or rollback rights.
+  Map<String, Object> toProfileJson() => {
+    'schema_version': amneziaWgSchemaVersion,
+    'protocol': 'amneziawg',
+    'protocol_version': amneziaWgProtocolVersion,
+    'device_id': deviceId,
+    'location_id': locationId,
+    'state': 'ready',
+    'ip_families': dualStack
+        ? amneziaWgDualStackIpFamilies
+        : const [amneziaWgIpFamily],
+    'addresses': addresses,
+    'dns': dns,
+    'server_public_key': serverPublicKey,
+    'endpoint': endpoint,
+    'allowed_ips': allowedIps,
+    'mtu': mtu,
+    'persistent_keepalive_seconds': persistentKeepaliveSeconds,
+    'parameters': parameters,
+  };
 
   Map<String, Object> get channelArguments => {
     'deviceId': deviceId,
@@ -182,6 +210,7 @@ class AmneziaWgConfiguration {
   factory AmneziaWgConfiguration._fromJson(
     Map<String, dynamic> json, {
     required String deviceId,
+    required String locationId,
   }) {
     final families = _stringList(json['ip_families']);
     final addresses = _stringList(json['addresses']);
@@ -229,6 +258,7 @@ class AmneziaWgConfiguration {
 
     return AmneziaWgConfiguration._(
       deviceId: deviceId,
+      locationId: locationId,
       addresses: addresses,
       dns: dns,
       serverPublicKey: serverPublicKey,

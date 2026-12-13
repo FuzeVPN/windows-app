@@ -39,6 +39,7 @@
         "cancelConnect",
         "connect",
         "connectAmneziaWg",
+        "connectStealth",
         "disconnect",
         "getOrCreateAmneziaWgPublicKey",
         "getOrCreatePublicKey",
@@ -55,6 +56,7 @@
         "resetAmneziaWgIdentity",
         "resetIdentity",
         "resolveApiAddresses",
+        "stealthEngineVersion",
         "suspendForMigration",
         "trafficStatistics"
       ],
@@ -70,6 +72,7 @@
         "network_protection_failed",
         "permission_denied",
         "runtime_unavailable",
+        "stealth_transport_failed",
         "storage_failure",
         "tunnel_active",
         "tunnel_failure",
@@ -78,7 +81,8 @@
       ],
       "dartErrorMapping": "wireguard",
       "handledElsewhere": {
-        "api_bootstrap_unavailable": "lib/core/api_client.dart"
+        "api_bootstrap_unavailable": "lib/core/api_client.dart",
+        "stealth_transport_failed": "lib/controller/stealth_flow.dart"
       },
       "notEmittedOnChannel": {
         "openvpn_connection_failed": "privileged_broker.cpp returns it only for the openvpn scope"
@@ -345,6 +349,7 @@
         "endSessionEndCleanup",
         "getDeviceName",
         "isLaunchAtStartupEnabled",
+        "physicalNetworkId",
         "quit",
         "releaseRuntimeAsAdministrator",
         "setLaunchAtStartup",

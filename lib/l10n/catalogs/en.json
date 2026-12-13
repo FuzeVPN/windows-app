@@ -299,7 +299,7 @@
   "Réglages": "Settings",
   "Résultats du diagnostic": "Diagnostic results",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Results, versions and technical timeline linked to your account. Stored on the server for 30 days. No raw logs, secrets or browsing history.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Restores the same protocol after wake or a network change.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Reconnects the VPN when the computer wakes up or the network changes.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Enter a valid IP address or CIDR range.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Enter a valid IP address, CIDR range or domain name.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Automatically connects to the last location used.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows has not confirmed the required permissions. Contact support to check them.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows could not configure DNS for the OpenVPN tunnel.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows could not complete the network configuration for the OpenVPN tunnel.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard is preferred. OpenVPN is tried once only if WireGuard cannot start.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN tries WireGuard, then AmneziaWG, then stealth mode on the same server, skipping unavailable options. You can only select OpenVPN manually.",
   "{count} serveurs": "{count} servers",
   "{count} villes": "{count} cities",
   "À vérifier": "Needs attention",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 only",
   "Bloque l’IPv6 pendant le VPN.": "Blocks IPv6 while the VPN is active.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 server or DNS unavailable.",
-  "Réglage IPv4 illisible.": "Unable to read the IPv4 setting."
+  "Réglage IPv4 illisible.": "Unable to read the IPv4 setting.",
+  "Furtif": "Stealth",
+  "Le mode furtif est indisponible.": "Stealth mode is unavailable.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Update FuzeVPN to use stealth mode.",
+  "La connexion en mode furtif a échoué.": "Failed to connect in stealth mode.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "In stealth mode, WireGuard uses a TCP connection.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "On this network, the last protocol that worked is tried first for up to 24 hours."
 }

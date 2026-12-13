@@ -63,7 +63,7 @@ class ProtocolReader final {
   }
   bool End() const { return position_ == size_; }
 
-  enum class FieldKind { text, boolean, text_list, integer, amneziawg_parameters };
+  enum class FieldKind { text, boolean, text_list, integer, amneziawg_parameters, stealth_parameters };
   struct Field {
     const char* name;
     FieldKind kind;
@@ -71,6 +71,15 @@ class ProtocolReader final {
     size_t limit;
     size_t items = 0;
   };
+
+  // Extend a common schema only for the method that accepts those fields.
+  template <size_t N, size_t M>
+  bool ArgumentsWith(const Field (&common)[N], const Field (&extra)[M]) {
+    std::array<Field, N + M> fields{};
+    for (size_t i = 0; i < N; ++i) fields[i] = common[i];
+    for (size_t i = 0; i < M; ++i) fields[N + i] = extra[i];
+    return Arguments(fields.data(), fields.size());
+  }
 
   bool Arguments(const Field* fields, size_t field_count) {
     if (field_count > 32) return false;
@@ -103,6 +112,24 @@ class ProtocolReader final {
             {"HeaderProtectionKey", FieldKind::text, true, 44},
             {"RandomTrailers", FieldKind::boolean, true, 0},
             {"DisableCookies", FieldKind::boolean, true, 0},
+        };
+        if (!Arguments(parameters, std::size(parameters))) return false;
+      } else if (field.kind == FieldKind::stealth_parameters) {
+        // Exactly one attempt per request. The engine validates the values
+        // and the transport-specific path/mode pair before starting Xray.
+        constexpr Field parameters[]{
+            {"address", FieldKind::text, true, 45},
+            {"port", FieldKind::integer, true, 0},
+            {"type", FieldKind::text, true, 19},
+            {"uuid", FieldKind::text, true, 36},
+            {"serverName", FieldKind::text, true, 253},
+            {"publicKey", FieldKind::text, true, 43},
+            {"shortId", FieldKind::text, true, 16},
+            {"fingerprint", FieldKind::text, true, 6},
+            {"path", FieldKind::text, false, 65},
+            {"mode", FieldKind::text, false, 4},
+            {"maxParallelConnections", FieldKind::integer, true, 0},
+            {"persistentKeepalive", FieldKind::integer, true, 0},
         };
         if (!Arguments(parameters, std::size(parameters))) return false;
       } else {
@@ -203,7 +230,6 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"deviceId", Kind::text, true, 128},
   };
   constexpr Field wireguard[] = {
-      {"deviceId", Kind::text, false, 128},
       {"address", Kind::text, true, 128},
       {"addresses", Kind::text_list, false, 128, 16},
       {"serverPublicKey", Kind::text, true, 128},
@@ -249,7 +275,10 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"serverAuthorizationSignature", Kind::text, false, 128},
   };
   bool valid = false;
-  if (method == "wireguard.prepareConnection" || method == "openvpn.prepareConnection") {
+  if (method == "wireguard.prepareConnection") {
+    constexpr Field transport[] = {{"stealth", Kind::boolean, false, 0}};
+    valid = reader.ArgumentsWith(protection, transport);
+  } else if (method == "openvpn.prepareConnection") {
     valid = reader.Arguments(protection, std::size(protection));
   } else if (method == "wireguard.prepareAmneziaWgConnection") {
     valid = reader.Arguments(amneziawg_protection, std::size(amneziawg_protection));
@@ -268,7 +297,16 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
   } else if (method == "openvpn.getOrCreateCsr" || method == "openvpn.renewCsr") {
     valid = reader.Arguments(identity, std::size(identity));
   } else if (method == "wireguard.connect") {
-    valid = reader.Arguments(wireguard, std::size(wireguard));
+    constexpr Field device[] = {{"deviceId", Kind::text, false, 128}};
+    valid = reader.ArgumentsWith(wireguard, device);
+  } else if (method == "wireguard.connectStealth") {
+    constexpr Field transport[] = {
+        {"deviceId", Kind::text, true, 128},
+        {"accountId", Kind::text, true, 128},
+        {"clientPublicKey", Kind::text, true, 44},
+        {"stealth", Kind::stealth_parameters, true, 0},
+    };
+    valid = reader.ArgumentsWith(wireguard, transport);
   } else if (method == "openvpn.importAndConnect") {
     valid = reader.Arguments(openvpn, std::size(openvpn));
   } else if (method == "wireguard.reconnect" || method == "openvpn.reconnect") {

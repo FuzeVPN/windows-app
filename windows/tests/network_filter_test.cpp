@@ -1700,6 +1700,110 @@ void AmneziaWgTransport() {
   pending_transport = attempt_transport = established_transport = {};
 }
 
+void StealthTransport() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const wchar_t helper[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-amneziawg.exe";
+  const wchar_t host[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-tunnel.exe";
+  const std::string user = "S-1-5-21-123-456-789-1001";
+  const auto relay4 = From(helper, To("198.51.100.7", 443));
+  const auto relay6 = From(helper, To("2001:db8::7", 8443));
+  const auto direct = To("203.0.113.8", 51820, IPPROTO_UDP);
+  auto loopback = To("127.0.0.1", 43112, IPPROTO_UDP);
+  loopback.loopback = true;
+  auto tunnel = To("203.0.113.53", 53, IPPROTO_UDP);
+  tunnel.luid = kTunnel;
+  pending_transport = attempt_transport = established_transport = {};
+  NetworkProtectionOptions options;
+  options.stealth = true;
+  Check(SetNetworkProtectionUser(user) && !DeclareStealthTransport("198.51.100.7", 0),
+        "a stealth relay needs a nonzero port");
+  for (const char* invalid : {"", "vpn.example.net", "198.51.100.7:443", "198.51.100.7/32",
+                              "0.0.0.0", "127.0.0.1", "169.254.1.1", "224.1.2.3", "::", "::1",
+                              "ff02::1", "fe80::a", "::ffff:c633:6407", "[2001:db8::7]"}) {
+    Check(DeclareStealthTransport("198.51.100.7", 443) &&
+          !DeclareStealthTransport(invalid, 443) && !pending_transport.declared,
+          "a malformed or non-unicast relay cannot leave a previous declaration armed");
+  }
+  auto ipv4 = options;
+  ipv4.ipv4_only = true;
+  Check(DeclareStealthTransport("2001:db8::7", 8443) && !PrepareNetworkProtection(owner, ipv4) &&
+        !pending_transport.declared && sessions.empty(), "IPv4-only protection refuses an IPv6 relay");
+  Check(DeclareStealthTransport("10.16.0.7", 9443) && PrepareNetworkProtection(owner, ipv4) &&
+        PromoteNetworkProtection(owner, kTunnel, ipv4) &&
+        Permitted(From(helper, To("10.16.0.7", 9443))) &&
+        !Permitted(To("10.16.0.7", 9443)) && !Permitted(relay6) && !Permitted(From(host, direct)),
+        "a private IPv4 relay is scoped to the helper and does not widen IPv6 access");
+
+  for (const bool kill_switch : {true, false}) {
+    options.kill_switch = kill_switch;
+    Check(SetNetworkProtectionUser(user) && PrepareNetworkProtection(owner, options) &&
+          !PromoteNetworkProtection(owner, kTunnel, options),
+          "preflight alone cannot promote a stealth tunnel");
+    if (kill_switch)
+      Check(!Permitted(relay4) && !Permitted(relay6) && !Permitted(From(host, direct)) &&
+            !Permitted(From(helper, To("10.16.0.7", 9443))),
+            "preflight does not inherit WireGuard's UDP or a previous helper destination");
+    Check(DeclareStealthTransport("198.51.100.7", 443) && PrepareNetworkProtection(owner, options),
+          "start a stealth attempt");
+    if (kill_switch) {
+      Check(Permitted(relay4) && !Permitted(relay6) && !Permitted(From(host, direct)) &&
+            !Permitted(From(kEngine, direct)) && !Permitted(tunnel) && Permitted(From(host, loopback)),
+            "the prepared tunnel reaches only loopback and the helper reaches only its relay");
+      fail_commit = true;
+      Check(DeclareStealthTransport("2001:db8::7", 8443) && !PrepareNetworkProtection(owner, options) &&
+            Permitted(relay4) && !Permitted(relay6) && !Permitted(From(host, direct)),
+            "a rejected replacement keeps the previous protection and its one pinned relay");
+      fail_commit = false;
+      WithdrawNetworkProtectionEngineEndpoints();
+      Check(!Permitted(relay4) && !Permitted(From(host, direct)) && IsStealthNetworkProtection() &&
+            !PromoteNetworkProtection(owner, kTunnel, options),
+            "a cancelled attempt removes the helper exception without lifting the block");
+    }
+    Check(DeclareStealthTransport("2001:db8::7", 8443) && PrepareNetworkProtection(owner, options) &&
+          PromoteNetworkProtection(owner, kTunnel, options), "try the next relay under the same policy");
+    WithdrawNetworkProtectionEngineEndpoints();
+    Check(IsStealthNetworkProtection() && !IsAmneziaWgNetworkProtection() &&
+          Permitted(relay6) && !Permitted(relay4) &&
+          Permitted(tunnel) && Permitted(From(host, loopback)) && Permitted(From(helper, loopback)) &&
+          !Permitted(From(host, direct)) && !Permitted(From(kEngine, direct)) &&
+          !Permitted(From(helper, To("2001:db8::8", 8443))) &&
+          !Permitted(From(helper, To("2001:db8::7", 443))) &&
+          !Permitted(From(helper, To("2001:db8::7", 8443, IPPROTO_UDP))) &&
+          !Permitted(From(helper, To("2001:db8::7", 8443, IPPROTO_TCP, true))) &&
+          !Permitted(From(kEngine, To("2001:db8::7", 8443))) && !Permitted(To("2001:db8::7", 8443)),
+          "the sole external transport exception matches helper, TCP, outbound, IP and port");
+    Check(!ApplyNetworkProtectionEngineEndpoints(owner, {"203.0.113.8:51820"}) &&
+          Permitted(relay6) && !Permitted(From(host, direct)),
+          "an ordinary WireGuard endpoint update cannot replace the stealth relay");
+    if (kill_switch) {
+      Check(PersistedIntent().wireguard && !PersistedIntent().amneziawg && PersistedIntent().established,
+            "the durable owner is WireGuard");
+      SimulateCrash();
+      std::string restored;
+      Check(RestoreNetworkProtection(&restored) && restored == user && !IsStealthNetworkProtection() &&
+            !Permitted(relay6) && !Permitted(tunnel) && !Permitted(From(host, direct)),
+            "after a crash the block survives without the relay or the tunnel permit");
+    } else {
+      Check(!AnyPersistentFilter(), "a stealth connection without kill switch is fully dynamic");
+    }
+    Check(DeclareNetworkProtectionEngineEndpoints(owner, {"203.0.113.8:51820"}) &&
+          PrepareNetworkProtection(owner, {}) && Permitted(From(host, direct)) && !Permitted(relay6),
+          "switching to plain WireGuard replaces the helper permit with the direct endpoint");
+    Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty(),
+          "disconnect releases the stealth fixture");
+  }
+  auto split = SplitOptions(true, "exclude", {"203.0.113.0/28"}, false);
+  split.stealth = true;
+  Check(DeclareStealthTransport("198.51.100.7", 443) && PrepareNetworkProtection(owner, split) &&
+        PromoteNetworkProtection(owner, kTunnel, split) && Permitted(relay4) &&
+        Permitted(To("203.0.113.3", 443)) && !Permitted(To("203.0.113.3", 53, IPPROTO_UDP)) &&
+        !Permitted(To("203.0.113.17", 443)) && !Permitted(To("198.51.100.7", 443)),
+        "stealth preserves split exceptions and DNS protection without opening the relay to other apps");
+  Check(DisableNetworkProtection(owner) && !attempt_transport.declared &&
+        sessions.empty() && active_filters.empty(), "disconnect forgets the stealth relay");
+  pending_transport = attempt_transport = established_transport = {};
+}
+
 // W-EnginePermit: the VPN transport exception admits only the endpoints of the
 // connection being established or kept, updated with the other runtime
 // exceptions; bootstrap DNS stays apart.
@@ -2546,6 +2650,7 @@ int wmain(int argc, wchar_t** argv) {
   HostInternalServices();
   EngineTransport(argv[1]);
   AmneziaWgTransport();
+  StealthTransport();
   std::cout << "Production network filter construction tests passed (no packets or WFP changes)\n";
   return EXIT_SUCCESS;
 }

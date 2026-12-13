@@ -285,7 +285,7 @@ void main() {
       await controller.setLanguage(AppLanguage.english);
       expect(controller.language, AppLanguage.system);
       await controller.setProtocolPreference(VpnProtocolPreference.openVpn);
-      expect(controller.protocolPreference, VpnProtocolPreference.wireGuard);
+      expect(controller.protocolPreference, VpnProtocolPreference.automatic);
       await controller.selectLocation(fixture.frankfurt2);
       expect(controller.selectedLocation, fixture.frankfurt1);
       expect(controller.experienceSettingsError, isNotNull);

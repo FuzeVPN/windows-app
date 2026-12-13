@@ -299,7 +299,7 @@
   "Réglages": "Innstillinger",
   "Résultats du diagnostic": "Diagnostikkresultater",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Resultater, versjoner og teknisk tidslinje knyttet til kontoen din. Oppbevaring på serveren: 30 dager. Ingen rålogger, hemmeligheter eller nettleserhistorikk.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Gjenoppretter samme protokoll etter dvalemodus eller nettverksbytte.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Gjenoppretter VPN-tilkoblingen når datamaskinen vekkes eller nettverket endres.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Angi en gyldig IP-adresse eller et gyldig CIDR-område.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Angi en gyldig IP-adresse, et gyldig CIDR-område eller et gyldig domenenavn.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Kobler automatisk til den sist brukte lokasjonen.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows bekreftet ikke de nødvendige tillatelsene. Kontakt kundestøtte for å kontrollere tillatelsene.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows kunne ikke konfigurere DNS for OpenVPN-tunnelen.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows kunne ikke fullføre nettverkskonfigurasjonen for OpenVPN-tunnelen.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard prioriteres. OpenVPN prøves én gang hvis WireGuard ikke kan starte.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN prøver først WireGuard, deretter AmneziaWG og til slutt skjult modus på samme server, avhengig av hva som er tilgjengelig. OpenVPN må fortsatt velges manuelt.",
   "{count} serveurs": "{count} servere",
   "{count} villes": "{count} byer",
   "À vérifier": "Må kontrolleres",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Kun IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blokkerer IPv6 mens VPN-et er aktivt.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-server eller -DNS er utilgjengelig.",
-  "Réglage IPv4 illisible.": "IPv4-innstillingen kan ikke leses."
+  "Réglage IPv4 illisible.": "IPv4-innstillingen kan ikke leses.",
+  "Furtif": "Skjult",
+  "Le mode furtif est indisponible.": "Skjult modus er ikke tilgjengelig.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Oppdater FuzeVPN for å bruke skjult modus.",
+  "La connexion en mode furtif a échoué.": "Tilkoblingen i skjult modus mislyktes.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "I skjult modus bruker WireGuard en TCP-tilkobling.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "På dette nettverket prøves den siste protokollen som fungerte, først i opptil 24 timer."
 }

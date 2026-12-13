@@ -30,14 +30,23 @@ class _LocationsPageState extends State<_LocationsPage> {
   String? _countryCode;
   String? _city;
 
+  List<Location> get _offeredLocations {
+    final controller = widget.controller;
+    if (controller.apiReachable) return controller.orderedLocations;
+    // A previous catalogue may still be in memory. Only the selected
+    // activation can be reused without contacting the service.
+    final cached = controller.selectedLocation;
+    return cached != null && controller.canResumeOffline ? [cached] : const [];
+  }
+
   @override
   void didUpdateWidget(covariant _LocationsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     // A refreshed catalogue may remove the last available server in a city
     // or country. Return to the closest remaining level, never a stale row.
-    final country = buildLocationDirectory(
-      widget.controller.locations,
-    ).where((group) => group.countryCode == _countryCode).firstOrNull;
+    final country = buildLocationDirectory(_offeredLocations)
+        .where((group) => group.countryCode == _countryCode)
+        .firstOrNull;
     if (country == null) {
       _countryCode = null;
       _city = null;
@@ -168,7 +177,15 @@ class _LocationsPageState extends State<_LocationsPage> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final ordered = controller.orderedLocations;
+    final ordered = _offeredLocations;
+    final noCompatibleLocation = _NoticeCard(
+      icon: Icons.tune_outlined,
+      title: 'Protocole VPN',
+      message:
+          'Aucun emplacement compatible n’est disponible pour ce protocole.',
+      actionLabel: 'Réglages',
+      onAction: widget.onChooseProtocol,
+    );
     final countries = [...buildLocationDirectory(ordered)]
       ..sort(
         (a, b) => _countryName(
@@ -307,7 +324,7 @@ class _LocationsPageState extends State<_LocationsPage> {
                 child: CircularProgressIndicator(),
               ),
             )
-          : !controller.apiReachable
+          : !controller.apiReachable && ordered.isEmpty
           ? _NoticeCard(
               icon: Icons.cloud_off_outlined,
               title: 'Service indisponible',
@@ -316,24 +333,20 @@ class _LocationsPageState extends State<_LocationsPage> {
               actionLabel: 'Réessayer',
               onAction: controller.refreshLocations,
             )
-          : controller.locations.isEmpty
+          : ordered.isEmpty && controller.locations.isEmpty
           ? const _NoticeCard(
               icon: Icons.public_off_outlined,
               title: 'Aucun emplacement disponible',
               message:
                   'Revenez dans quelques instants ou contactez l’assistance.',
             )
+          : ordered.isEmpty
+          ? noCompatibleLocation
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (controller.preferredLocation(ordered) == null) ...[
-                  _NoticeCard(
-                    icon: Icons.tune_outlined,
-                    title: 'Protocole VPN',
-                    message: 'Aucun emplacement compatible n’est disponible pour ce protocole.',
-                    actionLabel: 'Réglages',
-                    onAction: widget.onChooseProtocol,
-                  ),
+                  noCompatibleLocation,
                   const SizedBox(height: 12),
                 ],
                 Container(

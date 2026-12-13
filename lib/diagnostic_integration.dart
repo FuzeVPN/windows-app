@@ -722,7 +722,7 @@ extension AppDiagnostics on AppController {
   String get _diagnosticProtocol =>
       switch (activeProtocol ?? _retainedProtectionProtocol ?? vpnProtocol) {
         VpnProtocol.openVpn => 'openvpn',
-        VpnProtocol.wireGuard => 'wireguard',
+        VpnProtocol.wireGuard || VpnProtocol.stealth => 'wireguard',
         // The v1 vocabulary cannot identify AmneziaWG. Its broker is shared.
         VpnProtocol.amneziaWg => 'unknown',
       };

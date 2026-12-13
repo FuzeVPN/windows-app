@@ -19,13 +19,15 @@ enum VpnStatus {
 enum VpnProtocol {
   wireGuard,
   openVpn,
-  amneziaWg;
+  amneziaWg,
+  stealth;
 
-  // AmneziaWG shares WireGuard's broker and WFP ownership channel.
-  VpnProtocol get nativeOwner => this == amneziaWg ? wireGuard : this;
+  VpnProtocol get nativeOwner => this == openVpn ? openVpn : wireGuard;
+
+  bool get usesWireGuardActivation => this == wireGuard || this == stealth;
 
   String get diagnosticArea => switch (this) {
-    wireGuard => 'wireguard',
+    wireGuard || stealth => 'wireguard',
     openVpn => 'openvpn',
     amneziaWg => 'amneziawg',
   };
@@ -99,7 +101,7 @@ extension IpFamilyApiValue on IpFamily {
 
 /// User preference. `automatic` is resolved locally to a concrete protocol
 /// before any API or native tunnel call is made.
-enum VpnProtocolPreference { automatic, wireGuard, openVpn, amneziaWg }
+enum VpnProtocolPreference { automatic, wireGuard, openVpn, amneziaWg, stealth }
 
 enum LocationMigrationStatus { draining, activating, ready, blocked }
 

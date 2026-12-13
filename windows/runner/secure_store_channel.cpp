@@ -96,6 +96,7 @@ bool IsAllowedKey(const std::string& key) {
          key == "pending_session_revocations" ||
          key == "selected_location" ||
          key == "theme_mode" || key == "vpn_protocol" ||
+         key == "automatic_network_memory" ||
          key == "app_language" || key == "kill_switch" ||
          key == "dns_protection" || key == "ipv6_protection" ||
          key == "automatic_reconnect" || key == "security_settings" ||
@@ -104,7 +105,7 @@ bool IsAllowedKey(const std::string& key) {
          key == "auto_connect_on_launch" ||
          key == "windows_notifications" ||
          key == "favorite_locations" || key == "recent_locations" ||
-         key == "current_device_id" ||
+         key == "current_device_id" || key == "stealth_cache" ||
          key == "location_migration_id" ||
          key == "location_migration_device_id" ||
          key == "location_migration_target_location_id" ||

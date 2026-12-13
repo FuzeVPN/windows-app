@@ -557,6 +557,7 @@ void main() {
       final controller =
           _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
             ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
             ..vpnProtocol = VpnProtocol.openVpn;
 
       final preparation = await controller.prepareLocationChange(frankfurt2);

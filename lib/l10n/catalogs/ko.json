@@ -299,7 +299,7 @@
   "Réglages": "설정",
   "Résultats du diagnostic": "진단 결과",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "계정과 관련된 결과, 버전 및 기술 시간 순서입니다. 서버 보관 기간: 30일. 원시 로그, 비밀 정보 또는 검색 기록은 저장하지 않습니다.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "절전 모드 해제 또는 네트워크 변경 후에도 같은 프로토콜을 복원합니다.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "절전 모드 해제 또는 네트워크 변경 후 VPN에 다시 연결합니다.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "올바른 IP 주소 또는 CIDR 범위를 입력하세요.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "올바른 IP 주소, CIDR 범위 또는 도메인 이름을 입력하세요.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "마지막으로 사용한 위치에 자동으로 연결합니다.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows가 필요한 권한을 확인하지 못했습니다. 지원팀에 문의하여 권한을 확인하세요.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows가 OpenVPN 터널의 DNS를 구성하지 못했습니다.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows가 OpenVPN 터널의 네트워크 구성을 완료하지 못했습니다.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard가 우선 사용됩니다. WireGuard를 시작할 수 없을 때만 OpenVPN을 한 번 시도합니다.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN은 같은 서버에서 WireGuard, AmneziaWG, 스텔스 모드 순으로 사용 가능한 방식을 시도합니다. OpenVPN은 직접 선택해야 합니다.",
   "{count} serveurs": "서버 {count}개",
   "{count} villes": "도시 {count}개",
   "À vérifier": "확인 필요",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4만 사용",
   "Bloque l’IPv6 pendant le VPN.": "VPN 사용 중에 IPv6를 차단합니다.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 서버 또는 DNS를 사용할 수 없습니다.",
-  "Réglage IPv4 illisible.": "IPv4 설정을 읽을 수 없습니다."
+  "Réglage IPv4 illisible.": "IPv4 설정을 읽을 수 없습니다.",
+  "Furtif": "스텔스",
+  "Le mode furtif est indisponible.": "스텔스 모드를 사용할 수 없습니다.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "스텔스 모드를 사용하려면 FuzeVPN을 업데이트하세요.",
+  "La connexion en mode furtif a échoué.": "스텔스 모드에서 연결에 실패했습니다.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "스텔스 모드에서는 WireGuard가 TCP 연결을 사용합니다.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "이 네트워크에서는 최대 24시간 동안 마지막으로 연결에 성공한 프로토콜을 먼저 시도합니다."
 }

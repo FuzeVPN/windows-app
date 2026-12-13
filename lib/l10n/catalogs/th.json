@@ -299,7 +299,7 @@
   "Réglages": "การตั้งค่า",
   "Résultats du diagnostic": "ผลการวินิจฉัย",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "ผลลัพธ์ เวอร์ชัน และลำดับเวลาทางเทคนิคที่เกี่ยวข้องกับบัญชีของคุณ เก็บไว้บนเซิร์ฟเวอร์: 30 วัน ไม่มีบันทึกดิบ ข้อมูลลับ หรือประวัติการท่องเว็บ",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "คืนค่าโปรโตคอลเดิมหลังปลุกจากโหมดสลีปหรือเปลี่ยนเครือข่าย",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "เชื่อมต่อ VPN อีกครั้งหลังปลุกจากโหมดสลีปหรือเปลี่ยนเครือข่าย",
   "Saisissez une adresse IP ou une plage CIDR valide.": "ป้อนที่อยู่ IP หรือช่วง CIDR ที่ถูกต้อง",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "ป้อนที่อยู่ IP ช่วง CIDR หรือชื่อโดเมนที่ถูกต้อง",
   "Se connecte automatiquement au dernier emplacement utilisé.": "เชื่อมต่อกับตำแหน่งที่ใช้ล่าสุดโดยอัตโนมัติ",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows ไม่ได้ยืนยันสิทธิ์ที่จำเป็น ติดต่อฝ่ายสนับสนุนเพื่อตรวจสอบสิทธิ์",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows ไม่สามารถกำหนดค่า DNS ของอุโมงค์ OpenVPN ได้",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows ไม่สามารถกำหนดค่าการเชื่อมต่อเครือข่ายของอุโมงค์ OpenVPN ให้เสร็จสิ้นได้",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard มีลำดับความสำคัญ หากเริ่ม WireGuard ไม่ได้ จะลอง OpenVPN เพียงครั้งเดียว",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN จะลองใช้ WireGuard ตามด้วย AmneziaWG แล้วจึงลองโหมดพรางตัวบนเซิร์ฟเวอร์เดียวกัน โดยจะลองเฉพาะตัวเลือกที่พร้อมใช้งาน ส่วน OpenVPN ต้องเลือกเองเท่านั้น",
   "{count} serveurs": "{count} เซิร์ฟเวอร์",
   "{count} villes": "{count} เมือง",
   "À vérifier": "ต้องตรวจสอบ",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 เท่านั้น",
   "Bloque l’IPv6 pendant le VPN.": "บล็อก IPv6 ขณะเปิดใช้งาน VPN",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: เซิร์ฟเวอร์หรือ DNS แบบ IPv4 ไม่พร้อมใช้งาน",
-  "Réglage IPv4 illisible.": "อ่านการตั้งค่า IPv4 ไม่ได้"
+  "Réglage IPv4 illisible.": "อ่านการตั้งค่า IPv4 ไม่ได้",
+  "Furtif": "พรางตัว",
+  "Le mode furtif est indisponible.": "โหมดพรางตัวไม่พร้อมใช้งาน",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "อัปเดต FuzeVPN เพื่อใช้โหมดพรางตัว",
+  "La connexion en mode furtif a échoué.": "เชื่อมต่อในโหมดพรางตัวไม่สำเร็จ",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "ในโหมดพรางตัว WireGuard จะใช้การเชื่อมต่อ TCP",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ในเครือข่ายนี้ ระบบจะลองใช้โปรโตคอลล่าสุดที่ใช้งานได้ก่อนเป็นเวลาสูงสุด 24 ชั่วโมง"
 }

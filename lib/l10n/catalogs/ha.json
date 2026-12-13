@@ -299,7 +299,7 @@
   "Réglages": "Saituna",
   "Résultats du diagnostic": "Sakamakon binciken matsala",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Sakamako, sigogi da jerin lokutan fasaha masu alaƙa da asusunka. Ana adana su a sabar na kwanaki 30. Babu ɗanyen bayanan aiki, sirri ko tarihin bincike.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Yana dawo da ƙa'ida ɗaya bayan farkawa ko canjin hanyar sadarwa.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Yana dawo da haɗin VPN bayan kwamfuta ta farka ko an canja hanyar sadarwa.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Shigar da ingantaccen adireshin IP ko zangon CIDR.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Shigar da ingantaccen adireshin IP, zangon CIDR ko sunan yanki.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Yana haɗawa ta atomatik zuwa wurin da aka yi amfani da shi na ƙarshe.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows bai tabbatar da izinin da ake buƙata ba. Tuntuɓi tallafi don duba su.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows ya kasa saita DNS don ramin OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows ya kasa kammala saitin hanyar sadarwa don ramin OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "An fi son WireGuard. Ana gwada OpenVPN sau ɗaya kawai idan WireGuard ya kasa farawa.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "A kan sabar ɗaya, FuzeVPN yana gwada WireGuard da farko, sai AmneziaWG, sannan yanayin ɓoye, gwargwadon abin da ake da shi. Sai ka zaɓi OpenVPN da kanka.",
   "{count} serveurs": "Sabobin {count}",
   "{count} villes": "Birane {count}",
   "À vérifier": "Yana buƙatar kulawa",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 kawai",
   "Bloque l’IPv6 pendant le VPN.": "Yana toshe IPv6 yayin da VPN ke aiki.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Babu uwar garken IPv4 ko DNS.",
-  "Réglage IPv4 illisible.": "Ba a iya karanta saitin IPv4."
+  "Réglage IPv4 illisible.": "Ba a iya karanta saitin IPv4.",
+  "Furtif": "Ɓoye",
+  "Le mode furtif est indisponible.": "Yanayin ɓoye ba ya samuwa.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Sabunta FuzeVPN don amfani da yanayin ɓoye.",
+  "La connexion en mode furtif a échoué.": "Haɗi a yanayin ɓoye ya gaza.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "A yanayin ɓoye, WireGuard yana amfani da haɗin TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "A wannan hanyar sadarwa, ana fara gwada ƙa’idar haɗi da ta yi aiki a ƙarshe har na tsawon sa’o’i 24."
 }

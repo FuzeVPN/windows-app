@@ -299,7 +299,7 @@
   "Réglages": "Ayarlar",
   "Résultats du diagnostic": "Tanılama sonuçları",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Hesabınızla ilişkili sonuçlar, sürümler ve teknik zaman çizelgesi. Sunucuda saklama süresi: 30 gün. Ham günlük, gizli bilgi veya gezinme geçmişi tutulmaz.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Uyku modundan çıkıldığında veya ağ değiştiğinde aynı protokolü yeniden kurar.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Uyku modundan çıkıldığında veya ağ değiştiğinde VPN bağlantısını yeniden kurar.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Geçerli bir IP adresi veya CIDR aralığı girin.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Geçerli bir IP adresi, CIDR aralığı veya alan adı girin.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Son kullanılan konuma otomatik olarak bağlanır.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows gerekli izinleri doğrulamadı. İzinleri kontrol etmek için destek ekibiyle iletişime geçin.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows, OpenVPN tünelinin DNS’ini yapılandıramadı.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows, OpenVPN tünelinin ağ yapılandırmasını tamamlayamadı.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard önceliklidir. WireGuard başlatılamazsa OpenVPN yalnızca bir kez denenir.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN, aynı sunucuda kullanılabilirlik durumuna göre önce WireGuard’ı, ardından AmneziaWG’yi ve son olarak gizli modu dener. OpenVPN yalnızca elle seçilebilir.",
   "{count} serveurs": "{count} sunucu",
   "{count} villes": "{count} şehir",
   "À vérifier": "Kontrol edilmeli",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Yalnızca IPv4",
   "Bloque l’IPv6 pendant le VPN.": "VPN etkinken IPv6’yı engeller.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 sunucusu veya DNS kullanılamıyor.",
-  "Réglage IPv4 illisible.": "IPv4 ayarı okunamıyor."
+  "Réglage IPv4 illisible.": "IPv4 ayarı okunamıyor.",
+  "Furtif": "Gizli",
+  "Le mode furtif est indisponible.": "Gizli mod kullanılamıyor.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Gizli modu kullanmak için FuzeVPN’i güncelleyin.",
+  "La connexion en mode furtif a échoué.": "Gizli modda bağlantı kurulamadı.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Gizli modda WireGuard bir TCP bağlantısı kullanır.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Bu ağda en fazla 24 saat boyunca ilk olarak en son çalışan protokol denenir."
 }

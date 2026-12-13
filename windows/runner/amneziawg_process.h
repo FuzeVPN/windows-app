@@ -29,9 +29,11 @@ inline bool ParseNumber(std::string_view text, std::uint64_t* value) {
 }
 
 enum class EngineError { none, configuration, adapter_create, adapter_config, outer_route, engine };
+enum class Mode { amneziawg, stealth };
 
 struct State {
   std::uint64_t luid = 0;
+  std::uint16_t local_port = 0;
   fuzevpn::WireGuardPeerStats initial_stats;
   fuzevpn::WireGuardPeerStats stats;
   std::uint64_t observed_at = 0;
@@ -39,6 +41,23 @@ struct State {
   bool failed = false;
   EngineError error = EngineError::none;
 };
+
+// Unlike the AmneziaWG engine, Xray owns no adapter and cannot attest a
+// handshake. READY only identifies its loopback UDP listener.
+inline bool ReadStealthRecord(std::string_view line, State* state) {
+  if (state->failed) return false;
+  if (line == "ERROR invalid_config" || line == "ERROR network") {
+    state->error = line == "ERROR invalid_config" ? EngineError::configuration
+                                                  : EngineError::outer_route;
+    state->failed = true;
+    return true;
+  }
+  std::uint64_t port = 0;
+  if (state->local_port || !line.starts_with("READY ") ||
+      !ParseNumber(line.substr(6), &port) || !port || port > 65535) return false;
+  state->local_port = static_cast<std::uint16_t>(port);
+  return true;
+}
 
 inline bool ReadEngineRecord(std::string_view line, State* state) {
   if (state->failed) return false;
@@ -136,7 +155,8 @@ class Process final {
     }
   }
 
-  bool Start(const std::filesystem::path& executable, std::string_view configuration) {
+  bool Start(const std::filesystem::path& executable, std::string_view configuration,
+             Mode mode = Mode::amneziawg) {
     if (process_.Get() || configuration.empty() || configuration.size() > 2048) return false;
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
     Handle input;
@@ -160,7 +180,8 @@ class Process final {
     startup.StartupInfo.hStdError = errors.Get();
     startup.lpAttributeList = attributes.value;
     PROCESS_INFORMATION process{};
-    std::wstring command = L"\"" + executable.wstring() + L"\" --fuzevpn-amneziawg-tunnel";
+    std::wstring command = L"\"" + executable.wstring() + L"\" " +
+        (mode == Mode::stealth ? L"--fuzevpn-stealth-tunnel" : L"--fuzevpn-amneziawg-tunnel");
     if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
                         CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
                         nullptr, executable.parent_path().c_str(), &startup.StartupInfo,
@@ -171,7 +192,7 @@ class Process final {
     output.Reset();
     if (!job_.AssignSuspended(process_.Get(), nullptr) ||
         ResumeThread(primary_thread.Get()) == static_cast<DWORD>(-1)) return false;
-    reader_ = std::thread([this] { ReadOutput(); });
+    reader_ = std::thread([this, mode] { ReadOutput(mode); });
     const auto prefix = "CONFIG " + std::to_string(configuration.size()) + "\n";
     return Write(prefix) && Write(configuration);
   }
@@ -211,7 +232,8 @@ class Process final {
                      &written, nullptr) && written == bytes.size();
   }
 
-  void ReadOutput() noexcept {
+  void ReadOutput(Mode mode) noexcept {
+    const auto read_record = mode == Mode::stealth ? ReadStealthRecord : ReadEngineRecord;
     char buffer[256];
     char line[128];
     size_t length = 0;
@@ -223,7 +245,7 @@ class Process final {
           continue;
         }
         std::lock_guard<std::mutex> lock(mutex_);
-        if (buffer[i] != '\n' || !ReadEngineRecord({line, length}, &state_) || state_.failed) {
+        if (buffer[i] != '\n' || !read_record({line, length}, &state_) || state_.failed) {
           state_.failed = true;
           return;
         }
