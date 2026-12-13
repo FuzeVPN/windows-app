@@ -165,9 +165,17 @@ void main() {
       );
     });
 
-    test('retains compatible OpenVPN selection in automatic mode', () {
+    test('an OpenVPN-only server is manual even if previously selected', () {
       expect(
         _choose([wireGuard, openVpn], selected: openVpn.id),
+        same(wireGuard),
+      );
+      expect(
+        _choose(
+          [wireGuard, openVpn],
+          selected: openVpn.id,
+          preference: VpnProtocolPreference.openVpn,
+        ),
         same(openVpn),
       );
     });
@@ -199,8 +207,8 @@ void main() {
       expect(_choose([openVpn, wireGuard]), same(wireGuard));
     });
 
-    test('automatic permits available OpenVPN when no WireGuard exists', () {
-      expect(_choose([unsupported, openVpn]), same(openVpn));
+    test('automatic excludes OpenVPN even without another candidate', () {
+      expect(_choose([unsupported, openVpn]), isNull);
     });
 
     test('automatic does not choose OpenVPN without its runtime', () {
@@ -266,7 +274,7 @@ void main() {
       expect(_choose([unsupported]), isNull);
     });
 
-    test('AmneziaWG requires an explicit compatible selection', () {
+    test('an AmneziaWG-only node requires explicit selection', () {
       final amneziaWg = _location('awg', protocols: {VpnProtocol.amneziaWg});
       expect(
         _choose(

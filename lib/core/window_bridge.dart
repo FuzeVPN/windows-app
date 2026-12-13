@@ -89,6 +89,19 @@ class WindowBridge {
   // A missing native version must not label a new device as an old release.
   static const fallbackDeviceName = 'FuzeVPN -- Windows';
 
+  /// Opaque identifier of the physical route, independent of the VPN adapter.
+  /// Missing or ambiguous network identity always restarts automatic selection.
+  Future<String?> physicalNetworkId() async {
+    if (!Platform.isWindows) return null;
+    try {
+      return await _channel
+          .invokeMethod<String>('physicalNetworkId')
+          .timeout(const Duration(seconds: 1));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String> deviceName() async {
     if (!Platform.isWindows) return fallbackDeviceName;
     try {

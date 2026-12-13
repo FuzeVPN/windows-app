@@ -3,8 +3,8 @@
 [English](README.md) · [Versions](https://github.com/FuzeVPN/windows-app/releases) · [Site](https://fuzevpn.com)
 
 FuzeVPN est un client VPN pour Windows 10 et 11 sur x64 et ARM64. Les sources
-actuelles prennent en charge WireGuard, OpenVPN et AmneziaWG. Les versions
-installée et portable proposent une interface en 70 langues.
+actuelles prennent en charge WireGuard, AmneziaWG, OpenVPN et le mode furtif.
+Les versions installée et portable proposent une interface en 70 langues.
 La connexion au service FuzeVPN nécessite un compte FuzeVPN et un abonnement
 éligible. La publication de ce client n'inclut pas le serveur du service.
 
@@ -14,6 +14,24 @@ privilégiées passent par un service Windows distinct ou un auxiliaire portable
 élevé. L'application propose notamment les protections réseau, la reconnexion
 automatique, le choix des serveurs, la gestion des appareils et des rapports de
 diagnostic facultatifs.
+
+## Choisir un protocole
+
+Dans **Réglages → Connexion → Protocole VPN**, les choix proposés selon leur
+disponibilité sont **Automatique** (par défaut), **WireGuard**, **AmneziaWG**,
+**OpenVPN** et **Furtif**. Le mode automatique essaie WireGuard direct, puis
+AmneziaWG, puis Furtif. Il s’arrête à la première connexion qui fonctionne
+et conserve le serveur choisi. OpenVPN se sélectionne manuellement.
+
+Sur le même réseau et le même serveur, le mode automatique essaie en premier
+le dernier protocole qui a fonctionné, pendant 24 h au maximum. Il repart de
+WireGuard dès que vous changez de réseau ou de serveur.
+Choisir **Furtif** limite les essais à WireGuard sur TCP, en repartant
+toujours de la première entrée fournie par FuzeVPN. L’application prépare
+les deux profils VPN et les entrées furtives dès que l’API est joignable.
+Un seul appareil est décompté du quota. Si le profil AmneziaWG verrouille
+l’emplacement, vous pouvez retirer ce profil dans **Appareils** avant de
+changer de serveur.
 
 ## Télécharger
 
@@ -42,7 +60,7 @@ Consultez le [suivi des corrections et des tests](docs/audit-1.4.6-remediation.m
 et la [liste des versions prises en charge](SECURITY.md#supported-versions).
 
 Les sources actuelles incluent aussi le tunnel fractionné par domaine pour
-WireGuard et OpenVPN, et le mode **IPv4 uniquement** pour les trois protocoles
+WireGuard et OpenVPN, et le réglage **IPv4 uniquement** pour tous les modes
 Windows. Sur un emplacement proposant AmneziaWG, le client peut passer
 d’AmneziaWG à WireGuard et revenir sur le même appareil, en conservant sa place
 dans le quota. Voir la [protection réseau](docs/network-protection-recovery.md)

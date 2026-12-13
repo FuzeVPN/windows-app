@@ -3,8 +3,8 @@
 [Français](README.fr.md) · [Releases](https://github.com/FuzeVPN/windows-app/releases) · [Website](https://fuzevpn.com)
 
 FuzeVPN is a VPN client for Windows 10 and 11 on x64 and ARM64. The current
-source supports WireGuard, OpenVPN and AmneziaWG. Both the installed and
-portable versions offer an interface in 70 languages. Connecting
+source supports WireGuard, AmneziaWG, OpenVPN and Stealth mode. Both the
+installed and portable versions offer an interface in 70 languages. Connecting
 to the FuzeVPN service requires a FuzeVPN account and an eligible subscription.
 Publishing this client does not include the service backend.
 
@@ -13,6 +13,23 @@ runs as a regular user; privileged network operations use a separate Windows
 service or an elevated portable helper. Features include network protection,
 automatic reconnection, server selection, device management and optional
 diagnostic reports.
+
+## Choosing a protocol
+
+**Settings → Connection → VPN protocol** lists **Automatic** (the default),
+**WireGuard**, **AmneziaWG**, **OpenVPN** and **Stealth** when available.
+Automatic tries direct WireGuard, then AmneziaWG, then Stealth. It stops at
+the first working connection and keeps your selected server. OpenVPN
+requires manual selection.
+
+On the same network and server, Automatic tries the last working protocol
+first for up to 24 hours. It starts with WireGuard again when you change
+networks or servers. Selecting Stealth directly
+tries only WireGuard over TCP, starting with the first entry supplied by
+FuzeVPN each time. The client prepares both VPN profiles and the Stealth
+entries while the API is reachable. They share one device slot. If an
+AmneziaWG profile locks the device to a server, you can remove that profile
+under **Devices** before changing servers.
 
 ## Downloads
 
@@ -38,7 +55,7 @@ See the [functional review and regression tests](docs/audit-1.4.6-remediation.md
 and [supported releases](SECURITY.md#supported-versions).
 
 The current source also includes domain-based split tunnelling for WireGuard
-and OpenVPN, and an **IPv4 only** setting for all three Windows VPN protocols.
+and OpenVPN, and an **IPv4 only** setting for all Windows VPN modes.
 On a location offering AmneziaWG, the client can switch between AmneziaWG and
 WireGuard on the same device without using another device slot. See
 [network protection](docs/network-protection-recovery.md) and

@@ -436,7 +436,7 @@ void main() {
     }
   });
 
-  testWidgets('choisit WireGuard par défaut et prépare OpenVPN', (
+  testWidgets('choisit Automatique par défaut et permet OpenVPN en manuel', (
     tester,
   ) async {
     final controller = TestController()
@@ -445,7 +445,8 @@ void main() {
     await pumpApp(tester, controller);
 
     expect(controller.vpnProtocol, VpnProtocol.wireGuard);
-    expect(controller.protocolPreference, VpnProtocolPreference.wireGuard);
+    expect(controller.protocolPreference, VpnProtocolPreference.automatic);
+    expect(find.text('Protocole VPN : Automatique'), findsOneWidget);
     await tester.tap(find.byTooltip('Réglages'));
     await tester.pumpAndSettle();
     await tester.tap(
@@ -463,7 +464,15 @@ void main() {
     await tester.tap(find.text('Automatique'));
     await tester.pump();
     expect(controller.protocolPreference, VpnProtocolPreference.automatic);
-    expect(find.textContaining('WireGuard est prioritaire'), findsOneWidget);
+    expect(
+      find.textContaining('WireGuard, puis AmneziaWG, puis le mode furtif'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('OpenVPN reste un choix manuel.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('24 heures au maximum.'), findsOneWidget);
   });
 
   testWidgets('active les protections réseau et le mode IPv4 uniquement', (

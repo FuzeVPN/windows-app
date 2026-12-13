@@ -271,7 +271,8 @@ class _AppShellState extends State<AppShell> {
         onAction:
             controller.isVerifyingSavedSession ||
                 controller.runtimeVerificationPending ||
-                controller.requiresExplicitDisconnect ||
+                (controller.requiresExplicitDisconnect &&
+                    controller.vpnStatus != VpnStatus.connected) ||
                 controller.isConnectionBusy
             ? null
             : controller.retrySavedSessionVerification,
@@ -1607,7 +1608,11 @@ Future<void> _requestConnection(
     return;
   }
   if (controller.savedSessionVerificationPending) {
-    await controller.retrySavedSessionVerification();
+    if (controller.canResumeOffline) {
+      await controller.quickConnect();
+    } else {
+      await controller.retrySavedSessionVerification();
+    }
     return;
   }
   if (controller.profile == null) {

@@ -12,6 +12,7 @@ import 'diagnostic_log.dart';
 import 'diagnostics_models.dart';
 import 'dns_filter.dart';
 import 'models.dart';
+import 'stealth_models.dart';
 import 'wireguard_bridge.dart';
 import 'windows_update_models.dart';
 import 'windows_tls_trust.dart';
@@ -820,6 +821,41 @@ class ApiClient {
         .toList();
   }
 
+  Future<StealthAvailability> getStealth(String token) async {
+    final response = await _request('GET', '/v1/me/stealth', token: token);
+    return _readProfileObject(
+      response,
+      statuses: const {HttpStatus.ok},
+      errorCode: 'invalid_stealth_availability',
+      decode: StealthAvailability.fromJson,
+    );
+  }
+
+  Future<StealthGrant> requestStealth(
+    String token, {
+    required String deviceId,
+    required String engineVersion,
+  }) async {
+    if (!validStealthRequest(deviceId, engineVersion)) {
+      throw const ApiException(
+        statusCode: HttpStatus.badRequest,
+        errorCode: 'invalid_stealth_request',
+      );
+    }
+    final response = await _request(
+      'POST',
+      '/v1/devices/${Uri.encodeComponent(deviceId)}/stealth',
+      token: token,
+      body: {'transports': stealthTransports, 'engine_version': engineVersion},
+    );
+    return _readProfileObject(
+      response,
+      statuses: const {HttpStatus.ok},
+      errorCode: 'invalid_stealth_grant',
+      decode: (body) => StealthGrant.fromJson(body, expectedDeviceId: deviceId),
+    );
+  }
+
   Future<AmneziaWgProfile> createAmneziaWgDevice({
     required String token,
     required String name,
@@ -916,7 +952,7 @@ class ApiClient {
     await _readResponseBody(response);
     if (response.statusCode != HttpStatus.noContent ||
         !_hasNoStore(response.headers.value(HttpHeaders.cacheControlHeader))) {
-      throw _amneziaWgResponseError(response, 'invalid_amneziawg_profile');
+      throw _invalidProfileResponse(response, 'invalid_amneziawg_profile');
     }
   }
 
@@ -929,55 +965,51 @@ class ApiClient {
     required String? expectedLocationId,
     bool enrolling = false,
   }) async {
-    const errorCode = 'invalid_amneziawg_profile';
-    final body = await _readAmneziaWgObject(
+    return _readProfileObject(
       response,
       statuses: enrolling
           ? const {HttpStatus.ok, HttpStatus.created, HttpStatus.accepted}
           : const {HttpStatus.ok},
-      errorCode: errorCode,
-    );
-    try {
-      final retryAfter = ApiException._retryAfter(
-        response.headers.value(HttpHeaders.retryAfterHeader),
-        now: _retryAfterClock(),
-      );
-      final profile = AmneziaWgProfile.fromJson(
-        body,
-        expectedDeviceId: expectedDeviceId,
-        expectedLocationId: expectedLocationId,
-        retryAfterSeconds: retryAfter ?? 2,
-        createdByRequest:
-            enrolling && response.statusCode == HttpStatus.created,
-      );
-      if (response.statusCode == HttpStatus.accepted) {
-        if (profile.ready ||
-            retryAfter == null ||
-            response.headers.value(HttpHeaders.locationHeader) !=
-                _amneziaWgProfilePath(profile.deviceId)) {
+      errorCode: 'invalid_amneziawg_profile',
+      decode: (body) {
+        final retryAfter = ApiException._retryAfter(
+          response.headers.value(HttpHeaders.retryAfterHeader),
+          now: _retryAfterClock(),
+        );
+        final profile = AmneziaWgProfile.fromJson(
+          body,
+          expectedDeviceId: expectedDeviceId,
+          expectedLocationId: expectedLocationId,
+          retryAfterSeconds: retryAfter ?? 2,
+          createdByRequest:
+              enrolling && response.statusCode == HttpStatus.created,
+        );
+        if (response.statusCode == HttpStatus.accepted) {
+          if (profile.ready ||
+              retryAfter == null ||
+              response.headers.value(HttpHeaders.locationHeader) !=
+                  _amneziaWgProfilePath(profile.deviceId)) {
+            throw const FormatException();
+          }
+        } else if (enrolling && !profile.ready) {
           throw const FormatException();
         }
-      } else if (enrolling && !profile.ready) {
-        throw const FormatException();
-      }
-      return profile;
-    } on FormatException {
-      throw _amneziaWgResponseError(response, errorCode);
-    } on HttpException {
-      throw _amneziaWgResponseError(response, errorCode);
-    }
+        return profile;
+      },
+    );
   }
 
-  Future<Map<String, dynamic>> _readAmneziaWgObject(
+  Future<T> _readProfileObject<T>(
     HttpClientResponse response, {
     required Set<int> statuses,
     required String errorCode,
+    required T Function(Map<String, dynamic>) decode,
   }) async {
     try {
       final body = await _readJsonObject(response);
       if (statuses.contains(response.statusCode) &&
           _hasNoStore(response.headers.value(HttpHeaders.cacheControlHeader))) {
-        return body;
+        return decode(body);
       }
     } on FormatException {
       // Parsing errors must never expose the response or any tunnel secret.
@@ -986,10 +1018,10 @@ class ApiClient {
     } on HttpException {
       // Multiple incompatible header values are malformed.
     }
-    throw _amneziaWgResponseError(response, errorCode);
+    throw _invalidProfileResponse(response, errorCode);
   }
 
-  static ApiException _amneziaWgResponseError(
+  static ApiException _invalidProfileResponse(
     HttpClientResponse response,
     String errorCode,
   ) => ApiException(
@@ -1681,11 +1713,25 @@ class ApiClient {
     if ((response.statusCode < 200 || response.statusCode >= 300) &&
         !(allowNotModified && response.statusCode == HttpStatus.notModified)) {
       final reading = _readResponseBody(response, cancellation: cancellation);
-      final errorBody = await (cancellation?.wait(reading) ?? reading);
+      String errorBody;
+      try {
+        errorBody = await (cancellation?.wait(reading) ?? reading);
+      } catch (_) {
+        // These decisions depend on headers alone, even for an old API's
+        // HTML error page or an oversized intermediary response.
+        if (!path.endsWith('/stealth') ||
+            (response.statusCode != HttpStatus.notFound &&
+                response.statusCode != HttpStatus.tooManyRequests)) {
+          rethrow;
+        }
+        errorBody = '';
+      }
       throw ApiException.fromResponse(
         statusCode: response.statusCode,
         body: errorBody,
-        retryAfterHeader: response.headers.value(HttpHeaders.retryAfterHeader),
+        retryAfterHeader: response.headers[HttpHeaders.retryAfterHeader]?.join(
+          ',',
+        ),
         keepServerRequestId:
             path.endsWith('/amneziawg') ||
             (path == '/v1/devices' && body?['protocol'] == 'amneziawg'),

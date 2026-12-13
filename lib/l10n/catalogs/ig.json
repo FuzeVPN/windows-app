@@ -299,7 +299,7 @@
   "Réglages": "Ntọala",
   "Résultats du diagnostic": "Nsonaazụ nchọpụta nsogbu",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Nsonaazụ, ụdị na usoro ihe omume teknụzụ jikọtara na akaụntụ gị. A na-echekwa ha na ihe nkesa ụbọchị 30. Enweghị ndekọ akaghị aka, ihe nzuzo ma ọ bụ akụkọ nchọgharị.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Ọ na-eweghachi otu usoro ahụ mgbe ngwaọrụ tetara ma ọ bụ netwọkụ gbanwere.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Ọ na-eweghachi njikọ VPN mgbe ngwaọrụ tetara ma ọ bụ netwọkụ gbanwere.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Tinye adreesị IP ma ọ bụ usoro CIDR ziri ezi.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Tinye adreesị IP, usoro CIDR ma ọ bụ aha ngalaba ziri ezi.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Ọ na-ejikọ na-akpaghị aka n'ọnọdụ ikpeazụ ejiri.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows ekwenyebeghị ikike ndị achọrọ. Kpọtụrụ ndị enyemaka ka ha lelee ya.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows enweghị ike ịhazi DNS maka ọwara OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows enweghị ike imecha nhazi netwọkụ maka ọwara OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "A na-ahọrọ WireGuard. A na-anwa OpenVPN otu ugboro naanị ma WireGuard enweghị ike ịmalite.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN na-anwale WireGuard, emesịa AmneziaWG, mesịa ọnọdụ zoro ezo n'otu sava ahụ, dabere n'ihe dị. Ị ka ga-eji aka gị họrọ OpenVPN.",
   "{count} serveurs": "Ihe nkesa {count}",
   "{count} villes": "Obodo {count}",
   "À vérifier": "A ga-enyocha",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Naanị IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Na-egbochi IPv6 mgbe VPN na-arụ ọrụ.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Sava IPv4 ma ọ bụ DNS adịghị.",
-  "Réglage IPv4 illisible.": "Enweghị ike ịgụ ntọala IPv4."
+  "Réglage IPv4 illisible.": "Enweghị ike ịgụ ntọala IPv4.",
+  "Furtif": "Zoro ezo",
+  "Le mode furtif est indisponible.": "Ọnọdụ zoro ezo adịghị.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Melite FuzeVPN iji jiri ọnọdụ zoro ezo.",
+  "La connexion en mode furtif a échoué.": "Njikọ n’ọnọdụ zoro ezo ekweghị.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "N’ọnọdụ zoro ezo, WireGuard na-eji njikọ TCP arụ ọrụ.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Na netwọkụ a, a ga-ebu ụzọ nwalee usoro ikpeazụ rụrụ ọrụ ruo awa 24 kacha elu."
 }

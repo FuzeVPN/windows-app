@@ -299,7 +299,7 @@
   "Réglages": "პარამეტრები",
   "Résultats du diagnostic": "დიაგნოსტიკის შედეგები",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "თქვენს ანგარიშთან დაკავშირებული შედეგები, ვერსიები და ტექნიკური ქრონოლოგია. სერვერზე ინახება 30 დღე. არ შეიცავს დაუმუშავებელ ჟურნალებს, საიდუმლო მონაცემებს ან დათვალიერების ისტორიას.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "ძილის რეჟიმიდან გამოსვლის ან ქსელის შეცვლის შემდეგ იმავე პროტოკოლს აღადგენს.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "ძილის რეჟიმიდან გამოსვლის ან ქსელის შეცვლის შემდეგ VPN კავშირს აღადგენს.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "შეიყვანეთ სწორი IP მისამართი ან CIDR დიაპაზონი.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "შეიყვანეთ სწორი IP მისამართი, CIDR დიაპაზონი ან დომენის სახელი.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "ავტომატურად უკავშირდება ბოლოს გამოყენებულ მდებარეობას.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows-მა საჭირო ნებართვები არ დაადასტურა. ნებართვების შესამოწმებლად დაუკავშირდით მხარდაჭერას.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows-მა OpenVPN გვირაბის DNS-ის კონფიგურაცია ვერ შეძლო.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows-მა OpenVPN გვირაბის ქსელური კონფიგურაცია ვერ დაასრულა.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "უპირატესობა ენიჭება WireGuard-ს. თუ WireGuard ვერ გაეშვება, OpenVPN ერთხელ სცადება.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN ერთსა და იმავე სერვერზე ხელმისაწვდომობის მიხედვით ჯერ WireGuard-ს ცდის, შემდეგ AmneziaWG-ს, ბოლოს კი ფარულ რეჟიმს. OpenVPN-ის არჩევა მხოლოდ ხელით შეგიძლიათ.",
   "{count} serveurs": "{count} სერვერი",
   "{count} villes": "{count} ქალაქი",
   "À vérifier": "შესამოწმებელია",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "მხოლოდ IPv4",
   "Bloque l’IPv6 pendant le VPN.": "ბლოკავს IPv6-ს, სანამ VPN აქტიურია.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 სერვერი ან DNS მიუწვდომელია.",
-  "Réglage IPv4 illisible.": "IPv4-ის პარამეტრის წაკითხვა ვერ ხერხდება."
+  "Réglage IPv4 illisible.": "IPv4-ის პარამეტრის წაკითხვა ვერ ხერხდება.",
+  "Furtif": "ფარული",
+  "Le mode furtif est indisponible.": "ფარული რეჟიმი მიუწვდომელია.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ფარული რეჟიმის გამოსაყენებლად განაახლეთ FuzeVPN.",
+  "La connexion en mode furtif a échoué.": "ფარულ რეჟიმში კავშირი ვერ დამყარდა.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "ფარულ რეჟიმში WireGuard იყენებს TCP კავშირს.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ამ ქსელში მაქსიმუმ 24 საათის განმავლობაში პირველად გამოიცდება ის პროტოკოლი, რომლითაც ბოლოს კავშირი წარმატებით დამყარდა."
 }

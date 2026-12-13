@@ -299,7 +299,7 @@
   "Réglages": "Instellingen",
   "Résultats du diagnostic": "Diagnoseresultaten",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Resultaten, versies en technisch tijdverloop gekoppeld aan uw account. Opslag op de server: 30 dagen. Geen ruwe logboeken, geheimen of browsegeschiedenis.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Herstelt hetzelfde protocol na slaapstand of een netwerkwijziging.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Herstelt de VPN-verbinding na de slaapstand of een netwerkwijziging.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Voer een geldig IP-adres of CIDR-bereik in.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Voer een geldig IP-adres, CIDR-bereik of een geldige domeinnaam in.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Maakt automatisch verbinding met de laatst gebruikte locatie.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows heeft de vereiste machtigingen niet bevestigd. Neem contact op met ondersteuning om ze te controleren.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows kon de DNS voor de OpenVPN-tunnel niet instellen.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows kon de netwerkconfiguratie voor de OpenVPN-tunnel niet voltooien.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard heeft voorrang. OpenVPN wordt één keer geprobeerd als WireGuard niet kan starten.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN probeert op dezelfde server eerst WireGuard, dan AmneziaWG en tot slot de stealthmodus, afhankelijk van wat beschikbaar is. OpenVPN moet je nog steeds handmatig kiezen.",
   "{count} serveurs": "{count} servers",
   "{count} villes": "{count} steden",
   "À vérifier": "Controle nodig",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Alleen IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blokkeert IPv6 zolang de VPN actief is.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-server of -DNS niet beschikbaar.",
-  "Réglage IPv4 illisible.": "Kan de IPv4-instelling niet lezen."
+  "Réglage IPv4 illisible.": "Kan de IPv4-instelling niet lezen.",
+  "Furtif": "Stealth",
+  "Le mode furtif est indisponible.": "De stealthmodus is niet beschikbaar.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Werk FuzeVPN bij om de stealthmodus te gebruiken.",
+  "La connexion en mode furtif a échoué.": "De verbinding in de stealthmodus is mislukt.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "In de stealthmodus gebruikt WireGuard een TCP-verbinding.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Op dit netwerk wordt maximaal 24 uur lang het protocol dat het laatst werkte als eerste geprobeerd."
 }

@@ -299,7 +299,7 @@
   "Réglages": "Mipangilio",
   "Résultats du diagnostic": "Matokeo ya uchunguzi",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Matokeo, matoleo na mfuatano wa matukio ya kiufundi yanayohusiana na akaunti yako. Huhifadhiwa kwenye seva kwa siku 30. Hakuna kumbukumbu ghafi, siri wala historia ya kuvinjari.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Hurejesha itifaki ileile baada ya kompyuta kuamka au mtandao kubadilika.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Hurejesha muunganisho wa VPN baada ya kompyuta kuamka au mtandao kubadilika.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Weka anwani sahihi ya IP au masafa sahihi ya CIDR.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Weka anwani sahihi ya IP, masafa sahihi ya CIDR au jina sahihi la kikoa.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Huunganisha kiotomatiki kwenye eneo la mwisho lililotumika.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows haijathibitisha ruhusa zinazohitajika. Wasiliana na msaada ili kuzikagua.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows haikuweza kusanidi DNS kwa tunnel ya OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows haikuweza kukamilisha usanidi wa mtandao kwa tunnel ya OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard ina kipaumbele. OpenVPN hujaribiwa mara moja tu ikiwa WireGuard haiwezi kuanza.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Kwenye seva ileile, FuzeVPN hujaribu kwanza WireGuard, kisha AmneziaWG na hatimaye hali fiche, kulingana na upatikanaji wake. Unaweza kuchagua OpenVPN mwenyewe tu.",
   "{count} serveurs": "Seva {count}",
   "{count} villes": "Majiji {count}",
   "À vérifier": "Inahitaji uangalizi",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 pekee",
   "Bloque l’IPv6 pendant le VPN.": "Huzuia IPv6 wakati VPN inatumika.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Seva ya IPv4 au DNS haipatikani.",
-  "Réglage IPv4 illisible.": "Mpangilio wa IPv4 hauwezi kusomwa."
+  "Réglage IPv4 illisible.": "Mpangilio wa IPv4 hauwezi kusomwa.",
+  "Furtif": "Fiche",
+  "Le mode furtif est indisponible.": "Hali fiche haipatikani.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Sasisha FuzeVPN ili utumie hali fiche.",
+  "La connexion en mode furtif a échoué.": "Imeshindikana kuunganisha katika hali fiche.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Katika hali fiche, WireGuard hutumia muunganisho wa TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Kwenye mtandao huu, itifaki iliyofanya kazi mara ya mwisho hujaribiwa kwanza kwa muda usiozidi saa 24."
 }

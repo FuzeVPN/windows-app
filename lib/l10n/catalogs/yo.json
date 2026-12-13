@@ -299,7 +299,7 @@
   "Réglages": "Àwọn ètò",
   "Résultats du diagnostic": "Àwọn àbájáde àyẹ̀wò",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Àwọn àbájáde, ẹ̀dà àti ìtòlẹ́sẹẹsẹ ìmọ̀ ẹ̀rọ tí ó ní í ṣe pẹ̀lú àkọọ́lẹ̀ rẹ. A fi wọ́n pamọ́ sórí olupèsè fún ọjọ́ 30. Kò sí àkọsílẹ̀ àìṣàtúnṣe, àṣírí tàbí ìtàn ìṣàwárí.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Ó ń mú ìlànà kan náà padà lẹ́yìn jíjí tàbí ìyípadà nẹ́tíwọ́ọ̀kì.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Ó ń mú ìsopọ̀ VPN padà lẹ́yìn tí kọ̀ǹpútà bá jí tàbí tí nẹ́tíwọ́ọ̀kì bá yí padà.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Tẹ àdírẹ́sì IP tàbí sàkání CIDR tó tọ́ sí i.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Tẹ àdírẹ́sì IP, sàkání CIDR tàbí orúkọ àgbègbè tó tọ́ sí i.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Ó ń sopọ̀ láìfọwọ́ṣe sí ibi tí a lò kẹ́yìn.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows kò fìdí àwọn àṣẹ tí a nílò múlẹ̀. Kan sí ìtìlẹ́yìn láti ṣàyẹ̀wò wọn.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows kò lè ṣètò DNS fún ọ̀nà OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows kò lè parí ètò nẹ́tíwọ́ọ̀kì fún ọ̀nà OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "A fẹ́ WireGuard jù. A máa ń gbìyànjú OpenVPN lẹ́ẹ̀kan ṣoṣo bí WireGuard kò bá lè bẹ̀rẹ̀.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Lórí olupin kan náà, FuzeVPN máa ń kọ́kọ́ gbìyànjú WireGuard, lẹ́yìn náà AmneziaWG, ní ìparí sì ni ìpo ìpamọ́, gẹ́gẹ́ bí èyí tó wà nílẹ̀. Ìwọ fúnra rẹ nìkan ló lè yan OpenVPN.",
   "{count} serveurs": "Olupèsè {count}",
   "{count} villes": "Ìlú {count}",
   "À vérifier": "Ó nílò àfiyèsí",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 nìkan",
   "Bloque l’IPv6 pendant le VPN.": "Ó dènà IPv6 nígbà tí VPN bá ń ṣiṣẹ́.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Olùpèsè IPv4 tàbí DNS kò sí.",
-  "Réglage IPv4 illisible.": "Kò ṣeé ka ètò IPv4."
+  "Réglage IPv4 illisible.": "Kò ṣeé ka ètò IPv4.",
+  "Furtif": "Ìpamọ́",
+  "Le mode furtif est indisponible.": "Ìpo ìpamọ́ kò sí nílẹ̀.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Ṣe ìmúdójúìwọ̀n FuzeVPN láti lo ìpo ìpamọ́.",
+  "La connexion en mode furtif a échoué.": "Ìsopọ̀ kùnà ní ìpo ìpamọ́.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Ní ìpo ìpamọ́, WireGuard máa ń lo ìsopọ̀ TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Lórí nẹ́tíwọ́ọ̀kì yìí, a ó kọ́kọ́ dán ìlànà ìsopọ̀ tó ṣiṣẹ́ kẹ́yìn wò fún àkókò tí kò ju wákàtí 24 lọ."
 }

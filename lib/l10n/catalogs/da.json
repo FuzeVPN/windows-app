@@ -299,7 +299,7 @@
   "Réglages": "Indstillinger",
   "Résultats du diagnostic": "Diagnostikresultater",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Resultater, versioner og teknisk hændelsesforløb knyttet til din konto. Opbevaring på serveren: 30 dage. Ingen rå logfiler, hemmeligheder eller browserhistorik.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Genopretter den samme protokol efter dvale eller et netværksskift.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Genopretter VPN-forbindelsen efter dvale eller et netværksskift.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Angiv en gyldig IP-adresse eller et gyldigt CIDR-interval.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Angiv en gyldig IP-adresse, et gyldigt CIDR-interval eller et gyldigt domænenavn.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Opretter automatisk forbindelse til den senest anvendte placering.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows har ikke bekræftet de nødvendige tilladelser. Kontakt support for at kontrollere dem.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows kunne ikke konfigurere DNS for OpenVPN-tunnelen.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows kunne ikke fuldføre netværkskonfigurationen for OpenVPN-tunnelen.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard prioriteres. OpenVPN forsøges kun én gang, hvis WireGuard ikke kan starte.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN prøver først WireGuard, derefter AmneziaWG og til sidst skjult tilstand på samme server, alt efter hvad der er tilgængeligt. OpenVPN kan kun vælges manuelt.",
   "{count} serveurs": "{count} servere",
   "{count} villes": "{count} byer",
   "À vérifier": "Skal kontrolleres",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Kun IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blokerer IPv6, mens VPN er aktiv.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-server eller DNS er ikke tilgængelig.",
-  "Réglage IPv4 illisible.": "IPv4-indstillingen kan ikke læses."
+  "Réglage IPv4 illisible.": "IPv4-indstillingen kan ikke læses.",
+  "Furtif": "Skjult",
+  "Le mode furtif est indisponible.": "Skjult tilstand er ikke tilgængelig.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Opdater FuzeVPN for at bruge skjult tilstand.",
+  "La connexion en mode furtif a échoué.": "Forbindelsen i skjult tilstand mislykkedes.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "I skjult tilstand bruger WireGuard en TCP-forbindelse.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "På dette netværk prøves den protokol, der sidst virkede, først i op til 24 timer."
 }

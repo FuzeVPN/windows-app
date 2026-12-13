@@ -67,20 +67,18 @@ List<CountryLocationGroup> buildLocationDirectory(
 
 /// Chooses a compatible published server without making a network request.
 ///
-/// An existing compatible selection wins. Otherwise automatic mode prefers
-/// WireGuard; ties preserve the supplied order, without inferring performance.
+/// An existing compatible selection wins. Automatic uses a WireGuard
+/// activation on the same node throughout, including its Stealth stage.
 Location? preferredLocationForGroup(
   List<Location> orderedCandidates, {
   String? selectedLocationId,
   required VpnProtocolPreference protocolPreference,
   required bool openVpnRuntimeAvailable,
   required bool amneziaWgRuntimeAvailable,
+  bool Function(Location)? supportsStealth,
 }) {
   bool supportsPreference(Location location) => switch (protocolPreference) {
-    VpnProtocolPreference.automatic =>
-      location.supportedProtocols.contains(VpnProtocol.wireGuard) ||
-          (openVpnRuntimeAvailable &&
-              location.supportedProtocols.contains(VpnProtocol.openVpn)),
+    VpnProtocolPreference.automatic ||
     VpnProtocolPreference.wireGuard => location.supportedProtocols.contains(
       VpnProtocol.wireGuard,
     ),
@@ -90,18 +88,12 @@ Location? preferredLocationForGroup(
     VpnProtocolPreference.amneziaWg =>
       amneziaWgRuntimeAvailable &&
           location.supportedProtocols.contains(VpnProtocol.amneziaWg),
+    VpnProtocolPreference.stealth => supportsStealth?.call(location) ?? false,
   };
 
   if (selectedLocationId != null) {
     for (final location in orderedCandidates) {
       if (location.id == selectedLocationId && supportsPreference(location)) {
-        return location;
-      }
-    }
-  }
-  if (protocolPreference == VpnProtocolPreference.automatic) {
-    for (final location in orderedCandidates) {
-      if (location.supportedProtocols.contains(VpnProtocol.wireGuard)) {
         return location;
       }
     }

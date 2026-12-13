@@ -299,7 +299,7 @@
   "Réglages": "Inställningar",
   "Résultats du diagnostic": "Diagnostikresultat",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Resultat, versioner och tekniskt händelseförlopp kopplade till ditt konto. Lagring på servern: 30 dagar. Inga råloggar, hemligheter eller webbhistorik.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Återställer samma protokoll efter viloläge eller ett nätverksbyte.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Återansluter VPN efter viloläge eller ett nätverksbyte.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Ange en giltig IP-adress eller ett giltigt CIDR-intervall.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Ange en giltig IP-adress, ett giltigt CIDR-intervall eller ett giltigt domännamn.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Ansluter automatiskt till den senast använda platsen.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows har inte bekräftat de behörigheter som krävs. Kontakta supporten för att kontrollera dem.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows kunde inte konfigurera DNS för OpenVPN-tunneln.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows kunde inte slutföra nätverkskonfigurationen för OpenVPN-tunneln.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard prioriteras. OpenVPN provas endast en gång om WireGuard inte kan starta.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "På samma server provar FuzeVPN först WireGuard, sedan AmneziaWG och till sist dolt läge, beroende på vad som är tillgängligt. OpenVPN kan bara väljas manuellt.",
   "{count} serveurs": "{count} servrar",
   "{count} villes": "{count} städer",
   "À vérifier": "Behöver kontrolleras",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Endast IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blockerar IPv6 medan VPN är aktivt.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-server eller DNS är inte tillgänglig.",
-  "Réglage IPv4 illisible.": "Det går inte att läsa IPv4-inställningen."
+  "Réglage IPv4 illisible.": "Det går inte att läsa IPv4-inställningen.",
+  "Furtif": "Dolt",
+  "Le mode furtif est indisponible.": "Dolt läge är inte tillgängligt.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Uppdatera FuzeVPN för att använda dolt läge.",
+  "La connexion en mode furtif a échoué.": "Det gick inte att ansluta i dolt läge.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "I dolt läge använder WireGuard en TCP-anslutning.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "I upp till 24 timmar provas först det protokoll som fungerade senast på det här nätverket."
 }

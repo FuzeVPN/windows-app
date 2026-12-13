@@ -320,6 +320,7 @@ class _Harness {
           ..selectedLocation = _location
           ..isLoadingLocations = false
           ..currentDeviceId = 'device-existing'
+          ..protocolPreference = VpnProtocolPreference.openVpn
           ..vpnProtocol = VpnProtocol.openVpn
           ..openVpnRuntimeAvailable = true
           ..killSwitchEnabled = killSwitch;

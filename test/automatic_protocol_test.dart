@@ -72,7 +72,7 @@ void main() {
   });
 
   test(
-    'essaie OpenVPN une seule fois après un échec natif WireGuard',
+    'Automatique ne démarre jamais OpenVPN après un échec WireGuard',
     () async {
       final api = AutomaticApi();
       final wireGuard = AutomaticWireGuard()..failConnect = true;
@@ -86,9 +86,10 @@ void main() {
       await controller.quickConnect();
 
       expect(wireGuard.connectCalls, 1);
-      expect(openVpn.importCalls, 1);
-      expect(controller.vpnStatus, VpnStatus.connected);
-      expect(controller.activeProtocol, VpnProtocol.openVpn);
+      expect(openVpn.importCalls, 0);
+      expect(controller.vpnStatus, VpnStatus.error);
+      expect(controller.activeProtocol, isNull);
+      expect(controller.selectedLocation, same(dualLocation));
       expect(controller.protocolPreference, VpnProtocolPreference.automatic);
     },
   );
@@ -147,19 +148,13 @@ void main() {
     },
   );
 
-  test('conserve le blocage IPv6 pendant le repli OpenVPN', () async {
+  test('libère le blocage IPv6 après le dernier échec automatique', () async {
     final wireGuard = AutomaticWireGuard()
       ..appliedKillSwitch = false
       ..failConnect = true;
     wireGuard.onPrepare = () => wireGuard.protectionActive = true;
     final openVpn = AutomaticOpenVpn()..appliedKillSwitch = false;
-    var transferred = false;
-    openVpn.onPrepare = () {
-      expect(wireGuard.protectionActive, isTrue);
-      openVpn.protectionActive = true;
-      wireGuard.protectionActive = false;
-      transferred = true;
-    };
+    openVpn.onPrepare = () => fail('OpenVPN est un choix manuel');
     final controller = makeController(
       api: AutomaticApi(),
       wireGuard: wireGuard,
@@ -170,10 +165,12 @@ void main() {
 
     await controller.quickConnect();
 
-    expect(transferred, isTrue);
-    expect(wireGuard.disconnectCalls, 0);
-    expect(controller.activeProtocol, VpnProtocol.openVpn);
-    expect(openVpn.protectionActive, isTrue);
+    expect(wireGuard.connectCalls, 1);
+    expect(wireGuard.disconnectCalls, 1);
+    expect(wireGuard.protectionActive, isFalse);
+    expect(controller.activeProtocol, isNull);
+    expect(openVpn.importCalls, 0);
+    expect(openVpn.protectionActive, isFalse);
   });
 
   test('connexion rapide choisit le premier emplacement compatible', () async {
@@ -193,6 +190,29 @@ void main() {
     expect(controller.activeProtocol, VpnProtocol.wireGuard);
     expect(openVpn.importCalls, 0);
   });
+
+  test(
+    'Automatique ne remplace pas un serveur sélectionné limité à OpenVPN',
+    () async {
+      final wireGuard = AutomaticWireGuard();
+      final openVpn = AutomaticOpenVpn();
+      final controller = makeController(
+        api: AutomaticApi(),
+        wireGuard: wireGuard,
+        openVpn: openVpn,
+        selected: openVpnOnlyLocation,
+        locations: const [openVpnOnlyLocation, dualLocation],
+      );
+      addTearDown(controller.dispose);
+
+      await controller.quickConnect();
+
+      expect(controller.selectedLocation, same(openVpnOnlyLocation));
+      expect(controller.vpnStatus, VpnStatus.error);
+      expect(wireGuard.connectCalls, 0);
+      expect(openVpn.importCalls, 0);
+    },
+  );
 
   test('mémorise explicitement la préférence automatique', () async {
     final store = AutomaticStore();

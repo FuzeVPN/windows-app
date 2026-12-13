@@ -314,16 +314,18 @@ Sans kill switch et sans le mode **IPv4 uniquement** :
 
 ### IPv4 uniquement
 
-Le réglage **Paramètres → Sécurité → IPv4 uniquement** est désactivé par
-défaut et se modifie une fois déconnecté. Il s’applique à WireGuard, OpenVPN et
-AmneziaWG. Dès la préparation et pendant les reconnexions, WFP bloque l’IPv6
-y compris sur le tunnel, le réseau local, les exclusions du tunnel fractionné
-et le trafic transféré. Le blocage s’applique aussi sans kill switch.
+Le réglage **Réglages → Sécurité → IPv4 uniquement** est désactivé par
+défaut et se modifie une fois déconnecté. Il s’applique à WireGuard, OpenVPN,
+AmneziaWG et au mode furtif. Dès la préparation et pendant les reconnexions,
+WFP bloque l’IPv6 y compris sur le tunnel, le réseau local, les exclusions
+du tunnel fractionné et le trafic transféré. Le blocage s’applique aussi
+sans kill switch.
 **Déconnecter** retire le filtre. Les destinations accessibles uniquement en
 IPv6 deviennent injoignables.
 
 WireGuard choisit un point de terminaison et des DNS IPv4 parmi ceux du profil
-et signale leur absence. OpenVPN et AmneziaWG utilisent déjà l’IPv4 pour le
+et signale leur absence. En mode furtif, seule l’adresse IPv4 de chaque entrée
+est essayée. OpenVPN et AmneziaWG utilisent déjà l’IPv4 pour le
 transport et les DNS.
 
 ## Trafic transféré : WSL2, Hyper-V, Docker, partage de connexion
@@ -455,8 +457,17 @@ Limites connues :
   protocole, comme indiqué ci-dessous. Tant
   qu’aucune demande de connexion d’un protocole n’a atteint sa préparation
   dans le processus, son transport garde l’ancienne autorisation (tout UDP).
-  Aucune connexion TCP
-  entrante, aucun autre port TCP, aucun ICMP.
+  Aucune connexion TCP entrante, aucun autre port TCP, aucun ICMP.
+- En mode **Furtif**, WireGuardNT envoie ses datagrammes à Xray sur
+  `127.0.0.1`. Le service déclare l’adresse IP et le port TCP de l’entrée
+  choisie pour cette tentative (`DeclareStealthTransport`). L’exception WFP
+  correspondante est réservée à `fuzevpn-amneziawg.exe` et vit dans la session
+  dynamique. Xray lie ses connexions TCP à l’interface physique choisie avant
+  le démarrage du tunnel. Ce choix ne crée aucune route d’exclusion pour les
+  autres applications. Pour un tunnel complet, le service donne à WireGuardNT
+  les deux moitiés `/1` de chaque route par défaut. Cela préserve la couverture
+  de la route `/0` sans activer le pare-feu interne de WireGuard qui bloquerait
+  la connexion TCP de Xray. Le service FuzeVPN gère le coupe-circuit avec WFP.
 - Interface, phase préparée seulement : HTTPS sortant (TCP 443) vers les
   adresses de l’API que le résolveur d’amorçage du moteur lui a renvoyées,
   ou vers toute adresse tant qu’aucune n’est connue. Une nouvelle adresse
@@ -466,13 +477,57 @@ Limites connues :
   (`RecordNetworkProtectionApiAddresses`, paramètre `permitted`), et échoue
   s’il n’en reste aucune, plutôt que de lui donner une adresse bloquée.
 
-## Reprise après un arrêt du service
+## Sélection automatique et reprise
+
+**Automatique**, le choix par défaut, essaie WireGuard direct, puis
+AmneziaWG, puis Furtif selon leur disponibilité. La première connexion qui
+fonctionne termine la recherche. L’emplacement choisi reste le même à chaque
+étape. OpenVPN exige un choix manuel. Le choix **Furtif** limite la recherche
+aux entrées furtives.
+
+Une fois l’adaptateur prêt, le moteur attend la poignée de main authentifiée
+pendant environ 8 secondes. Il vérifie ensuite le trafic de retour pendant
+15 secondes au maximum. Il annonce la connexion dès que les deux contrôles
+réussissent. Ces délais initiaux restent à ajuster lors des
+[essais sur Windows](development.md#stealth-windows-qualification).
+
+- Pour WireGuard direct et Furtif, le service envoie des requêtes DNS dans
+  le tunnel et exige une hausse du compteur de réception du pair après la
+  poignée de main.
+- Pour AmneziaWG, les compteurs d’émission et de réception doivent progresser.
+  Le moteur vérifie aussi l’accès HTTPS à l’API. En cas d’échec, une réponse
+  valide du résolveur DNS du VPN peut confirmer le passage du trafic. Les
+  deux sondes utilisent l’interface du tunnel.
+
+Le mode automatique mémorise le dernier protocole qui a fonctionné sur ce
+réseau et ce nœud. Il recommence par WireGuard direct si le réseau change ou reste
+indéterminé, si le nœud change ou après 24 h. Les reconnexions réussies
+ne repoussent pas cette échéance.
+
+Dès que l’API est joignable, le client peut inscrire un nouvel appareil sur
+le nœud choisi ou compléter les profils d’un appareil déjà inscrit sur son
+nœud actuel. Les profils WireGuard et AmneziaWG ont des clés distinctes et
+occupent une seule place dans le quota. Le client conserve ces profils et
+les entrées furtives du profil WireGuard actif dans le stockage protégé.
+Si le profil AmneziaWG verrouille l’emplacement, **Appareils → Retirer le
+profil AmneziaWG** permet de préparer un changement de serveur.
+
+### État disponible après un arrêt du service
 
 | Protocole | État disponible au redémarrage | Reprise |
 | --- | --- | --- |
-| WireGuard | Le cache de connexion est perdu. | Une nouvelle configuration doit être obtenue auprès de l’API. |
+| WireGuard | Le service perd son cache mémoire. Le client peut conserver l’activation dans le stockage protégé. | L’interface peut réutiliser l’activation si elle correspond au compte, à l’appareil, à la clé locale et au nœud choisis. |
+| AmneziaWG | Le client conserve le profil préparé dans le stockage protégé. | Le service peut aussi relire le profil d’une connexion précédente pour reprendre une protection AmneziaWG conservée. |
 | OpenVPN | Le cache de connexion est perdu. L’identité locale peut subsister. | Une nouvelle activation doit être obtenue auprès de l’API. |
-| AmneziaWG | Le service enregistre aussi le profil dans le stockage protégé lors de la connexion initiale. | Si le cache mémoire est vide, le service peut relire le profil pour reprendre une protection AmneziaWG conservée. |
+| Furtif | Le stockage protégé par DPAPI conserve l’activation WireGuard et les entrées associées au compte et à l’appareil. | L’interface peut réessayer les entrées encore valides pour cette activation, dans l’ordre initial, même si l’API est inaccessible. |
+
+En mode furtif, la protection persistante reste celle de WireGuard.
+Chaque connexion repart de la première entrée dans l’ordre reçu de l’API
+(nœud puis relais), même si le relais a fonctionné la fois précédente. Pour
+chaque entrée, le client essaie REALITY sur RAW puis sur XHTTP si disponible.
+L’interface renouvelle les entrées à partir de `refresh_after` en utilisant
+le tunnel lorsqu’il est ouvert. Elle cesse de les essayer à `valid_until`.
+Un changement de nœud exige des entrées pour la nouvelle activation.
 
 Pour AmneziaWG, le service vérifie que la protection conservée appartient
 à l’utilisateur Windows actuel. Il valide à nouveau le profil et exige
@@ -480,10 +535,11 @@ que l’identité locale corresponde au compte et à la clé publique mémorisé
 La reprise doit ensuite réussir la négociation et la sonde réseau. Si le
 profil est absent, illisible ou incompatible, la reprise locale est indisponible.
 
-Une déconnexion explicite réussie vide le cache mémoire et libère la
-protection. Le profil AmneziaWG peut rester enregistré, mais sa présence
-seule ne permet pas de reprendre le tunnel. Le retrait du profil suivi
-d’une réinitialisation locale réussie efface le profil et son identité.
+Une déconnexion explicite réussie vide le cache de reprise du service et
+libère la protection. Les profils préparés peuvent rester enregistrés pour
+la prochaine connexion demandée par l’utilisateur. Le retrait du profil
+AmneziaWG suivi d’une réinitialisation locale réussie efface ce profil et
+son identité.
 
 ## Descripteurs de sécurité WFP
 
@@ -667,9 +723,9 @@ l’exclusion de domaines ont fonctionné avec WireGuard. Les essais OpenVPN ont
 confirmé le blocage DNS de boucle locale dans les deux modes et le nettoyage
 à la déconnexion. La correction OpenVPN et le mode **IPv4 uniquement** sont
 encore à vérifier sur une machine virtuelle double pile. Pour **IPv4
-uniquement**, couvrir les trois protocoles, avec et sans kill switch, et
-vérifier l’accès IPv4, le blocage IPv6 pendant une reconnexion et le retour
-de l’IPv6 après **Déconnecter**.
+uniquement**, couvrir les trois protocoles et le mode furtif, avec et sans
+kill switch, et vérifier l’accès IPv4, le blocage IPv6 pendant une reconnexion
+et le retour de l’IPv6 après **Déconnecter**.
 
 Les tests `network_filters`, `native_security` et `runtime_network_recovery`
 utilisent des adaptateurs Windows simulés. Ils couvrent la persistance après

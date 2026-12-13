@@ -557,7 +557,7 @@ void main() {
   });
 
   testWidgets(
-    'bascule automatiquement vers OpenVPN sans déconnecter WireGuard',
+    'Automatique conserve le coupe-circuit après un échec WireGuard sans démarrer OpenVPN',
     (tester) async {
       final wireGuard = _RecoveryWireGuard()..failConnect = true;
       final openVpn = _RecoveryOpenVpn()..available = true;
@@ -576,10 +576,11 @@ void main() {
 
       expect(wireGuard.disconnectCalls, 0);
       expect(wireGuard.prepareCalls, 1);
-      expect(openVpn.prepareCalls, 1);
-      expect(openVpn.importCalls, 1);
-      expect(controller.vpnStatus, VpnStatus.connected);
-      expect(controller.activeProtocol, VpnProtocol.openVpn);
+      expect(wireGuard.protectionActive, isTrue);
+      expect(openVpn.prepareCalls, 0);
+      expect(openVpn.importCalls, 0);
+      expect(controller.vpnStatus, VpnStatus.blocked);
+      expect(controller.activeProtocol, isNull);
       controller.dispose();
     },
   );
@@ -1258,6 +1259,9 @@ class _Clock {
 }
 
 class _ConnectivityWindow extends WindowBridge {
+  @override
+  Future<String?> physicalNetworkId() async => null;
+
   Future<void> Function(WindowsConnectivityEvent event)? listener;
 
   @override

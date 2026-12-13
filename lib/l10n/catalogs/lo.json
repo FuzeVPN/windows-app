@@ -299,7 +299,7 @@
   "Réglages": "ການຕັ້ງຄ່າ",
   "Résultats du diagnostic": "ຜົນການວິນິດໄສ",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "ຜົນ, ລຸ້ນ ແລະ ລຳດັບເວລາທາງເຕັກນິກທີ່ຜູກກັບບັນຊີຂອງທ່ານ. ເກັບໄວ້ໃນເຊີບເວີ 30 ວັນ. ບໍ່ມີບັນທຶກດິບ, ຂໍ້ມູນລັບ ຫຼື ປະຫວັດການທ່ອງເວັບ.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "ຟື້ນຟູໂປຣໂຕຄໍເດີມຫຼັງຈາກເຄື່ອງຕື່ນ ຫຼື ເຄືອຂ່າຍປ່ຽນ.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "ເຊື່ອມຕໍ່ VPN ຄືນໃໝ່ຫຼັງຈາກເຄື່ອງຕື່ນ ຫຼື ເຄືອຂ່າຍປ່ຽນ.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "ປ້ອນທີ່ຢູ່ IP ຫຼື ຊ່ວງ CIDR ທີ່ຖືກຕ້ອງ.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "ປ້ອນທີ່ຢູ່ IP, ຊ່ວງ CIDR ຫຼື ຊື່ໂດເມນທີ່ຖືກຕ້ອງ.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "ເຊື່ອມຕໍ່ກັບສະຖານທີ່ທີ່ໃຊ້ຫຼ້າສຸດອັດຕະໂນມັດ.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows ຍັງບໍ່ຢືນຢັນສິດອະນຸຍາດທີ່ຕ້ອງການ. ຕິດຕໍ່ຝ່າຍຊ່ວຍເຫຼືອເພື່ອກວດສອບ.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows ບໍ່ສາມາດຕັ້ງຄ່າ DNS ສຳລັບອຸໂມງ OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows ບໍ່ສາມາດຕັ້ງຄ່າເຄືອຂ່າຍສຳລັບອຸໂມງ OpenVPN ໃຫ້ສຳເລັດ.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "ໃຊ້ WireGuard ເປັນຫຼັກ. ຈະລອງ OpenVPN ໜຶ່ງຄັ້ງຖ້າ WireGuard ເລີ່ມບໍ່ໄດ້.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN ລອງໃຊ້ WireGuard, ຈາກນັ້ນ AmneziaWG ແລະ ສຸດທ້າຍແມ່ນໂໝດເຊື່ອງໃນເຊີບເວີດຽວກັນ ຕາມທີ່ມີໃຫ້ໃຊ້. ທ່ານຍັງຕ້ອງເລືອກ OpenVPN ດ້ວຍຕົນເອງ.",
   "{count} serveurs": "{count} ເຊີບເວີ",
   "{count} villes": "{count} ເມືອງ",
   "À vérifier": "ຕ້ອງກວດສອບ",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "ສະເພາະ IPv4",
   "Bloque l’IPv6 pendant le VPN.": "ບລັອກ IPv6 ໃນຂະນະທີ່ VPN ເຮັດວຽກ.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: ເຊີບເວີ IPv4 ຫຼື DNS ບໍ່ພ້ອມໃຊ້ງານ.",
-  "Réglage IPv4 illisible.": "ບໍ່ສາມາດອ່ານການຕັ້ງຄ່າ IPv4 ໄດ້."
+  "Réglage IPv4 illisible.": "ບໍ່ສາມາດອ່ານການຕັ້ງຄ່າ IPv4 ໄດ້.",
+  "Furtif": "ເຊື່ອງ",
+  "Le mode furtif est indisponible.": "ໂໝດເຊື່ອງບໍ່ພ້ອມໃຊ້ງານ.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ອັບເດດ FuzeVPN ເພື່ອໃຊ້ໂໝດເຊື່ອງ.",
+  "La connexion en mode furtif a échoué.": "ເຊື່ອມຕໍ່ໃນໂໝດເຊື່ອງບໍ່ສຳເລັດ.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "ໃນໂໝດເຊື່ອງ WireGuard ໃຊ້ການເຊື່ອມຕໍ່ TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ໃນເຄືອຂ່າຍນີ້ ຈະລອງໃຊ້ໂປຣໂຕຄໍທີ່ເຊື່ອມຕໍ່ສຳເລັດຄັ້ງຫຼ້າສຸດກ່ອນ ເປັນເວລາສູງສຸດ 24 ຊົ່ວໂມງ."
 }

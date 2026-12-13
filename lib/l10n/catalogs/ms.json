@@ -299,7 +299,7 @@
   "Réglages": "Tetapan",
   "Résultats du diagnostic": "Keputusan diagnosis",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Keputusan, versi dan garis masa teknikal yang berkaitan dengan akaun anda. Disimpan pada pelayan: 30 hari. Tiada log mentah, rahsia atau sejarah penyemakan imbas.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Memulihkan protokol yang sama selepas keluar daripada mod tidur atau perubahan rangkaian.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Memulihkan sambungan VPN selepas keluar daripada mod tidur atau bertukar rangkaian.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Masukkan alamat IP atau julat CIDR yang sah.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Masukkan alamat IP, julat CIDR atau nama domain yang sah.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Menyambung secara automatik ke lokasi terakhir yang digunakan.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows tidak mengesahkan kebenaran yang diperlukan. Hubungi sokongan untuk menyemak kebenaran.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows tidak dapat mengkonfigurasi DNS terowong OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows tidak dapat melengkapkan konfigurasi rangkaian terowong OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard menjadi keutamaan. OpenVPN dicuba sekali sahaja jika WireGuard tidak dapat dimulakan.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN mencuba WireGuard, kemudian AmneziaWG dan akhirnya mod siluman pada pelayan yang sama, bergantung pada ketersediaan. OpenVPN masih perlu dipilih secara manual.",
   "{count} serveurs": "{count} pelayan",
   "{count} villes": "{count} bandar",
   "À vérifier": "Perlu disemak",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 sahaja",
   "Bloque l’IPv6 pendant le VPN.": "Sekat IPv6 semasa VPN aktif.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Pelayan IPv4 atau DNS tidak tersedia.",
-  "Réglage IPv4 illisible.": "Tetapan IPv4 tidak dapat dibaca."
+  "Réglage IPv4 illisible.": "Tetapan IPv4 tidak dapat dibaca.",
+  "Furtif": "Siluman",
+  "Le mode furtif est indisponible.": "Mod siluman tidak tersedia.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Kemas kini FuzeVPN untuk menggunakan mod siluman.",
+  "La connexion en mode furtif a échoué.": "Sambungan dalam mod siluman gagal.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Dalam mod siluman, WireGuard menggunakan sambungan TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Pada rangkaian ini, protokol terakhir yang berjaya akan dicuba dahulu selama maksimum 24 jam."
 }

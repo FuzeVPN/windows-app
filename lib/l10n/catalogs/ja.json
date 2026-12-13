@@ -299,7 +299,7 @@
   "Réglages": "設定",
   "Résultats du diagnostic": "診断結果",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "アカウントに関連する結果、バージョン、技術的な履歴。サーバーでの保持期間：30日。生のログ、秘密情報、閲覧履歴は保存しません。",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "スリープ解除後やネットワーク変更後も同じプロトコルを再確立します。",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "スリープ解除後やネットワーク変更後に VPN に再接続します。",
   "Saisissez une adresse IP ou une plage CIDR valide.": "有効なIPアドレスまたはCIDR範囲を入力してください。",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "有効なIPアドレス、CIDR範囲、またはドメイン名を入力してください。",
   "Se connecte automatiquement au dernier emplacement utilisé.": "最後に使用したロケーションへ自動的に接続します。",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windowsは必要な権限を確認できませんでした。権限を確認するにはサポートにお問い合わせください。",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "WindowsはOpenVPNトンネルのDNSを設定できませんでした。",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "WindowsはOpenVPNトンネルのネットワーク設定を完了できませんでした。",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuardを優先します。WireGuardを起動できない場合に限り、OpenVPNを1回だけ試します。",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN は同じサーバーで WireGuard、AmneziaWG、ステルスモードの順に、利用可能なものを試します。OpenVPN は手動で選択してください。",
   "{count} serveurs": "{count}台のサーバー",
   "{count} villes": "{count}か所",
   "À vérifier": "要確認",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 のみ",
   "Bloque l’IPv6 pendant le VPN.": "VPN の使用中に IPv6 をブロックします。",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard：IPv4 サーバーまたは DNS が利用できません。",
-  "Réglage IPv4 illisible.": "IPv4 設定を読み取れません。"
+  "Réglage IPv4 illisible.": "IPv4 設定を読み取れません。",
+  "Furtif": "ステルス",
+  "Le mode furtif est indisponible.": "ステルスモードは利用できません。",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ステルスモードを使用するには、FuzeVPN を更新してください。",
+  "La connexion en mode furtif a échoué.": "ステルスモードでの接続に失敗しました。",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "ステルスモードでは、WireGuard は TCP 接続を使用します。",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "このネットワークでは、最長 24 時間、最後に接続に成功したプロトコルを最初に試します。"
 }

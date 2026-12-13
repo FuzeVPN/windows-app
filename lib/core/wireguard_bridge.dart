@@ -60,10 +60,14 @@ class WireGuardBridge {
   Future<bool> isAmneziaWgAvailable() async =>
       await _channel.invokeMethod<bool>('isAmneziaWgAvailable') ?? false;
 
+  Future<String?> stealthEngineVersion() =>
+      _channel.invokeMethod<String>('stealthEngineVersion');
+
   Future<VpnProtocol?> activeProtocol() async =>
       switch (await _channel.invokeMethod<String>('activeProtocol')) {
         'wireguard' => VpnProtocol.wireGuard,
         'amneziawg' => VpnProtocol.amneziaWg,
+        'stealth' => VpnProtocol.stealth,
         _ => null,
       };
 
@@ -114,8 +118,12 @@ class WireGuardBridge {
   /// Arms a fail-closed Windows network policy before the native tunnel
   /// service starts. The policy is promoted to the real WireGuard interface by
   /// [connect] once Windows exposes that interface.
-  Future<void> prepareNetworkProtection() =>
+  Future<void> prepareNetworkProtection() => _prepare(stealth: false);
+  Future<void> prepareStealthConnection() => _prepare(stealth: true);
+
+  Future<void> _prepare({required bool stealth}) =>
       _channel.invokeMethod('prepareConnection', {
+        if (stealth) 'stealth': true,
         'killSwitch': _killSwitch,
         'dnsProtection': _dnsProtection,
         'webRtcProtection': _webRtcProtection,
@@ -142,22 +150,43 @@ class WireGuardBridge {
   /// outside the tunnel. Empty otherwise.
   List<String> unroutedSplitTunnelRanges = const [];
 
+  Map<String, Object> _activation(DeviceConfiguration configuration) => {
+    'deviceId': configuration.deviceId,
+    'address': configuration.address,
+    'addresses': configuration.effectiveAddresses,
+    'dns': configuration.dns,
+    'serverPublicKey': configuration.serverPublicKey,
+    'endpoint': configuration.endpoint,
+    'allowedIps': configuration.allowedIps,
+    'killSwitch': _killSwitch,
+    'dnsProtection': _dnsProtection,
+    'webRtcProtection': _webRtcProtection,
+    'ipv4Only': _ipv4Only,
+    ..._splitTunnel,
+    ...?configuration.serverAuthorization?.channelArguments,
+  };
+
   Future<void> connect(DeviceConfiguration configuration) async {
     unroutedSplitTunnelRanges = const [];
-    final result = await _channel.invokeMethod<Object?>('connect', {
-      'deviceId': configuration.deviceId,
-      'address': configuration.address,
-      'addresses': configuration.effectiveAddresses,
-      'dns': configuration.dns,
-      'serverPublicKey': configuration.serverPublicKey,
-      'endpoint': configuration.endpoint,
-      'allowedIps': configuration.allowedIps,
-      'killSwitch': _killSwitch,
-      'dnsProtection': _dnsProtection,
-      'webRtcProtection': _webRtcProtection,
-      'ipv4Only': _ipv4Only,
-      ..._splitTunnel,
-      ...?configuration.serverAuthorization?.channelArguments,
+    final result = await _channel.invokeMethod<Object?>(
+      'connect',
+      _activation(configuration),
+    );
+    unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
+  }
+
+  Future<void> connectStealth(
+    DeviceConfiguration configuration, {
+    required String accountId,
+    required String clientPublicKey,
+    required Map<String, Object> attempt,
+  }) async {
+    unroutedSplitTunnelRanges = const [];
+    final result = await _channel.invokeMethod<Object?>('connectStealth', {
+      ..._activation(configuration),
+      'accountId': accountId,
+      'clientPublicKey': clientPublicKey,
+      'stealth': attempt,
     });
     unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
   }

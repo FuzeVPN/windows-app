@@ -181,6 +181,7 @@ void main() {
           retryAfterSeconds: 0,
         );
       final controller = _signedInController(api: api)
+        ..protocolPreference = VpnProtocolPreference.openVpn
         ..vpnProtocol = VpnProtocol.openVpn
         ..selectedLocation = const Location(
           id: 'source',

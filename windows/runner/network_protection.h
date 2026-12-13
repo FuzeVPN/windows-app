@@ -27,6 +27,10 @@ struct NetworkProtectionOptions {
   // Blocks IPv6 on Windows from preparation through the active connection.
   // The setting does not change the authorized VPN profile.
   bool ipv4_only = false;
+  // WireGuardNT sends only to loopback. Only the local transport helper
+  // needs a physical exception, scoped to one TCP destination. As with the
+  // endpoint, this never enters the persistent WireGuard intent.
+  bool stealth = false;
 };
 
 enum class NetworkProtectionOwner { wire_guard, open_vpn };
@@ -129,6 +133,10 @@ bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
 bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
                                              const std::vector<std::string>& endpoints,
                                              bool amneziawg);
+// A stealth attempt always declares its own literal address (no brackets)
+// and TCP port before Prepare. A cached plain WireGuard reconnect cannot
+// inherit the exception. No host name, address range or wildcard is valid.
+bool DeclareStealthTransport(const std::string& address, std::uint16_t port);
 void WithdrawNetworkProtectionEngineEndpoints();
 bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
                                            const std::vector<std::string>& endpoints);
@@ -179,6 +187,8 @@ bool IsNetworkProtectionStateKnown();
 // Reports which backend owns the verified WireGuard-family policy, including
 // a fail-closed block restored after the runtime restarted.
 bool IsAmneziaWgNetworkProtection();
+// Runtime only. A persistent block restored after restart reports WireGuard.
+bool IsStealthNetworkProtection();
 // Passive diagnostics only. Captures local policy under try_lock, then queries
 // BFE on an independent read session without holding the protection mutex.
 // Contention, missing filters and concurrent policy changes yield unknown.

@@ -299,7 +299,7 @@
   "Réglages": "Sätted",
   "Résultats du diagnostic": "Diagnostika tulemused",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Teie kontoga seotud tulemused, versioonid ja tehniline ajajoon. Säilitatakse serveris 30 päeva. Toorlogid, saladused ja sirvimisajalugu ei kuulu nende hulka.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Taastab sama protokolli pärast ärkamist või võrgu muutumist.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Taastab VPN-ühenduse pärast unerežiimist väljumist või võrgu vahetamist.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Sisestage kehtiv IP-aadress või CIDR-vahemik.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Sisestage kehtiv IP-aadress, CIDR-vahemik või domeeninimi.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Ühendub automaatselt viimati kasutatud asukohaga.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows pole vajalikke õigusi kinnitanud. Nende kontrollimiseks võtke ühendust kasutajatoega.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows ei saanud OpenVPN-tunneli DNS-i seadistada.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows ei saanud OpenVPN-tunneli võrgukonfiguratsiooni lõpule viia.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "Eelistatakse WireGuardi. OpenVPN-i proovitakse üks kord ainult siis, kui WireGuard ei käivitu.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN proovib samas serveris olenevalt saadavusest esmalt WireGuardi, seejärel AmneziaWG-d ja lõpuks varjatud režiimi. OpenVPN-i saab valida ainult käsitsi.",
   "{count} serveurs": "{count} serverit",
   "{count} villes": "{count} linna",
   "À vérifier": "Vajab kontrollimist",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Ainult IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Blokeerib IPv6, kui VPN on aktiivne.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4-server või DNS pole saadaval.",
-  "Réglage IPv4 illisible.": "IPv4 seadistust ei saa lugeda."
+  "Réglage IPv4 illisible.": "IPv4 seadistust ei saa lugeda.",
+  "Furtif": "Varjatud",
+  "Le mode furtif est indisponible.": "Varjatud režiim pole saadaval.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Varjatud režiimi kasutamiseks värskendage FuzeVPN-i.",
+  "La connexion en mode furtif a échoué.": "Ühenduse loomine varjatud režiimis ebaõnnestus.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Varjatud režiimis kasutab WireGuard TCP-ühendust.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Selles võrgus proovitakse kuni 24 tunni jooksul esimesena viimati toiminud protokolli."
 }

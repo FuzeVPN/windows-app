@@ -77,8 +77,12 @@ folder. Supply `-Offline -DownloadSeeds C:\seeds` to the command above or to
 checked before copying and again by the fork comparison.
 
 Bootstrap verifies and extracts Go 1.27.4 and Wintun 0.14.1 from their official
-archives. It fetches the locked AmneziaWG Go dependencies from
-`windows/amneziawg/go.mod` and `go.sum`. CMake builds `fuzevpn-amneziawg.exe`
+archives. It fetches the locked AmneziaWG and Xray-core dependencies from
+`windows/amneziawg/go.mod` and `go.sum`. The Go build applies
+`windows/amneziawg/xray-windows.patch` to an isolated copy of Xray-core
+26.11.9, leaving the module cache intact. Use `tools/build-amneziawg.ps1`
+for local Go tests and builds. It checks the hashes of the patched files
+and enables Stealth in the compiled helper. CMake builds `fuzevpn-amneziawg.exe`
 offline for the selected Windows architecture and copies the matching signed
 `wintun.dll` and notices into the bundle. Run bootstrap again after these pins
 change.
@@ -153,7 +157,7 @@ the checks for both architectures:
 
 This compiles every registered native test for both architectures, compares
 the release inventory to the original build receipt and runs the x64 tests.
-It also runs offline Go vet and AmneziaWG tests on x64, then cross-compiles
+It also runs offline Go vet and Go helper tests on x64, then cross-compiles
 `build/windows/arm64/native-tests/Release/fuzevpn_amneziawg_test.exe`.
 Run this binary and the ARM64 native tests on an ARM64 Windows machine.
 `-SkipTests` skips both Flutter tests and native test compilation/execution.
@@ -193,6 +197,55 @@ exercised on CET hardware. The service executable is always CET-compatible;
 tunnel.dll's Go runtime runs in `fuzevpn-tunnel.exe`, which is always linked
 `/CETCOMPAT:NO`.
 
+## Stealth Windows qualification
+
+Use an isolated API, a disposable account, a WireGuard node and test entries
+with both RAW and XHTTP. Run these checks on x64 and ARM64, in installed and
+portable mode. The local unit tests cannot establish driver or relay behavior.
+
+### Automatic and manual selection
+
+1. On a fresh profile check the default and order of choices on an eligible
+   node. Expect **Automatic**, **WireGuard**, **AmneziaWG**, **OpenVPN** and
+   **Stealth**. Confirm that Automatic stops at the first working step in
+   the order WireGuard, AmneziaWG, Stealth. Verify the selected node after
+   every attempt. Check that OpenVPN starts only when explicitly selected
+   and that manual Stealth never attempts either direct transport.
+2. With the API reachable, check preparation before the first connection
+   and on a device with only one profile. Verify two distinct keys, one
+   device ID and one quota slot. Check that preparation stays on the
+   current node. Disconnect the API and repeat using the cached profiles
+   and unexpired entries.
+3. Measure the handshake wait after adapter setup (about 8 seconds), then
+   simulate a stall after a fresh handshake (up to 15 seconds). Check that
+   an idle but healthy tunnel passes promptly. For direct WireGuard and
+   Stealth, verify that the receive counter increases after the handshake.
+4. Reconnect on the same network and node. Check that Automatic starts at
+   the last working step. Repeat a success, then advance the test clock to
+   24 hours after the original attempt. Verify that direct WireGuard is
+   tried first. Repeat with a different network and a different node.
+
+### Entry order, filtering and recovery
+
+1. Compare a new enrollment with a previously enrolled device. Check the
+   device ID, key and quota when switching from WireGuard. With an empty
+   `location_ids` list, verify that an existing device can still request
+   entries for its own node. Check an older API (HTTP 404 on availability)
+   and a minimum engine version above the bundled version.
+2. Make the first transport unavailable, then the whole first entry. Check
+   the order of attempts, including IPv6 on a dual-stack network. Verify
+   that the client waits for the WireGuard handshake and restarts from
+   the first entry on reconnect. Check that the physical interface carries
+   TCP to the selected entry and no direct WireGuard UDP to the node.
+3. Test cancellation, sleep, network changes, helper exit and disconnection
+   with the kill switch on and off. Check the lifetime of the WFP exception
+   and the local UDP listener. Repeat with **IPv4 only** and split tunneling.
+4. Make the API inaccessible while the cached entries are valid. Check
+   reconnection, refresh through the tunnel after `refresh_after`, expiry
+   at `valid_until` and replacement after a location change. Test
+   `Retry-After` on HTTP 429. Inspect local traces and exported reports for
+   unintended disclosure of the synthetic entry credentials.
+
 ## AmneziaWG Windows qualification
 
 Use a Windows test machine with permission to install and run the VPN service
@@ -206,17 +259,22 @@ its public exit IPv6: the application then requests a dual-stack profile.
    attachment to a device with an existing profile. Verify that attachment
    preserves the device ID and quota, and that activation finishes before the
    native connection attempt.
-   For a new device, Windows enrolls with `POST /v1/devices` and
+   If preparation enrolled WireGuard first, Windows attaches AmneziaWG
+   with `POST /v1/devices/{device_id}/profiles/amneziawg`. A first manual
+   AmneziaWG enrollment uses `POST /v1/devices` and
    `protocol: amneziawg`. To add WireGuard to an AmneziaWG device, Windows
    calls `POST /v1/devices/{device_id}/profiles/wireguard` at the device's
    current location. At the account limit, connect with WireGuard and then
    return to AmneziaWG. Check that the device ID, quota and AmneziaWG profile
-   are preserved. A server change remains subject to the location migration
-   rules.
+   are preserved. Check the location lock with the profile attached.
+   Remove the profile from **Devices** and verify that the client can
+   change servers without immediately reattaching it to the old node.
 2. Verify a fresh authenticated peer handshake, increasing transmit and
-   receive counters, and a successful HTTPS request through the tunnel.
-   Compare the IPv4 seen by the witness with the expected exit IPv4. Repeat
-   after restarting the tunnel with the existing profile.
+   receive counters, and a successful HTTPS health check through the tunnel.
+   Make HTTPS unavailable while keeping the VPN resolver reachable. Check
+   that a matching DNS reply still validates the connection. Withhold both
+   replies and check for a timeout. Compare the IPv4 seen by the witness
+   with the expected exit IPv4.
 3. Check that the outer UDP connection uses the physical interface, IPv6
    cannot leave outside the tunnel, and the kill switch lets nothing out
    while a tunnel is connected or connecting. A protocol change goes through
@@ -243,9 +301,9 @@ its public exit IPv6: the application then requests a dual-stack profile.
    POST. Windows treats HTTP 201 as a creation acknowledgement. HTTP 200
    can replay an existing profile and HTTP 202 only acknowledges pending
    activation. A subsequent GET confirms readiness but cannot prove creation.
-   With UDP 51821 blocked, verify that a confirmed first creation and a
-   confirmed failed connection remove the new profile. Another location or
-   protocol should then be accepted. Repeat with an existing profile, a lost
+   With UDP 51821 blocked, verify that a confirmed first creation during
+   manual enrollment and a confirmed failed connection remove that new
+   profile. Repeat with a profile prepared in advance, a lost
    native reply and an unavailable profile lookup. The client must preserve
    a previously advertised profile and any profile of uncertain origin or
    connection state. Check that it remains manageable from Devices.

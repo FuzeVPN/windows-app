@@ -17,6 +17,7 @@ inline bool SameNetworkProtectionOptions(
          left.amneziawg == right.amneziawg &&
          left.amneziawg_ipv6 == right.amneziawg_ipv6 &&
          left.ipv4_only == right.ipv4_only &&
+         left.stealth == right.stealth &&
          fuzevpn::SameSplitTunnelPolicy(left.split, right.split);
 }
 

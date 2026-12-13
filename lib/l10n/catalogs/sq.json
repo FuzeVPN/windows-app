@@ -299,7 +299,7 @@
   "Réglages": "Cilësimet",
   "Résultats du diagnostic": "Rezultatet e diagnostikimit",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Rezultatet, versionet dhe historiku teknik i lidhur me llogarinë tuaj. Ruhen në server për 30 ditë. Pa regjistra të papërpunuar, sekrete ose histori shfletimi.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Rikthen të njëjtin protokoll pas zgjimit ose ndryshimit të rrjetit.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Rikthen lidhjen VPN pas zgjimit ose ndryshimit të rrjetit.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Shkruani një adresë IP ose një interval CIDR të vlefshëm.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Shkruani një adresë IP, një interval CIDR ose një emër domeni të vlefshëm.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Lidhet automatikisht me vendndodhjen e fundit të përdorur.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows nuk i ka konfirmuar lejet e nevojshme. Kontaktoni mbështetjen për t'i kontrolluar.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows nuk arriti të konfigurojë DNS për tunelin OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows nuk arriti të përfundojë konfigurimin e rrjetit për tunelin OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "Preferohet WireGuard. OpenVPN provohet vetëm një herë nëse WireGuard nuk mund të niset.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Në të njëjtin server, FuzeVPN provon fillimisht WireGuard, pastaj AmneziaWG dhe në fund modalitetin e fshehtë, sipas disponueshmërisë. OpenVPN mund të zgjidhet vetëm manualisht.",
   "{count} serveurs": "{count} serverë",
   "{count} villes": "{count} qytete",
   "À vérifier": "Për t'u verifikuar",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Vetëm IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Bllokon IPv6 ndërsa VPN-ja është aktive.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: serveri IPv4 ose DNS nuk është i disponueshëm.",
-  "Réglage IPv4 illisible.": "Cilësimi IPv4 nuk mund të lexohet."
+  "Réglage IPv4 illisible.": "Cilësimi IPv4 nuk mund të lexohet.",
+  "Furtif": "I fshehtë",
+  "Le mode furtif est indisponible.": "Modaliteti i fshehtë nuk është i disponueshëm.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Përditësoni FuzeVPN për të përdorur modalitetin e fshehtë.",
+  "La connexion en mode furtif a échoué.": "Lidhja në modalitetin e fshehtë dështoi.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Në modalitetin e fshehtë, WireGuard përdor një lidhje TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Në këtë rrjet, për një periudhë deri në 24 orë, provohet fillimisht protokolli i fundit që funksionoi."
 }

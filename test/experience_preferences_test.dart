@@ -33,6 +33,22 @@ const _profile = UserProfile(
 );
 
 void main() {
+  for (final (saved, expected) in <(String?, VpnProtocolPreference)>[
+    (null, VpnProtocolPreference.automatic),
+    ('auto', VpnProtocolPreference.automatic),
+    ('wireguard', VpnProtocolPreference.wireGuard),
+    ('amneziawg', VpnProtocolPreference.amneziaWg),
+    ('openvpn', VpnProtocolPreference.openVpn),
+    ('stealth', VpnProtocolPreference.stealth),
+  ]) {
+    test('restaure la préférence $expected depuis $saved', () async {
+      final controller = _controller(store: _ExperienceStore(protocol: saved));
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      expect(controller.protocolPreference, expected);
+    });
+  }
+
   test('restaure et ordonne favoris puis emplacements récents', () async {
     final store = _ExperienceStore(
       favorites: const ['frankfurt-02'],
@@ -158,11 +174,13 @@ class _ExperienceStore extends SecureStore {
   @override
   Future<String?> openVpnRenewalCsrSha256() async => null;
   _ExperienceStore({
+    this.protocol = 'wireguard',
     this.autoConnect = false,
     this.favorites = const [],
     this.recents = const [],
   });
 
+  final String? protocol;
   final bool autoConnect;
   final List<String> favorites;
   final List<String> recents;
@@ -182,7 +200,7 @@ class _ExperienceStore extends SecureStore {
   @override
   Future<String?> themeMode() async => 'light';
   @override
-  Future<String?> vpnProtocol() async => 'wireguard';
+  Future<String?> vpnProtocol() async => protocol;
   @override
   Future<String?> appLanguage() async => 'fr';
   @override

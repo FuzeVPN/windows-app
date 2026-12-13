@@ -299,7 +299,7 @@
   "Réglages": "ಸೆಟ್ಟಿಂಗ್‌ಗಳು",
   "Résultats du diagnostic": "ದೋಷನಿರ್ಣಯ ಫಲಿತಾಂಶಗಳು",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "ನಿಮ್ಮ ಖಾತೆಗೆ ಸಂಬಂಧಿಸಿದ ಫಲಿತಾಂಶಗಳು, ಆವೃತ್ತಿಗಳು ಮತ್ತು ತಾಂತ್ರಿಕ ಸಮಯರೇಖೆ. ಸರ್ವರ್‌ನಲ್ಲಿ 30 ದಿನಗಳವರೆಗೆ ಉಳಿಸಲಾಗುತ್ತದೆ. ಮೂಲ ಲಾಗ್‌ಗಳು, ರಹಸ್ಯಗಳು ಅಥವಾ ಬ್ರೌಸಿಂಗ್ ಇತಿಹಾಸ ಇರುವುದಿಲ್ಲ.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "ನಿದ್ರೆಯಿಂದ ಎಚ್ಚರವಾದ ನಂತರ ಅಥವಾ ನೆಟ್‌ವರ್ಕ್ ಬದಲಾವಣೆಯ ನಂತರ ಅದೇ ಪ್ರೋಟೋಕಾಲ್ ಮರುಸ್ಥಾಪಿಸುತ್ತದೆ.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "ಕಂಪ್ಯೂಟರ್ ನಿದ್ರೆಯಿಂದ ಎಚ್ಚರವಾದಾಗ ಅಥವಾ ನೆಟ್‌ವರ್ಕ್ ಬದಲಾದಾಗ VPN ಸಂಪರ್ಕವನ್ನು ಮರುಸ್ಥಾಪಿಸುತ್ತದೆ.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "ಮಾನ್ಯವಾದ IP ವಿಳಾಸ ಅಥವಾ CIDR ವ್ಯಾಪ್ತಿಯನ್ನು ನಮೂದಿಸಿ.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "ಮಾನ್ಯವಾದ IP ವಿಳಾಸ, CIDR ವ್ಯಾಪ್ತಿ ಅಥವಾ ಡೊಮೇನ್ ಹೆಸರನ್ನು ನಮೂದಿಸಿ.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "ಕೊನೆಯದಾಗಿ ಬಳಸಿದ ಸ್ಥಳಕ್ಕೆ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಸಂಪರ್ಕಿಸುತ್ತದೆ.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "ಅಗತ್ಯ ಅನುಮತಿಗಳನ್ನು Windows ದೃಢಪಡಿಸಿಲ್ಲ. ಅವುಗಳನ್ನು ಪರಿಶೀಲಿಸಲು ಬೆಂಬಲವನ್ನು ಸಂಪರ್ಕಿಸಿ.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "OpenVPN ಟನಲ್‌ಗಾಗಿ DNS ಅನ್ನು ಸಂರಚಿಸಲು Windows ಗೆ ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "OpenVPN ಟನಲ್‌ಗಾಗಿ ನೆಟ್‌ವರ್ಕ್ ಸಂರಚನೆಯನ್ನು ಪೂರ್ಣಗೊಳಿಸಲು Windows ಗೆ ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard ಗೆ ಆದ್ಯತೆ ನೀಡಲಾಗಿದೆ. WireGuard ಪ್ರಾರಂಭವಾಗದಿದ್ದರೆ ಮಾತ್ರ OpenVPN ಅನ್ನು ಒಮ್ಮೆ ಪ್ರಯತ್ನಿಸಲಾಗುತ್ತದೆ.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN ಒಂದೇ ಸರ್ವರ್‌ನಲ್ಲಿ ಲಭ್ಯತೆಗೆ ಅನುಗುಣವಾಗಿ ಮೊದಲು WireGuard, ನಂತರ AmneziaWG, ಕೊನೆಯಲ್ಲಿ ಗುಪ್ತ ಮೋಡ್ ಅನ್ನು ಪ್ರಯತ್ನಿಸುತ್ತದೆ. OpenVPN ಅನ್ನು ನೀವೇ ಆಯ್ಕೆ ಮಾಡಬೇಕು.",
   "{count} serveurs": "{count} ಸರ್ವರ್‌ಗಳು",
   "{count} villes": "{count} ನಗರಗಳು",
   "À vérifier": "ಪರಿಶೀಲಿಸಬೇಕಾಗಿದೆ",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 ಮಾತ್ರ",
   "Bloque l’IPv6 pendant le VPN.": "VPN ಸಕ್ರಿಯವಾಗಿರುವಾಗ IPv6 ಅನ್ನು ನಿರ್ಬಂಧಿಸುತ್ತದೆ.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 ಸರ್ವರ್ ಅಥವಾ DNS ಲಭ್ಯವಿಲ್ಲ.",
-  "Réglage IPv4 illisible.": "IPv4 ಸೆಟ್ಟಿಂಗ್ ಓದಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ."
+  "Réglage IPv4 illisible.": "IPv4 ಸೆಟ್ಟಿಂಗ್ ಓದಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
+  "Furtif": "ಗುಪ್ತ",
+  "Le mode furtif est indisponible.": "ಗುಪ್ತ ಮೋಡ್ ಲಭ್ಯವಿಲ್ಲ.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ಗುಪ್ತ ಮೋಡ್ ಬಳಸಲು FuzeVPN ಅನ್ನು ನವೀಕರಿಸಿ.",
+  "La connexion en mode furtif a échoué.": "ಗುಪ್ತ ಮೋಡ್‌ನಲ್ಲಿ ಸಂಪರ್ಕ ವಿಫಲವಾಗಿದೆ.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "ಗುಪ್ತ ಮೋಡ್‌ನಲ್ಲಿ WireGuard TCP ಸಂಪರ್ಕವನ್ನು ಬಳಸುತ್ತದೆ.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ಈ ನೆಟ್‌ವರ್ಕ್‌ನಲ್ಲಿ ಗರಿಷ್ಠ 24 ಗಂಟೆಗಳವರೆಗೆ ಕೊನೆಯ ಬಾರಿ ಯಶಸ್ವಿಯಾದ ಪ್ರೋಟೋಕಾಲ್ ಅನ್ನು ಮೊದಲು ಪ್ರಯತ್ನಿಸಲಾಗುತ್ತದೆ."
 }

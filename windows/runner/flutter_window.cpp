@@ -3,7 +3,10 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <bcrypt.h>
+#include <netlistmgr.h>
 #include <shellapi.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <optional>
@@ -79,6 +82,92 @@ std::string DeviceName() {
   const auto version = ApplicationVersion();
   return (version.empty() ? std::string("FuzeVPN") : "FuzeVPN " + version) +
          " -- " + WindowsVersionLabel();
+}
+
+// Ignore the VPN's routes, including after a tunnel has just come up. A
+// different preferred adapter per address family or a tie makes the physical
+// network ambiguous. In that case the caller starts with direct WireGuard.
+std::optional<GUID> PhysicalAdapter() {
+  PMIB_IPFORWARD_TABLE2 routes = nullptr;
+  if (GetIpForwardTable2(AF_UNSPEC, &routes) != NO_ERROR || !routes) return {};
+  struct Choice {
+    ULONG64 metric = MAXULONGLONG;
+    GUID adapter{};
+    bool tied = false;
+  } v4, v6;
+  for (ULONG i = 0; i < routes->NumEntries; ++i) {
+    const auto& route = routes->Table[i];
+    if (route.DestinationPrefix.PrefixLength != 0 || !route.ValidLifetime ||
+        route.Loopback) continue;
+    MIB_IF_ROW2 adapter{};
+    adapter.InterfaceLuid = route.InterfaceLuid;
+    if (GetIfEntry2(&adapter) != NO_ERROR || adapter.OperStatus != IfOperStatusUp ||
+        (adapter.Type != IF_TYPE_IEEE80211 && adapter.Type != IF_TYPE_WWANPP &&
+         adapter.Type != IF_TYPE_WWANPP2 &&
+         !(adapter.Type == IF_TYPE_ETHERNET_CSMACD &&
+           adapter.InterfaceAndOperStatusFlags.HardwareInterface))) continue;
+    MIB_IPINTERFACE_ROW ip{};
+    InitializeIpInterfaceEntry(&ip);
+    ip.Family = route.DestinationPrefix.Prefix.si_family;
+    ip.InterfaceLuid = route.InterfaceLuid;
+    if (GetIpInterfaceEntry(&ip) != NO_ERROR || !ip.Connected) continue;
+    const auto metric = static_cast<ULONG64>(route.Metric) + ip.Metric;
+    auto& best = ip.Family == AF_INET ? v4 : v6;
+    if (metric < best.metric) {
+      best = {metric, adapter.InterfaceGuid, false};
+    } else if (metric == best.metric && best.adapter != adapter.InterfaceGuid) {
+      best.tied = true;
+    }
+  }
+  FreeMibTable(routes);
+  if (v4.tied || v6.tied || (v4.adapter != GUID{} && v6.adapter != GUID{} &&
+                            v4.adapter != v6.adapter)) return {};
+  if (v4.adapter != GUID{}) return v4.adapter;
+  if (v6.adapter != GUID{}) return v6.adapter;
+  return {};
+}
+
+// Use Windows' per-network profile, which changes when a Wi-Fi adapter
+// joins another network. No network names or hardware addresses are read.
+std::optional<std::string> PhysicalNetworkId() {
+  using Microsoft::WRL::ComPtr;
+  const auto adapter = PhysicalAdapter();
+  if (!adapter) return {};
+  ComPtr<INetworkListManager> manager;
+  ComPtr<IEnumNetworkConnections> connections;
+  if (FAILED(CoCreateInstance(__uuidof(NetworkListManager), nullptr, CLSCTX_ALL,
+                              IID_PPV_ARGS(&manager))) ||
+      FAILED(manager->GetNetworkConnections(&connections)) || !connections) return {};
+  GUID id{};
+  for (;;) {
+    ComPtr<INetworkConnection> connection;
+    ULONG count = 0;
+    const HRESULT next = connections->Next(1, &connection, &count);
+    if (next == S_FALSE) break;
+    if (next != S_OK || !count || !connection) return {};
+    GUID candidate{};
+    VARIANT_BOOL connected = VARIANT_FALSE;
+    if (FAILED(connection->GetAdapterId(&candidate)) || candidate != *adapter ||
+        FAILED(connection->get_IsConnected(&connected)) || !connected) continue;
+    ComPtr<INetwork> network;
+    GUID profile{};
+    if (FAILED(connection->GetNetwork(&network)) || !network ||
+        FAILED(network->GetNetworkId(&profile)) || profile == GUID{} ||
+        (id != GUID{} && id != profile)) return {};
+    id = profile;
+  }
+  BYTE digest[32]{};
+  if (id == GUID{} ||
+      BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0,
+                 reinterpret_cast<PUCHAR>(&id), sizeof(id), digest, sizeof(digest)) < 0) return {};
+  constexpr char hex[] = "0123456789abcdef";
+  std::string key;
+  key.reserve(64);
+  for (const BYTE byte : digest) {
+    key += hex[byte >> 4];
+    key += hex[byte & 15];
+  }
+  return key;
 }
 
 bool IsLaunchAtStartupEnabled() {
@@ -287,6 +376,12 @@ void FlutterWindow::RegisterWindowChannel() {
     }
     if (call.method_name() == "getDeviceName") {
       result->Success(flutter::EncodableValue(DeviceName()));
+      return;
+    }
+    if (call.method_name() == "physicalNetworkId") {
+      const auto id = PhysicalNetworkId();
+      if (id) result->Success(flutter::EncodableValue(*id));
+      else result->Success();
       return;
     }
     HWND window = GetHandle();

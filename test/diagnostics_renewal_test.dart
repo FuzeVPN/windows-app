@@ -134,6 +134,7 @@ AppController _controller({
       ..currentDeviceId = fixtures.device.deviceId
       ..selectedLocation = fixtures.source
       ..realDeviceLocation = fixtures.source
+      ..protocolPreference = VpnProtocolPreference.openVpn
       ..vpnProtocol = VpnProtocol.openVpn
       ..activeProtocol = VpnProtocol.openVpn
       ..openVpnRuntimeAvailable = true
@@ -452,6 +453,7 @@ void main() {
                 ..connected = true
                 ..protectionActive = true,
             )
+            ..protocolPreference = VpnProtocolPreference.wireGuard
             ..vpnProtocol = VpnProtocol.wireGuard
             ..activeProtocol = VpnProtocol.wireGuard
             ..pendingTargetLocation = fixtures.target;

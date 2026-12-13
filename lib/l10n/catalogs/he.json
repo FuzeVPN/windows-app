@@ -299,7 +299,7 @@
   "Réglages": "הגדרות",
   "Résultats du diagnostic": "תוצאות האבחון",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "תוצאות, גרסאות וציר זמן טכני המקושרים לחשבון שלך. נשמרים בשרת למשך 30 ימים. ללא יומנים גולמיים, סודות או היסטוריית גלישה.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "משחזר את אותו פרוטוקול לאחר התעוררות או שינוי רשת.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "מחדש את חיבור ה־VPN לאחר יציאה ממצב שינה או החלפת רשת.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "יש להזין כתובת IP או טווח CIDR תקינים.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "יש להזין כתובת IP, טווח CIDR או שם דומיין תקינים.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "מתחבר אוטומטית למיקום האחרון שבו נעשה שימוש.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows לא אישר את ההרשאות הנדרשות. יש לפנות לתמיכה כדי לבדוק אותן.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows לא הצליח להגדיר DNS עבור מנהרת OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows לא הצליח להשלים את תצורת הרשת עבור מנהרת OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard הוא האפשרות המועדפת. ניסיון אחד ייעשה עם OpenVPN רק אם WireGuard אינו מצליח לפעול.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "באותו שרת, FuzeVPN מנסה תחילה את WireGuard, אחר כך את AmneziaWG ולבסוף את מצב ההסוואה, בהתאם לזמינותם. ניתן לבחור ב־OpenVPN באופן ידני בלבד.",
   "{count} serveurs": "{count} שרתים",
   "{count} villes": "{count} ערים",
   "À vérifier": "דורש תשומת לב",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 בלבד",
   "Bloque l’IPv6 pendant le VPN.": "חוסם את IPv6 כשה־VPN פעיל.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: שרת IPv4 או DNS אינו זמין.",
-  "Réglage IPv4 illisible.": "לא ניתן לקרוא את הגדרת IPv4."
+  "Réglage IPv4 illisible.": "לא ניתן לקרוא את הגדרת IPv4.",
+  "Furtif": "הסוואה",
+  "Le mode furtif est indisponible.": "מצב הסוואה אינו זמין.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "עדכנו את FuzeVPN כדי להשתמש במצב הסוואה.",
+  "La connexion en mode furtif a échoué.": "החיבור במצב הסוואה נכשל.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "במצב הסוואה, WireGuard משתמש בחיבור TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "ברשת הזו, במשך עד 24 שעות, הפרוטוקול האחרון שפעל ייבדק ראשון."
 }

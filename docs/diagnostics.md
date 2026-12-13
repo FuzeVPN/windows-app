@@ -72,6 +72,9 @@ The application keeps additional detail in the local trace.
 - AmneziaWG shares the WireGuard channel. Its protocol is reported as
   `unknown` until the contract supports it. Its `amneziawg` trace entries
   stay local. The runtime snapshot can include counters for the active engine.
+- Stealth uses the `wireguard` area and protocol in local traces and
+  reports. The counters belong to the WireGuard peer. Entry credentials,
+  REALITY keys and XHTTP paths are excluded from both.
 - WireGuard candidate counts, handshake details, per-attempt byte counters
   and timings specific to a candidate stay local. A failed final candidate
   can provide a `connect_failed` event with the stage and overall timing.

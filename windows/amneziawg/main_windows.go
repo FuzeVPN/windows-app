@@ -25,10 +25,19 @@ const (
 var errInvalidConfig = errors.New("invalid tunnel configuration")
 
 func main() {
-	if len(os.Args) != 2 || os.Args[1] != serviceSwitch {
+	if len(os.Args) != 2 {
 		os.Exit(1)
 	}
-	if code := run(os.Stdin, os.Stdout); code != "" {
+	var code string
+	switch os.Args[1] {
+	case serviceSwitch:
+		code = run(os.Stdin, os.Stdout)
+	case stealthSwitch:
+		code = runStealth(os.Stdin, os.Stdout)
+	default:
+		os.Exit(1)
+	}
+	if code != "" {
 		fmt.Fprintf(os.Stdout, "ERROR %s\n", code)
 		os.Exit(1)
 	}
@@ -55,6 +64,20 @@ func run(input io.Reader, output io.Writer) string {
 }
 
 func readConfig(reader *bufio.Reader) (*conf.Config, error) {
+	data, err := readFrame(reader)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(data)
+	config, err := conf.FromWgQuick(string(data), tunnelName)
+	if err != nil || !validConfig(config) {
+		return nil, errInvalidConfig
+	}
+	config.DeduplicateNetworkEntries()
+	return config, nil
+}
+
+func readFrame(reader *bufio.Reader) ([]byte, error) {
 	line, err := reader.ReadSlice('\n')
 	if err != nil || len(line) > 16 {
 		return nil, errInvalidConfig
@@ -68,16 +91,11 @@ func readConfig(reader *bufio.Reader) (*conf.Config, error) {
 		return nil, errInvalidConfig
 	}
 	data := make([]byte, int(size))
-	defer clear(data)
 	if _, err := io.ReadFull(reader, data); err != nil {
+		clear(data)
 		return nil, errInvalidConfig
 	}
-	config, err := conf.FromWgQuick(string(data), tunnelName)
-	if err != nil || !validConfig(config) {
-		return nil, errInvalidConfig
-	}
-	config.DeduplicateNetworkEntries()
-	return config, nil
+	return data, nil
 }
 
 func validConfig(config *conf.Config) bool {

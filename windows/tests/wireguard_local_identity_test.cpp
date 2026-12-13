@@ -28,6 +28,7 @@
 #include "network_protection.h"
 #include "protected_store.h"
 #include "privileged_runtime.h"
+#include "stealth_profile.h"
 
 namespace fixture {
 // RFC 7748 section 6.1: Alice's X25519 private scalar and public key.
@@ -68,6 +69,7 @@ DWORD stop_requested_in = 0;
 bool connect_flow = false, prepare_succeeds = false, apply_succeeds = true;
 std::vector<std::string> resolved_addresses, applied_endpoints;
 int resolutions = 0, applies = 0, diagnostics = 0, applies_after_prepare = 0;
+int relay_declarations = 0, relay_withdrawals = 0;
 void Reset() {
   store.clear(); failed_reads.clear(); runtime = {false};
   tunnel_states = {SERVICE_STOPPED};
@@ -86,6 +88,7 @@ void Reset() {
   connect_flow = prepare_succeeds = false; apply_succeeds = true;
   resolved_addresses.clear(); applied_endpoints.clear();
   resolutions = applies = diagnostics = applies_after_prepare = 0;
+  relay_declarations = relay_withdrawals = 0;
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
 }
 void SetPrivileged() {
@@ -246,8 +249,13 @@ bool DisableNetworkProtection(NetworkProtectionOwner) {
   fixture::Check(!CanManageNetworkProtection(), "regression proof must remain an ordinary UI runtime");
   return false;
 }
-bool PrepareNetworkProtection(NetworkProtectionOwner, const NetworkProtectionOptions&) {
+bool PrepareNetworkProtection(NetworkProtectionOwner, const NetworkProtectionOptions& options) {
   ++fixture::wfp;
+  if (options.stealth) {
+    fixture::Check(fixture::relay_declarations == 1, "stealth must declare exactly one relay before preparation");
+    // Cancel here: this fixture must never launch a real helper or start SCM.
+    fuzevpn_cancel::ConnectCancellation::Instance().Request();
+  }
   if (!fixture::prepare_succeeds) return false;
   fixture::protection_active = true;
   return true;
@@ -278,7 +286,12 @@ bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner,
   fixture::Check(false, "legacy identity fixtures cannot declare an AmneziaWG endpoint");
   return false;
 }
-void WithdrawNetworkProtectionEngineEndpoints() {}
+bool DeclareStealthTransport(const std::string& address, std::uint16_t port) {
+  ++fixture::relay_declarations;
+  fixture::Check(address == "192.0.2.11" && port == 443, "only the selected relay may be declared");
+  return fixture::connect_flow;
+}
+void WithdrawNetworkProtectionEngineEndpoints() { ++fixture::relay_withdrawals; }
 bool PromoteNetworkProtection(NetworkProtectionOwner owner, std::uint64_t luid,
                               const NetworkProtectionOptions& options, bool) {
   return PromoteNetworkProtection(owner, luid, options);
@@ -288,6 +301,7 @@ bool ConfirmAmneziaWgNetworkProtection(std::uint64_t) {
   return false;
 }
 bool IsAmneziaWgNetworkProtection() { return !fixture::amneziawg_protection_owner.empty(); }
+bool IsStealthNetworkProtection() { return false; }
 bool IsRetainedNetworkProtectionUnowned() { return false; }
 PersistedNetworkProtection ReadPersistedNetworkProtection(NetworkProtectionOwner*, bool*, std::string* user) {
   if (!IsAmneziaWgNetworkProtection()) return PersistedNetworkProtection::absent;
@@ -607,6 +621,19 @@ void TestAllowedIpsFullTunnel() {
       "generated configuration must keep its exact wg-quick form");
   SecureErase(&config);
   Check(config.empty(), "configuration text must be erased after use");
+
+  auto stealth = dual;
+  stealth.protection.stealth = true;
+  stealth.endpoint = "127.0.0.1:51390";
+  stealth.persistent_keepalive = 39;
+  config = ToWgQuickConfiguration(stealth, private_key);
+  Check(stealth.protection.kill_switch &&
+        config.find("\nEndpoint = 127.0.0.1:51390\n") != std::string::npos &&
+        config.find("198.51.100.7") == std::string::npos &&
+        config.find("\nAllowedIPs = 0.0.0.0/1, 128.0.0.0/1, ::/1, 8000::/1\n") != std::string::npos &&
+        config.ends_with("\nPersistentKeepalive = 39\n"),
+        "stealth keeps the WFP kill switch, full routes, API keepalive and only a loopback peer");
+  SecureErase(&config);
 }
 
 // L-Secrets: removed configurations are overwritten, then unlinked.
@@ -727,6 +754,8 @@ void TestTunnelHostPreflight() {
         "modules without the Go entry point are not reported");
 }
 
+flutter::EncodableMap StealthFieldsFixture();
+
 // W-EnginePermit: once the endpoint is prepared, ConnectTunnel narrows the
 // engine and tunnel-host UDP permit to the resolved candidates before any of
 // them is started. A failed narrowing fails the connect fail-closed: the
@@ -794,12 +823,138 @@ void TestEngineEndpointsNarrowed() {
             fixture::releases == 0 && fixture::protection_active && !reconnect_cache &&
             active_peer.public_key().empty(),
         "a failed engine narrowing must start no candidate and keep the prepared policy");
+
+  // With stealth, the original target is never resolved or passed to the
+  // physical UDP permit. The fixture cancels before an engine is launched.
+  fixture::Reset(); fixture::SetPrivileged(); SeedIdentity("account-a");
+  fixture::connect_flow = fixture::prepare_succeeds = true;
+  using Value = flutter::EncodableValue;
+  const Value arguments(flutter::EncodableMap{
+      {Value("accountId"), Value("account-a")},
+      {Value("clientPublicKey"), Value(fixture::store.at(kPublicKeyStoreKey))},
+      {Value("stealth"), Value(StealthFieldsFixture())}});
+  auto activation = DecodeStealthAttempt(arguments);
+  Check(activation.has_value(), "valid stealth attempt refused");
+  if (activation) {
+    TunnelConfiguration configuration;
+    configuration.address = "10.66.0.2/32";
+    configuration.addresses = {configuration.address};
+    configuration.dns = {"10.66.0.1"};
+    configuration.server_public_key = EncodeKey(fixture::kExpectedPublic);
+    configuration.endpoint = "vpn.example.net:51820";
+    configuration.allowed_ips = {"0.0.0.0/0"};
+    configuration.protection.stealth = true;
+    fuzevpn_installation::RuntimeStorageFailure storage{};
+    const auto attempt = [&] {
+      failure = TunnelFailure::kNone;
+      cancellation.Begin();
+      const auto connected = ConnectTunnel(configuration, &failure, &storage, activation);
+      cancellation.End();
+      return connected;
+    };
+    activation->account = "account-b";
+    Check(!attempt() && failure == TunnelFailure::kKeyUnavailable && fixture::wfp == 0,
+          "stealth must not reuse a grant across accounts");
+    activation->account = "account-a";
+    activation->client_public_key = configuration.server_public_key;
+    Check(!attempt() && failure == TunnelFailure::kKeyUnavailable && fixture::wfp == 0,
+          "stealth must reject a grant after a local key change");
+    activation->client_public_key = fixture::store.at(kPublicKeyStoreKey);
+    activation->transport.address = "2001:db8::11";
+    configuration.protection.ipv4_only = true;
+    Check(!attempt() && failure == TunnelFailure::kStealthTransportFailure && fixture::wfp == 0,
+          "stealth cannot start an IPv6 transport in IPv4-only mode");
+    activation->transport.address = "192.0.2.11";
+    reconnect_cache = ReconnectCache{};
+    Check(!attempt() && failure == TunnelFailure::kConnectionCancelled &&
+          fixture::relay_declarations == 1 && fixture::relay_withdrawals == 1 &&
+          fixture::resolutions == 0 && fixture::applies == 0 && fixture::releases == 0 &&
+          fixture::protection_active && !reconnect_cache && !stealth_process,
+          "cancelled stealth attempt must retain protection without any direct WireGuard path");
+  }
   std::filesystem::remove(host, ignored);
   fixture::Reset();
 }
 
+flutter::EncodableMap StealthFieldsFixture() {
+  using Value = flutter::EncodableValue;
+  return {
+      {Value("address"), Value("192.0.2.11")}, {Value("port"), Value(int64_t{443})},
+      {Value("type"), Value("vless-reality-raw")},
+      {Value("uuid"), Value("12345678-9abc-def0-1234-56789abcdef0")},
+      {Value("serverName"), Value("neighbor.example")},
+      {Value("publicKey"), Value("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop0")},
+      {Value("shortId"), Value("09ab")}, {Value("fingerprint"), Value("chrome")},
+      {Value("persistentKeepalive"), Value(int32_t{25})},
+      {Value("maxParallelConnections"), Value(int32_t{3})}};
+}
+
+void CheckStealthProfile() {
+  using fixture::Check;
+  using Value = flutter::EncodableValue;
+  using fuzevpn_stealth::Decode;
+  using fuzevpn_stealth::Encode;
+  const auto raw = StealthFieldsFixture();
+  const auto first = Decode(raw);
+  Check(first && first->persistent_keepalive == 25 &&
+      Encode(*first, "node.example:51820") ==
+          R"({"address":"192.0.2.11","port":443,"type":"vless-reality-raw",)"
+          R"("uuid":"12345678-9abc-def0-1234-56789abcdef0","serverName":"neighbor.example",)"
+          R"("publicKey":"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop0","shortId":"09ab",)"
+          R"("fingerprint":"chrome","maxParallelConnections":3,"endpoint":"node.example:51820"})",
+      "stealth sends the original WireGuard target and only the validated raw transport");
+  Check(first && Encode(*first, R"(bad".example:51820)").empty() &&
+        Encode(*first, "node.example:0").empty(),
+      "stealth rejects a malformed WireGuard target before the helper receives it");
+  auto xhttp = raw;
+  xhttp[Value("type")] = Value("vless-reality-xhttp");
+  xhttp[Value("address")] = Value("2001:db8::11");
+  Check(!Decode(xhttp), "XHTTP requires the path and mode");
+  xhttp[Value("path")] = Value("/case_A-42/suffix");
+  xhttp[Value("mode")] = Value("auto");
+  const auto second = Decode(xhttp);
+  Check(second && second->address == "2001:db8::11" && second->port == 443 &&
+      Encode(*second, "[2001:db8::12]:51820").ends_with(
+          R"("path":"/case_A-42/suffix","mode":"auto","maxParallelConnections":3,)"
+          R"("endpoint":"[2001:db8::12]:51820"})"),
+      "stealth preserves XHTTP path case and the IPv6 WireGuard destination");
+
+  for (const auto& [key, value] : std::vector<std::pair<const char*, Value>>{
+           {"address", Value("::1")}, {"address", Value("169.254.1.1")},
+           {"address", Value("127.0.0.1")}, {"address", Value("::ffff:c000:201")},
+           {"address", Value("relay.example")}, {"port", Value("443")},
+           {"port", Value(int64_t{65537})}, {"port", Value(int32_t{-1})},
+           {"persistentKeepalive", Value(int32_t{0})},
+           {"maxParallelConnections", Value(int32_t{4})},
+           {"type", Value("vless-reality-raw")}, {"type", Value("wireguard")},
+           {"uuid", Value("00000000-0000-0000-0000-000000000000")},
+           {"serverName", Value("relay.fuzevpn.com")}, {"serverName", Value("10.2.3.4")},
+           {"serverName", Value("bad\n.example")}, {"serverName", Value("Upper.example")},
+           {"publicKey", Value("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop1")},
+           {"shortId", Value("abc")}, {"shortId", Value("ABCD")},
+           {"fingerprint", Value("other")}, {"mode", Value("other")},
+           {"path", Value(R"(/a","endpoint":"other)")}, {"path", Value("/")},
+           {"endpoint", Value("other.example:53")}}) {
+    auto invalid = xhttp;
+    invalid[Value(key)] = value;
+    Check(!Decode(invalid), "stealth refuses a malformed or extended transport profile");
+  }
+  using fuzevpn_awg::ReadStealthRecord;
+  fuzevpn_awg::State state;
+  Check(!ReadStealthRecord("READY 0", &state) &&
+        !ReadStealthRecord("READY 65536", &state) &&
+        !ReadStealthRecord("READY 443 trailing", &state) &&
+        !ReadStealthRecord("STATS 100 200 300", &state) &&
+        ReadStealthRecord("READY 49151", &state) && state.local_port == 49151 &&
+        state.stats.handshake == 0 && !ReadStealthRecord("READY 49152", &state) &&
+        ReadStealthRecord("ERROR network", &state) && state.failed &&
+        !ReadStealthRecord("READY 49151", &state),
+        "stealth status parser only accepts a single UDP port and never an alleged handshake");
+}
+
 int main() {
   using fixture::Check;
+  CheckStealthProfile();
   TunnelFailure failure = TunnelFailure::kNone;
   fixture::Reset();
   Check(!PrepareIdentityForAccount("account-b", &failure) &&
@@ -1063,6 +1218,16 @@ int main() {
     using fuzevpn_awg::ReadEngineRecord;
     using fuzevpn_awg::State;
     using Failure = TunnelFailure;
+    AmneziaWgStartupWindow silent;
+    Check(!silent.Expired(21000, false) && !silent.Expired(28999, false) && silent.Expired(29000, false),
+          "AmneziaWG allows eight seconds after adapter readiness for a handshake");
+    AmneziaWgStartupWindow frozen;
+    Check(!frozen.Expired(21000, false) && !frozen.Expired(26500, true) &&
+          !frozen.Expired(41499, true) && frozen.Expired(41500, true),
+          "AmneziaWG's first handshake opens one fifteen-second traffic window");
+    Check(std::string_view(PublicFailure(Failure::kAwgProbe).first) == "tunnel_handshake_timeout" &&
+          std::string_view(PublicFailure(Failure::kAwgCounters).first) == "tunnel_handshake_timeout",
+          "a frozen AmneziaWG tunnel permits the next transport attempt");
     for (const auto& [record, expected] : std::vector<std::pair<std::string, Failure>>{
              {"ERROR invalid_config", Failure::kAwgConfiguration},
              {"ERROR engine_config", Failure::kAwgConfiguration},

@@ -379,6 +379,9 @@ class _CancelStore extends SecureStore {
 }
 
 class _CancelWindow extends WindowBridge {
+  @override
+  Future<String?> physicalNetworkId() async => null;
+
   Future<void> Function(WindowsConnectivityEvent event)? listener;
   int quits = 0;
 
@@ -539,6 +542,9 @@ mixin _NativeState {
 }
 
 class _CancelWireGuard extends WireGuardBridge with _NativeState {
+  @override
+  Future<String?> stealthEngineVersion() async => null;
+
   @override
   Future<bool> isAmneziaWgAvailable() async => false;
 
@@ -2665,6 +2671,7 @@ AppController _renewalController(
     ..selectedLocation = _location
     ..isLoadingLocations = false
     ..currentDeviceId = 'device-existing'
+    ..protocolPreference = VpnProtocolPreference.openVpn
     ..vpnProtocol = VpnProtocol.openVpn
     ..openVpnRuntimeAvailable = true
     ..killSwitchEnabled = killSwitch;

@@ -299,7 +299,7 @@
   "Réglages": "设置",
   "Résultats du diagnostic": "诊断结果",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "与您的帐户相关的结果、版本和技术时间线。服务器保留：30 天。不包含原始日志、秘密或浏览历史。",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "从睡眠状态恢复或网络更改后恢复相同协议。",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "从睡眠状态唤醒或切换网络后重新连接 VPN。",
   "Saisissez une adresse IP ou une plage CIDR valide.": "请输入有效的 IP 地址或 CIDR 范围。",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "请输入有效的 IP 地址、CIDR 范围或域名。",
   "Se connecte automatiquement au dernier emplacement utilisé.": "自动连接到上次使用的位置。",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows 未确认所需权限。请联系支持以检查权限。",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows 无法配置 OpenVPN 隧道的 DNS。",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows 无法完成 OpenVPN 隧道的网络配置。",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard 优先。如果 WireGuard 无法启动，只尝试一次 OpenVPN。",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "在同一台服务器上，FuzeVPN 会依次尝试 WireGuard、AmneziaWG 和隐身模式，跳过不可用的选项。OpenVPN 只能手动选择。",
   "{count} serveurs": "{count} 台服务器",
   "{count} villes": "{count} 个城市",
   "À vérifier": "待检查",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "仅使用 IPv4",
   "Bloque l’IPv6 pendant le VPN.": "在 VPN 运行期间阻止 IPv6 流量。",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard：IPv4 服务器或 DNS 不可用。",
-  "Réglage IPv4 illisible.": "无法读取 IPv4 设置。"
+  "Réglage IPv4 illisible.": "无法读取 IPv4 设置。",
+  "Furtif": "隐身",
+  "Le mode furtif est indisponible.": "隐身模式不可用。",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "请更新 FuzeVPN 以使用隐身模式。",
+  "La connexion en mode furtif a échoué.": "隐身模式连接失败。",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "在隐身模式下，WireGuard 通过 TCP 连接传输数据。",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "在此网络上，系统会优先尝试上次成功连接时使用的协议，最长持续 24 小时。"
 }

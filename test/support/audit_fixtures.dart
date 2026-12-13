@@ -157,6 +157,9 @@ class ProbeStore extends SecureStore {
 }
 
 class ProbeWindow extends WindowBridge {
+  @override
+  Future<String?> physicalNetworkId() async => null;
+
   Future<void> Function(WindowsConnectivityEvent event)? listener;
   @override
   Future<String> deviceName() async => 'Audit Windows';

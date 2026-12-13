@@ -299,7 +299,7 @@
   "Réglages": "සැකසුම්",
   "Résultats du diagnostic": "දෝෂ විනිශ්චය ප්‍රතිඵල",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "ඔබේ ගිණුමට සම්බන්ධ ප්‍රතිඵල, අනුවාද සහ තාක්ෂණික කාලසටහන. සේවාදායකයේ දින 30ක් ගබඩා කෙරේ. අමු ලොග, රහස් හෝ ගවේෂණ ඉතිහාසය ඇතුළත් නොවේ.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "පරිගණකය අවදි වූ පසු හෝ ජාලය වෙනස් වූ පසු එකම ප්‍රොටෝකෝලය ප්‍රතිස්ථාපනය කරයි.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "පරිගණකය අවදි වූ පසු හෝ ජාලය වෙනස් වූ පසු VPN සම්බන්ධතාවය යළි පිහිටුවයි.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "වලංගු IP ලිපිනයක් හෝ CIDR පරාසයක් ඇතුළත් කරන්න.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "වලංගු IP ලිපිනයක්, CIDR පරාසයක් හෝ වසම් නාමයක් ඇතුළත් කරන්න.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "අවසන් වරට භාවිත කළ ස්ථානයට ස්වයංක්‍රීයව සම්බන්ධ වේ.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "අවශ්‍ය අවසර Windows තහවුරු කර නැත. ඒවා පරීක්ෂා කිරීමට සහාය අමතන්න.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "OpenVPN උමඟ සඳහා DNS වින්‍යාස කිරීමට Windows හට නොහැකි විය.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "OpenVPN උමඟ සඳහා ජාල වින්‍යාසය සම්පූර්ණ කිරීමට Windows හට නොහැකි විය.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard හට ප්‍රමුඛත්වය දේ. WireGuard ආරම්භ කළ නොහැකි නම් OpenVPN එක් වරක් උත්සාහ කරයි.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN එකම සේවාදායකයේ ලබා ගත හැකි විකල්ප අනුව පළමුව WireGuard, ඊළඟට AmneziaWG සහ අවසානයේ සැඟවුණු ප්‍රකාරය උත්සාහ කරයි. OpenVPN තෝරාගත හැක්කේ අතින් පමණි.",
   "{count} serveurs": "සේවාදායක {count}ක්",
   "{count} villes": "නගර {count}ක්",
   "À vérifier": "පරීක්ෂා කළ යුතුයි",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 පමණයි",
   "Bloque l’IPv6 pendant le VPN.": "VPN සක්‍රියව ඇති විට IPv6 අවහිර කරයි.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: IPv4 සේවාදායකය හෝ DNS නොමැත.",
-  "Réglage IPv4 illisible.": "IPv4 සැකසුම කියවිය නොහැක."
+  "Réglage IPv4 illisible.": "IPv4 සැකසුම කියවිය නොහැක.",
+  "Furtif": "සැඟවුණු",
+  "Le mode furtif est indisponible.": "සැඟවුණු ප්‍රකාරය ලබා ගත නොහැක.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "සැඟවුණු ප්‍රකාරය භාවිත කිරීමට FuzeVPN යාවත්කාලීන කරන්න.",
+  "La connexion en mode furtif a échoué.": "සැඟවුණු ප්‍රකාරයේදී සම්බන්ධ වීම අසාර්ථක විය.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "සැඟවුණු ප්‍රකාරයේදී WireGuard TCP සම්බන්ධතාවයක් භාවිත කරයි.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "මෙම ජාලයේ අවසන් වරට ක්‍රියා කළ ප්‍රොටෝකෝලය උපරිම වශයෙන් පැය 24ක් දක්වා පළමුව උත්සාහ කරනු ලැබේ."
 }

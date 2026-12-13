@@ -299,7 +299,7 @@
   "Réglages": "Fandrindrana",
   "Résultats du diagnostic": "Vokatry ny fitiliana",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Vokatra sy kinova ary filaharan'ny hetsika ara-teknika mifandray amin'ny kaontinao. Tehirizina ao amin'ny mpizara mandritra ny 30 andro. Tsy misy diarin'ny rafitra feno, tsiambaratelo na tantaran'ny fitetezana.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Mamerina ny protokola teo aloha rehefa mifoha ny solosaina na miova ny tambajotra.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Mamerina ny fifandraisana VPN rehefa mifoha ny solosaina na miova ny tambajotra.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Ampidiro adiresy IP na elanelana CIDR manan-kery.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Ampidiro adiresy IP, elanelana CIDR na anaran-tsehatra manan-kery.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Mifandray ho azy amin'ny toerana nampiasaina farany.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Tsy nanamafy ny fahazoan-dalana ilaina ny Windows. Mifandraisa amin'ny fanohanana mba hanamarina azy.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Tsy afaka nandrindra DNS ho an'ny tonelina OpenVPN ny Windows.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Tsy afaka nahavita ny fandrindrana tambajotra ho an'ny tonelina OpenVPN ny Windows.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard no laharam-pahamehana. Andramana indray mandeha ny OpenVPN raha tsy afaka manomboka ny WireGuard.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Andraman’ny FuzeVPN amin’ny lohamilina iray ihany aloha ny WireGuard, avy eo ny AmneziaWG ary farany ny fomba miafina, arakaraka izay misy. Mbola mila misafidy ny OpenVPN ianao raha hampiasa azy.",
   "{count} serveurs": "Mpizara {count}",
   "{count} villes": "Tanàna {count}",
   "À vérifier": "Mila jerena",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "IPv4 ihany",
   "Bloque l’IPv6 pendant le VPN.": "Manakana ny IPv6 raha mbola miasa ny VPN.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Tsy misy ny mpizara IPv4 na DNS.",
-  "Réglage IPv4 illisible.": "Tsy azo vakina ny fikirana IPv4."
+  "Réglage IPv4 illisible.": "Tsy azo vakina ny fikirana IPv4.",
+  "Furtif": "Miafina",
+  "Le mode furtif est indisponible.": "Tsy azo ampiasaina ny fomba miafina.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Havaozy ny FuzeVPN hampiasana ny fomba miafina.",
+  "La connexion en mode furtif a échoué.": "Tsy tafapetraka ny fifandraisana amin’ny fomba miafina.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Amin’ny fomba miafina dia mampiasa fifandraisana TCP ny WireGuard.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Amin’ity tambajotra ity, ny protokola farany nahomby no andramana voalohany mandritra ny 24 ora farafahabetsany."
 }

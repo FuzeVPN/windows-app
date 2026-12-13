@@ -14,6 +14,7 @@ published unchanged with their existing notices and source archives.
 | WireGuard Windows embeddable service | v1.1.1, f0605c3e3dcc5ff801e19158fd6255378b99e17c, built with Go 1.27.4; AMD64/ARM64 | MIT, `licenses/WireGuard-NOTICE.md`; Go/module BSD and LLVM runtime notices included |
 | WireGuardNT | 1.1, original vendor-signed AMD64/ARM64 DLLs | WireGuardNT Prebuilt Binaries License, `licenses/WireGuardNT-LICENSE.txt` and `WIREGUARD_NOTICE.md` |
 | AmneziaWG Windows tunnel and Go engine | `amneziawg-windows/v3` and `amneziawg-go/v3` at `v3.1.20260814`, built with Go 1.27.4 for AMD64 and ARM64 | MIT, with Go and linked module notices in `licenses/AmneziaWG-NOTICES.txt` |
+| Xray-core | v26.11.9 (`676eaf66f8f0`) with Windows client changes, linked into `fuzevpn-amneziawg.exe` for Stealth mode | MPL-2.0, with linked module notices in `licenses/AmneziaWG-NOTICES.txt` |
 | Wintun | 0.14.1, original vendor-signed AMD64/ARM64 DLLs | Wintun Prebuilt Binaries License, `licenses/Wintun-LICENSE.txt` and `licenses/Wintun-README.md`; upstream source is GPL-2.0 |
 | OpenVPN 3 Core | 566cd3a5e9edaa835911468dc1e6c4cae2af143e (master merge of the signed release/3.11.8), FuzeVPN changes in `fuzevpn-patches/`, local build source | MPL-2.0 option, `licenses/OpenVPN3-MPL-2.0.txt` |
 | OpenVPN DCO driver | 2.8.15, a9e9f5d546c2beebb07b29867e42692b6241eeb5; AMD64/ARM64 | MIT, `openvpn-dco/NOTICE.md` and `openvpn-dco/LICENSE.txt` |
@@ -30,6 +31,18 @@ published unchanged with their existing notices and source archives.
 | Country flag images | Flagpedia 160-pixel PNG set, https://flagcdn.com/w160.zip, downloaded 2026-11-12; 250 unmodified files | Public domain as stated by Flagpedia, attribution not required; see "Country flag images" below |
 | Source-built WiX installer components | 7.0.1 with local build changes | MS-RL, `installer-licenses/WiX-MS-RL.txt` and `WiX-corresponding-source.zip`; companion release assets also supplied |
 | Microsoft Visual C++ runtime | version from the selected MSVC compiler | Microsoft Visual Studio redistributable software terms |
+
+## Xray-core source availability
+
+The [upstream Xray-core source](https://github.com/XTLS/Xray-core/tree/676eaf66f8f0)
+and the local changes are available under MPL-2.0. In the
+[FuzeVPN Windows source repository](https://github.com/FuzeVPN/windows-app),
+select the tag matching the package version (`v<version>`). The module version
+and checksums are in `windows/amneziawg/go.mod` and `go.sum`.
+`tools/build-amneziawg.ps1` applies `windows/amneziawg/xray-windows.patch` to
+the upstream source. The patch increases the UDP queue capacity, closes
+failed REALITY handshakes without sending follow-up web requests and ignores
+environment overrides for `xray.*` settings.
 
 ## OpenVPN 3 source availability
 

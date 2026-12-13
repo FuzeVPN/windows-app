@@ -610,7 +610,25 @@ extension LocationMigrationFlow on AppController {
         forcedProtocol: reconnectProtocol,
         operationId: operationId,
       );
+    } else {
+      _prepareProfilesAfterMigration();
     }
+  }
+
+  void _prepareProfilesAfterMigration() {
+    if (!_needsProfilePreparation) return;
+    final command = _connectionCommand;
+    if (command == null) {
+      _scheduleProfilePreparation();
+      return;
+    }
+    // The device snapshot was read while the migration was still active.
+    // Provision the confirmed node once its command has released the lock.
+    final epoch = _session.epoch;
+    final userId = profile?.userId;
+    unawaited(_safe<void>(command).then((_) {
+      if (_isCurrentSession(epoch, userId)) _scheduleProfilePreparation();
+    }));
   }
 
   Future<void> _handleLocationMigrationError(
@@ -820,6 +838,7 @@ extension LocationMigrationFlow on AppController {
       realDeviceLocation = confirmedLocation;
       _locationSelectionUnavailable = false;
       _unavailableLocationId = null;
+      _prepareProfilesAfterMigration();
     }
     _noteLocationMigrationEndedWithoutReconnect();
     if (_isCurrentSession(sessionEpoch, userId)) _notify();

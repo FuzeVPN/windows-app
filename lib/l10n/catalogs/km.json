@@ -299,7 +299,7 @@
   "Réglages": "ការកំណត់",
   "Résultats du diagnostic": "លទ្ធផលវិនិច្ឆ័យ",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "លទ្ធផល កំណែ និងលំដាប់ពេលវេលាបច្ចេកទេសដែលភ្ជាប់នឹងគណនីរបស់អ្នក។ រក្សាទុកលើម៉ាស៊ីនមេ 30 ថ្ងៃ។ គ្មានកំណត់ហេតុដើម អាថ៌កំបាំង ឬប្រវត្តិរុករកទេ។",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "ស្ដារពិធីការដដែលឡើងវិញបន្ទាប់ពីភ្ញាក់ពីដំណេក ឬប្ដូរបណ្ដាញ។",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "ស្ដារការតភ្ជាប់ VPN ឡើងវិញបន្ទាប់ពីកុំព្យូទ័រភ្ញាក់ពីដំណេក ឬប្ដូរបណ្ដាញ។",
   "Saisissez une adresse IP ou une plage CIDR valide.": "បញ្ចូលអាសយដ្ឋាន IP ឬជួរ CIDR ដែលត្រឹមត្រូវ។",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "បញ្ចូលអាសយដ្ឋាន IP ជួរ CIDR ឬឈ្មោះដែនដែលត្រឹមត្រូវ។",
   "Se connecte automatiquement au dernier emplacement utilisé.": "ភ្ជាប់ដោយស្វ័យប្រវត្តិទៅទីតាំងដែលប្រើចុងក្រោយ។",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Windows មិនទាន់បញ្ជាក់សិទ្ធិដែលត្រូវការទេ។ ទាក់ទងជំនួយដើម្បីពិនិត្យ។",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Windows មិនអាចកំណត់ DNS សម្រាប់បណ្ដាញរូង OpenVPN បានទេ។",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Windows មិនអាចបញ្ចប់ការកំណត់បណ្ដាញសម្រាប់បណ្ដាញរូង OpenVPN បានទេ។",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "WireGuard ត្រូវបានជ្រើសជាអាទិភាព។ OpenVPN នឹងត្រូវសាកល្បងតែម្ដង ប្រសិនបើ WireGuard មិនអាចចាប់ផ្ដើម។",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "FuzeVPN សាកល្បង WireGuard បន្ទាប់មក AmneziaWG ហើយចុងក្រោយមុខងារលាក់នៅលើម៉ាស៊ីនមេដដែល អាស្រ័យលើអ្វីដែលអាចប្រើបាន។ អ្នកនៅតែត្រូវជ្រើសរើស OpenVPN ដោយដៃ។",
   "{count} serveurs": "ម៉ាស៊ីនមេ {count}",
   "{count} villes": "ទីក្រុង {count}",
   "À vérifier": "ត្រូវពិនិត្យ",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "តែ IPv4 ប៉ុណ្ណោះ",
   "Bloque l’IPv6 pendant le VPN.": "រារាំង IPv6 ខណៈពេល VPN សកម្ម។",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard៖ ម៉ាស៊ីនមេ IPv4 ឬ DNS មិនអាចប្រើបានទេ។",
-  "Réglage IPv4 illisible.": "មិនអាចអានការកំណត់ IPv4 បានទេ។"
+  "Réglage IPv4 illisible.": "មិនអាចអានការកំណត់ IPv4 បានទេ។",
+  "Furtif": "លាក់",
+  "Le mode furtif est indisponible.": "មុខងារលាក់មិនអាចប្រើបានទេ។",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ធ្វើបច្ចុប្បន្នភាព FuzeVPN ដើម្បីប្រើមុខងារលាក់។",
+  "La connexion en mode furtif a échoué.": "ការតភ្ជាប់ក្នុងមុខងារលាក់បានបរាជ័យ។",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "ក្នុងមុខងារលាក់ WireGuard ប្រើការតភ្ជាប់ TCP។",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "នៅលើបណ្ដាញនេះ ពិធីការចុងក្រោយដែលបានដំណើរការនឹងត្រូវសាកល្បងមុនគេ ក្នុងរយៈពេលយ៉ាងយូរ 24 ម៉ោង។"
 }

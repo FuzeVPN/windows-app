@@ -424,6 +424,7 @@ void main() {
           )
           ..locations = const [dualStackLocation]
           ..selectedLocation = dualStackLocation
+          ..protocolPreference = VpnProtocolPreference.openVpn
           ..vpnProtocol = VpnProtocol.openVpn
           ..openVpnRuntimeAvailable = true;
 
@@ -450,6 +451,7 @@ void main() {
           )
           ..locations = const [dualStackLocation]
           ..selectedLocation = dualStackLocation
+          ..protocolPreference = VpnProtocolPreference.openVpn
           ..vpnProtocol = VpnProtocol.openVpn
           ..openVpnRuntimeAvailable = true;
 
@@ -508,6 +510,7 @@ void main() {
       final controller =
           controllerFor(api, FakeSecureStore(), FakeWireGuardBridge(), openVpn)
             ..currentDeviceId = 'device-removed'
+            ..protocolPreference = VpnProtocolPreference.openVpn
             ..vpnProtocol = VpnProtocol.openVpn
             ..openVpnRuntimeAvailable = true;
 
@@ -554,6 +557,7 @@ void main() {
               FakeOpenVpnBridge(),
             )
             ..currentDeviceId = 'device-removed'
+            ..protocolPreference = VpnProtocolPreference.openVpn
             ..vpnProtocol = VpnProtocol.openVpn
             ..openVpnRuntimeAvailable = true;
 
@@ -728,6 +732,7 @@ void main() {
     final controller =
         controllerFor(api, FakeSecureStore(), FakeWireGuardBridge(), openVpn)
           ..currentDeviceId = 'device-existing'
+          ..protocolPreference = VpnProtocolPreference.openVpn
           ..vpnProtocol = VpnProtocol.openVpn
           ..openVpnRuntimeAvailable = true;
 
@@ -788,6 +793,7 @@ void main() {
       ..selectedLocation = location
       ..isLoadingLocations = false
       ..currentDeviceId = 'device-existing'
+      ..protocolPreference = VpnProtocolPreference.openVpn
       ..vpnProtocol = VpnProtocol.openVpn
       ..openVpnRuntimeAvailable = true;
   }

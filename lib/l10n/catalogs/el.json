@@ -299,7 +299,7 @@
   "Réglages": "Ρυθμίσεις",
   "Résultats du diagnostic": "Αποτελέσματα διαγνωστικών",
   "Résultats, versions et chronologie technique liés à votre compte. Conservation sur le serveur : 30 jours. Aucun journal brut, secret ou historique de navigation.": "Αποτελέσματα, εκδόσεις και τεχνικό χρονολόγιο που σχετίζονται με τον λογαριασμό σας. Διατήρηση στον διακομιστή: 30 ημέρες. Χωρίς ακατέργαστα αρχεία καταγραφής, μυστικά ή ιστορικό περιήγησης.",
-  "Rétablit le même protocole après une sortie de veille ou un changement de réseau.": "Επαναφέρει το ίδιο πρωτόκολλο μετά την έξοδο από την αναστολή λειτουργίας ή την αλλαγή δικτύου.",
+  "Rétablit le VPN après une sortie de veille ou un changement de réseau.": "Επαναφέρει τη σύνδεση VPN μετά την έξοδο από την αναστολή λειτουργίας ή την αλλαγή δικτύου.",
   "Saisissez une adresse IP ou une plage CIDR valide.": "Εισαγάγετε μια έγκυρη διεύθυνση IP ή ένα έγκυρο εύρος CIDR.",
   "Saisissez une adresse IP, une plage CIDR ou un nom de domaine valide.": "Εισαγάγετε μια έγκυρη διεύθυνση IP, ένα έγκυρο εύρος CIDR ή ένα έγκυρο όνομα τομέα.",
   "Se connecte automatiquement au dernier emplacement utilisé.": "Συνδέεται αυτόματα στην τελευταία χρησιμοποιημένη τοποθεσία.",
@@ -381,7 +381,7 @@
   "Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.": "Τα Windows δεν επιβεβαίωσαν τα απαιτούμενα δικαιώματα. Επικοινωνήστε με την υποστήριξη για να ελέγξετε τα δικαιώματα.",
   "Windows n’a pas pu configurer le DNS du tunnel OpenVPN.": "Τα Windows δεν μπόρεσαν να ρυθμίσουν το DNS της σήραγγας OpenVPN.",
   "Windows n’a pas pu finaliser la configuration réseau du tunnel OpenVPN.": "Τα Windows δεν μπόρεσαν να ολοκληρώσουν τη διαμόρφωση δικτύου της σήραγγας OpenVPN.",
-  "WireGuard est prioritaire. OpenVPN est essayé une seule fois si WireGuard ne peut pas démarrer.": "Το WireGuard έχει προτεραιότητα. Το OpenVPN δοκιμάζεται μία φορά αν το WireGuard δεν μπορεί να ξεκινήσει.",
+  "FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.": "Το FuzeVPN δοκιμάζει στον ίδιο διακομιστή πρώτα το WireGuard, μετά το AmneziaWG και τέλος τη λειτουργία απόκρυψης, ανάλογα με τη διαθεσιμότητά τους. Το OpenVPN επιλέγεται μόνο χειροκίνητα.",
   "{count} serveurs": "{count} διακομιστές",
   "{count} villes": "{count} πόλεις",
   "À vérifier": "Προς έλεγχο",
@@ -949,5 +949,11 @@
   "IPv4 uniquement": "Μόνο IPv4",
   "Bloque l’IPv6 pendant le VPN.": "Αποκλείει το IPv6 όσο είναι ενεργό το VPN.",
   "WireGuard : serveur ou DNS IPv4 indisponible.": "WireGuard: Ο διακομιστής IPv4 ή το DNS δεν είναι διαθέσιμο.",
-  "Réglage IPv4 illisible.": "Δεν ήταν δυνατή η ανάγνωση της ρύθμισης IPv4."
+  "Réglage IPv4 illisible.": "Δεν ήταν δυνατή η ανάγνωση της ρύθμισης IPv4.",
+  "Furtif": "Απόκρυψη",
+  "Le mode furtif est indisponible.": "Η λειτουργία απόκρυψης δεν είναι διαθέσιμη.",
+  "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "Ενημερώστε το FuzeVPN για να χρησιμοποιήσετε τη λειτουργία απόκρυψης.",
+  "La connexion en mode furtif a échoué.": "Η σύνδεση σε λειτουργία απόκρυψης απέτυχε.",
+  "En mode furtif, WireGuard passe par une connexion TCP.": "Στη λειτουργία απόκρυψης το WireGuard χρησιμοποιεί σύνδεση TCP.",
+  "Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.": "Σε αυτό το δίκτυο, για έως και 24 ώρες, δοκιμάζεται πρώτα το πρωτόκολλο που λειτούργησε την τελευταία φορά."
 }

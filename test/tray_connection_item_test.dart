@@ -44,6 +44,8 @@ class _TrayApp extends AppController {
   bool unknown = false;
   bool commandRunning = false;
   bool otherSession = false;
+  @override
+  bool canResumeOffline = false;
   final commands = <String>[];
 
   @override
@@ -142,6 +144,21 @@ void main() {
     controller.onTrayMenuItemClick(tray.MenuItem(key: key, label: key));
     await tester.pump();
   }
+
+  testWidgets('a cached session offers Quick Connect while offline', (
+    tester,
+  ) async {
+    if (!Platform.isWindows) return;
+    final (app, controller) = await start(
+      tester,
+      arrange: (app) => app
+        ..profile = null
+        ..canResumeOffline = true,
+    );
+    expect(menus.last.label('connection'), 'Connexion rapide');
+    await click(tester, controller, 'connection');
+    expect(app.commands, ['quickConnect']);
+  });
 
   testWidgets('a running operation can be stopped from the menu', (
     tester,
