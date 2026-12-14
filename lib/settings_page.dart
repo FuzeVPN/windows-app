@@ -291,13 +291,13 @@ class _SettingsPageState extends State<_SettingsPage> {
         // and this build support it.
         final choiceAvailable =
             preference != VpnProtocolPreference.amneziaWg || amneziaWgAvailable;
-        // What each choice brings, never how it works.
+        // What each choice is for, never how it works.
         final protocolDescription = switch (preference) {
-          VpnProtocolPreference.automatic => 'Recommandé. FuzeVPN choisit pour vous la connexion la plus rapide qui fonctionne sur votre réseau et s’adapte tout seul quand un réseau bloque les VPN. Vous n’avez rien à régler.',
-          VpnProtocolPreference.wireGuard => 'Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.',
+          VpnProtocolPreference.automatic => 'Recommandé. FuzeVPN utilise la connexion la plus rapide et ne change de protocole que si votre réseau la bloque. Vous n’avez rien à régler.',
+          VpnProtocolPreference.wireGuard => 'Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : le bon choix au quotidien, pour le streaming et les jeux.',
           VpnProtocolPreference.openVpn => 'La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.',
-          VpnProtocolPreference.amneziaWg => 'La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.',
-          VpnProtocolPreference.stealth => 'Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.',
+          VpnProtocolPreference.amneziaWg => 'Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.',
+          VpnProtocolPreference.stealth => 'En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.',
         };
         final protocolNotice = switch (preference) {
           VpnProtocolPreference.amneziaWg when !amneziaWgAvailable =>

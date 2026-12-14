@@ -947,10 +947,10 @@
   "Le mode furtif est indisponible.": "無法使用隱身模式。",
   "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "請更新 FuzeVPN 以使用隱身模式。",
   "La connexion en mode furtif a échoué.": "隱身模式連線失敗。",
-  "Recommandé. FuzeVPN choisit pour vous la connexion la plus rapide qui fonctionne sur votre réseau et s’adapte tout seul quand un réseau bloque les VPN. Vous n’avez rien à régler.": "建議使用。FuzeVPN 會為您選擇在目前網路上可用的最快連線，並在網路封鎖 VPN 時自動調整。您不需要進行任何設定。",
-  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "速度最快。連線幾乎瞬間完成，速度高，採用現代加密：適合日常使用、串流和遊戲。",
-  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "穩妥之選。歷經二十多年考驗的通訊協定，經過多次稽核，以可靠著稱。",
-  "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "WireGuard 的速度，更加隱蔽。其流量經過偽裝，可穿過會偵測並封鎖 VPN 的網路。",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "最為隱蔽。您的連線看起來就像一般的網頁瀏覽，以便穿過限制最嚴的網路。速度稍慢。",
+  "Recommandé. FuzeVPN utilise la connexion la plus rapide et ne change de protocole que si votre réseau la bloque. Vous n’avez rien à régler.": "建議使用。FuzeVPN 會使用最快的連線，只有在您的網路封鎖該連線時才會切換協定。您無須進行任何設定。",
+  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : le bon choix au quotidien, pour le streaming et les jeux.": "速度最快。連線幾乎瞬間完成，傳輸速率高，並採用現代加密技術：日常使用、觀看串流和玩遊戲的理想選擇。",
+  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "穩妥之選。歷經二十多年考驗的協定，曾多次接受稽核，可靠性備受肯定。",
+  "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "適用於封鎖 WireGuard 的網路。僅在其他方式皆無法連線時選用。此協定不支援分割通道。",
+  "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "作為最後手段，適用於封鎖所有 VPN 的網路。速度比其他協定慢，僅在其他協定皆無法連線時使用。",
   "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows 仍在準備 AmneziaWG 的網路元件。請等待幾分鐘後再試一次。"
 }

@@ -95,7 +95,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.savedProtocol, 'stealth');
       expect(app.vpnProtocol, VpnProtocol.stealth);
-      expect(find.textContaining('Le plus discret.'), findsOneWidget);
+      expect(find.textContaining('En dernier recours'), findsOneWidget);
       expect(find.text('Le mode furtif est indisponible.'), findsNothing);
 
       app
@@ -142,8 +142,8 @@ void main() {
       (VpnProtocolPreference.automatic, 'Recommandé.'),
       (VpnProtocolPreference.wireGuard, 'Le plus rapide.'),
       (VpnProtocolPreference.openVpn, 'La valeur sûre.'),
-      (VpnProtocolPreference.amneziaWg, 'La vitesse de WireGuard'),
-      (VpnProtocolPreference.stealth, 'Le plus discret.'),
+      (VpnProtocolPreference.amneziaWg, 'Pour les réseaux qui bloquent WireGuard.'),
+      (VpnProtocolPreference.stealth, 'En dernier recours'),
     ]) {
       await app.setProtocolPreference(preference);
       app.refresh();

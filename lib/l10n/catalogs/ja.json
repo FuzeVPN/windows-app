@@ -947,10 +947,10 @@
   "Le mode furtif est indisponible.": "ステルスモードは利用できません。",
   "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ステルスモードを使用するには、FuzeVPN を更新してください。",
   "La connexion en mode furtif a échoué.": "ステルスモードでの接続に失敗しました。",
-  "Recommandé. FuzeVPN choisit pour vous la connexion la plus rapide qui fonctionne sur votre réseau et s’adapte tout seul quand un réseau bloque les VPN. Vous n’avez rien à régler.": "おすすめ。FuzeVPN がお使いのネットワークで利用できる最速の接続を自動で選び、ネットワークが VPN をブロックしている場合も自動的に対応します。設定は不要です。",
-  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "最速。最新の暗号化で、ほぼ瞬時に接続し高速に通信します。普段使い、ストリーミング、ゲームに最適です。",
-  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "定番の選択肢。20 年以上の実績があり、複数回の監査を受け、信頼性に定評のあるプロトコルです。",
-  "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "WireGuard の速さに、目立ちにくさをプラス。VPN を検出してブロックするネットワークを通過できるよう、通信を偽装します。",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "最も目立ちにくい方式。制限の厳しいネットワークを通過できるよう、接続を通常のウェブ閲覧のように見せます。速度はやや低下します。",
+  "Recommandé. FuzeVPN utilise la connexion la plus rapide et ne change de protocole que si votre réseau la bloque. Vous n’avez rien à régler.": "推奨。FuzeVPN が最も高速な接続を使用し、お使いのネットワークでその接続がブロックされている場合にのみプロトコルを切り替えます。設定は不要です。",
+  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : le bon choix au quotidien, pour le streaming et les jeux.": "最速。ほぼ瞬時に接続でき、通信速度も高速です。最新の暗号化技術を採用しており、普段使いにも、ストリーミングやゲームにも最適です。",
+  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "安心の定番。20年以上の実績を持ち、複数回の監査を経た、信頼性の高さで定評のあるプロトコルです。",
+  "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard がブロックされるネットワーク向け。ほかの方法で接続できない場合にのみ選択してください。このプロトコルではスプリットトンネリングを利用できません。",
+  "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "すべての VPN がブロックされるネットワーク向けの最終手段。ほかのプロトコルより低速なため、ほかのどのプロトコルでも接続できない場合にのみ使用してください。",
   "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows が AmneziaWG のネットワークコンポーネントを準備中です。数分待ってから、もう一度お試しください。"
 }
