@@ -114,6 +114,16 @@ bool MatchesBuildArchitecture(HANDLE file);
 bool VerifyBundle(const PinnedFile& file, const std::string& hash,
                   const Version& target, const std::vector<BYTE>& publisher,
                   Failure* failure = nullptr);
-bool CopyFileContents(HANDLE source, HANDLE destination);
+// How a copy is committed before CopyFileContents returns.
+// durable: the file's data and metadata, the file-system log and the device
+//   cache are flushed. The copy survives power loss.
+// write_out: only the file's data is handed to the device. Nothing copied
+//   this way is durable until a later durable copy (or FlushFileBuffers) on
+//   the same volume returns, after this destination was closed. It exists to
+//   batch many files behind one device flush: never end a batch with it, and
+//   never reference its output (rename, publish) before the batch is closed.
+enum class CopyCommit { durable, write_out };
+bool CopyFileContents(HANDLE source, HANDLE destination,
+                      CopyCommit commit = CopyCommit::durable);
 }  // namespace fuzevpn_update
 #endif

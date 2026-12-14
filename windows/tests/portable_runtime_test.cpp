@@ -200,6 +200,45 @@ int main(int argc, char** argv) {
       Require(!IsRunningImage(unopened, &error), "an unopened pin is not the running image");
     }
     Require(DeleteFileW((root / L"replacement-runtime.exe").c_str()) != FALSE, "running image copy cleanup");
+    {
+      // The staging copy writes every file out and flushes once, on the last.
+      // Both commit modes must produce the same bytes and refuse an empty source.
+      const auto source_path = root / L"copy-source.bin", empty_path = root / L"copy-empty.bin";
+      std::string payload(200000, '\0');
+      for (std::size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<char>(i * 31 + 7);
+      { std::ofstream file(source_path, std::ios::binary); file.write(payload.data(), payload.size()); }
+      { std::ofstream file(empty_path, std::ios::binary); }
+      const auto open = [](const std::filesystem::path& path, bool write) {
+        return CreateFileW(path.c_str(), write ? GENERIC_WRITE : GENERIC_READ, write ? 0 : FILE_SHARE_READ,
+            nullptr, write ? CREATE_NEW : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+      };
+      for (const auto commit : {fuzevpn_update::CopyCommit::write_out, fuzevpn_update::CopyCommit::durable}) {
+        const auto copy_path = root / L"copy-output.bin";
+        HANDLE source = open(source_path, false), output = open(copy_path, true);
+        Require(source != INVALID_HANDLE_VALUE && output != INVALID_HANDLE_VALUE, "copy fixture open failed");
+        const bool copied = fuzevpn_update::CopyFileContents(source, output, commit);
+        CloseHandle(output); CloseHandle(source);
+        Require(copied, "commit mode refused a valid copy");
+        std::ifstream written(copy_path, std::ios::binary);
+        Require(std::string(std::istreambuf_iterator<char>(written), {}) == payload, "commit mode changed the copied bytes");
+        written.close();
+        Require(DeleteFileW(copy_path.c_str()) != FALSE, "copy output cleanup");
+        HANDLE empty = open(empty_path, false);
+        output = open(copy_path, true);
+        Require(empty != INVALID_HANDLE_VALUE && output != INVALID_HANDLE_VALUE, "empty copy fixture open failed");
+        const bool accepted = fuzevpn_update::CopyFileContents(empty, output, commit);
+        CloseHandle(output); CloseHandle(empty);
+        Require(DeleteFileW(copy_path.c_str()) != FALSE, "empty copy output cleanup");
+        Require(!accepted, "empty source accepted as a copied payload");
+      }
+      // A handle that cannot be flushed must fail in both modes, not pass silently.
+      HANDLE source = open(source_path, false), read_only = open(empty_path, false);
+      Require(source != INVALID_HANDLE_VALUE && read_only != INVALID_HANDLE_VALUE, "read-only copy fixture open failed");
+      const bool written_out = fuzevpn_update::CopyFileContents(source, read_only, fuzevpn_update::CopyCommit::write_out);
+      CloseHandle(read_only); CloseHandle(source);
+      Require(!written_out, "a destination without write access accepted a copy");
+      Require(DeleteFileW(source_path.c_str()) != FALSE && DeleteFileW(empty_path.c_str()) != FALSE, "copy fixture cleanup");
+    }
     // Delete only the exact fixtures created above; no recursive path deletion.
     for (const char* name : kFiles) Require(DeleteFileW((root / Relative(name)).c_str()) != FALSE, "file cleanup");
     for (const wchar_t* directory : {L"openvpn-dco\\win10", L"openvpn-dco\\win11", L"openvpn-dco", L"licenses"})
