@@ -247,6 +247,9 @@ extension StealthFlow on AppController {
     Location? target,
   }) async {
     final location = target ?? _requestedLocation!;
+    // The device has left the server its AmneziaWG profile was given back
+    // on: preparation may attach one again, here or back there.
+    if (_profiles.removedAt != location.id) _profiles.removedAt = null;
     final previous = _boundActivation(location);
     final same =
         previous != null &&

@@ -48,8 +48,9 @@ have separate bounded storage and consent rules.
 ## Protocol selection and preparation
 
 **Automatic** is the default. The other choices, in display order, are
-**WireGuard**, **AmneziaWG**, **OpenVPN** and **Stealth**. OpenVPN requires
-an explicit selection. The automatic sequence stays on the selected node
+**WireGuard**, **OpenVPN**, **AmneziaWG** and **Stealth**. Stealth is always
+listed; AmneziaWG is listed where a node and this build support it. OpenVPN
+requires an explicit selection. The automatic sequence stays on the selected node
 and stops at the first working connection.
 
 1. Direct WireGuard.
@@ -68,8 +69,38 @@ Stealth entries independently of AmneziaWG attachment. A single DPAPI
 record ties the available profiles and entries to the account, device,
 local public keys and node. Private keys remain in native storage.
 
-An attached AmneziaWG profile can lock the location (`device_location_locked`).
-The user can remove that profile from **Devices** before changing servers.
+An attached AmneziaWG profile locks the device to its node
+(`device_location_locked`). The user never removes it: when a connection
+or a migration targets another node, the client first calls
+`DELETE /v1/devices/{id}/profiles/amneziawg`, resets the local AmneziaWG
+identity, then moves the device. Preparation attaches a new profile on the
+destination. If the server keeps the profile, the server change fails with
+a generic message and the device stays where it was.
+
+A device enrolled under a manual choice has no alternative profile.
+Selecting Automatic schedules their preparation. If direct WireGuard then
+fails before an AmneziaWG profile exists, the attempt attaches one and goes
+on with it instead of ending on the WireGuard failure. When the account
+refuses the local AmneziaWG key as revoked and no tunnel uses it, the
+preparation renews the pair and asks again, once per device until a profile
+is attached.
+
+The preparation enrolls a PC that has no device yet, so that its profiles
+exist before the first connection. It does not do so after the account
+removed this PC, from the Devices page or from another client: the removal
+is kept in the protected store (`device_removed`) and holds across restarts
+until the user asks for a connection.
+
+The AmneziaWG engine creates its adapter itself. When Windows has not
+delivered the adapter by the start deadline and the engine reports no
+error, the failure carries the stage `adapter_pending` and the client asks
+the user to wait instead of blaming the network.
+
+An explicit disconnection stops the engine, then kills it after three
+seconds. A killed engine forwards nothing, so the disconnection goes on and
+releases the network protection even if Windows still holds the process;
+the engine is collected by a later call. A connection still requires the
+previous engine to be gone.
 
 Automatic remembers the successful step for the current network and node.
 It stores the SHA-256 digest of the Windows network profile ID, the node,

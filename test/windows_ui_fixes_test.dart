@@ -47,7 +47,6 @@ class _Window extends WindowBridge {
 class _AmneziaWgController extends _Controller {
   bool supportsAmneziaWg = false;
   bool hasAmneziaWgProfile = false;
-  int profileRevocations = 0;
   int deviceRevocations = 0;
 
   @override
@@ -60,14 +59,6 @@ class _AmneziaWgController extends _Controller {
   Future<void> setProtocolPreference(VpnProtocolPreference value) async {
     protocolPreference = value;
     notifyListeners();
-  }
-
-  @override
-  Future<DeviceRevocationResult> revokeCurrentAmneziaWgProfile() async {
-    profileRevocations++;
-    hasAmneziaWgProfile = false;
-    notifyListeners();
-    return DeviceRevocationResult.revoked;
   }
 
   @override
@@ -179,7 +170,7 @@ void main() {
     },
   );
 
-  testWidgets('AmneziaWG profile removal is confirmed and scoped to this PC', (
+  testWidgets('Devices never asks the user to remove an AmneziaWG profile', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 900);
@@ -207,28 +198,16 @@ void main() {
     await tester.pumpWidget(FuzeVpnApp(controller: controller));
     await tester.pumpAndSettle();
 
-    final action = find.byKey(
-      const ValueKey('device-remove-amneziawg-profile'),
-    );
+    // The profile is the application's business: it gives it back itself
+    // when the server changes. This PC only offers its own removal.
     final current = find.byKey(const ValueKey('device-row-current-device'));
-    expect(find.descendant(of: current, matching: action), findsOneWidget);
-    expect(action, findsOneWidget);
-
-    final strings = AppStrings.forLanguage(controller.language);
-    await tester.tap(action);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(strings.text('Annuler')));
-    await tester.pumpAndSettle();
-    expect(controller.profileRevocations, 0);
-
-    await tester.tap(action);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(strings.text('Retirer')));
-    await tester.pumpAndSettle();
-    expect(controller.profileRevocations, 1);
-    expect(controller.deviceRevocations, 0);
-    expect(action, findsNothing);
     expect(current, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('device-remove-amneziawg-profile')),
+      findsNothing,
+    );
+    expect(find.textContaining('AmneziaWG'), findsNothing);
+    expect(controller.deviceRevocations, 0);
 
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();

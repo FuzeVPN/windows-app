@@ -460,19 +460,16 @@ void main() {
     await tester.pump();
     expect(controller.vpnProtocol, VpnProtocol.openVpn);
     expect(find.textContaining('OpenVPN sera disponible'), findsNothing);
+    expect(find.textContaining('La valeur sûre.'), findsOneWidget);
 
     await tester.tap(find.text('Automatique'));
     await tester.pump();
     expect(controller.protocolPreference, VpnProtocolPreference.automatic);
-    expect(
-      find.textContaining('WireGuard, puis AmneziaWG, puis le mode furtif'),
-      findsOneWidget,
-    );
-    expect(
-      find.textContaining('OpenVPN reste un choix manuel.'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('24 heures au maximum.'), findsOneWidget);
+    // Automatic sells what it brings; it does not explain its mechanics.
+    expect(find.textContaining('Recommandé.'), findsOneWidget);
+    expect(find.textContaining('Vous n’avez rien à régler.'), findsOneWidget);
+    expect(find.textContaining('puis AmneziaWG'), findsNothing);
+    expect(find.textContaining('24 heures'), findsNothing);
   });
 
   testWidgets('active les protections réseau et le mode IPv4 uniquement', (

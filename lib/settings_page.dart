@@ -287,19 +287,23 @@ class _SettingsPageState extends State<_SettingsPage> {
         final amneziaWgAvailable = controller.amneziaWgAvailable;
         final stealthAvailable = controller.stealthAvailable;
         final preference = controller.protocolPreference;
-        final choiceAvailable = switch (preference) {
-          VpnProtocolPreference.amneziaWg => amneziaWgAvailable,
-          VpnProtocolPreference.stealth => stealthAvailable,
-          _ => true,
+        // Stealth is always offered. AmneziaWG is offered where a server
+        // and this build support it.
+        final choiceAvailable =
+            preference != VpnProtocolPreference.amneziaWg || amneziaWgAvailable;
+        // What each choice brings, never how it works.
+        final protocolDescription = switch (preference) {
+          VpnProtocolPreference.automatic => 'Recommandé. FuzeVPN choisit pour vous la connexion la plus rapide qui fonctionne sur votre réseau et s’adapte tout seul quand un réseau bloque les VPN. Vous n’avez rien à régler.',
+          VpnProtocolPreference.wireGuard => 'Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.',
+          VpnProtocolPreference.openVpn => 'La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.',
+          VpnProtocolPreference.amneziaWg => 'La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.',
+          VpnProtocolPreference.stealth => 'Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.',
         };
-        final protocolHint = switch (preference) {
-          VpnProtocolPreference.automatic => 'FuzeVPN essaie WireGuard, puis AmneziaWG, puis le mode furtif sur le même serveur, selon leur disponibilité. OpenVPN reste un choix manuel.',
+        final protocolNotice = switch (preference) {
           VpnProtocolPreference.amneziaWg when !amneziaWgAvailable =>
             'Aucun emplacement compatible n’est disponible pour ce protocole.',
-          VpnProtocolPreference.stealth when stealthAvailable =>
-            'En mode furtif, WireGuard passe par une connexion TCP.',
           VpnProtocolPreference.stealth
-              when !controller.stealthUpdateRequired =>
+              when !stealthAvailable && !controller.stealthUpdateRequired =>
             'Le mode furtif est indisponible.',
           _ => null,
         };
@@ -370,20 +374,19 @@ class _SettingsPageState extends State<_SettingsPage> {
                     value: VpnProtocolPreference.wireGuard,
                     label: Text('WireGuard'),
                   ),
+                  const ButtonSegment(
+                    value: VpnProtocolPreference.openVpn,
+                    label: Text('OpenVPN'),
+                  ),
                   if (amneziaWgAvailable)
                     const ButtonSegment(
                       value: VpnProtocolPreference.amneziaWg,
                       label: Text('AmneziaWG'),
                     ),
-                  const ButtonSegment(
-                    value: VpnProtocolPreference.openVpn,
-                    label: Text('OpenVPN'),
+                  ButtonSegment(
+                    value: VpnProtocolPreference.stealth,
+                    label: Text(context.tr('Furtif')),
                   ),
-                  if (stealthAvailable)
-                    ButtonSegment(
-                      value: VpnProtocolPreference.stealth,
-                      label: Text(context.tr('Furtif')),
-                    ),
                 ],
                 selected: {if (choiceAvailable) preference},
                 onSelectionChanged:
@@ -392,16 +395,21 @@ class _SettingsPageState extends State<_SettingsPage> {
                     ? null
                     : (value) => controller.setProtocolPreference(value.first),
               ),
-              if (protocolHint != null) ...[
+              if (choiceAvailable) ...[
                 const SizedBox(height: 16),
                 Text(
-                  [
-                    context.tr(protocolHint),
-                    if (preference == VpnProtocolPreference.automatic)
-                      context.tr(
-                        'Sur ce réseau, le dernier protocole qui a fonctionné est essayé en premier pendant 24 heures au maximum.',
-                      ),
-                  ].join(' '),
+                  context.tr(protocolDescription),
+                  key: const ValueKey('protocol-description'),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              if (protocolNotice != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  context.tr(protocolNotice),
+                  key: const ValueKey('protocol-notice'),
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),

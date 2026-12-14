@@ -7,6 +7,16 @@ part of '../app_controller.dart';
 // stop the VPN and end sessions, so they extend [AppController]; the device
 // list and this PC's binding live in [DeviceRegistry].
 extension DeviceFlow on AppController {
+  /// The account no longer lists this PC. The background preparation must
+  /// not enroll it again on its own: a removal holds until the user asks for
+  /// a connection, across restarts.
+  Future<void> _rememberDeviceRemoval() async {
+    final userId = profile?.userId;
+    if (userId == null) return;
+    _profiles.removedDeviceFor = userId;
+    await _safe<void>(_store.saveRemovedDeviceAccount(userId));
+  }
+
   Future<void> _forgetCurrentDeviceBinding() async {
     currentDeviceId = null;
     _amneziaWgProfile = null;
@@ -122,6 +132,7 @@ extension DeviceFlow on AppController {
         // invalidate it while protected storage is being cleared.
         mutationEpoch = _deviceRegistry.mutationEpoch;
         await forgettingBinding;
+        await _rememberDeviceRemoval();
         if (!current()) return;
         _migration.clear();
         await _safe<void>(_store.clearLocationMigration());
@@ -182,10 +193,7 @@ extension DeviceFlow on AppController {
           .then<void>((_) {}, onError: (Object _) {})
           .then((_) => _revokeDeviceById(deviceId));
     }
-    if (_disposed ||
-        _session.isSigningOut ||
-        _isInstallingUpdate ||
-        isRevokingAmneziaWgProfile) {
+    if (_disposed || _session.isSigningOut || _isInstallingUpdate) {
       return Future.value(DeviceRevocationResult.failed);
     }
     // Reserve the native lifecycle before reading the token or issuing DELETE.
@@ -308,6 +316,7 @@ extension DeviceFlow on AppController {
       _amneziaWgProfile = null;
       realDeviceLocation = null;
       await cleanup(_store.clearCurrentDeviceId);
+      await _rememberDeviceRemoval();
     }
     _migration.clear();
     await cleanup(_store.clearLocationMigration);

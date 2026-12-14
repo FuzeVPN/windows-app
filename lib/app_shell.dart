@@ -1101,13 +1101,7 @@ Future<void> _requestLocationChange(
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            controller.locationLockedByAmneziaWg(target)
-                ? context.tr(
-                    'Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.',
-                  )
-                : context.tr(
-                    'Impossible de vérifier cet appareil pour le moment.',
-                  ),
+            context.tr('Impossible de vérifier cet appareil pour le moment.'),
           ),
         ),
       );

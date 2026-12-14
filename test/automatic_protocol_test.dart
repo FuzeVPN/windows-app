@@ -569,6 +569,19 @@ class AutomaticApi extends ApiClient {
 }
 
 class AutomaticStore extends SecureStore {
+  String? removedDeviceAccountValue;
+  @override
+  Future<String?> removedDeviceAccount() async => removedDeviceAccountValue;
+  @override
+  Future<void> saveRemovedDeviceAccount(String value) async {
+    removedDeviceAccountValue = value;
+  }
+
+  @override
+  Future<void> clearRemovedDeviceAccount() async {
+    removedDeviceAccountValue = null;
+  }
+
   @override
   Future<void> saveIpv4Only(bool value) async {}
 

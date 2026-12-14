@@ -87,10 +87,14 @@ class _Api extends audit.ProbeApi {
   bool advertiseAll = false;
   bool hasWireGuard = false;
   bool hasAmnezia = false;
+  // Where a registration moved the device; the server refuses the move
+  // while an AmneziaWG profile holds the device on its server.
+  String? movedTo;
   List<String> locationsOffered = [audit.source.id];
   String minimum = _version;
   ApiException? getError;
   ApiException? postError;
+  ApiException? amneziaError;
   int requests = 0;
   int availabilityReads = 0;
   int subscriptionReads = 0;
@@ -119,7 +123,9 @@ class _Api extends audit.ProbeApi {
           VpnDevice(
             deviceId: audit.device.deviceId,
             name: audit.device.name,
-            location: _allProtocols,
+            location: movedTo == audit.target.id
+                ? audit.target
+                : _allProtocols,
             hasWireGuardProfile: hasWireGuard,
             hasAmneziaWgProfile: hasAmnezia,
             createdAt: null,
@@ -161,8 +167,28 @@ class _Api extends audit.ProbeApi {
     await registerGate?.future;
     if (offline) throw const SocketException('offline');
     expect(publicKey, _clientKey);
+    if (advertiseAll && locationId != (movedTo ?? _allProtocols.id)) {
+      if (hasAmnezia) {
+        throw const ApiException(
+          statusCode: HttpStatus.conflict,
+          observedHttpStatus: HttpStatus.conflict,
+          errorCode: 'device_location_locked',
+        );
+      }
+      movedTo = locationId;
+    }
     hasWireGuard = true;
     return _activation;
+  }
+
+  @override
+  Future<void> revokeDevice({
+    required String token,
+    required String deviceId,
+  }) async {
+    await super.revokeDevice(token: token, deviceId: deviceId);
+    hasWireGuard = false;
+    hasAmnezia = false;
   }
 
   @override
@@ -207,6 +233,7 @@ class _Api extends audit.ProbeApi {
   }) async {
     amneziaAttachments.add(deviceId);
     if (offline) throw const SocketException('offline');
+    if (amneziaError case final error?) throw error;
     expect(publicKey, _amneziaKey);
     expect(locationId, _allProtocols.id);
     hasAmnezia = true;
@@ -301,15 +328,17 @@ class _Bridge extends audit.ProbeWireGuard {
   final sequence = <VpnProtocol>[];
   bool amneziaAvailable = false;
   String localKey = _clientKey;
+  String? version = _version;
   bool failDirect = false;
   bool failAmnezia = false;
+  PlatformException? amneziaFailure;
   int identityCalls = 0;
   int failures = 0;
   final started = Completer<void>();
   VpnProtocol _backend = VpnProtocol.wireGuard;
 
   @override
-  Future<String?> stealthEngineVersion() async => _version;
+  Future<String?> stealthEngineVersion() async => version;
   @override
   Future<void> prepareStealthConnection() => prepareNetworkProtection();
   @override
@@ -326,8 +355,13 @@ class _Bridge extends audit.ProbeWireGuard {
     return _amneziaKey;
   }
 
+  int amneziaResets = 0;
+  void Function()? onAmneziaReset;
   @override
-  Future<void> resetAmneziaWgIdentity({String? accountId}) async {}
+  Future<void> resetAmneziaWgIdentity({String? accountId}) async {
+    amneziaResets++;
+    onAmneziaReset?.call();
+  }
 
   @override
   Future<void> prepareAmneziaWgConnection() => prepareNetworkProtection();
@@ -350,6 +384,7 @@ class _Bridge extends audit.ProbeWireGuard {
     sequence.add(VpnProtocol.amneziaWg);
     expect(configuration.deviceId, audit.device.deviceId);
     expect(accountId, audit.account.userId);
+    if (amneziaFailure case final failure?) throw failure;
     if (failAmnezia) throw PlatformException(code: 'tunnel_handshake_timeout');
     _backend = VpnProtocol.amneziaWg;
     connected = true;
@@ -594,35 +629,214 @@ void main() {
     );
 
     test(
-      'does not restore a deliberately removed AmneziaWG profile after restart',
+      'gives the AmneziaWG profile back to reach another server',
       () async {
         final app = await prepare();
         expect(app.currentDeviceHasAmneziaWgProfile, isTrue);
-        expect(
-          await app.revokeCurrentAmneziaWgProfile(),
-          DeviceRevocationResult.revoked,
-        );
+        // The prepared profile holds the device on its server. Choosing
+        // another one is enough: nothing is removed by hand.
+        await app.selectLocation(audit.target);
+        await app.quickConnect();
         await pumpEventQueue();
+        expect(app.errorMessage, isNull);
         expect(api.hasAmnezia, isFalse);
         expect(api.hasWireGuard, isTrue);
+        expect(api.registrations, [audit.source.id, audit.target.id]);
+        expect(api.movedTo, audit.target.id);
+        expect(app.activeProtocol, wg);
+        expect(app.tunnelLocationId, audit.target.id);
+        expect(app.currentDeviceHasAmneziaWgProfile, isFalse);
+        expect(app.currentDeviceId, audit.device.deviceId);
         expect(store.cache?.configuration.deviceId, audit.device.deviceId);
+        expect(store.cache?.location.id, audit.target.id);
         expect(store.cache?.amneziaWg, isNull);
-        store.cache = persisted(store.cache!);
-        api = _Api()
-          ..advertiseAll = true
-          ..hasWireGuard = true;
-        bridge = _Bridge()
-          ..amneziaAvailable = true
-          ..failDirect = true;
-        final restarted = await prepare();
-        await restarted.quickConnect();
-        expect(api.amneziaAttachments, isEmpty);
-        expect(api.wireGuardAttachments, isEmpty);
-        expect(api.registrations, isEmpty);
+        expect(store.cache?.amneziaRemoved, isFalse);
         expect(api.newAmneziaDevices, 0);
-        expect(bridge.sequence, [wg, stealth]);
-        expect(restarted.tunnelLocationId, _allProtocols.id);
-        expect(restarted.activeProtocol, stealth);
+      },
+    );
+
+    test(
+      'switching to Automatic prepares AmneziaWG on a manually enrolled device',
+      () async {
+        store.preference = 'wireguard';
+        bridge.version = null;
+        final app = await initialize();
+        await app.quickConnect();
+        await app.disconnectVpn();
+        await pumpEventQueue();
+        expect(api.registrations, [audit.source.id]);
+        expect(api.amneziaAttachments, isEmpty);
+        await app.setProtocolPreference(VpnProtocolPreference.automatic);
+        await pumpEventQueue();
+        expect(api.amneziaAttachments, [audit.device.deviceId]);
+        expect(store.cache?.amneziaWg, isNotNull);
+        // The first network that blocks direct WireGuard already has its
+        // fallback.
+        bridge.failDirect = true;
+        await app.quickConnect();
+        expect(bridge.sequence, [wg, wg, awg]);
+        expect(app.activeProtocol, awg);
+        expect(api.newAmneziaDevices, 0);
+      },
+    );
+
+    test(
+      'attaches AmneziaWG during the attempt when none was prepared',
+      () async {
+        api.amneziaError = const ApiException(
+          statusCode: HttpStatus.serviceUnavailable,
+          observedHttpStatus: HttpStatus.serviceUnavailable,
+          errorCode: 'node_unavailable',
+        );
+        final app = await prepare();
+        expect(store.cache?.amneziaWg, isNull);
+        api.amneziaError = null;
+        final attempts = api.amneziaAttachments.length;
+        bridge.failDirect = true;
+        await app.quickConnect();
+        expect(api.amneziaAttachments, hasLength(attempts + 1));
+        expect(bridge.sequence, [wg, awg]);
+        expect(app.activeProtocol, awg);
+        expect(app.tunnelLocationId, audit.source.id);
+        expect(api.newAmneziaDevices, 0);
+      },
+    );
+
+    test(
+      'a removed device is enrolled again by a requested connection only',
+      () async {
+        var app = await prepare();
+        expect(api.registrations, hasLength(1));
+        await app.refreshDevices();
+        final device = app.devices.singleWhere(
+          (item) => item.deviceId == app.currentDeviceId,
+        );
+        expect(await app.revokeDevice(device), DeviceRevocationResult.revoked);
+        expect(app.currentDeviceId, isNull);
+
+        // Opening the Devices page again must not put the PC back.
+        await app.refreshDevices();
+        await app.prepareConnectionProfiles();
+        await pumpEventQueue();
+        expect(api.registrations, hasLength(1));
+        expect(app.devices, isEmpty);
+
+        // Nor does the next launch.
+        app = await prepare();
+        expect(api.registrations, hasLength(1));
+        expect(app.currentDeviceId, isNull);
+
+        await app.quickConnect();
+        expect(api.registrations, hasLength(2));
+        expect(app.currentDeviceId, audit.device.deviceId);
+        expect(store.removedDeviceAccountValue, isNull);
+      },
+    );
+
+    test(
+      'a device removed from another client is not enrolled again unasked',
+      () async {
+        final app = await prepare();
+        expect(api.registrations, hasLength(1));
+        api
+          ..hasWireGuard = false
+          ..hasAmnezia = false;
+        await app.refreshDevices();
+        expect(app.currentDeviceId, isNull);
+        await app.prepareConnectionProfiles();
+        await pumpEventQueue();
+        expect(api.registrations, hasLength(1));
+        expect(store.removedDeviceAccountValue, audit.account.userId);
+      },
+    );
+
+    test(
+      'a revoked AmneziaWG identity is renewed once for Automatic',
+      () async {
+        const revoked = ApiException(
+          statusCode: HttpStatus.conflict,
+          observedHttpStatus: HttpStatus.conflict,
+          errorCode: 'device_identity_revoked',
+        );
+        api.amneziaError = revoked;
+        final app = await prepare();
+        // The account refuses every key: one renewal, however many times
+        // the preparation runs.
+        expect(store.cache?.amneziaWg, isNull);
+        expect(bridge.amneziaResets, 1);
+        bridge.failDirect = true;
+        await app.quickConnect();
+        expect(bridge.amneziaResets, 1);
+        // AmneziaWG stays out of reach and the sequence moves on.
+        expect(bridge.sequence, [wg, VpnProtocol.stealth]);
+        expect(app.activeProtocol, VpnProtocol.stealth);
+      },
+    );
+
+    test(
+      'a renewed AmneziaWG identity lets Automatic reach AmneziaWG',
+      () async {
+        api.amneziaError = const ApiException(
+          statusCode: HttpStatus.conflict,
+          observedHttpStatus: HttpStatus.conflict,
+          errorCode: 'device_identity_revoked',
+        );
+        bridge.onAmneziaReset = () => api.amneziaError = null;
+        final app = await prepare();
+        expect(bridge.amneziaResets, 1);
+        expect(store.cache?.amneziaWg, isNotNull);
+        bridge.failDirect = true;
+        await app.quickConnect();
+        expect(bridge.amneziaResets, 1);
+        expect(bridge.sequence, [wg, awg]);
+        expect(app.activeProtocol, awg);
+        expect(api.newAmneziaDevices, 0);
+      },
+    );
+
+    test(
+      'an AmneziaWG profile that cannot be attached reports the WireGuard failure',
+      () async {
+        api.amneziaError = const ApiException(
+          statusCode: HttpStatus.serviceUnavailable,
+          observedHttpStatus: HttpStatus.serviceUnavailable,
+          errorCode: 'node_unavailable',
+        );
+        api.enabled = false;
+        final app = await prepare();
+        bridge.failDirect = true;
+        await app.quickConnect();
+        expect(bridge.sequence, [wg]);
+        expect(app.activeProtocol, isNull);
+        expect(app.errorMessage, isNotNull);
+        expect(openVpn.importCalls, 0);
+      },
+    );
+
+    test(
+      'an adapter Windows is still preparing is named as such',
+      () async {
+        bridge
+          ..failDirect = true
+          ..amneziaFailure = PlatformException(
+            code: 'tunnel_failure',
+            details: const {'stage': 'adapter_pending'},
+          );
+        final app = await prepare();
+        await app.quickConnect();
+        expect(bridge.sequence, [wg, awg]);
+        expect(app.activeProtocol, isNull);
+        expect(app.errorMessage, contains('Windows prépare encore'));
+        expect(app.errorMessage, isNot(contains('choisissez un autre')));
+
+        // Any other start failure keeps the general advice.
+        await app.disconnectVpn();
+        bridge.amneziaFailure = PlatformException(
+          code: 'tunnel_failure',
+          details: const {'stage': 'adapter_create'},
+        );
+        await app.quickConnect();
+        expect(app.errorMessage, contains('La connexion AmneziaWG a échoué'));
       },
     );
 

@@ -17,6 +17,19 @@ class _Network extends WindowBridge {
 }
 
 class _Store extends SecureStore {
+  String? removedDeviceAccountValue;
+  @override
+  Future<String?> removedDeviceAccount() async => removedDeviceAccountValue;
+  @override
+  Future<void> saveRemovedDeviceAccount(String value) async {
+    removedDeviceAccountValue = value;
+  }
+
+  @override
+  Future<void> clearRemovedDeviceAccount() async {
+    removedDeviceAccountValue = null;
+  }
+
   String? value;
   bool unavailable = false;
 

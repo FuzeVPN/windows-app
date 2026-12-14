@@ -1250,6 +1250,18 @@ int main() {
     Check(!ReadEngineRecord("ERROR unknown_text", &state) &&
           AmneziaWgFailure(state, false, 120, 130) == Failure::kServiceFailure,
         "missing startup records are not a handshake timeout");
+    State waiting;
+    State adapter_ready;
+    Check(AmneziaWgFailure(waiting, false, 120, 130, true) == Failure::kAwgAdapterPending &&
+          std::string_view(AmneziaWgFailureStage(Failure::kAwgAdapterPending)) == "adapter_pending" &&
+          std::string_view(PublicFailure(Failure::kAwgAdapterPending).first) == "tunnel_failure" &&
+          AmneziaWgFailure(waiting, false, 120, 130, false) == Failure::kServiceFailure &&
+          AmneziaWgFailure(waiting, true, 120, 130, true) == Failure::kConnectionCancelled &&
+          ReadEngineRecord("ERROR adapter_create", &waiting) &&
+          AmneziaWgFailure(waiting, false, 120, 130, true) == Failure::kAwgAdapterCreate &&
+          ReadEngineRecord("READY 42", &adapter_ready) &&
+          AmneziaWgFailure(adapter_ready, false, 120, 130, true) != Failure::kAwgAdapterPending,
+        "an engine still waiting for its adapter is reported as pending, not as broken");
     Check(ReadEngineRecord("READY 42", &state) && ReadEngineRecord("STATS 0 0 0", &state) &&
           AmneziaWgFailure(state, false, 120, 130) == Failure::kHandshakeFailure &&
           ReadEngineRecord("STATS 119 10 5", &state) &&

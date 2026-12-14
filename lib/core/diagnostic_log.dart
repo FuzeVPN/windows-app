@@ -270,7 +270,11 @@ class DiagnosticLog {
       final details = error.details;
       final value = details is Map ? details['win32_error'] : null;
       if (value is int) windowsError = value;
-      final nativeStage = details is Map ? details['stage'] : null;
+      // A pending adapter is the adapter creation stage, still under way.
+      final reportedStage = details is Map ? details['stage'] : null;
+      final nativeStage = reportedStage == 'adapter_pending'
+          ? 'adapter_create'
+          : reportedStage;
       if (area == 'amneziawg' &&
           const {
             'tunnel_failure',

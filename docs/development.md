@@ -206,8 +206,8 @@ portable mode. The local unit tests cannot establish driver or relay behavior.
 ### Automatic and manual selection
 
 1. On a fresh profile check the default and order of choices on an eligible
-   node. Expect **Automatic**, **WireGuard**, **AmneziaWG**, **OpenVPN** and
-   **Stealth**. Confirm that Automatic stops at the first working step in
+   node. Expect **Automatic**, **WireGuard**, **OpenVPN**, **AmneziaWG** and
+   **Stealth**, each with its own description under the selector. Confirm that Automatic stops at the first working step in
    the order WireGuard, AmneziaWG, Stealth. Verify the selected node after
    every attempt. Check that OpenVPN starts only when explicitly selected
    and that manual Stealth never attempts either direct transport.
@@ -269,9 +269,10 @@ its public exit IPv6: the application then requests a dual-stack profile.
    calls `POST /v1/devices/{device_id}/profiles/wireguard` at the device's
    current location. At the account limit, connect with WireGuard and then
    return to AmneziaWG. Check that the device ID, quota and AmneziaWG profile
-   are preserved. Check the location lock with the profile attached.
-   Remove the profile from **Devices** and verify that the client can
-   change servers without immediately reattaching it to the old node.
+   are preserved. With the profile attached, change servers, connected and
+   disconnected: the client must give the profile back by itself, move the
+   same device and attach a new profile on a destination that offers
+   AmneziaWG. **Devices** must not offer to remove the profile.
 2. Verify a fresh authenticated peer handshake, increasing transmit and
    receive counters, and a successful HTTPS health check through the tunnel.
    Make HTTPS unavailable while keeping the VPN resolver reachable. Check
@@ -285,7 +286,7 @@ its public exit IPv6: the application then requests a dual-stack profile.
    UDP 51821 to verify that the application reports the failure and offers
    compatible alternatives, and that choosing one keeps the kill switch in
    place.
-4. Remove the AmneziaWG profile and verify the node's withdrawal confirmation
+4. Change servers to release the AmneziaWG profile and verify the node's withdrawal confirmation
    and that the previous configuration cannot pass traffic after a restart.
    On a mixed device, verify that its other profiles continue to work.
 5. With a dual-stack profile and **IPv4 only** off, run a separate IPv6 trial.
