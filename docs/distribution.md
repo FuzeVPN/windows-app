@@ -17,6 +17,16 @@ installation's protected files. Portable mode keeps its runtime together in
 the extracted application folder and uses an elevated helper when required.
 Extract the complete portable ZIP before launching the app.
 
+The first connection of a portable build takes longer than later ones. The
+elevated helper verifies the runtime files against the manifest embedded in
+its own image, copies them to an administrator-only cache named after the
+version and the manifest hash under `%ProgramFiles%\FuzeVPN Runtime`, and
+verifies the copy before the engine starts from it. Later launches of the
+same build only verify the existing cache. The copy writes each file out and
+flushes the device once, on the last file, before the rename that publishes
+the cache: an interrupted preparation leaves an unreferenced staging folder,
+never a published cache with missing data.
+
 Build scripts expose development and production distribution policies.
 `-DevTest` is for local unsigned validation. Production packages require an
 appropriate code-signing certificate, timestamped signatures and package
