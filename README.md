@@ -52,8 +52,7 @@ The client preserves the selected location when the server list is temporarily
 unavailable. Signing back in to view the account no longer starts a VPN
 connection. Changing protocol cancels a pending retry. Portable updates
 started by 1.4.6 retain the entire previous folder until you remove it.
-See the [functional review and regression tests](docs/audit-1.4.6-remediation.md)
-and [supported releases](SECURITY.md#supported-versions).
+See [supported releases](SECURITY.md#supported-versions).
 
 The current source also includes domain-based split tunnelling for WireGuard
 and OpenVPN, and an **IPv4 only** setting for all Windows VPN modes.
@@ -100,8 +99,6 @@ test commands, and [distribution](docs/distribution.md) for package policies.
 | [Diagnostics](docs/diagnostics.md) | Local traces, consent and safe bug reports |
 | [Localization](docs/localization.md) | Catalogs, generation and translation checks |
 | [Licensing](LICENSING.md) | MPL-2.0 scope, third-party licences, source tags and trademarks |
-| [1.3.1 audit remediation](docs/audit-1.3.1-remediation.md) (French) | Status of every finding of the 1.3.1 security review |
-| [1.4.6 fixes](docs/audit-1.4.6-remediation.md) (French) | 1.4.4 functional review, regression tests and first upgrade from older portable copies |
 
 Contributions are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).

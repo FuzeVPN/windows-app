@@ -46,7 +46,5 @@ implementations are maintained separately. If a finding concerns an upstream
 component, identify that component and its version so that it can be routed
 to the appropriate maintainers.
 
-Fixed vulnerabilities are described in the release notes. The findings of the
-1.3.1 security review and their remediation status are recorded in
-[docs/audit-1.3.1-remediation.md](docs/audit-1.3.1-remediation.md). This
-policy does not promise a fixed response time.
+Fixed vulnerabilities are described in the release notes. This policy does
+not promise a fixed response time.
