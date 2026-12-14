@@ -323,6 +323,7 @@ extension AmneziaWgFlow on AppController {
     required String deviceId,
     required Location location,
     required bool Function() current,
+    bool identityWasReset = false,
   }) async {
     final retry = _amneziaWgRetry;
     if (retry != null &&
@@ -356,6 +357,7 @@ extension AmneziaWgFlow on AppController {
         current: bound,
       );
       if (!bound() || configuration == null) return null;
+      _profiles.renewedFor = null;
       return (configuration: configuration, publicKey: result.publicKey);
     } on ApiException catch (error) {
       if (!bound()) return null;
@@ -363,6 +365,27 @@ extension AmneziaWgFlow on AppController {
       if (error.observedHttpStatus == HttpStatus.conflict &&
           error.errorCode == 'amneziawg_profile_exists') {
         _amneziaWgProfile = (deviceId: deviceId, present: true);
+      }
+      if (!identityWasReset &&
+          _profiles.renewedFor != deviceId &&
+          error.statusCode == HttpStatus.conflict &&
+          error.errorCode == 'device_identity_revoked' &&
+          activeProtocol != VpnProtocol.amneziaWg) {
+        // The account no longer accepts this AmneziaWG key and no tunnel
+        // uses it. Like WireGuard during a connection, the profile gets a
+        // new pair instead of staying out of reach, once per device until
+        // a profile is attached.
+        _profiles.renewedFor = deviceId;
+        await _safe<void>(_wireguard.resetAmneziaWgIdentity(accountId: userId));
+        if (!bound()) return null;
+        return _prepareAmneziaForDevice(
+          token: token,
+          userId: userId,
+          deviceId: deviceId,
+          location: location,
+          current: current,
+          identityWasReset: true,
+        );
       }
       rethrow;
     }

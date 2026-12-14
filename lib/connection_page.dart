@@ -634,10 +634,12 @@ class _ConnectionSummaryState extends State<_ConnectionSummary> {
         : controller.vpnProtocol;
     // With no attempt under way, the choice is shown. After a failure,
     // `vpnProtocol` is only the last step tried, or the default restored by
-    // a change of preference.
+    // a change of preference. Blocked traffic is such a failure with the
+    // kill switch holding: no tunnel is up to name either.
     final showAutomatic =
         (controller.vpnStatus == VpnStatus.disconnected ||
-            controller.vpnStatus == VpnStatus.error) &&
+            controller.vpnStatus == VpnStatus.error ||
+            controller.vpnStatus == VpnStatus.blocked) &&
         controller.protocolPreference == VpnProtocolPreference.automatic;
     final traffic =
         connected && _trafficRead && _trafficSession == controller.connectedAt

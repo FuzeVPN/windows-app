@@ -32,6 +32,19 @@ const _oslo = Location(
 );
 
 class _Store extends SecureStore {
+  String? removedDeviceAccountValue;
+  @override
+  Future<String?> removedDeviceAccount() async => removedDeviceAccountValue;
+  @override
+  Future<void> saveRemovedDeviceAccount(String value) async {
+    removedDeviceAccountValue = value;
+  }
+
+  @override
+  Future<void> clearRemovedDeviceAccount() async {
+    removedDeviceAccountValue = null;
+  }
+
   bool failWrites = false;
   SecuritySettings? savedSecurity;
   List<String>? savedRecent;

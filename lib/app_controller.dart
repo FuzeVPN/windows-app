@@ -670,6 +670,11 @@ class AppController extends ChangeNotifier {
       _profiles.removedAt = null;
       _forgetStealthActivation();
     }
+    if (value != null && _profiles.removedDeviceFor != null) {
+      // This PC holds a device again: the removal is over.
+      _profiles.removedDeviceFor = null;
+      unawaited(_safe<void>(_store.clearRemovedDeviceAccount()));
+    }
     // Another device can never replay this one's pending renewal.
     final requested = _openVpnRenewalRequestedDeviceId;
     if (value != null && requested != null && requested != value) {
@@ -765,6 +770,20 @@ class AppController extends ChangeNotifier {
 
   static const _amneziaWgConnectionFailedMessage =
       'La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.';
+
+  static const _amneziaWgAdapterPendingMessage =
+      'Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.';
+
+  /// The engine was still waiting for Windows to create its adapter, as on
+  /// the first connection of a slow machine that installs the driver.
+  static String _amneziaWgFailureMessage(PlatformException error) {
+    final details = error.details;
+    return error.code == 'tunnel_failure' &&
+            details is Map &&
+            details['stage'] == 'adapter_pending'
+        ? _amneziaWgAdapterPendingMessage
+        : _amneziaWgConnectionFailedMessage;
+  }
 
   static const _amneziaWgEnrollmentRetries = 2;
 
@@ -1189,6 +1208,11 @@ class AppController extends ChangeNotifier {
       _store.currentDeviceId(),
       stage: 'stored_device_binding',
     );
+    if (currentDeviceId == null) {
+      _profiles.removedDeviceFor = await _safe<String?>(
+        _store.removedDeviceAccount(),
+      );
+    }
     await _loadOpenVpnRenewalRequest();
     final startupSessionEpoch = _session.epoch;
     bool currentStartupSession() =>
@@ -3012,6 +3036,11 @@ class AppController extends ChangeNotifier {
             _ => VpnProtocol.wireGuard,
           };
           errorMessage = null;
+          // A device enrolled under a manual choice has no alternative
+          // profile yet: prepare them before the first blocked network.
+          if (value == VpnProtocolPreference.automatic) {
+            _scheduleProfilePreparation();
+          }
         },
         'Le protocole VPN n’a pas pu être enregistré sur cet ordinateur.',
       );
@@ -4788,7 +4817,7 @@ class AppController extends ChangeNotifier {
         VpnProtocol.openVpn => _openVpnPlatformErrorMessage(error.code),
         VpnProtocol.wireGuard => _wireGuardPlatformErrorMessage(error.code),
         VpnProtocol.stealth => _stealthConnectionFailedMessage,
-        VpnProtocol.amneziaWg => _amneziaWgConnectionFailedMessage,
+        VpnProtocol.amneziaWg => _amneziaWgFailureMessage(error),
       };
       if (vpnProtocol.usesWireGuardActivation &&
           error.code == 'key_unavailable') {

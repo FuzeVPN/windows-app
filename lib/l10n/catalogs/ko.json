@@ -951,5 +951,6 @@
   "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "가장 빠릅니다. 최신 암호화로 거의 즉시 연결되고 속도가 빠릅니다. 일상 사용, 스트리밍, 게임에 적합합니다.",
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "믿을 수 있는 선택. 20년 넘게 검증되고 여러 차례 감사를 받았으며 안정성으로 인정받는 프로토콜입니다.",
   "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "WireGuard의 속도에 은밀함을 더했습니다. VPN을 탐지하고 차단하는 네트워크를 통과하도록 트래픽을 위장합니다.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "가장 은밀합니다. 제한이 가장 심한 네트워크도 통과하도록 연결이 일반 웹 탐색처럼 보입니다. 속도는 조금 느립니다."
+  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "가장 은밀합니다. 제한이 가장 심한 네트워크도 통과하도록 연결이 일반 웹 탐색처럼 보입니다. 속도는 조금 느립니다.",
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows가 아직 AmneziaWG 네트워크 구성 요소를 준비하고 있습니다. 몇 분 기다린 후 다시 시도하세요."
 }

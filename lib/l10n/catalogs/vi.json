@@ -951,5 +951,6 @@
   "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "Nhanh nhất. Kết nối gần như tức thì và tốc độ cao với mã hóa hiện đại: lý tưởng cho nhu cầu hằng ngày, xem trực tuyến và chơi game.",
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Lựa chọn tin cậy. Giao thức đã được kiểm chứng hơn hai mươi năm, được kiểm toán nhiều lần và nổi tiếng về độ ổn định.",
   "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "Tốc độ của WireGuard, thêm khả năng kín đáo. Lưu lượng được ngụy trang để vượt qua các mạng phát hiện và chặn VPN.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "Kín đáo nhất. Kết nối của bạn trông như duyệt web thông thường để vượt qua các mạng hạn chế nhất. Chậm hơn một chút."
+  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "Kín đáo nhất. Kết nối của bạn trông như duyệt web thông thường để vượt qua các mạng hạn chế nhất. Chậm hơn một chút.",
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows vẫn đang chuẩn bị thành phần mạng của AmneziaWG. Hãy đợi vài phút rồi thử lại."
 }

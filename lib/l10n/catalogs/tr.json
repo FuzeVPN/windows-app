@@ -951,5 +951,6 @@
   "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "En hızlısı. Modern şifrelemeyle neredeyse anında bağlantı ve yüksek hızlar: günlük kullanım, yayın izleme ve oyunlar için ideal.",
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Güvenilir seçenek. Yirmi yılı aşkın süredir kendini kanıtlamış, defalarca denetlenmiş ve güvenilirliğiyle tanınan bir protokol.",
   "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "WireGuard hızı, üstüne daha fazla gizlilik. Trafiği, VPN’leri tespit edip engelleyen ağlardan geçebilmesi için gizlenir.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "En gizlisi. Bağlantınız, en kısıtlayıcı ağlardan geçebilmek için sıradan bir web gezintisi gibi görünür. Biraz daha yavaştır."
+  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "En gizlisi. Bağlantınız, en kısıtlayıcı ağlardan geçebilmek için sıradan bir web gezintisi gibi görünür. Biraz daha yavaştır.",
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows, AmneziaWG ağ bileşenini hâlâ hazırlıyor. Birkaç dakika bekleyip yeniden deneyin."
 }

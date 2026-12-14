@@ -951,5 +951,6 @@
   "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "最速。最新の暗号化で、ほぼ瞬時に接続し高速に通信します。普段使い、ストリーミング、ゲームに最適です。",
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "定番の選択肢。20 年以上の実績があり、複数回の監査を受け、信頼性に定評のあるプロトコルです。",
   "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "WireGuard の速さに、目立ちにくさをプラス。VPN を検出してブロックするネットワークを通過できるよう、通信を偽装します。",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "最も目立ちにくい方式。制限の厳しいネットワークを通過できるよう、接続を通常のウェブ閲覧のように見せます。速度はやや低下します。"
+  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "最も目立ちにくい方式。制限の厳しいネットワークを通過できるよう、接続を通常のウェブ閲覧のように見せます。速度はやや低下します。",
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows が AmneziaWG のネットワークコンポーネントを準備中です。数分待ってから、もう一度お試しください。"
 }

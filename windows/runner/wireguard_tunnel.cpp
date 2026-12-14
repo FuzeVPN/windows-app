@@ -96,6 +96,9 @@ enum class TunnelFailure {
   kStealthTransportFailure,
   kAwgConfiguration,
   kAwgAdapterCreate,
+  // The engine is alive and still waiting for Windows to create the adapter,
+  // typically while the driver is being installed on a slow machine.
+  kAwgAdapterPending,
   kAwgAdapterConfig,
   kAwgOuterRoute,
   kAwgProbe,
@@ -156,6 +159,9 @@ struct AmneziaWgReconnectCache {
 };
 std::optional<AmneziaWgReconnectCache> amneziawg_cache;
 std::unique_ptr<fuzevpn_awg::Process> amneziawg_process;
+// An engine killed by a disconnection that Windows had not released yet. It
+// forwards nothing; it only delays the next AmneziaWG adapter.
+std::unique_ptr<fuzevpn_awg::Process> amneziawg_lingering;
 std::unique_ptr<fuzevpn_awg::Process> stealth_process;
 bool amneziawg_authenticated = false;
 fuzevpn::WireGuardPeerHealth amneziawg_peer_health;
@@ -1367,10 +1373,22 @@ flutter::EncodableValue ActivePeerTrafficStatistics() {
   return fuzevpn::TrafficStatisticsValue(stats.rx, stats.tx);
 }
 
-bool StopAmneziaWgTunnel() {
-  if (amneziawg_process && !amneziawg_process->Stop()) return false;
-  // The firewall rule lives as long as the engine it names.
-  if (amneziawg_process) (void)fuzevpn_awg::RemoveInboundBlockRule();
+// A connection needs the previous engine gone, adapter included. An explicit
+// disconnection only needs it unable to forward: with `abandon_killed`, an
+// engine that was killed but is still held by Windows no longer keeps the
+// network protection in place, and is collected later.
+bool StopAmneziaWgTunnel(bool abandon_killed = false) {
+  if (amneziawg_lingering && amneziawg_lingering->Reap()) amneziawg_lingering.reset();
+  if (amneziawg_lingering && !abandon_killed) return false;
+  if (amneziawg_process) {
+    const auto result = amneziawg_process->StopOrAbandon();
+    using Result = fuzevpn_awg::Process::StopResult;
+    if (result == Result::failed || (result == Result::lingering && !abandon_killed))
+      return false;
+    // The firewall rule lives as long as the engine it names.
+    (void)fuzevpn_awg::RemoveInboundBlockRule();
+    if (result == Result::lingering) amneziawg_lingering = std::move(amneziawg_process);
+  }
   amneziawg_process.reset();
   amneziawg_authenticated = false;
   amneziawg_peer_health.Reset();
@@ -1415,7 +1433,8 @@ struct AmneziaWgStartupWindow {
 };
 
 TunnelFailure AmneziaWgFailure(const fuzevpn_awg::State& state, bool cancelled,
-                              std::uint64_t started_at, std::uint64_t now) {
+                              std::uint64_t started_at, std::uint64_t now,
+                              bool engine_running = false) {
   if (cancelled) return TunnelFailure::kConnectionCancelled;
   using Error = fuzevpn_awg::EngineError;
   switch (state.error) {
@@ -1426,6 +1445,7 @@ TunnelFailure AmneziaWgFailure(const fuzevpn_awg::State& state, bool cancelled,
     case Error::engine: return TunnelFailure::kServiceFailure;
     case Error::none: break;
   }
+  if (engine_running && !state.failed && !state.luid) return TunnelFailure::kAwgAdapterPending;
   if (state.failed || !state.luid || !state.observed_at) return TunnelFailure::kServiceFailure;
   if (!state.stats.handshake || state.stats.handshake < started_at || state.stats.handshake > now + 1)
     return TunnelFailure::kHandshakeFailure;
@@ -1436,6 +1456,7 @@ const char* AmneziaWgFailureStage(TunnelFailure failure) {
   switch (failure) {
     case TunnelFailure::kAwgConfiguration: return "profile_create";
     case TunnelFailure::kAwgAdapterCreate: return "adapter_create";
+    case TunnelFailure::kAwgAdapterPending: return "adapter_pending";
     case TunnelFailure::kAwgAdapterConfig: return "addresses_apply";
     case TunnelFailure::kAwgOuterRoute: return "routes_apply";
     case TunnelFailure::kServiceFailure: return "tunnel_start";
@@ -1584,10 +1605,13 @@ bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
     }
     fuzevpn_cancel::WaitUnlessConnectCancelled(100);
   }
+  // Read before the cleanup stops the engine: an engine that is still alive
+  // without an adapter is waiting for Windows, not broken.
+  const bool engine_running = amneziawg_process->Running();
   const auto final_state = amneziawg_process->FailureSnapshot();
   return fail(AmneziaWgFailure(final_state, fuzevpn_cancel::ConnectCancellationRequested(),
       static_cast<std::uint64_t>(started_at),
-      static_cast<std::uint64_t>(fuzevpn_authz::CurrentUnixSeconds())));
+      static_cast<std::uint64_t>(fuzevpn_authz::CurrentUnixSeconds()), engine_running));
 }
 
 // The signed Go helper binds its TCP socket to a physical interface and
@@ -1938,7 +1962,9 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
 bool DisconnectTunnel(TunnelFailure* failure) {
   reconnect_cache.reset();
   amneziawg_cache.reset();
-  if (!StopAmneziaWgTunnel()) {
+  // A killed engine that Windows is slow to release must not leave the
+  // traffic blocked: the rest of the disconnection goes on without it.
+  if (!StopAmneziaWgTunnel(true)) {
     *failure = TunnelFailure::kServiceFailure;
     return false;
   }
@@ -2317,6 +2343,7 @@ std::pair<const char*, const char*> PublicFailure(TunnelFailure failure) {
       return {"invalid_configuration",
               "La configuration reçue du service VPN est invalide."};
     case TunnelFailure::kAwgAdapterCreate:
+    case TunnelFailure::kAwgAdapterPending:
     case TunnelFailure::kAwgAdapterConfig:
     case TunnelFailure::kAwgOuterRoute:
     case TunnelFailure::kServiceFailure:

@@ -951,5 +951,6 @@
   "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "Ең жылдамы. Заманауи шифрлаумен лезде дерлік қосылу және жоғары жылдамдық: күнделікті пайдалануға, стримингке және ойындарға өте қолайлы.",
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Сенімді таңдау. Жиырма жылдан астам уақыт сыналған, бірнеше рет аудиттен өткен және сенімділігімен танылған протокол.",
   "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "WireGuard жылдамдығы, оған қоса жасырындық. Оның трафигі VPN-ді анықтап, бұғаттайтын желілерден өту үшін бүркемеленеді.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "Ең жасырыны. Қосылымыңыз ең қатаң шектелген желілерден өту үшін кәдімгі веб-шолу сияқты көрінеді. Сәл баяуырақ."
+  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "Ең жасырыны. Қосылымыңыз ең қатаң шектелген желілерден өту үшін кәдімгі веб-шолу сияқты көрінеді. Сәл баяуырақ.",
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows әлі AmneziaWG желілік компонентін дайындап жатыр. Бірнеше минут күтіп, қайталап көріңіз."
 }

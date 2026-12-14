@@ -4,6 +4,11 @@ part of '../app_controller.dart';
 class _PreparationState {
   Future<void>? preparing;
   String? removedAt;
+  // The device whose AmneziaWG pair was already renewed without success.
+  String? renewedFor;
+  // The account whose device on this PC was removed. Only a connection
+  // the user asks for enrolls it again.
+  String? removedDeviceFor;
 }
 
 extension AutomaticFlow on AppController {
@@ -135,6 +140,7 @@ extension AutomaticFlow on AppController {
         if (device == null) {
           if (selectedLocation?.id != location.id ||
               !apiReachable ||
+              _profiles.removedDeviceFor == userId ||
               devices.length >= deviceLimit) {
             return;
           }
@@ -272,7 +278,7 @@ extension AutomaticFlow on AppController {
       if ((automatic || vpnProtocol == VpnProtocol.amneziaWg) &&
           _amneziaWgRuntimeAvailable &&
           (cache.amneziaWg != null ||
-              (pending != null &&
+              ((pending != null || (automatic && profile != null)) &&
                   location.supportedProtocols.contains(
                     VpnProtocol.amneziaWg,
                   ))) &&
@@ -304,6 +310,27 @@ extension AutomaticFlow on AppController {
       if (!current()) return;
       if (step != VpnProtocol.wireGuard && pending != null) {
         await pending;
+        if (!current()) return;
+        cache = _boundActivation(location)!;
+      }
+      if (step == VpnProtocol.amneziaWg &&
+          cache.amneziaWg == null &&
+          automatic &&
+          profile != null &&
+          devicesReachable) {
+        // No profile was prepared ahead of this attempt, for instance on a
+        // device enrolled under a manual choice. Attach it now rather than
+        // give up on a network that only blocks direct WireGuard.
+        try {
+          await _prepareAlternatives(cache, token, location, current);
+        } on ApiException catch (error) {
+          if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+            await _expireLocalSession();
+            return;
+          }
+        } catch (_) {
+          // The failure of the previous step is reported below.
+        }
         if (!current()) return;
         cache = _boundActivation(location)!;
       }

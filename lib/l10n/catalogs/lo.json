@@ -951,5 +951,6 @@
   "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "ໄວທີ່ສຸດ. ເຊື່ອມຕໍ່ເກືອບທັນທີ ແລະ ຄວາມໄວສູງ ດ້ວຍການເຂົ້າລະຫັດທີ່ທັນສະໄໝ: ເໝາະສຳລັບການໃຊ້ງານປະຈຳວັນ, ສະຕຣີມມິງ ແລະ ເກມ.",
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ທາງເລືອກທີ່ໄວ້ໃຈໄດ້. ໂປຣໂຕຄໍທີ່ຜ່ານການພິສູດມາຫຼາຍກວ່າຊາວປີ, ຜ່ານການກວດສອບຫຼາຍຄັ້ງ ແລະ ມີຊື່ສຽງດ້ານຄວາມໜ້າເຊື່ອຖື.",
   "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "ຄວາມໄວຂອງ WireGuard ພ້ອມຄວາມແນບນຽນທີ່ຫຼາຍຂຶ້ນ. ທຣາຟຟິກຂອງມັນຖືກພາງຕົວ ເພື່ອຜ່ານເຄືອຂ່າຍທີ່ກວດຈັບ ແລະ ບລັອກ VPN.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "ແນບນຽນທີ່ສຸດ. ການເຊື່ອມຕໍ່ຂອງທ່ານເບິ່ງຄືການທ່ອງເວັບທົ່ວໄປ ເພື່ອຜ່ານເຄືອຂ່າຍທີ່ເຂັ້ມງວດທີ່ສຸດ. ຊ້າກວ່າເລັກນ້ອຍ."
+  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "ແນບນຽນທີ່ສຸດ. ການເຊື່ອມຕໍ່ຂອງທ່ານເບິ່ງຄືການທ່ອງເວັບທົ່ວໄປ ເພື່ອຜ່ານເຄືອຂ່າຍທີ່ເຂັ້ມງວດທີ່ສຸດ. ຊ້າກວ່າເລັກນ້ອຍ.",
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ຍັງກຳລັງກະກຽມອົງປະກອບເຄືອຂ່າຍຂອງ AmneziaWG. ກະລຸນາລໍຖ້າສອງສາມນາທີ ແລ້ວລອງໃໝ່."
 }

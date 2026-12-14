@@ -1168,6 +1168,19 @@ class _Api extends ApiClient {
 }
 
 class _Store extends SecureStore {
+  String? removedDeviceAccountValue;
+  @override
+  Future<String?> removedDeviceAccount() async => removedDeviceAccountValue;
+  @override
+  Future<void> saveRemovedDeviceAccount(String value) async {
+    removedDeviceAccountValue = value;
+  }
+
+  @override
+  Future<void> clearRemovedDeviceAccount() async {
+    removedDeviceAccountValue = null;
+  }
+
   // Like every store call the controller makes, the renewal marker stays
   // in this fake: an unmocked channel would never answer in a widget test.
   @override

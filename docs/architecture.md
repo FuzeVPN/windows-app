@@ -77,6 +77,31 @@ identity, then moves the device. Preparation attaches a new profile on the
 destination. If the server keeps the profile, the server change fails with
 a generic message and the device stays where it was.
 
+A device enrolled under a manual choice has no alternative profile.
+Selecting Automatic schedules their preparation. If direct WireGuard then
+fails before an AmneziaWG profile exists, the attempt attaches one and goes
+on with it instead of ending on the WireGuard failure. When the account
+refuses the local AmneziaWG key as revoked and no tunnel uses it, the
+preparation renews the pair and asks again, once per device until a profile
+is attached.
+
+The preparation enrolls a PC that has no device yet, so that its profiles
+exist before the first connection. It does not do so after the account
+removed this PC, from the Devices page or from another client: the removal
+is kept in the protected store (`device_removed`) and holds across restarts
+until the user asks for a connection.
+
+The AmneziaWG engine creates its adapter itself. When Windows has not
+delivered the adapter by the start deadline and the engine reports no
+error, the failure carries the stage `adapter_pending` and the client asks
+the user to wait instead of blaming the network.
+
+An explicit disconnection stops the engine, then kills it after three
+seconds. A killed engine forwards nothing, so the disconnection goes on and
+releases the network protection even if Windows still holds the process;
+the engine is collected by a later call. A connection still requires the
+previous engine to be gone.
+
 Automatic remembers the successful step for the current network and node.
 It stores the SHA-256 digest of the Windows network profile ID, the node,
 the step and its initial timestamp. A different or ambiguous network, a

@@ -202,6 +202,16 @@ void main() {
     expect(app.protocolPreference, VpnProtocolPreference.automatic);
     expect(find.text('Protocole VPN : Automatique'), findsOneWidget);
 
+    // Blocked traffic is the same failure with the kill switch holding.
+    app.vpnStatus = VpnStatus.blocked;
+    app.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Protocole VPN : Automatique'), findsOneWidget);
+    expect(find.text('Protocole VPN : AmneziaWG'), findsNothing);
+    app.vpnStatus = VpnStatus.error;
+    app.refresh();
+    await tester.pumpAndSettle();
+
     // A manual choice names its own protocol in the same state.
     await app.setProtocolPreference(VpnProtocolPreference.wireGuard);
     app.vpnStatus = VpnStatus.error;

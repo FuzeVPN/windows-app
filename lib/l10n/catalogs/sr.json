@@ -951,5 +951,6 @@
   "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "Најбржи. Готово тренутно повезивање и велике брзине уз модерно шифровање: идеалан за свакодневну употребу, стриминг и игре.",
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Сигуран избор. Протокол проверен више од двадесет година, више пута ревидиран и познат по поузданости.",
   "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "Брзина WireGuard-а, уз више дискреције. Његов саобраћај се прикрива како би прошао кроз мреже које откривају и блокирају VPN.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "Најдискретнији. Ваша веза изгледа као обично прегледање веба како би прошла кроз најрестриктивније мреже. Нешто спорији."
+  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "Најдискретнији. Ваша веза изгледа као обично прегледање веба како би прошла кроз најрестриктивније мреже. Нешто спорији.",
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows још припрема мрежну компоненту за AmneziaWG. Сачекајте неколико минута, па покушајте поново."
 }

@@ -106,6 +106,7 @@ bool IsAllowedKey(const std::string& key) {
          key == "windows_notifications" ||
          key == "favorite_locations" || key == "recent_locations" ||
          key == "current_device_id" || key == "stealth_cache" ||
+         key == "device_removed" ||
          key == "location_migration_id" ||
          key == "location_migration_device_id" ||
          key == "location_migration_target_location_id" ||

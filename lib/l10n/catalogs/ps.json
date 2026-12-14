@@ -951,5 +951,6 @@
   "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "تر ټولو چټک. له عصري کوډ کولو سره نږدې سمدستي پیوستون او لوړ سرعت: د ورځني کار، سټریمینګ او لوبو لپاره مناسب.",
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "باوري انتخاب. هغه پروتوکول چې له شلو کلونو ډېر ازمویل شوی، څو ځله یې پلټنه شوې او په باورتیا مشهور دی.",
   "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "د WireGuard سرعت، له ډېر پټوالي سره. د دې ټرافیک پټول کېږي څو له هغو شبکو تېر شي چې VPN پېژني او بندوي.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "تر ټولو پټ. ستاسو پیوستون د عادي ویب لټون په څېر ښکاري څو له تر ټولو محدودو شبکو تېر شي. لږ ورو."
+  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "تر ټولو پټ. ستاسو پیوستون د عادي ویب لټون په څېر ښکاري څو له تر ټولو محدودو شبکو تېر شي. لږ ورو.",
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows لا هم د AmneziaWG د شبکې برخه چمتو کوي. څو دقیقې انتظار وکړئ، بیا یې بیا هڅه وکړئ."
 }

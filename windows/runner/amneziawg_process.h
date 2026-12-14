@@ -201,12 +201,29 @@ class Process final {
     return process_.Get() && WaitForSingleObject(process_.Get(), 0) == WAIT_TIMEOUT;
   }
 
-  bool Stop() {
+  // A killed engine runs no more code and forwards no more packets, but on a
+  // loaded machine Windows can keep its process object for a while, until the
+  // adapter it owned is torn down. `lingering` reports that state.
+  enum class StopResult { stopped, lingering, failed };
+
+  StopResult StopOrAbandon() {
     input_write_.Reset();
     if (Running() && WaitForSingleObject(process_.Get(), 3000) == WAIT_TIMEOUT) {
-      TerminateProcess(process_.Get(), ERROR_TIMEOUT);
+      // A second kill of a process already being terminated is refused.
+      if (TerminateProcess(process_.Get(), ERROR_TIMEOUT)) killed_ = true;
       WaitForSingleObject(process_.Get(), 3000);
     }
+    if (Running()) return killed_ ? StopResult::lingering : StopResult::failed;
+    if (reader_.joinable()) reader_.join();
+    process_.Reset();
+    return StopResult::stopped;
+  }
+
+  bool Stop() { return StopOrAbandon() == StopResult::stopped; }
+
+  // Collects an engine killed earlier once Windows has released it, without
+  // waiting for it.
+  bool Reap() {
     if (Running()) return false;
     if (reader_.joinable()) reader_.join();
     process_.Reset();
@@ -261,6 +278,7 @@ class Process final {
   std::thread reader_;
   std::mutex mutex_;
   State state_;
+  bool killed_ = false;
 };
 
 }  // namespace fuzevpn_awg

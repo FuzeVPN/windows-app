@@ -94,6 +94,7 @@ class SecureStore {
   static const _ipv4Only = 'ipv4_only';
   static const _splitTunnelSettings = 'split_tunnel_settings';
   static const _currentDeviceId = 'current_device_id';
+  static const _deviceRemoved = 'device_removed';
   static const _stealthCache = 'stealth_cache';
   static const _migrationId = 'location_migration_id';
   static const _migrationDeviceId = 'location_migration_device_id';
@@ -255,6 +256,13 @@ class SecureStore {
   Future<void> saveCurrentDeviceId(String value) =>
       _write(_currentDeviceId, value);
   Future<void> clearCurrentDeviceId() => _delete(_currentDeviceId);
+
+  /// The account that removed this PC from its devices and has not asked
+  /// for a connection since.
+  Future<String?> removedDeviceAccount() => _read(_deviceRemoved);
+  Future<void> saveRemovedDeviceAccount(String value) =>
+      _write(_deviceRemoved, value);
+  Future<void> clearRemovedDeviceAccount() => _delete(_deviceRemoved);
 
   /// One DPAPI record so a refresh or location change cannot leave a grant
   /// paired with another activation, even if Windows interrupts the write.
