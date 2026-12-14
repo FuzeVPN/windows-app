@@ -167,6 +167,32 @@ void main() {
     expect(find.text('Protocole VPN : Furtif'), findsOneWidget);
   });
 
+  testWidgets('the connection summary shows Automatic after a failed attempt', (
+    tester,
+  ) async {
+    final app = _Controller(AutomaticStore())
+      ..section = AppSection.connection
+      ..vpnProtocol = VpnProtocol.amneziaWg
+      ..vpnStatus = VpnStatus.error;
+    await mount(tester, app);
+    expect(app.protocolPreference, VpnProtocolPreference.automatic);
+    expect(find.text('Protocole VPN : Automatique'), findsOneWidget);
+
+    // A manual choice names its own protocol in the same state.
+    await app.setProtocolPreference(VpnProtocolPreference.wireGuard);
+    app.vpnStatus = VpnStatus.error;
+    app.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Protocole VPN : WireGuard'), findsOneWidget);
+
+    // Back to Automatic from the error state: no stale WireGuard label.
+    await app.setProtocolPreference(VpnProtocolPreference.automatic);
+    app.refresh();
+    await tester.pumpAndSettle();
+    expect(app.vpnStatus, VpnStatus.error);
+    expect(find.text('Protocole VPN : Automatique'), findsOneWidget);
+  });
+
   testWidgets('a version refusal opens updates from the connection notice', (
     tester,
   ) async {

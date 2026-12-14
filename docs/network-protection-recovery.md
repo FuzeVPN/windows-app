@@ -504,6 +504,12 @@ réseau et ce nœud. Il recommence par WireGuard direct si le réseau change ou 
 indéterminé, si le nœud change ou après 24 h. Les reconnexions réussies
 ne repoussent pas cette échéance.
 
+Le protocole mémorisé est seulement essayé en premier. S’il échoue, les
+autres étapes suivent dans l’ordre habituel : WireGuard direct, AmneziaWG,
+puis Furtif. Un succès de WireGuard direct efface la mémoire. Un succès
+d’une autre étape la remplace sans repousser l’échéance. Si toutes les
+étapes échouent, la mémoire reste inchangée.
+
 Dès que l’API est joignable, le client peut inscrire un nouvel appareil sur
 le nœud choisi ou compléter les profils d’un appareil déjà inscrit sur son
 nœud actuel. Les profils WireGuard et AmneziaWG ont des clés distinctes et
