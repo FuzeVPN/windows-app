@@ -582,7 +582,29 @@ bool VerifyBundle(const PinnedFile& file, const std::string& hash,
     return fail("update_package_version_mismatch", "package_version");
   return true;
 }
-bool CopyFileContents(HANDLE source, HANDLE destination) {
+namespace {
+// FLUSH_FLAGS_FILE_DATA_ONLY (NTFS): writes the file's cached data to the
+// device without committing its metadata, the log or the device cache. Any
+// refusal (another file system, an unexpected system) becomes a full flush,
+// so the caller never gets less than it asked for.
+bool WriteOutFileData(HANDLE file) {
+  struct IoStatus {  // IO_STATUS_BLOCK
+    union { LONG status; void* pointer; };
+    ULONG_PTR information;
+  };
+  using FlushEx = LONG(NTAPI*)(HANDLE, ULONG, void*, ULONG, IoStatus*);
+  constexpr ULONG kFileDataOnly = 0x00000001;
+  const HMODULE module = GetModuleHandleW(L"ntdll.dll");
+  const auto flush = module ? reinterpret_cast<FlushEx>(reinterpret_cast<void*>(
+      GetProcAddress(module, "NtFlushBuffersFileEx"))) : nullptr;
+  IoStatus result{};
+  // The destination was opened synchronously: the call completes before returning.
+  if (flush && flush(file, kFileDataOnly, nullptr, 0, &result) >= 0) return true;
+  return FlushFileBuffers(file) != FALSE;
+}
+}  // namespace
+
+bool CopyFileContents(HANDLE source, HANDLE destination, CopyCommit commit) {
   LARGE_INTEGER zero{};
   if (!SetFilePointerEx(source, zero, nullptr, FILE_BEGIN)) return false;
   std::array<BYTE, 65536> data{};
@@ -594,6 +616,8 @@ bool CopyFileContents(HANDLE source, HANDLE destination) {
     total += read;
     if (total > kMaximumDownloadBytes || !WriteFile(destination, data.data(), read, &written, nullptr) || written != read) return false;
   }
-  return total != 0 && FlushFileBuffers(destination);
+  if (total == 0) return false;
+  return commit == CopyCommit::write_out ? WriteOutFileData(destination)
+                                         : FlushFileBuffers(destination) != FALSE;
 }
 }  // namespace fuzevpn_update

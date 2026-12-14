@@ -228,8 +228,9 @@ extension AutomaticFlow on AppController {
   }
 
   /// Each step receives the same immutable activation. Only a transport
-  /// failure advances to a later step. Cancellation, key and WFP failures
-  /// stop the entire operation.
+  /// failure advances to the next step. Cancellation, key and WFP failures
+  /// stop the entire operation. The step remembered for this network is
+  /// tried first; the remaining steps follow in their usual order.
   Future<void> _connectPrepared(
     StealthCache activation,
     String token, {
@@ -291,12 +292,16 @@ extension AutomaticFlow on AppController {
     if (automatic) {
       final hint = await _networkMemory.firstStep(location.id);
       if (!current()) return;
-      if (candidates.contains(order[hint])) {
-        candidates.removeWhere((protocol) => order.indexOf(protocol) < hint);
+      // The remembered step only goes first. The others keep their order
+      // behind it: a network that starts blocking the remembered protocol
+      // must not lose direct WireGuard until the hint expires.
+      if (hint > 0 && candidates.remove(order[hint])) {
+        candidates.insert(0, order[hint]);
       }
     }
 
     PlatformException? previousFailure;
+    var stealthExhausted = false;
     for (final step in candidates) {
       if (!current()) return;
       if (step != VpnProtocol.wireGuard && pending != null) {
@@ -318,7 +323,18 @@ extension AutomaticFlow on AppController {
       if (!current()) return;
       _knownTunnelLocationIds.remove(step);
       if (step == VpnProtocol.stealth) {
-        await _connectStealth(cache, token, operationId: operationId);
+        // Remembered Stealth runs ahead of the direct steps: leave its
+        // exhausted entries to them instead of ending the operation.
+        if (!await _connectStealth(
+          cache,
+          token,
+          operationId: operationId,
+          deferFailure: automatic && step != candidates.last,
+        )) {
+          if (!current()) return;
+          stealthExhausted = true;
+          continue;
+        }
       } else {
         final direct = step == VpnProtocol.wireGuard;
         final local = direct
@@ -379,7 +395,9 @@ extension AutomaticFlow on AppController {
     }
     if (previousFailure != null) throw previousFailure;
     if (_transitionConnection(operationId, VpnStatus.error)) {
-      errorMessage = _stealthUnavailableMessage;
+      errorMessage = stealthExhausted && stealthAvailable
+          ? _stealthConnectionFailedMessage
+          : _stealthUnavailableMessage;
     }
   }
 }

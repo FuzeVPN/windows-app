@@ -224,6 +224,9 @@ portable mode. The local unit tests cannot establish driver or relay behavior.
    the last working step. Repeat a success, then advance the test clock to
    24 hours after the original attempt. Verify that direct WireGuard is
    tried first. Repeat with a different network and a different node.
+   Then block only the remembered protocol. Check that the other steps
+   follow in their usual order, that a direct WireGuard success clears the
+   memory and that a failure of every step leaves it unchanged.
 
 ### Entry order, filtering and recovery
 

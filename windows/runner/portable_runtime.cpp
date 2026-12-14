@@ -457,7 +457,13 @@ bool PrepareRuntime(const std::filesystem::path& source_root, const Manifest& ma
       HANDLE output = CreateFileW(output_path.c_str(), GENERIC_WRITE, 0, descriptor.get(), CREATE_NEW,
           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
       if (output == INVALID_HANDLE_VALUE) return Fail(GetLastError(), error);
-      const bool copied = fuzevpn_update::CopyFileContents(sources[i]->get(), output);
+      // One device flush for the whole staging copy, not one per file: each
+      // file's data is written out and its handle closed, then the last
+      // copy's full flush commits the file-system log and the device cache
+      // for all of them. The rename that publishes the cache comes after it.
+      const bool last = i + 1 == manifest.files.size();
+      const bool copied = fuzevpn_update::CopyFileContents(sources[i]->get(), output,
+          last ? fuzevpn_update::CopyCommit::durable : fuzevpn_update::CopyCommit::write_out);
       const DWORD copy_error = copied ? ERROR_SUCCESS : GetLastError();
       CloseHandle(output);
       if (!copied) return Fail(copy_error ? copy_error : ERROR_WRITE_FAULT, error);

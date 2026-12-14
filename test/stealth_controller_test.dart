@@ -758,6 +758,83 @@ void main() {
       });
     }
 
+    test(
+      'a remembered AmneziaWG that stops working falls back to WireGuard',
+      () async {
+        bridge.failDirect = true;
+        final app = await prepare();
+        await app.quickConnect();
+        expect(app.activeProtocol, awg);
+        await app.disconnectVpn();
+        // The network now blocks AmneziaWG only.
+        bridge
+          ..failDirect = false
+          ..failAmnezia = true
+          ..sequence.clear();
+        await app.quickConnect();
+        expect(bridge.sequence, [awg, wg]);
+        expect(app.activeProtocol, wg);
+        expect(app.protocolPreference, VpnProtocolPreference.automatic);
+        expect(store.networkMemory, isNull);
+        expect(openVpn.importCalls, 0);
+        await app.disconnectVpn();
+        bridge.sequence.clear();
+        await app.quickConnect();
+        expect(bridge.sequence, [wg]);
+      },
+    );
+
+    test(
+      'a remembered step that fails keeps its place while nothing else works',
+      () async {
+        api.enabled = false;
+        bridge.failDirect = true;
+        final app = await prepare();
+        await app.quickConnect();
+        expect(app.activeProtocol, awg);
+        final remembered = store.networkMemory;
+        await app.disconnectVpn();
+        bridge
+          ..failAmnezia = true
+          ..sequence.clear();
+        await app.quickConnect();
+        expect(bridge.sequence, [awg, wg]);
+        expect(app.activeProtocol, isNull);
+        expect(app.vpnStatus, isNot(VpnStatus.connected));
+        expect(store.networkMemory, remembered);
+        expect(openVpn.importCalls, 0);
+      },
+    );
+
+    test(
+      'a remembered Stealth that stops working falls back to the direct steps',
+      () async {
+        bridge
+          ..failDirect = true
+          ..failAmnezia = true;
+        final app = await prepare();
+        await app.quickConnect();
+        expect(app.activeProtocol, stealth);
+        final since =
+            (jsonDecode(store.networkMemory!) as Map<String, dynamic>)['since'];
+        await app.disconnectVpn();
+        // Every entry now fails; AmneziaWG is reachable again.
+        bridge
+          ..failAmnezia = false
+          ..failures = 100
+          ..sequence.clear();
+        await app.quickConnect();
+        expect(bridge.sequence.first, stealth);
+        expect(bridge.sequence.where((step) => step != stealth), [wg, awg]);
+        expect(app.activeProtocol, awg);
+        final memory = jsonDecode(store.networkMemory!) as Map<String, dynamic>;
+        expect(memory['step'], 1);
+        // The daily direct attempt is not postponed by the new winner.
+        expect(memory['since'], since);
+        expect(openVpn.importCalls, 0);
+      },
+    );
+
     test('remembers stealth on this network but always restarts with first RAW entry', () async {
       bridge
         ..failDirect = true

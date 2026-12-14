@@ -460,65 +460,77 @@ extension StealthFlow on AppController {
     return false;
   }
 
-  Future<void> _connectStealth(
+  /// False only with [deferFailure], when no entry is available or none
+  /// carried the tunnel: the state is then left untouched and the caller
+  /// owns the next step and the final error. Every other outcome, success
+  /// included, is settled here.
+  Future<bool> _connectStealth(
     StealthCache activation,
     String token, {
     int? operationId,
+    bool deferFailure = false,
   }) async {
     bool current() => _acceptConnectionOperation(operationId);
-    if (!current()) return;
+    if (!current()) return true;
     _stealth.timer?.cancel();
     _knownTunnelLocationIds.remove(VpnProtocol.stealth);
     final replay = _validStealthCache(activation.location);
     try {
       final first = replay ?? await _issueStealth(activation, token);
-      if (!current()) return;
+      if (!current()) return true;
       if (first == null) {
+        if (deferFailure) return false;
         _transitionConnection(operationId, VpnStatus.error);
         errorMessage = _stealthUnavailableMessage;
-        return;
+        return true;
       }
-      if (!_transitionConnection(operationId, VpnStatus.connecting)) return;
+      if (!_transitionConnection(operationId, VpnStatus.connecting)) {
+        return true;
+      }
       _notify();
-      if (await _tryStealth(first, operationId) || !current()) return;
+      if (await _tryStealth(first, operationId) || !current()) return true;
       if (replay != null &&
           _currentActivation(replay) &&
           _canRequestStealth &&
           (!replay.suppressEarlyRefresh ||
               !_now().isBefore(replay.grant!.refreshAfter))) {
         final freshToken = await _accessToken();
-        if (!current()) return;
+        if (!current()) return true;
         if (freshToken != null) {
           final next = await _issueStealth(
             replay,
             freshToken,
             afterFailure: true,
           );
-          if (!current()) return;
-          if (next != null && await _tryStealth(next, operationId)) return;
+          if (!current()) return true;
+          if (next != null && await _tryStealth(next, operationId)) {
+            return true;
+          }
         }
       }
+      if (!current()) return true;
+      if (deferFailure) return false;
       if (_transitionConnection(operationId, VpnStatus.error)) {
         errorMessage = !stealthAvailable
             ? _stealthUnavailableMessage
             : _stealthConnectionFailedMessage;
       }
     } on ApiException catch (error) {
-      if (!current()) return;
+      if (!current()) return true;
       await _handleDeviceEnrollmentError(
         error,
         identityWasReset: false,
         operationId: operationId,
       );
     } on PlatformException catch (error) {
-      if (!current()) return;
+      if (!current()) return true;
       if (error.code == connectionCancelledCode) {
         await _settleCancelledConnect(
           operationId,
           area: 'wireguard',
           error: error,
         );
-        return;
+        return true;
       }
       if (error.code == 'key_unavailable') {
         _forgetStealthActivation();
@@ -529,9 +541,9 @@ extension StealthFlow on AppController {
             VpnProtocol.stealth,
             operationId: operationId,
           )) {
-        return;
+        return true;
       }
-      if (!_transitionConnection(operationId, VpnStatus.error)) return;
+      if (!_transitionConnection(operationId, VpnStatus.error)) return true;
       _recordNativeConnectionFailure(operationId, error.code);
       errorMessage = _wireGuardPlatformErrorMessage(error.code);
     } catch (_) {
@@ -541,5 +553,6 @@ extension StealthFlow on AppController {
     } finally {
       if (current()) _scheduleStealthRefresh();
     }
+    return true;
   }
 }
