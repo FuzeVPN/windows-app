@@ -59,8 +59,7 @@ temporairement indisponible. Se réidentifier pour consulter son compte ne
 déclenche plus de connexion VPN. Un changement de protocole annule la reprise
 en attente. Les mises à jour portables lancées depuis la 1.4.6 conservent
 l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
-Consultez le [suivi des corrections et des tests](docs/audit-1.4.6-remediation.md)
-et la [liste des versions prises en charge](SECURITY.md#supported-versions).
+Consultez la [liste des versions prises en charge](SECURITY.md#supported-versions).
 
 Les sources actuelles incluent aussi le tunnel fractionné par domaine pour
 WireGuard et OpenVPN, et le réglage **IPv4 uniquement** pour tous les modes
@@ -110,8 +109,6 @@ architectures, la réutilisation hors ligne, les tests et les règles des paquet
 | [Diagnostics](docs/diagnostics.md) | Journaux locaux, consentement et signalements sûrs |
 | [Localisation](docs/localization.md) | Catalogues, génération et contrôles des traductions |
 | [Licences](LICENSING.md) | Périmètre MPL-2.0, licences tierces, tags de sources et marques |
-| [Corrections de l’audit 1.3.1](docs/audit-1.3.1-remediation.md) | État de chaque constat de l’audit de sécurité de 1.3.1 |
-| [Correctifs 1.4.6](docs/audit-1.4.6-remediation.md) | Audit fonctionnel 1.4.4, tests de régression et transition depuis une ancienne copie portable |
 
 Consultez [CONTRIBUTING.md](CONTRIBUTING.md) avant de contribuer et
 [SECURITY.md](SECURITY.md) pour signaler une vulnérabilité en privé.

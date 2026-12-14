@@ -15,7 +15,7 @@
 # ci.yml, vcpkg ports, OpenVPN 3, WireGuard, ovpn-dco and WiX; they follow
 # tools/dependency-pins.json and their advisories are tracked manually.
 # "Dependabot security updates" must also be enabled in the repository
-# settings (docs/audit-1.3.1-remediation.md, section 8).
+# settings.
 version: 2
 updates:
   - package-ecosystem: github-actions

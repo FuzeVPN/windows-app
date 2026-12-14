@@ -271,8 +271,7 @@ kind needs its own matching URL and SHA-256.
 Run `./tools/tests/update-manifest-test.ps1 -FixtureVersion $version` with
 the four signed reports in `dist/production` (installer and portable for each
 architecture). The test requires all four reports. Before offering a portable
-update, verify the [manual transition for older copies](distribution.md#first-upgrade-from-an-earlier-portable-helper)
-and the [1.4.6 qualification checklist](audit-1.4.6-remediation.md#qualification-avant-diffusion).
+update, verify the [manual transition for older copies](distribution.md#first-upgrade-from-an-earlier-portable-helper).
 
 ## Update vendored build toolchains
 
