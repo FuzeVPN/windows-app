@@ -947,10 +947,10 @@
   "Le mode furtif est indisponible.": "ስውር ሁነታ አይገኝም።",
   "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "ስውር ሁነታን ለመጠቀም FuzeVPNን ያዘምኑ።",
   "La connexion en mode furtif a échoué.": "በስውር ሁነታ መገናኘት አልተሳካም።",
-  "Recommandé. FuzeVPN choisit pour vous la connexion la plus rapide qui fonctionne sur votre réseau et s’adapte tout seul quand un réseau bloque les VPN. Vous n’avez rien à régler.": "የሚመከር። FuzeVPN በአውታረ መረብዎ ላይ የሚሠራውን ፈጣኑን ግንኙነት ለእርስዎ ይመርጣል፤ አውታረ መረብ VPNን ሲያግድም በራሱ ይስተካከላል። ምንም ማስተካከል አያስፈልግዎትም።",
-  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "ፈጣኑ። በዘመናዊ ምስጠራ ቅጽበታዊ የሚባል ግንኙነት እና ከፍተኛ ፍጥነት፦ ለዕለታዊ አጠቃቀም፣ ለስትሪሚንግ እና ለጨዋታዎች ተስማሚ።",
-  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "አስተማማኙ ምርጫ። ከሃያ ዓመታት በላይ የተፈተነ፣ ብዙ ጊዜ ኦዲት የተደረገ እና በአስተማማኝነቱ የታወቀ ፕሮቶኮል።",
-  "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "የWireGuard ፍጥነት፣ ከተጨማሪ ስውርነት ጋር። VPNን የሚለዩና የሚያግዱ አውታረ መረቦችን ለማለፍ ትራፊኩ ይሸፈናል።",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "እጅግ ስውሩ። በጣም ገዳቢ የሆኑ አውታረ መረቦችን ለማለፍ ግንኙነትዎ እንደ ተራ የድር አሰሳ ይመስላል። ትንሽ ቀርፋፋ።",
+  "Recommandé. FuzeVPN utilise la connexion la plus rapide et ne change de protocole que si votre réseau la bloque. Vous n’avez rien à régler.": "የሚመከር። FuzeVPN በጣም ፈጣኑን ግንኙነት ይጠቀማል፤ ፕሮቶኮሉን የሚቀይረው አውታረ መረብዎ ካገደው ብቻ ነው። ምንም ማስተካከል አያስፈልግዎትም።",
+  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : le bon choix au quotidien, pour le streaming et les jeux.": "በጣም ፈጣኑ። ወዲያውኑ የሚባል ግንኙነትና ከፍተኛ ፍጥነት ከዘመናዊ ምስጠራ ጋር፤ ለዕለት ተዕለት አጠቃቀም፣ ለስትሪሚንግ እና ለጨዋታዎች ትክክለኛው ምርጫ።",
+  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "አስተማማኙ ምርጫ። ከሃያ ዓመታት በላይ የተፈተነ፣ በተደጋጋሚ ኦዲት የተደረገ እና በአስተማማኝነቱ የሚታወቅ ፕሮቶኮል።",
+  "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuardን ለሚያግዱ አውታረ መረቦች። ግንኙነቱ በሌላ መንገድ ካልተሳካ ብቻ ይምረጡት፤ በዚህ ፕሮቶኮል split tunneling አይገኝም።",
+  "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "እንደ መጨረሻ አማራጭ፣ ሁሉንም VPNዎች ለሚያግዱ አውታረ መረቦች። ከሌሎቹ ፕሮቶኮሎች ቀርፋፋ ነው፤ ሌላ ምንም ፕሮቶኮል ካልተገናኘ ብቻ ይጠቀሙበት።",
   "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows የAmneziaWG አውታረ መረብ ክፍልን አሁንም እያዘጋጀ ነው። ጥቂት ደቂቃዎች ይጠብቁ፣ ከዚያ እንደገና ይሞክሩ።"
 }

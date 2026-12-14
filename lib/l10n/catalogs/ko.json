@@ -947,10 +947,10 @@
   "Le mode furtif est indisponible.": "스텔스 모드를 사용할 수 없습니다.",
   "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "스텔스 모드를 사용하려면 FuzeVPN을 업데이트하세요.",
   "La connexion en mode furtif a échoué.": "스텔스 모드에서 연결에 실패했습니다.",
-  "Recommandé. FuzeVPN choisit pour vous la connexion la plus rapide qui fonctionne sur votre réseau et s’adapte tout seul quand un réseau bloque les VPN. Vous n’avez rien à régler.": "권장. FuzeVPN이 사용 중인 네트워크에서 작동하는 가장 빠른 연결을 대신 선택하고, 네트워크가 VPN을 차단하면 스스로 대응합니다. 따로 설정할 것이 없습니다.",
-  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "가장 빠릅니다. 최신 암호화로 거의 즉시 연결되고 속도가 빠릅니다. 일상 사용, 스트리밍, 게임에 적합합니다.",
-  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "믿을 수 있는 선택. 20년 넘게 검증되고 여러 차례 감사를 받았으며 안정성으로 인정받는 프로토콜입니다.",
-  "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "WireGuard의 속도에 은밀함을 더했습니다. VPN을 탐지하고 차단하는 네트워크를 통과하도록 트래픽을 위장합니다.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "가장 은밀합니다. 제한이 가장 심한 네트워크도 통과하도록 연결이 일반 웹 탐색처럼 보입니다. 속도는 조금 느립니다.",
+  "Recommandé. FuzeVPN utilise la connexion la plus rapide et ne change de protocole que si votre réseau la bloque. Vous n’avez rien à régler.": "권장. FuzeVPN이 가장 빠른 연결을 사용하며, 사용 중인 네트워크에서 이 연결을 차단하는 경우에만 프로토콜을 변경합니다. 따로 설정할 필요가 없습니다.",
+  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : le bon choix au quotidien, pour le streaming et les jeux.": "가장 빠름. 거의 즉각적인 연결과 빠른 전송 속도에 최신 암호화까지 갖춰 일상적인 사용은 물론 스트리밍과 게임에도 적합합니다.",
+  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "믿을 수 있는 선택. 20년 넘게 검증된 프로토콜로, 여러 차례 보안 감사를 거쳤으며 신뢰성을 인정받고 있습니다.",
+  "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard를 차단하는 네트워크용. 다른 방법으로 연결되지 않을 때만 선택하세요. 이 프로토콜에서는 스플릿 터널링을 사용할 수 없습니다.",
+  "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "모든 VPN을 차단하는 네트워크를 위한 최후의 수단. 다른 프로토콜보다 느리므로 어떤 프로토콜로도 연결되지 않을 때만 사용하세요.",
   "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows가 아직 AmneziaWG 네트워크 구성 요소를 준비하고 있습니다. 몇 분 기다린 후 다시 시도하세요."
 }

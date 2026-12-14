@@ -947,10 +947,10 @@
   "Le mode furtif est indisponible.": "מצב הסוואה אינו זמין.",
   "Mettez à jour FuzeVPN pour utiliser le mode furtif.": "עדכנו את FuzeVPN כדי להשתמש במצב הסוואה.",
   "La connexion en mode furtif a échoué.": "החיבור במצב הסוואה נכשל.",
-  "Recommandé. FuzeVPN choisit pour vous la connexion la plus rapide qui fonctionne sur votre réseau et s’adapte tout seul quand un réseau bloque les VPN. Vous n’avez rien à régler.": "מומלץ. FuzeVPN בוחר עבורך את החיבור המהיר ביותר שפועל ברשת שלך ומסתגל בעצמו כשרשת חוסמת VPN. אין צורך להגדיר דבר.",
-  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : idéal au quotidien, pour le streaming et les jeux.": "המהיר ביותר. חיבור כמעט מיידי ומהירויות גבוהות עם הצפנה מודרנית: אידיאלי לשימוש יומיומי, לסטרימינג ולמשחקים.",
-  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "הבחירה הבטוחה. פרוטוקול שהוכיח את עצמו במשך יותר מעשרים שנה, עבר ביקורות אבטחה חוזרות ונודע באמינותו.",
-  "La vitesse de WireGuard, la discrétion en plus. Son trafic est brouillé pour passer les réseaux qui repèrent et bloquent les VPN.": "המהירות של WireGuard, בתוספת דיסקרטיות. התעבורה שלו מוסווית כדי לעבור רשתות שמזהות וחוסמות VPN.",
-  "Le plus discret. Votre connexion prend l’apparence d’une navigation web ordinaire pour traverser les réseaux les plus restrictifs. Un peu moins rapide.": "הדיסקרטי ביותר. החיבור שלך נראה כמו גלישה רגילה באינטרנט כדי לעבור את הרשתות המגבילות ביותר. מעט איטי יותר.",
+  "Recommandé. FuzeVPN utilise la connexion la plus rapide et ne change de protocole que si votre réseau la bloque. Vous n’avez rien à régler.": "מומלץ. FuzeVPN משתמש בחיבור המהיר ביותר ומחליף פרוטוקול רק אם הרשת שלך חוסמת אותו. אין צורך להגדיר דבר.",
+  "Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : le bon choix au quotidien, pour le streaming et les jeux.": "המהיר ביותר. התחברות כמעט מיידית ומהירויות גבוהות, עם הצפנה מודרנית: הבחירה הנכונה לשימוש יומיומי, לסטרימינג ולמשחקים.",
+  "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "הבחירה הבטוחה. פרוטוקול שהוכיח את עצמו כבר יותר מעשרים שנה, שעבר ביקורות אבטחה מספר פעמים וידוע באמינותו.",
+  "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "לרשתות שחוסמות את WireGuard. יש לבחור בו רק אם לא ניתן להתחבר בדרך אחרת: Split Tunneling אינו זמין בו.",
+  "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "כמוצא אחרון, לרשתות שחוסמות כל VPN. איטי יותר משאר הפרוטוקולים: יש להשתמש בו רק אם אף פרוטוקול אחר לא מתחבר.",
   "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows עדיין מכין את רכיב הרשת של AmneziaWG. המתן כמה דקות ונסה שוב."
 }
