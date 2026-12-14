@@ -96,23 +96,11 @@ class _LocationsPageState extends State<_LocationsPage> {
     });
   }
 
-  Location? _candidate(List<Location> locations) {
-    final controller = widget.controller;
-    if (!controller.currentDeviceHasAmneziaWgProfile) {
-      return controller.preferredLocation(locations);
-    }
-    return controller.preferredLocation([
-      for (final location in locations)
-        if (!controller.locationLockedByAmneziaWg(location)) location,
-    ]);
-  }
+  Location? _candidate(List<Location> locations) =>
+      widget.controller.preferredLocation(locations);
 
   String _unavailableReason(List<Location> locations) =>
-      locations.every(widget.controller.locationLockedByAmneziaWg)
-      ? context.tr(
-          'Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.',
-        )
-      : context.tr('Aucun serveur compatible avec le protocole choisi.');
+      context.tr('Aucun serveur compatible avec le protocole choisi.');
 
   VoidCallback? _select(Location? location) =>
       location == null || widget.controller.isConnectionBusy

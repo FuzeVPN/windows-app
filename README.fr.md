@@ -17,9 +17,10 @@ diagnostic facultatifs.
 
 ## Choisir un protocole
 
-Dans **Réglages → Connexion → Protocole VPN**, les choix proposés selon leur
-disponibilité sont **Automatique** (par défaut), **WireGuard**, **AmneziaWG**,
-**OpenVPN** et **Furtif**. Le mode automatique essaie WireGuard direct, puis
+Dans **Réglages → Connexion → Protocole VPN**, les choix proposés sont
+**Automatique** (par défaut), **WireGuard**, **OpenVPN**, **AmneziaWG**
+lorsqu’un serveur le propose, et **Furtif**. Chaque choix affiche une courte
+description de ce qu’il apporte. Le mode automatique essaie WireGuard direct, puis
 AmneziaWG, puis Furtif. Il s’arrête à la première connexion qui fonctionne
 et conserve le serveur choisi. OpenVPN se sélectionne manuellement.
 
@@ -30,9 +31,10 @@ repart de WireGuard dès que vous changez de réseau ou de serveur.
 Choisir **Furtif** limite les essais à WireGuard sur TCP, en repartant
 toujours de la première entrée fournie par FuzeVPN. L’application prépare
 les deux profils VPN et les entrées furtives dès que l’API est joignable.
-Un seul appareil est décompté du quota. Si le profil AmneziaWG verrouille
-l’emplacement, vous pouvez retirer ce profil dans **Appareils** avant de
-changer de serveur.
+Un seul appareil est décompté du quota. Le profil AmneziaWG lie l’appareil
+à son serveur : lorsque vous changez de serveur, l’application rend ce
+profil d’elle-même et en rattache un nouveau sur la destination dès
+qu’AmneziaWG est de nouveau utile.
 
 ## Télécharger
 

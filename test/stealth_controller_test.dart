@@ -87,6 +87,9 @@ class _Api extends audit.ProbeApi {
   bool advertiseAll = false;
   bool hasWireGuard = false;
   bool hasAmnezia = false;
+  // Where a registration moved the device; the server refuses the move
+  // while an AmneziaWG profile holds the device on its server.
+  String? movedTo;
   List<String> locationsOffered = [audit.source.id];
   String minimum = _version;
   ApiException? getError;
@@ -119,7 +122,9 @@ class _Api extends audit.ProbeApi {
           VpnDevice(
             deviceId: audit.device.deviceId,
             name: audit.device.name,
-            location: _allProtocols,
+            location: movedTo == audit.target.id
+                ? audit.target
+                : _allProtocols,
             hasWireGuardProfile: hasWireGuard,
             hasAmneziaWgProfile: hasAmnezia,
             createdAt: null,
@@ -161,6 +166,16 @@ class _Api extends audit.ProbeApi {
     await registerGate?.future;
     if (offline) throw const SocketException('offline');
     expect(publicKey, _clientKey);
+    if (advertiseAll && locationId != (movedTo ?? _allProtocols.id)) {
+      if (hasAmnezia) {
+        throw const ApiException(
+          statusCode: HttpStatus.conflict,
+          observedHttpStatus: HttpStatus.conflict,
+          errorCode: 'device_location_locked',
+        );
+      }
+      movedTo = locationId;
+    }
     hasWireGuard = true;
     return _activation;
   }
@@ -594,35 +609,29 @@ void main() {
     );
 
     test(
-      'does not restore a deliberately removed AmneziaWG profile after restart',
+      'gives the AmneziaWG profile back to reach another server',
       () async {
         final app = await prepare();
         expect(app.currentDeviceHasAmneziaWgProfile, isTrue);
-        expect(
-          await app.revokeCurrentAmneziaWgProfile(),
-          DeviceRevocationResult.revoked,
-        );
+        // The prepared profile holds the device on its server. Choosing
+        // another one is enough: nothing is removed by hand.
+        await app.selectLocation(audit.target);
+        await app.quickConnect();
         await pumpEventQueue();
+        expect(app.errorMessage, isNull);
         expect(api.hasAmnezia, isFalse);
         expect(api.hasWireGuard, isTrue);
+        expect(api.registrations, [audit.source.id, audit.target.id]);
+        expect(api.movedTo, audit.target.id);
+        expect(app.activeProtocol, wg);
+        expect(app.tunnelLocationId, audit.target.id);
+        expect(app.currentDeviceHasAmneziaWgProfile, isFalse);
+        expect(app.currentDeviceId, audit.device.deviceId);
         expect(store.cache?.configuration.deviceId, audit.device.deviceId);
+        expect(store.cache?.location.id, audit.target.id);
         expect(store.cache?.amneziaWg, isNull);
-        store.cache = persisted(store.cache!);
-        api = _Api()
-          ..advertiseAll = true
-          ..hasWireGuard = true;
-        bridge = _Bridge()
-          ..amneziaAvailable = true
-          ..failDirect = true;
-        final restarted = await prepare();
-        await restarted.quickConnect();
-        expect(api.amneziaAttachments, isEmpty);
-        expect(api.wireGuardAttachments, isEmpty);
-        expect(api.registrations, isEmpty);
+        expect(store.cache?.amneziaRemoved, isFalse);
         expect(api.newAmneziaDevices, 0);
-        expect(bridge.sequence, [wg, stealth]);
-        expect(restarted.tunnelLocationId, _allProtocols.id);
-        expect(restarted.activeProtocol, stealth);
       },
     );
 

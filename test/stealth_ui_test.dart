@@ -84,8 +84,8 @@ void main() {
       expect(selector().segments.map((option) => option.value), const [
         VpnProtocolPreference.automatic,
         VpnProtocolPreference.wireGuard,
-        VpnProtocolPreference.amneziaWg,
         VpnProtocolPreference.openVpn,
+        VpnProtocolPreference.amneziaWg,
         VpnProtocolPreference.stealth,
       ]);
       tester.view.physicalSize = const Size(640, 420);
@@ -95,18 +95,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.savedProtocol, 'stealth');
       expect(app.vpnProtocol, VpnProtocol.stealth);
-      expect(
-        find.text('En mode furtif, WireGuard passe par une connexion TCP.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Le plus discret.'), findsOneWidget);
+      expect(find.text('Le mode furtif est indisponible.'), findsNothing);
 
       app
         ..stealthAvailable = false
         ..refresh();
       await tester.pumpAndSettle();
-      expect(find.text('Furtif'), findsNothing);
+      // The choice stays offered: only a notice says it cannot connect.
+      expect(find.text('Furtif'), findsOneWidget);
       expect(find.text('Le mode furtif est indisponible.'), findsOneWidget);
-      expect(selector().selected, isEmpty);
+      expect(selector().selected, {VpnProtocolPreference.stealth});
       expect(app.protocolPreference, VpnProtocolPreference.stealth);
       app
         ..stealthAvailable = true
@@ -126,13 +125,38 @@ void main() {
       ..stealthAvailable = false
       ..stealthUpdateRequired = true;
     await mount(tester, app);
-    expect(find.text('Furtif'), findsNothing);
+    expect(find.text('Furtif'), findsOneWidget);
     expect(find.text(stealthUpdateRequiredMessage), findsOneWidget);
     final updates = find.byKey(const ValueKey('stealth-show-updates'));
     await tester.ensureVisible(updates);
     await tester.tap(updates);
     await tester.pumpAndSettle();
     expect(find.byType(WindowsUpdatePanel), findsOneWidget);
+  });
+
+  testWidgets('each choice describes what it brings', (tester) async {
+    final app = _Controller(AutomaticStore());
+    await mount(tester, app);
+    final seen = <String>{};
+    for (final (preference, opening) in [
+      (VpnProtocolPreference.automatic, 'Recommandé.'),
+      (VpnProtocolPreference.wireGuard, 'Le plus rapide.'),
+      (VpnProtocolPreference.openVpn, 'La valeur sûre.'),
+      (VpnProtocolPreference.amneziaWg, 'La vitesse de WireGuard'),
+      (VpnProtocolPreference.stealth, 'Le plus discret.'),
+    ]) {
+      await app.setProtocolPreference(preference);
+      app.refresh();
+      await tester.pumpAndSettle();
+      final description = tester.widget<Text>(
+        find.byKey(const ValueKey('protocol-description')),
+      );
+      expect(description.data, startsWith(opening));
+      // An advantage, never the order in which protocols are tried.
+      expect(description.data, isNot(contains(', puis ')));
+      seen.add(description.data!);
+    }
+    expect(seen, hasLength(5));
   });
 
   testWidgets('all five choices fit a compact window with enlarged text', (

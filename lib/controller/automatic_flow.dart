@@ -92,7 +92,6 @@ extension AutomaticFlow on AppController {
         _runtimeVerificationPending ||
         _disconnectUnconfirmed ||
         isLocationMigrationActive ||
-        isRevokingAmneziaWgProfile ||
         _isRevokingCurrentDevice ||
         _isInstallingUpdate ||
         (requiresExplicitDisconnect && vpnStatus != VpnStatus.connected) ||
@@ -112,7 +111,6 @@ extension AutomaticFlow on AppController {
     bool current() =>
         _isCurrentSession(epoch, userId) &&
         !_isRevokingCurrentDevice &&
-        !isRevokingAmneziaWgProfile &&
         !isLocationMigrationActive &&
         !_isInstallingUpdate &&
         !runtimeOwnedByAnotherUser;

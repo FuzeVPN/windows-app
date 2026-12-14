@@ -515,8 +515,9 @@ le nœud choisi ou compléter les profils d’un appareil déjà inscrit sur son
 nœud actuel. Les profils WireGuard et AmneziaWG ont des clés distinctes et
 occupent une seule place dans le quota. Le client conserve ces profils et
 les entrées furtives du profil WireGuard actif dans le stockage protégé.
-Si le profil AmneziaWG verrouille l’emplacement, **Appareils → Retirer le
-profil AmneziaWG** permet de préparer un changement de serveur.
+Le profil AmneziaWG lie l’appareil à son nœud : lors d’un changement de
+serveur, le client le rend de lui-même avant de déplacer l’appareil, sans
+intervention de l’utilisateur.
 
 ### État disponible après un arrêt du service
 

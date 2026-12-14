@@ -211,7 +211,6 @@ class _DeviceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final isCurrentDevice = controller.isCurrentDevice(device);
     final isRevoking = controller.revokingDeviceId == device.deviceId;
-    final isRevokingProfile = controller.isRevokingAmneziaWgProfile;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final identity = Row(
@@ -284,7 +283,7 @@ class _DeviceRow extends StatelessWidget {
       minimumSize: const Size(44, 44),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
     );
-    final canRemove = controller.revokingDeviceId == null && !isRevokingProfile;
+    final canRemove = controller.revokingDeviceId == null;
     final action = TextButton.icon(
       key: ValueKey('device-remove-${device.deviceId}'),
       style: removalStyle,
@@ -300,28 +299,6 @@ class _DeviceRow extends StatelessWidget {
           : const Icon(Icons.delete_outline, size: 18),
       label: Text(context.tr(isRevoking ? 'Retrait…' : 'Retirer l’appareil')),
     );
-    final profileAction =
-        isCurrentDevice && controller.currentDeviceHasAmneziaWgProfile
-        ? TextButton.icon(
-            key: const ValueKey('device-remove-amneziawg-profile'),
-            style: removalStyle,
-            onPressed: canRemove && !controller.isConnectionBusy
-                ? () => _confirmAmneziaWgRevocation(context, controller, device)
-                : null,
-            icon: isRevokingProfile
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.delete_outline, size: 18),
-            label: Text(
-              context.tr(
-                isRevokingProfile ? 'Retrait…' : 'Retirer le profil AmneziaWG',
-              ),
-            ),
-          )
-        : null;
     return Container(
       key: ValueKey('device-row-${device.deviceId}'),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -352,11 +329,7 @@ class _DeviceRow extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 12,
                   runSpacing: 4,
-                  children: [
-                    if (isCurrentDevice) badge,
-                    ?profileAction,
-                    action,
-                  ],
+                  children: [if (isCurrentDevice) badge, action],
                 ),
               ],
             );
@@ -378,12 +351,7 @@ class _DeviceRow extends StatelessWidget {
                 constraints: BoxConstraints(
                   maxWidth: constraints.maxWidth * .3,
                 ),
-                child: profileAction == null
-                    ? action
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [profileAction, action],
-                      ),
+                child: action,
               ),
             ],
           );
@@ -430,38 +398,6 @@ Future<void> _confirmRevocation(
       controller.deviceErrorMessage ?? 'Appareil retiré.',
     DeviceRevocationResult.failed =>
       controller.deviceErrorMessage ?? 'Cet appareil n’a pas pu être retiré.',
-  };
-  ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(context.tr(message))));
-}
-
-Future<void> _confirmAmneziaWgRevocation(
-  BuildContext context,
-  AppController controller,
-  VpnDevice device,
-) async {
-  final confirmed = await _confirmVpnRemoval(
-    context,
-    title: context.tr('Retirer le profil AmneziaWG'),
-    message: context.tr(
-      'Le retrait coupe toute connexion AmneziaWG de cet appareil.',
-    ),
-  );
-  if (confirmed != true ||
-      !context.mounted ||
-      !controller.isCurrentDevice(device)) {
-    return;
-  }
-
-  final result = await controller.revokeCurrentAmneziaWgProfile();
-  if (!context.mounted) return;
-  final message = switch (result) {
-    DeviceRevocationResult.revoked => 'Profil AmneziaWG retiré.',
-    DeviceRevocationResult.revokedWithLocalCleanupWarning =>
-      controller.deviceErrorMessage ?? 'Profil AmneziaWG retiré.',
-    DeviceRevocationResult.failed =>
-      controller.deviceErrorMessage ??
-          'Impossible de retirer le profil AmneziaWG.',
   };
   ScaffoldMessenger.of(context)
       .showSnackBar(SnackBar(content: Text(context.tr(message))));

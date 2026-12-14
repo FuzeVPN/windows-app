@@ -135,7 +135,7 @@ Future<void> _activateByKeyboard(WidgetTester tester, String key) async {
 }
 
 void main() {
-  testWidgets('a locked AmneziaWG destination explains the refusal in the list', (
+  testWidgets('an AmneziaWG profile never blocks another destination', (
     tester,
   ) async {
     final controller = _HierarchyController()
@@ -150,17 +150,14 @@ void main() {
         ),
       ];
     await _pump(tester, controller);
-    const reason =
-        'Retirez le profil AmneziaWG de cet appareil avant de changer de serveur.';
-    expect(find.textContaining(reason), findsOneWidget);
-    await _tap(tester, 'location-select-country-FR');
-    expect(controller.requested, isEmpty);
+    // The application gives the profile back itself when the server
+    // changes: the list never asks the user to remove it.
+    expect(find.textContaining('profil AmneziaWG'), findsNothing);
     await tester.enterText(_key('location-search'), 'Paris');
     await tester.pumpAndSettle();
-    expect(find.textContaining(reason), findsOneWidget);
+    expect(find.textContaining('profil AmneziaWG'), findsNothing);
     await _tap(tester, 'location-server-fr-paris');
-    expect(controller.requested, isEmpty);
-    expect(controller.selectedLocation, _frankfurt1);
+    expect(controller.requested, [_paris]);
   });
 
   testWidgets('AUDIT-U04 - resizing preserves a location search', (

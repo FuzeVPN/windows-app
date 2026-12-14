@@ -17,7 +17,8 @@ diagnostic reports.
 ## Choosing a protocol
 
 **Settings → Connection → VPN protocol** lists **Automatic** (the default),
-**WireGuard**, **AmneziaWG**, **OpenVPN** and **Stealth** when available.
+**WireGuard**, **OpenVPN**, **AmneziaWG** where a server offers it, and
+**Stealth**. Each choice shows a short description of what it brings.
 Automatic tries direct WireGuard, then AmneziaWG, then Stealth. It stops at
 the first working connection and keeps your selected server. OpenVPN
 requires manual selection.
@@ -28,9 +29,10 @@ in their usual order. It starts with WireGuard again when you change
 networks or servers. Selecting Stealth directly
 tries only WireGuard over TCP, starting with the first entry supplied by
 FuzeVPN each time. The client prepares both VPN profiles and the Stealth
-entries while the API is reachable. They share one device slot. If an
-AmneziaWG profile locks the device to a server, you can remove that profile
-under **Devices** before changing servers.
+entries while the API is reachable. They share one device slot. An
+AmneziaWG profile ties the device to its server: when you change servers,
+the client gives that profile back by itself and attaches a new one on the
+destination when AmneziaWG is next needed.
 
 ## Downloads
 

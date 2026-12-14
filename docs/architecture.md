@@ -48,8 +48,9 @@ have separate bounded storage and consent rules.
 ## Protocol selection and preparation
 
 **Automatic** is the default. The other choices, in display order, are
-**WireGuard**, **AmneziaWG**, **OpenVPN** and **Stealth**. OpenVPN requires
-an explicit selection. The automatic sequence stays on the selected node
+**WireGuard**, **OpenVPN**, **AmneziaWG** and **Stealth**. Stealth is always
+listed; AmneziaWG is listed where a node and this build support it. OpenVPN
+requires an explicit selection. The automatic sequence stays on the selected node
 and stops at the first working connection.
 
 1. Direct WireGuard.
@@ -68,8 +69,13 @@ Stealth entries independently of AmneziaWG attachment. A single DPAPI
 record ties the available profiles and entries to the account, device,
 local public keys and node. Private keys remain in native storage.
 
-An attached AmneziaWG profile can lock the location (`device_location_locked`).
-The user can remove that profile from **Devices** before changing servers.
+An attached AmneziaWG profile locks the device to its node
+(`device_location_locked`). The user never removes it: when a connection
+or a migration targets another node, the client first calls
+`DELETE /v1/devices/{id}/profiles/amneziawg`, resets the local AmneziaWG
+identity, then moves the device. Preparation attaches a new profile on the
+destination. If the server keeps the profile, the server change fails with
+a generic message and the device stays where it was.
 
 Automatic remembers the successful step for the current network and node.
 It stores the SHA-256 digest of the Windows network profile ID, the node,

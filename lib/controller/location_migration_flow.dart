@@ -13,16 +13,6 @@ extension LocationMigrationFlow on AppController {
     if (target == null) return;
     final sourceProtocol = activeProtocol;
     final targetProtocol = _protocolForLocation(target);
-    if (locationLockedByAmneziaWg(target)) {
-      pendingTargetLocation = null;
-      _transitionConnection(
-        operationId,
-        sourceProtocol == null ? VpnStatus.error : VpnStatus.connected,
-      );
-      errorMessage = AppController._amneziaWgLocationLockedMessage;
-      _notify();
-      return;
-    }
     if (targetProtocol == null) {
       if (sourceProtocol != null) {
         _transitionConnection(operationId, VpnStatus.connected);
@@ -183,16 +173,8 @@ extension LocationMigrationFlow on AppController {
         currentDeviceId == deviceId &&
         _migration.epoch == migrationEpoch;
     if (!sameMove() || !_acceptConnectionOperation(operationId)) return;
-    if (locationLockedByAmneziaWg(target)) {
-      pendingTargetLocation = null;
-      _transitionConnection(
-        operationId,
-        activeProtocol == null ? VpnStatus.error : VpnStatus.connected,
-      );
-      errorMessage = AppController._amneziaWgLocationLockedMessage;
-      _notify();
-      return;
-    }
+    // Read before the tunnel stops: the lock is told from its server.
+    final releaseAmneziaWg = locationLockedByAmneziaWg(target);
     _migration.resumeMarkerMissing = false;
     _migration.restoredProtocols = const {};
     locationMigrationError = null;
@@ -216,6 +198,17 @@ extension LocationMigrationFlow on AppController {
       }
       if (!sameMove() || !_acceptConnectionOperation(operationId)) return;
       _notify();
+      // The server refuses to move a device whose AmneziaWG profile holds
+      // its server. Give the profile back first; nobody removes it by hand.
+      if (releaseAmneziaWg &&
+          !await _releaseAmneziaWgLock(
+            token,
+            current: () =>
+                sameMove() && _acceptConnectionOperation(operationId),
+          )) {
+        throw StateError('Le profil AmneziaWG n’a pas pu être rendu.');
+      }
+      if (!sameMove() || !_acceptConnectionOperation(operationId)) return;
       _deviceRegistry.invalidateSnapshots();
       final migration = await _api.startLocationMigration(
         token: token,
@@ -684,10 +677,6 @@ extension LocationMigrationFlow on AppController {
           'Votre session a expiré. Connectez-vous de nouveau.';
     } else {
       switch (error.errorCode) {
-        case 'device_location_locked':
-          locationMigrationError =
-              AppController._amneziaWgLocationLockedMessage;
-          break;
         case 'location_migration_pending':
           locationMigrationError = 'Un changement de serveur est déjà en cours pour cet appareil. Il sera repris ici dès que son identifiant est disponible.';
           break;

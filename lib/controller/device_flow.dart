@@ -182,10 +182,7 @@ extension DeviceFlow on AppController {
           .then<void>((_) {}, onError: (Object _) {})
           .then((_) => _revokeDeviceById(deviceId));
     }
-    if (_disposed ||
-        _session.isSigningOut ||
-        _isInstallingUpdate ||
-        isRevokingAmneziaWgProfile) {
+    if (_disposed || _session.isSigningOut || _isInstallingUpdate) {
       return Future.value(DeviceRevocationResult.failed);
     }
     // Reserve the native lifecycle before reading the token or issuing DELETE.
