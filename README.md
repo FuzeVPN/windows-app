@@ -23,7 +23,8 @@ the first working connection and keeps your selected server. OpenVPN
 requires manual selection.
 
 On the same network and server, Automatic tries the last working protocol
-first for up to 24 hours. It starts with WireGuard again when you change
+first for up to 24 hours. If that protocol stops working, the others follow
+in their usual order. It starts with WireGuard again when you change
 networks or servers. Selecting Stealth directly
 tries only WireGuard over TCP, starting with the first entry supplied by
 FuzeVPN each time. The client prepares both VPN profiles and the Stealth

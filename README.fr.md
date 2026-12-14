@@ -24,8 +24,9 @@ AmneziaWG, puis Furtif. Il s’arrête à la première connexion qui fonctionne
 et conserve le serveur choisi. OpenVPN se sélectionne manuellement.
 
 Sur le même réseau et le même serveur, le mode automatique essaie en premier
-le dernier protocole qui a fonctionné, pendant 24 h au maximum. Il repart de
-WireGuard dès que vous changez de réseau ou de serveur.
+le dernier protocole qui a fonctionné, pendant 24 h au maximum. Si ce
+protocole ne fonctionne plus, les autres suivent dans l’ordre habituel. Il
+repart de WireGuard dès que vous changez de réseau ou de serveur.
 Choisir **Furtif** limite les essais à WireGuard sur TCP, en repartant
 toujours de la première entrée fournie par FuzeVPN. L’application prépare
 les deux profils VPN et les entrées furtives dès que l’API est joignable.
