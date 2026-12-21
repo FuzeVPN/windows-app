@@ -50,9 +50,10 @@ and driver files. Verify downloads against the checksums provided with the relea
 
 ## Windows versions
 
-As of 21 December 2026, the latest published release is
-[1.4.7](https://github.com/FuzeVPN/windows-app/releases/tag/v1.4.7).
-This repository contains **1.5.0** in development.
+[FuzeVPN 1.5.1](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.1)
+adds application exclusions to the installed client. Check the
+[latest release](https://github.com/FuzeVPN/windows-app/releases/latest)
+for signed packages.
 See the [support policy](SECURITY.md#supported-versions).
 
 ### Changes introduced in 1.4.6
@@ -62,7 +63,7 @@ unavailable. Signing back in to view the account no longer starts a VPN
 connection. Changing protocol cancels a pending retry. Portable updates
 started by 1.4.6 retain the entire previous folder until you remove it.
 
-### 1.5.0 source
+### Version 1.5.1
 
 The current source also includes domain-based split tunnelling for WireGuard
 and OpenVPN, the exclusion of chosen applications from the VPN (installed

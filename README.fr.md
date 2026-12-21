@@ -54,9 +54,10 @@ pilotes. Vérifiez les téléchargements avec les empreintes fournies.
 
 ## Versions Windows
 
-Au 21 décembre 2026, la dernière version publiée est la
-[1.4.7](https://github.com/FuzeVPN/windows-app/releases/tag/v1.4.7).
-La version **1.5.0** de ce dépôt est en développement.
+[FuzeVPN 1.5.1](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.1)
+ajoute l’exclusion d’applications à la version installée.
+Les paquets signés sont disponibles sur la page de la
+[dernière version](https://github.com/FuzeVPN/windows-app/releases/latest).
 Consultez la [politique de prise en charge](SECURITY.md#supported-versions).
 
 ### Changements introduits en 1.4.6
@@ -67,7 +68,7 @@ déclenche plus de connexion VPN. Un changement de protocole annule la reprise
 en attente. Les mises à jour portables lancées depuis la 1.4.6 conservent
 l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
 
-### Sources 1.5.0
+### Version 1.5.1
 
 Les sources actuelles incluent aussi le tunnel fractionné par domaine pour
 WireGuard et OpenVPN, l’exclusion d’applications choisies du VPN (version
