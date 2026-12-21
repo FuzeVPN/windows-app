@@ -14,6 +14,7 @@
 #include "maintenance_process_wait.h"
 #include "service_handoff_mutex.h"
 #include "network_protection_persistence.h"
+#include "split_tunnel_driver_package.h"
 
 namespace fuzevpn_maintenance {
 namespace {
@@ -381,7 +382,15 @@ bool EndInstallerMaintenance(const std::wstring& transaction,
     fuzevpn_ipc::ExclusiveRuntimeLock lock;
     if (!lock.AcquireMachineRuntime()) return Fail(GetLastError(), error);
     if (!clear_gate()) return false;
-    const DWORD removed = fuzevpn_network_persistence::RemoveForMaintenance();
+    // A split tunnel driver the stopped service left loaded still holds
+    // filters in FuzeVPN's sublayer. One that cannot be reset keeps them, and
+    // the sublayer, until Windows restarts (its service is deleted by the
+    // installer, custom_actions.cpp).
+    // One still held elsewhere may keep them as well.
+    const auto unloaded = fuzevpn::split_tunnel_package::ResetAndUnloadOwnDriver();
+    const DWORD removed = fuzevpn_network_persistence::RemoveForMaintenance(
+        fuzevpn::split_tunnel_package::RestartPending() ||
+        unloaded == fuzevpn::split_tunnel_package::UnloadResult::failed);
     if (removed != ERROR_SUCCESS) {
       DWORD restored_error = ERROR_SUCCESS;
       return Fail(RestoreGate(transaction, directory, &restored_error) ? removed : restored_error, error);

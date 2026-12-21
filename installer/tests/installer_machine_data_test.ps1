@@ -87,5 +87,6 @@ $prepareBody = [regex]::Match($actionsSource, '(?s)__stdcall PrepareMachineData\
 Assert ($prepareBody -ne '' -and $prepareBody.Contains('EnsureProtectedDirectory(') -and -not ($prepareBody -match 'Fail(Code)?\(')) 'PrepareMachineData must create the roots by handle and never fail the installation.'
 Assert ($actionsSource.Contains('fuzevpn::dco::RemoveForUninstall(')) 'Uninstall must remove the ovpn-dco adapter through the shared routine.'
 Assert ($actionsSource.Contains('fuzevpn::dco::UpgradeOutdatedDevices(')) 'The install-time ovpn-dco upgrade must use the service-start routine.'
+Assert ($actionsSource.Contains('fuzevpn::split_tunnel_package::RemoveForUninstall(&split_error, &split_restart)') -and $actionsSource.Contains('if (split_restart && !RecordRestart(driver_restart::kInstaller))')) 'Uninstall must reset and delete only FuzeVPN''s split tunnel driver service, and record the restart a stuck driver needs.'
 Assert ($actionsSource.Contains('PersistedLanguageValue(catalog)')) 'The selected MSI language must be persisted by catalog code.'
 Write-Host 'MSI machine data authoring checks passed. No installer was built or executed.'

@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Վստահելի ընտրություն։ Ավելի քան քսան տարի փորձված արձանագրություն, որը բազմիցս աուդիտի է ենթարկվել և հայտնի է իր հուսալիությամբ։",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard-ն արգելափակող ցանցերի համար։ Ընտրեք այն միայն այն դեպքում, եթե այլ կերպ միանալ չի հաջողվում։ Այս արձանագրությամբ split tunneling-ը հասանելի չէ։",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Որպես վերջին միջոց՝ բոլոր VPN-ներն արգելափակող ցանցերի համար։ Ավելի դանդաղ է, քան մյուս արձանագրությունները։ Օգտագործեք այն միայն այն դեպքում, եթե մյուսներից ոչ մեկը չի միանում։",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows-ը դեռ պատրաստում է AmneziaWG-ի ցանցային բաղադրիչը։ Սպասեք մի քանի րոպե, ապա նորից փորձեք։"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows-ը դեռ պատրաստում է AmneziaWG-ի ցանցային բաղադրիչը։ Սպասեք մի քանի րոպե, ապա նորից փորձեք։",
+  "Applications exclues": "Բացառված հավելվածներ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Այս հավելվածները շրջանցում են VPN-ը և kill switch-ը․ դրանց տրաֆիկը պաշտպանված չէ։",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Դրանց գործարկած ծրագրերը, օրինակ՝ հղումից բացված դիտարկիչը, նույնպես պաշտպանված չեն։",
+  "Ajouter une application": "Ավելացնել հավելված",
+  "Cette application ne peut pas être exclue.": "Այս հավելվածը հնարավոր չէ բացառել։",
+  "Cette application figure déjà dans la liste.": "Այս հավելվածն արդեն կա ցանկում։",
+  "La liste est limitée à 16 applications.": "Ցանկը սահմանափակված է 16 հավելվածով։",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Հասանելի չէ դյուրակիր տարբերակում․ հավելվածներ բացառելու համար տեղադրեք FuzeVPN-ը։",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Անհրաժեշտ դրայվերն արդեն օգտագործում է մեկ այլ ծրագիր։ Հավելվածներ բացառելու համար ապատեղադրեք այն։",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Վերագործարկեք Windows-ը՝ կրկին հավելվածներ բացառելու համար։",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Բաղադրիչը բացակայում է․ հավելվածներ բացառելու համար վերատեղադրեք FuzeVPN-ը։",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Ընտրված հավելվածները չհաջողվեց բացառել․ դրանք անցնում են VPN-ով։"
 }

@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Nhọrọ a pụrụ ịtụkwasị obi. Protocol e nwalere ihe karịrị afọ iri abụọ, e nyochala ya ọtụtụ ugboro, a makwaara ya maka ntụkwasị obi ya.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Maka netwọk ndị na-egbochi WireGuard. Họrọ ya naanị ma ọ bụrụ na ị nweghị ike ijikọ n'ụzọ ọzọ: split tunneling adịghị na protocol a.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Dị ka ụzọ ikpeazụ, maka netwọk ndị na-egbochi VPN niile. Ọ dị nwayọ karịa protocol ndị ọzọ: jiri ya naanị ma ọ bụrụ na ọ dịghị protocol ọzọ na-ejikọ.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ka na-akwado akụkụ netwọk nke AmneziaWG. Chere nkeji ole na ole, wee nwaa ọzọ."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ka na-akwado akụkụ netwọk nke AmneziaWG. Chere nkeji ole na ole, wee nwaa ọzọ.",
+  "Applications exclues": "Ngwa ndị e wepụrụ na VPN",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Ngwa ndị a na-agafe VPN na kill switch: a naghị echebe data ha.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "A naghị echebe kwa mmemme ndị ha na-amalite, dị ka ihe nchọgharị e mepere site na njikọ.",
+  "Ajouter une application": "Tinye ngwa",
+  "Cette application ne peut pas être exclue.": "Enweghị ike iwepụ ngwa a na VPN.",
+  "Cette application figure déjà dans la liste.": "Ngwa a adịlarị na ndepụta.",
+  "La liste est limitée à 16 applications.": "Ndepụta ahụ agaghị agafe ngwa 16.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Ọ dịghị na ụdị a na-ebugharị ebugharị: wụnye FuzeVPN iji wepụ ngwa na VPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Mmemme ọzọ na-eji draịva achọrọ ugbu a. Wepụ ya na kọmputa iji wepụ ngwa na VPN.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Malitegharịa Windows iji wepụ ngwa na VPN ọzọ.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Akụkụ adịghị: wụnyegharịa FuzeVPN iji wepụ ngwa na VPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Enweghị ike iwepụ ngwa ndị a họọrọ na VPN: ha na-agafe na VPN."
 }

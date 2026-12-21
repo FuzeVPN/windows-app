@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "انتخاب مطمئن. پروتکلی که بیش از بیست سال آزموده شده، بارها ممیزی شده و به قابلیت اطمینان شهرت دارد.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "برای شبکه‌هایی که WireGuard را مسدود می‌کنند. فقط وقتی آن را انتخاب کنید که اتصال به روش دیگری برقرار نشود: اسپلیت تانلینگ با این پروتکل در دسترس نیست.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "به‌عنوان آخرین راه‌حل، برای شبکه‌هایی که همهٔ VPNها را مسدود می‌کنند. کندتر از پروتکل‌های دیگر است: فقط وقتی از آن استفاده کنید که هیچ پروتکل دیگری وصل نشود.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows هنوز در حال آماده‌سازی مؤلفهٔ شبکهٔ AmneziaWG است. چند دقیقه صبر کنید و دوباره امتحان کنید."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows هنوز در حال آماده‌سازی مؤلفهٔ شبکهٔ AmneziaWG است. چند دقیقه صبر کنید و دوباره امتحان کنید.",
+  "Applications exclues": "برنامه‌های مستثنا",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "این برنامه‌ها VPN و کلید قطع اضطراری را دور می‌زنند: ترافیک آن‌ها محافظت نمی‌شود.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "برنامه‌هایی که اجرا می‌کنند، مانند مرورگری که از یک پیوند باز می‌شود، نیز محافظت نمی‌شوند.",
+  "Ajouter une application": "افزودن برنامه",
+  "Cette application ne peut pas être exclue.": "این برنامه را نمی‌توان مستثنا کرد.",
+  "Cette application figure déjà dans la liste.": "این برنامه از قبل در فهرست هست.",
+  "La liste est limitée à 16 applications.": "فهرست به 16 برنامه محدود است.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "در نسخه قابل‌حمل در دسترس نیست: برای مستثنا کردن برنامه‌ها، FuzeVPN را نصب کنید.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "برنامه دیگری از قبل از درایور لازم استفاده می‌کند. برای مستثنا کردن برنامه‌ها، آن را حذف کنید.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "برای مستثنا کردن دوباره برنامه‌ها، Windows را راه‌اندازی مجدد کنید.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "یک مؤلفه موجود نیست: برای مستثنا کردن برنامه‌ها، FuzeVPN را دوباره نصب کنید.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "برنامه‌های انتخاب‌شده مستثنا نشدند: از VPN عبور می‌کنند."
 }

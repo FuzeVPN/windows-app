@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Det säkra kortet. Ett beprövat protokoll med över tjugo år på nacken, granskat flera gånger och känt för sin tillförlitlighet.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "För nätverk som blockerar WireGuard. Välj det bara om anslutningen annars misslyckas: delad tunnel är inte tillgänglig med det.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Som sista utväg, för nätverk som blockerar alla VPN. Långsammare än de andra protokollen: använd det bara om inget annat protokoll lyckas ansluta.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows förbereder fortfarande nätverkskomponenten för AmneziaWG. Vänta några minuter och försök igen."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows förbereder fortfarande nätverkskomponenten för AmneziaWG. Vänta några minuter och försök igen.",
+  "Applications exclues": "Undantagna appar",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Dessa appar går förbi VPN och kill switch: deras trafik är inte skyddad.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Program som de startar, till exempel en webbläsare som öppnas från en länk, är inte heller skyddade.",
+  "Ajouter une application": "Lägg till en app",
+  "Cette application ne peut pas être exclue.": "Den här appen kan inte undantas.",
+  "Cette application figure déjà dans la liste.": "Den här appen finns redan i listan.",
+  "La liste est limitée à 16 applications.": "Listan är begränsad till 16 appar.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Inte tillgängligt i den portabla versionen: installera FuzeVPN för att undanta appar.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Ett annat program använder redan den drivrutin som krävs. Avinstallera det för att undanta appar.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Starta om Windows för att undanta appar igen.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Komponent saknas: installera om FuzeVPN för att undanta appar.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "De valda apparna kunde inte undantas: de går via VPN."
 }

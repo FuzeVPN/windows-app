@@ -173,6 +173,15 @@ bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
                                    const std::vector<fuzevpn::IpPrefix>& addresses);
 void ClearSplitTunnelDomainAddresses();
 
+// Excluded applications (options.split.app_devices, exclusion mode): the
+// split tunnel driver (split_tunnel_driver.h) exempts them from the tunnel
+// and from the kill switch, from the prepared phase of a kill-switch
+// connection until the policy is released. True when the current attempt
+// lists some the driver could not exclude: they stay in the tunnel, or
+// blocked by the kill switch, and the connection itself is unaffected.
+// Reset by PrepareNetworkProtection.
+bool AreSplitTunnelAppsUnavailable();
+
 // Persistent WFP objects survive UI/runtime exit; startup restores their intent
 // and verifies enforcement. Boot/BFE continuity requires supported-Windows VM
 // validation. Only explicit disconnect or authorized maintenance removes intent.

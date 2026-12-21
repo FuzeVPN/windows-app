@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "安心の定番。20年以上の実績を持ち、複数回の監査を経た、信頼性の高さで定評のあるプロトコルです。",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard がブロックされるネットワーク向け。ほかの方法で接続できない場合にのみ選択してください。このプロトコルではスプリットトンネリングを利用できません。",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "すべての VPN がブロックされるネットワーク向けの最終手段。ほかのプロトコルより低速なため、ほかのどのプロトコルでも接続できない場合にのみ使用してください。",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows が AmneziaWG のネットワークコンポーネントを準備中です。数分待ってから、もう一度お試しください。"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows が AmneziaWG のネットワークコンポーネントを準備中です。数分待ってから、もう一度お試しください。",
+  "Applications exclues": "除外するアプリ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "これらのアプリはVPNとキルスイッチを経由しません。通信は保護されません。",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "これらのアプリが起動したプログラム（リンクから開いたブラウザーなど）も保護されません。",
+  "Ajouter une application": "アプリを追加",
+  "Cette application ne peut pas être exclue.": "このアプリは除外できません。",
+  "Cette application figure déjà dans la liste.": "このアプリはすでにリストにあります。",
+  "La liste est limitée à 16 applications.": "リストに登録できるアプリは16個までです。",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "ポータブル版では利用できません。アプリを除外するにはFuzeVPNをインストールしてください。",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "必要なドライバーは別のソフトウェアが使用中です。アプリを除外するには、そのソフトウェアをアンインストールしてください。",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "アプリを再び除外するにはWindowsを再起動してください。",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "コンポーネントがありません。アプリを除外するにはFuzeVPNを再インストールしてください。",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "選択したアプリを除外できませんでした。これらのアプリはVPNを経由します。"
 }

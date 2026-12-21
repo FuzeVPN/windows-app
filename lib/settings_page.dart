@@ -881,13 +881,171 @@ class _SplitTunnelPanel extends StatefulWidget {
 class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
   final _rangeController = TextEditingController();
   String? _rangeError;
+  String? _appError;
+  bool _picking = false;
+  var _apps = SplitTunnelAppsAvailability.unknown;
 
   AppController get _controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshAppsAvailability());
+  }
+
+  Future<void> _refreshAppsAvailability() async {
+    final availability = await _controller.splitTunnelAppsAvailability();
+    if (mounted) setState(() => _apps = availability);
+  }
 
   @override
   void dispose() {
     _rangeController.dispose();
     super.dispose();
+  }
+
+  /// Unknown means not reported: the service still decides at connection.
+  bool get _appsBlocked =>
+      _apps.status != SplitTunnelAppsStatus.available &&
+      _apps.status != SplitTunnelAppsStatus.unknown;
+
+  Future<void> _addApp() async {
+    if (_picking) return;
+    final title = context.tr('Ajouter une application');
+    setState(() => _picking = true);
+    String? path;
+    String? error;
+    try {
+      path = await _controller.pickSplitTunnelApplication(title: title);
+    } on Exception {
+      // PlatformException, or a channel without handler: the button must
+      // come back either way.
+      error = SplitTunnelApp.invalidError;
+    }
+    if (!mounted) return;
+    final next = path == null
+        ? null
+        : _controller.splitTunnel.withAddedApp(
+            path,
+            error: (value) => error = value,
+          );
+    setState(() {
+      _picking = false;
+      _appError = error;
+    });
+    if (next != null) unawaited(_controller.setSplitTunnel(next));
+  }
+
+  List<Widget> _appsSection(
+    BuildContext context,
+    SplitTunnelSettings settings,
+    bool editable,
+    TextStyle? muted,
+  ) {
+    final theme = Theme.of(context);
+    final reason = switch (_apps.status) {
+      SplitTunnelAppsStatus.portable =>
+        'Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.',
+      SplitTunnelAppsStatus.conflict =>
+        'Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.',
+      SplitTunnelAppsStatus.restartRequired =>
+        'Redémarrez Windows pour exclure à nouveau des applications.',
+      SplitTunnelAppsStatus.notBundled =>
+        'Composant manquant : réinstallez FuzeVPN pour exclure des applications.',
+      SplitTunnelAppsStatus.available || SplitTunnelAppsStatus.unknown => null,
+    };
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              context.tr('Applications exclues'),
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.warning_amber_outlined,
+                  size: 18,
+                  color: theme.colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${context.tr('Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.')} '
+                    '${context.tr('Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.')}',
+                    style: muted,
+                  ),
+                ),
+              ],
+            ),
+            if (reason != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                context.tr(reason),
+                key: const ValueKey('split-tunnel-apps-unavailable'),
+                style: muted?.copyWith(color: theme.colorScheme.error),
+              ),
+              for (final product in _apps.products)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('• $product', style: muted),
+                ),
+            ],
+          ],
+        ),
+      ),
+      for (final app in settings.excludedApps)
+        ListTile(
+          key: ValueKey('split-tunnel-app-${app.path.toLowerCase()}'),
+          leading: const Icon(Icons.apps_outlined),
+          title: Text(app.fileName, textDirection: TextDirection.ltr),
+          subtitle: Text(
+            app.path,
+            textDirection: TextDirection.ltr,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: editable
+              ? IconButton(
+                  tooltip: context.tr('Retirer'),
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    setState(() => _appError = null);
+                    unawaited(
+                      _controller.setSplitTunnel(settings.withoutApp(app)),
+                    );
+                  },
+                )
+              : null,
+        ),
+      if (editable)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('split-tunnel-add-app'),
+                onPressed: _appsBlocked || _picking ? null : _addApp,
+                icon: const Icon(Icons.add),
+                label: Text(context.tr('Ajouter une application')),
+              ),
+              if (_appError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    context.tr(_appError!),
+                    style: muted?.copyWith(color: theme.colorScheme.error),
+                  ),
+                ),
+            ],
+          ),
+        ),
+    ];
   }
 
   void _addEntry() {
@@ -981,6 +1139,8 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                   ? (value) => save(settings.copyWith(allowLocalNetwork: value))
                   : null,
             ),
+            const Divider(height: 1),
+            ..._appsSection(context, settings, editable, muted),
           ],
           const Divider(height: 1),
           if (settings.ranges.isEmpty && settings.domains.isEmpty)

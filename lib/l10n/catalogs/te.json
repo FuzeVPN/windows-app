@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "నమ్మదగిన ఎంపిక. ఇరవై ఏళ్లకు పైగా నిరూపితమై, అనేకసార్లు ఆడిట్ చేయబడి, విశ్వసనీయతకు పేరుగాంచిన ప్రోటోకాల్.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard‌ను బ్లాక్ చేసే నెట్‌వర్క్‌ల కోసం. ఇతర విధాలుగా కనెక్ట్ కాకపోతేనే దీన్ని ఎంచుకోండి: ఇందులో split tunneling అందుబాటులో లేదు.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "చివరి ప్రయత్నంగా, అన్ని VPNలను బ్లాక్ చేసే నెట్‌వర్క్‌ల కోసం. ఇతర ప్రోటోకాల్‌ల కంటే నెమ్మదిగా ఉంటుంది: మరే ప్రోటోకాల్ కూడా కనెక్ట్ కాకపోతేనే ఉపయోగించండి.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ఇంకా AmneziaWG నెట్‌వర్క్ భాగాన్ని సిద్ధం చేస్తోంది. కొన్ని నిమిషాలు వేచి ఉండి, మళ్లీ ప్రయత్నించండి."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ఇంకా AmneziaWG నెట్‌వర్క్ భాగాన్ని సిద్ధం చేస్తోంది. కొన్ని నిమిషాలు వేచి ఉండి, మళ్లీ ప్రయత్నించండి.",
+  "Applications exclues": "మినహాయించిన యాప్‌లు",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ఈ యాప్‌లు VPN మరియు kill switch ను దాటవేస్తాయి: వాటి ట్రాఫిక్ రక్షించబడదు.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "అవి ప్రారంభించే ప్రోగ్రామ్‌లు, ఉదాహరణకు లింక్ నుండి తెరిచిన బ్రౌజర్, కూడా రక్షించబడవు.",
+  "Ajouter une application": "యాప్‌ను జోడించండి",
+  "Cette application ne peut pas être exclue.": "ఈ యాప్‌ను మినహాయించలేరు.",
+  "Cette application figure déjà dans la liste.": "ఈ యాప్ ఇప్పటికే జాబితాలో ఉంది.",
+  "La liste est limitée à 16 applications.": "జాబితా 16 యాప్‌లకు పరిమితం.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "పోర్టబుల్ వెర్షన్‌లో అందుబాటులో లేదు: యాప్‌లను మినహాయించడానికి FuzeVPNను ఇన్‌స్టాల్ చేయండి.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "మరొక ప్రోగ్రామ్ ఇప్పటికే అవసరమైన డ్రైవర్‌ను ఉపయోగిస్తోంది. యాప్‌లను మినహాయించడానికి దాన్ని అన్‌ఇన్‌స్టాల్ చేయండి.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "మళ్లీ యాప్‌లను మినహాయించడానికి Windowsను పునఃప్రారంభించండి.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "భాగం లేదు: యాప్‌లను మినహాయించడానికి FuzeVPNను మళ్లీ ఇన్‌స్టాల్ చేయండి.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ఎంచుకున్న యాప్‌లను మినహాయించలేకపోయాము: అవి VPN ద్వారా వెళతాయి."
 }

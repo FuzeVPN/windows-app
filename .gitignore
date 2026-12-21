@@ -58,6 +58,10 @@ windows/flutter/ephemeral/
 !/third_party/openvpn-dco/2.8.15/arm64/win10/ovpn-dco.cat
 !/third_party/openvpn-dco/2.8.15/arm64/win11/ovpn-dco.sys
 !/third_party/openvpn-dco/2.8.15/arm64/win11/ovpn-dco.cat
+!/third_party/mullvad-split-tunnel/1.3.1.0/amd64/mullvad-split-tunnel.sys
+!/third_party/mullvad-split-tunnel/1.3.1.0/amd64/mullvad-split-tunnel.cat
+!/third_party/mullvad-split-tunnel/1.3.1.0/arm64/mullvad-split-tunnel.sys
+!/third_party/mullvad-split-tunnel/1.3.1.0/arm64/mullvad-split-tunnel.cat
 
 # Private signing material and local application data
 *.pfx

@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Η σίγουρη επιλογή. Ένα πρωτόκολλο δοκιμασμένο εδώ και πάνω από είκοσι χρόνια, που έχει ελεγχθεί επανειλημμένα και είναι γνωστό για την αξιοπιστία του.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Για δίκτυα που μπλοκάρουν το WireGuard. Επιλέξτε το μόνο αν δεν μπορείτε να συνδεθείτε αλλιώς: το split tunneling δεν είναι διαθέσιμο με αυτό.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Ως έσχατη λύση, για δίκτυα που μπλοκάρουν όλα τα VPN. Πιο αργή από τα άλλα πρωτόκολλα: χρησιμοποιήστε τη μόνο αν δεν συνδέεται κανένα άλλο.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Τα Windows προετοιμάζουν ακόμη το στοιχείο δικτύου του AmneziaWG. Περιμένετε λίγα λεπτά και δοκιμάστε ξανά."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Τα Windows προετοιμάζουν ακόμη το στοιχείο δικτύου του AmneziaWG. Περιμένετε λίγα λεπτά και δοκιμάστε ξανά.",
+  "Applications exclues": "Εξαιρούμενες εφαρμογές",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Αυτές οι εφαρμογές παρακάμπτουν το VPN και το kill switch: η κίνησή τους δεν προστατεύεται.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Ούτε τα προγράμματα που εκκινούν, όπως ένα πρόγραμμα περιήγησης που ανοίγει από σύνδεσμο, προστατεύονται.",
+  "Ajouter une application": "Προσθήκη εφαρμογής",
+  "Cette application ne peut pas être exclue.": "Αυτή η εφαρμογή δεν μπορεί να εξαιρεθεί.",
+  "Cette application figure déjà dans la liste.": "Αυτή η εφαρμογή υπάρχει ήδη στη λίστα.",
+  "La liste est limitée à 16 applications.": "Η λίστα περιορίζεται σε 16 εφαρμογές.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Δεν είναι διαθέσιμο στη φορητή έκδοση: εγκαταστήστε το FuzeVPN για να εξαιρείτε εφαρμογές.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Ένα άλλο πρόγραμμα χρησιμοποιεί ήδη το απαιτούμενο πρόγραμμα οδήγησης. Απεγκαταστήστε το για να εξαιρείτε εφαρμογές.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Επανεκκινήστε τα Windows για να εξαιρείτε ξανά εφαρμογές.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Λείπει ένα στοιχείο: εγκαταστήστε ξανά το FuzeVPN για να εξαιρείτε εφαρμογές.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Οι επιλεγμένες εφαρμογές δεν ήταν δυνατό να εξαιρεθούν: περνούν μέσω του VPN."
 }

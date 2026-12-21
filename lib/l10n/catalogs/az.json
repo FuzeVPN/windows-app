@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Etibarlı seçim. İyirmi ildən artıq müddətdə sınaqdan çıxmış, dəfələrlə audit edilmiş və etibarlılığı ilə tanınan protokol.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard-ı bloklayan şəbəkələr üçün. Yalnız başqa yolla qoşulmaq alınmadıqda seçin: bu protokolda split tunneling mövcud deyil.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Son çarə olaraq, bütün VPN-ləri bloklayan şəbəkələr üçün. Digər protokollardan daha yavaşdır: yalnız heç bir digər protokol qoşulmadıqda istifadə edin.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows hələ də AmneziaWG şəbəkə komponentini hazırlayır. Bir neçə dəqiqə gözləyin, sonra yenidən cəhd edin."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows hələ də AmneziaWG şəbəkə komponentini hazırlayır. Bir neçə dəqiqə gözləyin, sonra yenidən cəhd edin.",
+  "Applications exclues": "Xaric edilmiş tətbiqlər",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Bu tətbiqlər VPN-i və kill switch-i yan keçir: onların trafiki qorunmur.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Onların başlatdığı proqramlar, məsələn, keçiddən açılan brauzer də qorunmur.",
+  "Ajouter une application": "Tətbiq əlavə edin",
+  "Cette application ne peut pas être exclue.": "Bu tətbiqi xaric etmək olmaz.",
+  "Cette application figure déjà dans la liste.": "Bu tətbiq artıq siyahıdadır.",
+  "La liste est limitée à 16 applications.": "Siyahı 16 tətbiqlə məhdudlaşdırılıb.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Daşınan versiyada mövcud deyil: tətbiqləri xaric etmək üçün FuzeVPN-i quraşdırın.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Lazımi sürücünü artıq başqa proqram istifadə edir. Tətbiqləri xaric etmək üçün onu silin.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Tətbiqləri yenidən xaric etmək üçün Windows-u yenidən başladın.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Komponent çatışmır: tətbiqləri xaric etmək üçün FuzeVPN-i yenidən quraşdırın.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Seçilmiş tətbiqləri xaric etmək mümkün olmadı: onlar VPN-dən keçir."
 }

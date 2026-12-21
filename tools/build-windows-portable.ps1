@@ -25,6 +25,7 @@ $ReleaseDirectory = Assert-ProjectPath $ReleaseDirectory $projectRoot
 $SourceBuildCache = & (Join-Path $PSScriptRoot 'prepare-portable-runtime.ps1') -Architecture $Architecture -CheckBuildModeOnly -ReleaseDirectory $ReleaseDirectory -SourceBuildCache $SourceBuildCache -DevTest:$DevTest
 [void](Assert-ReleasePeArchitecture $ReleaseDirectory $projectRoot $Architecture)
 Assert-DcoPayload $ReleaseDirectory -Architecture $Architecture
+Assert-SplitTunnelPayload $ReleaseDirectory -Architecture $Architecture
 $expectedFlag = if ($DevTest) { 'ON' } else { 'OFF' }
 $publicVersion = Get-ProjectPublicVersion $projectRoot
 $mode = if ($DevTest) { 'devtest' } else { 'production' }

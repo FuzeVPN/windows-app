@@ -62,8 +62,9 @@ l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
 Consultez la [liste des versions prises en charge](SECURITY.md#supported-versions).
 
 Les sources actuelles incluent aussi le tunnel fractionné par domaine pour
-WireGuard et OpenVPN, et le réglage **IPv4 uniquement** pour tous les modes
-Windows. Sur un emplacement proposant AmneziaWG, le client peut passer
+WireGuard et OpenVPN, l’exclusion d’applications choisies du VPN (version
+installée, au moyen du pilote signé de tunnel fractionné de Mullvad) et le
+réglage **IPv4 uniquement** pour tous les modes Windows. Sur un emplacement proposant AmneziaWG, le client peut passer
 d’AmneziaWG à WireGuard et revenir sur le même appareil, en conservant sa place
 dans le quota. Voir la [protection réseau](docs/network-protection-recovery.md)
 et la [qualification AmneziaWG](docs/development.md#amneziawg-windows-qualification).

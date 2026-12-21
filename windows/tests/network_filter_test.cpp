@@ -103,6 +103,16 @@ std::map<UINT64, Link> links;
 PTP_TIMER_CALLBACK timer_callback = nullptr;
 bool timer_armed = false;
 unsigned char timer_object = 0;
+// The split tunnel driver's address watch (a one-shot timer of its own).
+PTP_TIMER_CALLBACK split_timer_callback = nullptr;
+bool split_timer_armed = false;
+unsigned char split_timer_object = 0;
+// A split tunnel driver that could not be reset keeps filters of its own in
+// FuzeVPN's sublayer until Windows restarts: the sublayer and its provider
+// are then in use.
+bool split_sublayer_in_use = false;
+// Sublayer deletions attempted: none while the driver's filters are visible.
+unsigned sublayer_delete_calls = 0;
 // The host's interfaces as IP Helper enumerates them (M1 host services).
 struct HostInterface {
   UINT64 luid;
@@ -254,17 +264,10 @@ LSTATUS WINAPI FakeRegGetValueW(HKEY root, LPCWSTR key, LPCWSTR value, DWORD fla
   *size = static_cast<DWORD>(bytes);
   return ERROR_SUCCESS;
 }
-PTP_TIMER WINAPI FakeCreateThreadpoolTimer(PTP_TIMER_CALLBACK callback, PVOID, PTP_CALLBACK_ENVIRON) {
-  capture::Check(capture::timer_callback == nullptr, "the tunnel watch timer is created once");
-  capture::timer_callback = callback;
-  return reinterpret_cast<PTP_TIMER>(&capture::timer_object);
-}
-VOID WINAPI FakeSetThreadpoolTimer(PTP_TIMER timer, PFILETIME due, DWORD period, DWORD) {
-  capture::Check(timer == reinterpret_cast<PTP_TIMER>(&capture::timer_object), "known timer armed");
-  capture::Check(due == nullptr || (period > 0 && period <= 5000 &&
-                 static_cast<LONG>(due->dwHighDateTime) < 0), "relative, periodic and frequent tunnel checks");
-  capture::timer_armed = due != nullptr;
-}
+// Defined after network_protection.cpp, whose split address watch callback
+// they tell apart from the tunnel watch.
+PTP_TIMER WINAPI FakeCreateThreadpoolTimer(PTP_TIMER_CALLBACK callback, PVOID, PTP_CALLBACK_ENVIRON);
+VOID WINAPI FakeSetThreadpoolTimer(PTP_TIMER timer, PFILETIME due, DWORD period, DWORD);
 VOID WINAPI FakeWaitForThreadpoolTimerCallbacks(PTP_TIMER, BOOL) {}
 VOID WINAPI FakeCloseThreadpoolTimer(PTP_TIMER) {}
 DWORD WINAPI FakeFwpmSecurityInfoByKey0(HANDLE engine, bool present, bool* world_readable,
@@ -366,6 +369,7 @@ DWORD WINAPI FakeFwpmProviderAdd0(HANDLE engine, const FWPM_PROVIDER0* provider,
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmProviderDeleteByKey0(HANDLE engine, const GUID*) {
+  if (capture::split_sublayer_in_use && capture::provider_present) return static_cast<DWORD>(FWP_E_IN_USE);
   capture::sessions.at(engine).remove_provider = true;
   return capture::provider_present ? ERROR_SUCCESS : static_cast<DWORD>(FWP_E_PROVIDER_NOT_FOUND);
 }
@@ -377,6 +381,8 @@ DWORD WINAPI FakeFwpmProviderGetByKey0(HANDLE, const GUID*, FWPM_PROVIDER0** res
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmSubLayerDeleteByKey0(HANDLE, const GUID*) {
+  ++capture::sublayer_delete_calls;
+  if (capture::split_sublayer_in_use && capture::layer_present) return static_cast<DWORD>(FWP_E_IN_USE);
   return capture::layer_present ? ERROR_SUCCESS : static_cast<DWORD>(FWP_E_SUBLAYER_NOT_FOUND);
 }
 DWORD WINAPI FakeFwpmFilterDeleteById0(HANDLE engine, UINT64 id) {
@@ -578,6 +584,166 @@ DWORD WINAPI FakeFwpmFilterEnum0(HANDLE, HANDLE enumeration, UINT32 requested, F
 #define FwpmFilterGetById0 FakeFwpmFilterGetById0
 #define WinVerifyTrust FakeWinVerifyTrust
 #include "../runner/network_protection.cpp"
+
+PTP_TIMER WINAPI FakeCreateThreadpoolTimer(PTP_TIMER_CALLBACK callback, PVOID, PTP_CALLBACK_ENVIRON) {
+  if (callback == SplitAddressTick) {
+    capture::Check(capture::split_timer_callback == nullptr, "the split address watch timer is created once");
+    capture::split_timer_callback = callback;
+    return reinterpret_cast<PTP_TIMER>(&capture::split_timer_object);
+  }
+  capture::Check(capture::timer_callback == nullptr, "the tunnel watch timer is created once");
+  capture::timer_callback = callback;
+  return reinterpret_cast<PTP_TIMER>(&capture::timer_object);
+}
+VOID WINAPI FakeSetThreadpoolTimer(PTP_TIMER timer, PFILETIME due, DWORD period, DWORD) {
+  if (timer == reinterpret_cast<PTP_TIMER>(&capture::split_timer_object)) {
+    capture::Check(due == nullptr || (period == 0 && static_cast<LONG>(due->dwHighDateTime) < 0),
+                   "the split address watch settles with a relative one-shot delay");
+    capture::split_timer_armed = due != nullptr;
+    return;
+  }
+  capture::Check(timer == reinterpret_cast<PTP_TIMER>(&capture::timer_object), "known timer armed");
+  capture::Check(due == nullptr || (period > 0 && period <= 5000 &&
+                 static_cast<LONG>(due->dwHighDateTime) < 0), "relative, periodic and frequent tunnel checks");
+  capture::timer_armed = due != nullptr;
+}
+
+namespace capture {
+// The split tunnel driver, faked at its Windows boundary: the production
+// controller (split_tunnel_driver.h) runs, and every driver call lands in
+// `events` beside the WFP session calls.
+struct SplitDriverFake {
+  bool loaded = false;
+  bool open = false;
+  bool fail_reset = false;
+  fuzevpn::split_tunnel_driver::State state = fuzevpn::split_tunnel_driver::State::none;
+  GUID sublayer{};
+  std::size_t configured = 0;
+  fuzevpn::split_tunnel_driver::IpAddresses registered{};
+  std::array<std::uint8_t, 4> internet_ipv4{192, 168, 1, 20};
+  std::uint64_t tunnel_luid = 0;
+  std::function<void()> changed;
+  unsigned restart_marks = 0;
+  // The filter a driver that could not be reset leaves in the sublayer.
+  UINT64 held_filter = 0;
+};
+SplitDriverFake split_driver;
+
+class FakeSplitTunnelDriverIo final : public fuzevpn::SplitTunnelDriverIo {
+ public:
+  bool Load(std::string*) override {
+    split_driver.loaded = true;
+    if (split_driver.state == fuzevpn::split_tunnel_driver::State::none)
+      split_driver.state = fuzevpn::split_tunnel_driver::State::started;
+    events.emplace_back("split_load");
+    return true;
+  }
+  bool Unload() override {
+    Check(split_driver.state == fuzevpn::split_tunnel_driver::State::started && !split_driver.open,
+          "the split tunnel driver is only unloaded once reset and closed");
+    split_driver.loaded = false;
+    split_driver.state = fuzevpn::split_tunnel_driver::State::none;
+    events.emplace_back("split_unload");
+    return true;
+  }
+  bool Open(std::string*) override {
+    Check(split_driver.loaded && !split_driver.open, "the device opens once loaded");
+    split_driver.open = true;
+    return true;
+  }
+  void Close() override { split_driver.open = false; }
+  bool Control(DWORD code, const void* input, DWORD input_size, void* output, DWORD output_size) override {
+    namespace driver = fuzevpn::split_tunnel_driver;
+    Check(split_driver.open, "driver requests go through the open device");
+    switch (code) {
+      case driver::kGetState:
+        Check(output && output_size == sizeof(std::uint64_t), "state read into a 64-bit value");
+        *static_cast<std::uint64_t*>(output) = static_cast<std::uint64_t>(split_driver.state);
+        return true;
+      case driver::kInitialize: {
+        Check(input_size == sizeof(driver::SublayerGuids), "initialization names the sublayers");
+        const auto* guids = static_cast<const driver::SublayerGuids*>(input);
+        Check(IsEqualGUID(guids->baseline, guids->dns), "one sublayer for baseline and DNS filters");
+        split_driver.sublayer = guids->baseline;
+        split_driver.state = driver::State::initialized;
+        events.emplace_back("split_initialize");
+        return true;
+      }
+      case driver::kRegisterProcesses:
+        Check(split_driver.state == driver::State::initialized, "processes registered once initialized");
+        split_driver.state = driver::State::ready;
+        return true;
+      case driver::kSetConfiguration: {
+        Check(input_size > sizeof(driver::ListHeader), "a configuration is never empty");
+        split_driver.configured = static_cast<std::size_t>(static_cast<const driver::ListHeader*>(input)->num_entries);
+        events.emplace_back("split_configure");
+        return true;
+      }
+      case driver::kClearConfiguration:
+        split_driver.configured = 0;
+        if (split_driver.state == driver::State::engaged) split_driver.state = driver::State::ready;
+        events.emplace_back("split_clear");
+        return true;
+      case driver::kRegisterIpAddresses:
+        Check(input_size == sizeof(driver::IpAddresses), "addresses use the driver layout");
+        std::memcpy(&split_driver.registered, input, sizeof(driver::IpAddresses));
+        split_driver.state = driver::TunnelActive(split_driver.registered) && split_driver.configured
+            ? driver::State::engaged : driver::State::ready;
+        events.emplace_back("split_addresses");
+        return true;
+      case driver::kReset:
+        events.emplace_back("split_reset");
+        if (split_driver.fail_reset) {
+          split_driver.state = driver::State::zombie;
+          split_sublayer_in_use = true;
+          // Under the driver's own provider, on no layer the flows model.
+          Filter held{};
+          held.id = ++next_filter_id;
+          held.weight = -2;
+          held.provider.Data1 = 0x5eed0001;
+          held.sublayer = split_driver.sublayer;
+          active_filters[held.id] = held;
+          split_driver.held_filter = held.id;
+          return false;
+        }
+        split_driver.state = driver::State::started;
+        split_driver.configured = 0;
+        split_driver.registered = {};
+        return true;
+      default:
+        Check(false, "unexpected split tunnel driver request");
+        return false;
+    }
+  }
+  bool Processes(std::vector<fuzevpn::split_tunnel_driver::ProcessRecord>* processes) override {
+    processes->push_back({4, 0, 1, L"\\Device\\HarddiskVolume3\\Windows\\System32\\ntoskrnl.exe"});
+    return true;
+  }
+  bool TunnelAddresses(std::uint64_t luid, fuzevpn::split_tunnel_driver::IpAddresses* addresses) override {
+    split_driver.tunnel_luid = luid;
+    addresses->tunnel_ipv4 = {10, 64, 0, 2};
+    addresses->tunnel_ipv6 = {0xfd, 0x7d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2};
+    return true;
+  }
+  bool InternetAddresses(std::uint64_t, fuzevpn::split_tunnel_driver::IpAddresses* addresses) override {
+    addresses->internet_ipv4 = split_driver.internet_ipv4;
+    addresses->internet_ipv6 = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x20};
+    return true;
+  }
+  void Watch(std::function<void()> changed) override { split_driver.changed = std::move(changed); }
+  Orphan UnloadOrphan() override { return Orphan::none; }
+  void MarkRestartRequired() override { ++split_driver.restart_marks; }
+};
+}  // namespace capture
+
+fuzevpn::SplitTunnelDriver& fuzevpn::SplitTunnelDriverForNetworkProtection() {
+  static auto* driver = [] {
+    auto* created = new SplitTunnelDriver(std::make_unique<capture::FakeSplitTunnelDriverIo>());
+    created->SetSublayer(fuzevpn_network_persistence::kSublayer);
+    return created;
+  }();
+  return *driver;
+}
 
 namespace capture {
 struct Flow {
@@ -844,6 +1010,118 @@ void SplitTunnelPolicies() {
   self.loopback = true;
   Check(Permitted(self), "the machine's own included address stays reachable over loopback");
   Check(DisableNetworkProtection(owner) && sessions.empty(), "unprotected fixture removed");
+}
+
+// Excluded applications (split_tunnel_driver.h). The driver engages once
+// FuzeVPN's sublayer holds the policy, follows the tunnel and the physical
+// network, and is reset before FuzeVPN removes the sublayer. A driver that
+// cannot be reset keeps the sublayer in use until Windows restarts: the
+// removal of FuzeVPN's own filters then still succeeds.
+NetworkProtectionOptions AppOptions(bool kill_switch) {
+  NetworkProtectionOptions options{kill_switch, true, true};
+  Check(fuzevpn::DecodeSplitTunnelPolicy("exclude", {}, {}, false, {L"C:\\Games\\game.exe"}, &options.split) &&
+        options.split.active(), "excluded application fixture is valid");
+  options.split.app_devices = {L"\\Device\\HarddiskVolume3\\Games\\game.exe"};
+  return options;
+}
+
+std::size_t EventIndex(const std::string& name) {
+  return static_cast<std::size_t>(std::find(events.begin(), events.end(), name) - events.begin());
+}
+
+void SplitTunnelApps() {
+  namespace driver = fuzevpn::split_tunnel_driver;
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "application fixture owner");
+  const auto guarded = AppOptions(true);
+
+  events.clear();
+  Check(PrepareNetworkProtection(owner, guarded), "prepare with an excluded application");
+  Check(split_driver.state == driver::State::engaged && split_driver.configured == 1 &&
+        IsEqualGUID(split_driver.sublayer, fuzevpn_network_persistence::kSublayer),
+        "a kill-switch preparation engages the driver in FuzeVPN's sublayer");
+  Check(split_driver.registered.tunnel_ipv4 == driver::kPreparedTunnelIpv4 &&
+        split_driver.registered.internet_ipv4 == split_driver.internet_ipv4,
+        "a stand-in tunnel address engages the driver before the tunnel exists");
+  Check(EventIndex("commit") < EventIndex("split_load"),
+        "the driver engages only once FuzeVPN's policy is committed");
+  Check(!AreSplitTunnelAppsUnavailable(), "the exclusion is applied");
+  {
+    // A listed application that could not be resolved stays in the tunnel,
+    // and the reply says so, while the others are excluded.
+    auto partial = guarded;
+    partial.split.apps_incomplete = true;
+    Check(PrepareNetworkProtection(owner, partial) && AreSplitTunnelAppsUnavailable() &&
+          split_driver.state == driver::State::engaged,
+          "an unresolved application is reported while the others stay excluded");
+    Check(PrepareNetworkProtection(owner, guarded) && !AreSplitTunnelAppsUnavailable(),
+          "the next attempt starts without the notice");
+  }
+  Check(!Permitted(To("198.51.100.1", 443)), "FuzeVPN's own block is unchanged for other applications");
+
+  events.clear();
+  Check(PromoteNetworkProtection(owner, 42, guarded), "promote with an excluded application");
+  Check(split_driver.tunnel_luid == 42 && split_driver.registered.tunnel_ipv4 == std::array<std::uint8_t, 4>{10, 64, 0, 2} &&
+        split_driver.registered.tunnel_ipv6[0] == 0xfd,
+        "the driver follows the tunnel's addresses");
+  Check(EventIndex("split_load") == events.size() && EventIndex("split_configure") == events.size() &&
+        EventIndex("split_addresses") < events.size(),
+        "the held driver is neither reloaded nor reconfigured, only given the tunnel");
+
+  Check(static_cast<bool>(split_driver.changed), "the driver watches the physical network");
+  split_driver.internet_ipv4 = {192, 168, 50, 7};
+  split_driver.changed();
+  Check(split_timer_armed && split_timer_callback != nullptr, "an address change arms a settle delay");
+  split_timer_callback(nullptr, nullptr, reinterpret_cast<PTP_TIMER>(&split_timer_object));
+  Check(split_driver.registered.internet_ipv4 == split_driver.internet_ipv4 &&
+        split_driver.state == driver::State::engaged,
+        "the new physical address is registered");
+
+  events.clear();
+  Check(DisableNetworkProtection(owner) && sessions.empty() && !layer_present && !provider_present,
+        "application fixture removed");
+  Check(!split_driver.loaded && !split_driver.open && !split_driver.changed,
+        "the driver is reset, closed and unloaded, and no longer watches the network");
+  Check(EventIndex("split_reset") < EventIndex("commit") && EventIndex("split_unload") < EventIndex("commit"),
+        "the driver leaves FuzeVPN's sublayer before FuzeVPN removes it");
+
+  // Without the kill switch the excluded application has nothing to bypass
+  // until the tunnel exists.
+  const auto selective = AppOptions(false);
+  Check(PrepareNetworkProtection(owner, selective) && !split_driver.loaded,
+        "nothing is loaded for a connection prepared without the kill switch");
+  Check(PromoteNetworkProtection(owner, 42, selective) && split_driver.state == driver::State::engaged &&
+        split_driver.tunnel_luid == 42, "the tunnel engages the driver");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && !split_driver.loaded,
+        "selective application fixture removed");
+
+  // A reset that fails leaves the driver's filters in the sublayer until
+  // Windows restarts (unloading it then would bug-check the machine).
+  split_driver.fail_reset = true;
+  Check(PrepareNetworkProtection(owner, guarded) && split_driver.state == driver::State::engaged,
+        "prepare before the failed reset");
+  events.clear();
+  sublayer_delete_calls = 0;
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.size() == 1 &&
+        active_filters.count(split_driver.held_filter) == 1,
+        "FuzeVPN's own filters go even though the driver could not be reset");
+  Check(sublayer_delete_calls == 0,
+        "no doomed sublayer deletion is issued inside the transaction while the driver's filters show");
+  Check(split_driver.state == driver::State::zombie && split_driver.loaded && split_driver.restart_marks == 1 &&
+        layer_present && provider_present,
+        "the sublayer and its provider stay for the driver until Windows restarts");
+  events.clear();
+  Check(PrepareNetworkProtection(owner, guarded) && AreSplitTunnelAppsUnavailable() &&
+        EventIndex("split_load") == events.size(),
+        "the kill switch still arms, without the exclusion, and the reply says so");
+  Check(!Permitted(To("198.51.100.1", 443)), "the block holds while the exclusion is unavailable");
+  Check(DisableNetworkProtection(owner) && sessions.empty(), "unavailable application fixture removed");
+
+  // After the restart nothing holds the sublayer any longer.
+  split_sublayer_in_use = false;
+  active_filters.erase(split_driver.held_filter);
+  Check(fuzevpn_network_persistence::RemoveForMaintenance(true) == ERROR_SUCCESS && !layer_present &&
+        !provider_present && sessions.empty(), "the leftover sublayer is removed once free");
 }
 
 struct PersistedRead {
@@ -2651,6 +2929,8 @@ int wmain(int argc, wchar_t** argv) {
   EngineTransport(argv[1]);
   AmneziaWgTransport();
   StealthTransport();
+  // Last: leaves the process-wide driver controller unable to engage again.
+  SplitTunnelApps();
   std::cout << "Production network filter construction tests passed (no packets or WFP changes)\n";
   return EXIT_SUCCESS;
 }

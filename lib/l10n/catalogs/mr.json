@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "खात्रीशीर पर्याय. वीस वर्षांहून अधिक काळ सिद्ध झालेला, अनेक वेळा ऑडिट केलेला आणि विश्वासार्हतेसाठी ओळखला जाणारा प्रोटोकॉल.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard ब्लॉक करणाऱ्या नेटवर्कसाठी. इतर मार्गांनी कनेक्शन अयशस्वी झाले तरच हा निवडा: यामध्ये स्प्लिट टनेलिंग उपलब्ध नाही.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "शेवटचा पर्याय म्हणून, सर्व VPN ब्लॉक करणाऱ्या नेटवर्कसाठी. इतर प्रोटोकॉलपेक्षा हळू: इतर कोणताही प्रोटोकॉल कनेक्ट होत नसेल तरच वापरा.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows अजूनही AmneziaWG चा नेटवर्क घटक तयार करत आहे. काही मिनिटे थांबा, नंतर पुन्हा प्रयत्न करा."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows अजूनही AmneziaWG चा नेटवर्क घटक तयार करत आहे. काही मिनिटे थांबा, नंतर पुन्हा प्रयत्न करा.",
+  "Applications exclues": "वगळलेली ॲप्स",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ही ॲप्स VPN आणि kill switch ला बायपास करतात: त्यांचा ट्रॅफिक संरक्षित नाही.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "ती सुरू करत असलेले प्रोग्राम, जसे की लिंकवरून उघडलेला ब्राउझर, तेही संरक्षित नाहीत.",
+  "Ajouter une application": "ॲप जोडा",
+  "Cette application ne peut pas être exclue.": "हे ॲप वगळता येत नाही.",
+  "Cette application figure déjà dans la liste.": "हे ॲप आधीच यादीत आहे.",
+  "La liste est limitée à 16 applications.": "यादी 16 ॲप्सपुरती मर्यादित आहे.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "पोर्टेबल आवृत्तीत उपलब्ध नाही: ॲप्स वगळण्यासाठी FuzeVPN इंस्टॉल करा.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "दुसरा प्रोग्राम आधीच आवश्यक ड्रायव्हर वापरत आहे. ॲप्स वगळण्यासाठी तो अनइंस्टॉल करा.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "पुन्हा ॲप्स वगळण्यासाठी Windows रीस्टार्ट करा.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "घटक गहाळ आहे: ॲप्स वगळण्यासाठी FuzeVPN पुन्हा इंस्टॉल करा.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "निवडलेली ॲप्स वगळता आली नाहीत: ती VPN मधून जातात."
 }

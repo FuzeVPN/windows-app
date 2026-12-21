@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ਭਰੋਸੇਮੰਦ ਚੋਣ। ਵੀਹ ਸਾਲਾਂ ਤੋਂ ਵੱਧ ਸਮੇਂ ਤੋਂ ਪਰਖਿਆ ਹੋਇਆ ਪ੍ਰੋਟੋਕੋਲ, ਕਈ ਵਾਰ ਆਡਿਟ ਕੀਤਾ ਗਿਆ ਅਤੇ ਆਪਣੀ ਭਰੋਸੇਯੋਗਤਾ ਲਈ ਜਾਣਿਆ ਜਾਂਦਾ ਹੈ।",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard ਨੂੰ ਬਲੌਕ ਕਰਨ ਵਾਲੇ ਨੈੱਟਵਰਕਾਂ ਲਈ। ਇਸਨੂੰ ਸਿਰਫ਼ ਤਾਂ ਹੀ ਚੁਣੋ ਜੇ ਕਨੈਕਸ਼ਨ ਹੋਰ ਕਿਸੇ ਤਰੀਕੇ ਨਾਲ ਅਸਫਲ ਹੁੰਦਾ ਹੈ: ਇਸ ਵਿੱਚ ਸਪਲਿਟ ਟਨਲਿੰਗ ਉਪਲਬਧ ਨਹੀਂ ਹੈ।",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "ਆਖ਼ਰੀ ਉਪਾਅ ਵਜੋਂ, ਸਾਰੇ VPN ਬਲੌਕ ਕਰਨ ਵਾਲੇ ਨੈੱਟਵਰਕਾਂ ਲਈ। ਹੋਰ ਪ੍ਰੋਟੋਕੋਲਾਂ ਨਾਲੋਂ ਹੌਲੀ: ਇਸਨੂੰ ਸਿਰਫ਼ ਤਾਂ ਹੀ ਵਰਤੋ ਜੇ ਹੋਰ ਕੋਈ ਵੀ ਪ੍ਰੋਟੋਕੋਲ ਕਨੈਕਟ ਨਹੀਂ ਹੁੰਦਾ।",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ਅਜੇ ਵੀ AmneziaWG ਦਾ ਨੈੱਟਵਰਕ ਹਿੱਸਾ ਤਿਆਰ ਕਰ ਰਿਹਾ ਹੈ। ਕੁਝ ਮਿੰਟ ਉਡੀਕ ਕਰੋ, ਫਿਰ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ਅਜੇ ਵੀ AmneziaWG ਦਾ ਨੈੱਟਵਰਕ ਹਿੱਸਾ ਤਿਆਰ ਕਰ ਰਿਹਾ ਹੈ। ਕੁਝ ਮਿੰਟ ਉਡੀਕ ਕਰੋ, ਫਿਰ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+  "Applications exclues": "ਬਾਹਰ ਰੱਖੀਆਂ ਐਪਾਂ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ਇਹ ਐਪਾਂ VPN ਅਤੇ kill switch ਨੂੰ ਬਾਈਪਾਸ ਕਰਦੀਆਂ ਹਨ: ਇਨ੍ਹਾਂ ਦਾ ਟ੍ਰੈਫਿਕ ਸੁਰੱਖਿਅਤ ਨਹੀਂ ਹੈ।",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "ਇਹ ਜੋ ਪ੍ਰੋਗਰਾਮ ਸ਼ੁਰੂ ਕਰਦੀਆਂ ਹਨ, ਜਿਵੇਂ ਲਿੰਕ ਤੋਂ ਖੋਲ੍ਹਿਆ ਬ੍ਰਾਊਜ਼ਰ, ਉਹ ਵੀ ਸੁਰੱਖਿਅਤ ਨਹੀਂ ਹਨ।",
+  "Ajouter une application": "ਐਪ ਸ਼ਾਮਲ ਕਰੋ",
+  "Cette application ne peut pas être exclue.": "ਇਸ ਐਪ ਨੂੰ ਬਾਹਰ ਨਹੀਂ ਰੱਖਿਆ ਜਾ ਸਕਦਾ।",
+  "Cette application figure déjà dans la liste.": "ਇਹ ਐਪ ਪਹਿਲਾਂ ਹੀ ਸੂਚੀ ਵਿੱਚ ਹੈ।",
+  "La liste est limitée à 16 applications.": "ਸੂਚੀ 16 ਐਪਾਂ ਤੱਕ ਸੀਮਤ ਹੈ।",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "ਪੋਰਟੇਬਲ ਸੰਸਕਰਣ ਵਿੱਚ ਉਪਲਬਧ ਨਹੀਂ: ਐਪਾਂ ਬਾਹਰ ਰੱਖਣ ਲਈ FuzeVPN ਇੰਸਟਾਲ ਕਰੋ।",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "ਕੋਈ ਹੋਰ ਪ੍ਰੋਗਰਾਮ ਪਹਿਲਾਂ ਹੀ ਲੋੜੀਂਦਾ ਡਰਾਈਵਰ ਵਰਤ ਰਿਹਾ ਹੈ। ਐਪਾਂ ਬਾਹਰ ਰੱਖਣ ਲਈ ਉਸਨੂੰ ਅਣਇੰਸਟਾਲ ਕਰੋ।",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "ਐਪਾਂ ਨੂੰ ਮੁੜ ਬਾਹਰ ਰੱਖਣ ਲਈ Windows ਮੁੜ ਚਾਲੂ ਕਰੋ।",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ਭਾਗ ਗੁੰਮ ਹੈ: ਐਪਾਂ ਬਾਹਰ ਰੱਖਣ ਲਈ FuzeVPN ਮੁੜ ਇੰਸਟਾਲ ਕਰੋ।",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ਚੁਣੀਆਂ ਐਪਾਂ ਨੂੰ ਬਾਹਰ ਨਹੀਂ ਰੱਖਿਆ ਜਾ ਸਕਿਆ: ਉਹ VPN ਰਾਹੀਂ ਜਾਂਦੀਆਂ ਹਨ।"
 }

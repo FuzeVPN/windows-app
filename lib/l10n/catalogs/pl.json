@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Pewny wybór. Protokół sprawdzony od ponad dwudziestu lat, wielokrotnie audytowany i ceniony za niezawodność.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Dla sieci, które blokują WireGuard. Wybierz go tylko wtedy, gdy w inny sposób nie udaje się połączyć: funkcja split tunneling nie jest w nim dostępna.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "W ostateczności, dla sieci, które blokują wszystkie VPN-y. Wolniejszy od pozostałych protokołów: używaj go tylko wtedy, gdy z żadnym innym nie da się połączyć.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "System Windows nadal przygotowuje składnik sieciowy AmneziaWG. Poczekaj kilka minut i spróbuj ponownie."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "System Windows nadal przygotowuje składnik sieciowy AmneziaWG. Poczekaj kilka minut i spróbuj ponownie.",
+  "Applications exclues": "Wykluczone aplikacje",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Te aplikacje omijają VPN i kill switch: ich ruch nie jest chroniony.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Programy, które uruchamiają, na przykład przeglądarka otwarta z linku, również nie są chronione.",
+  "Ajouter une application": "Dodaj aplikację",
+  "Cette application ne peut pas être exclue.": "Tej aplikacji nie można wykluczyć.",
+  "Cette application figure déjà dans la liste.": "Ta aplikacja jest już na liście.",
+  "La liste est limitée à 16 applications.": "Lista jest ograniczona do 16 aplikacji.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Niedostępne w wersji przenośnej: zainstaluj FuzeVPN, aby wykluczać aplikacje.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Inny program używa już wymaganego sterownika. Odinstaluj go, aby wykluczać aplikacje.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Uruchom ponownie system Windows, aby znów wykluczać aplikacje.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Brak składnika: zainstaluj ponownie FuzeVPN, aby wykluczać aplikacje.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Nie udało się wykluczyć wybranych aplikacji: korzystają z VPN."
 }

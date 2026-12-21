@@ -1130,6 +1130,31 @@ void TestProtocolValidation() {
   });
   Check(!accepted(EncodedCall("openvpn.prepareConnection", &long_domain)),
         "split-tunnel domain length bounded at the IPC boundary");
+  // Excluded applications: 16 paths of 1024 UTF-16 units, each up to 4096
+  // UTF-8 bytes, pass the IPC bounds of every connecting method.
+  flutter::EncodableList apps;
+  for (int index = 0; index < 16; ++index)
+    apps.emplace_back(std::string("C:\\") + std::string(4089, 'a') + ".exe");
+  const flutter::EncodableValue split_apps(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelMode"), flutter::EncodableValue("exclude")},
+      {flutter::EncodableValue("splitTunnelApps"), flutter::EncodableValue(apps)},
+  });
+  Check(accepted(EncodedCall("wireguard.prepareConnection", &split_apps)) &&
+        accepted(EncodedCall("openvpn.prepareConnection", &split_apps)),
+        "bounded excluded applications accepted before decoding");
+  apps.emplace_back(std::string("C:\\Tools\\tool.exe"));
+  const flutter::EncodableValue too_many_apps(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelApps"), flutter::EncodableValue(apps)},
+  });
+  Check(!accepted(EncodedCall("wireguard.prepareConnection", &too_many_apps)),
+        "excluded application count bounded at the IPC boundary");
+  const flutter::EncodableValue long_app(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelApps"),
+       flutter::EncodableValue(flutter::EncodableList{
+           flutter::EncodableValue(std::string("C:\\") + std::string(4090, 'a') + ".exe")})},
+  });
+  Check(!accepted(EncodedCall("openvpn.prepareConnection", &long_app)),
+        "excluded application path length bounded at the IPC boundary");
   {
     fuzevpn::SplitTunnelPolicy policy;
     const flutter::EncodableMap decoded{

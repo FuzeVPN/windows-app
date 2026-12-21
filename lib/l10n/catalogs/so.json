@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Doorashada la isku hallayn karo. Borotokool la tijaabiyey muddo ka badan labaatan sano, dhowr jeer la baaray, laguna yaqaan in lagu kalsoonaan karo.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Loogu talagalay shabakadaha xannibaya WireGuard. Dooro oo keliya haddii xiriirku si kale u guuldarraysto: split tunneling lagama heli karo kan.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Xalka ugu dambeeya, loogu talagalay shabakadaha xannibaya dhammaan VPN-yada. Wuu ka gaabsan yahay borotokoolada kale: isticmaal oo keliya haddii aanu borotokool kale ku xirmin.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows weli wuxuu diyaarinayaa qaybta shabakadda ee AmneziaWG. Sug dhowr daqiiqo, ka dibna isku day mar kale."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows weli wuxuu diyaarinayaa qaybta shabakadda ee AmneziaWG. Sug dhowr daqiiqo, ka dibna isku day mar kale.",
+  "Applications exclues": "Barnaamijyada laga reebay VPN-ka",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Barnaamijyadani waxay ka gudbaan VPN-ka iyo kill switch-ka: taraafikooda lama ilaaliyo.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Barnaamijyada ay furaan, sida browser laga furay link, sidoo kale lama ilaaliyo.",
+  "Ajouter une application": "Ku dar barnaamij",
+  "Cette application ne peut pas être exclue.": "Barnaamijkan lagama reebi karo VPN-ka.",
+  "Cette application figure déjà dans la liste.": "Barnaamijkan horeba wuxuu ugu jiraa liiska.",
+  "La liste est limitée à 16 applications.": "Liisku wuxuu ku kooban yahay 16 barnaamij.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Laguma heli karo nooca la qaadan karo: ku rakib FuzeVPN si aad barnaamijyo uga reebto VPN-ka.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Barnaamij kale ayaa horeba isticmaalaya darawalka loo baahan yahay. Ka saar si aad barnaamijyo uga reebto VPN-ka.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Dib u bilow Windows si aad mar kale barnaamijyo uga reebto VPN-ka.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Qayb ayaa maqan: dib u rakib FuzeVPN si aad barnaamijyo uga reebto VPN-ka.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Barnaamijyada aad dooratay lagama reebi karin VPN-ka: waxay maraan VPN-ka."
 }

@@ -13,6 +13,9 @@
 #include "../installation_security.h"
 #include "../service_handoff_mutex.h"
 #include "../network_protection_persistence.h"
+// Included before the Windows APIs below are redirected: maintenance_state.cpp
+// reaches the driver package only through the substitutes further down.
+#include "../split_tunnel_driver_package.h"
 
 namespace {
 const std::wstring fixture_token = L"01234567-89ab-cdef-0123-456789abcdef";
@@ -32,6 +35,10 @@ bool protected_creation = false;
 DWORD fixture_start_error = ERROR_SUCCESS;
 DWORD fixture_filter_cleanup_error = ERROR_SUCCESS;
 unsigned filter_cleanup_calls = 0;
+bool fixture_split_restart = false;
+unsigned split_driver_resets = 0;
+unsigned split_resets_before_cleanup = 0;
+bool filter_cleanup_shared = false;
 DWORD start_type = SERVICE_DISABLED;
 DWORD clean_stop = 1;
 unsigned start_calls = 0;
@@ -293,7 +300,21 @@ bool ConfirmStoppedNetworkState(const std::wstring&, DWORD* error) {
 }
 
 namespace fuzevpn_network_persistence {
-DWORD MaintenanceRemoveNetwork() { ++filter_cleanup_calls; return fixture_filter_cleanup_error; }
+DWORD MaintenanceRemoveNetwork(bool shared_sublayer) {
+  ++filter_cleanup_calls;
+  split_resets_before_cleanup = split_driver_resets;
+  filter_cleanup_shared = shared_sublayer;
+  return fixture_filter_cleanup_error;
+}
+}
+
+namespace fuzevpn::split_tunnel_package_maintenance_test {
+using fuzevpn::split_tunnel_package::UnloadResult;
+UnloadResult ResetAndUnloadOwnDriver() {
+  ++split_driver_resets;
+  return fixture_split_restart ? UnloadResult::restart_required : UnloadResult::not_loaded;
+}
+bool RestartPending() { return fixture_split_restart; }
 }
 
 #define fuzevpn_maintenance fuzevpn_maintenance_test
@@ -330,7 +351,9 @@ DWORD MaintenanceRemoveNetwork() { ++filter_cleanup_calls; return fixture_filter
 #define GetTickCount64 MaintenanceTick
 #define Sleep MaintenanceSleep
 #define RemoveForMaintenance MaintenanceRemoveNetwork
+#define split_tunnel_package split_tunnel_package_maintenance_test
 #include "../maintenance_state.cpp"
+#undef split_tunnel_package
 #undef OpenEventW
 #undef RemoveForMaintenance
 #undef ValidateInstallationTarget
@@ -512,6 +535,13 @@ bool TestMaintenanceRecovery() {
   if (!VerifyMaintenance(!uninstall() && gate_exists && error == ERROR_ACCESS_DENIED && filter_cleanup_calls == 2,
       "failed persistent removal restores protected gate for rollback")) return false;
   fixture_filter_cleanup_error = ERROR_SUCCESS;
+  ResetMaintenance(); split_driver_resets = 0;
+  if (!VerifyMaintenance(uninstall() && split_driver_resets == 1 && split_resets_before_cleanup == 1 &&
+      !filter_cleanup_shared, "uninstall unloads FuzeVPN's split tunnel driver before removing its filters")) return false;
+  ResetMaintenance(); fixture_split_restart = true;
+  if (!VerifyMaintenance(uninstall() && split_driver_resets == 2 && filter_cleanup_shared,
+      "a driver that cannot be reset leaves the sublayer it holds to the restart")) return false;
+  fixture_split_restart = false;
   using namespace fuzevpn_maintenance_policy;
   if (!VerifyMaintenance(
       !ActiveVpnAdapter(L"OpenVPN Data Channel Offload", L"ovpn-dco", false, true, true) &&

@@ -6,6 +6,7 @@
 #include <bcrypt.h>
 #include <netlistmgr.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -23,8 +24,11 @@
 #include "secure_store_channel.h"
 #include "diagnostics_snapshot.h"
 #include "diagnostics_local.h"
+#include "distribution_mode.h"
 #include "portable_update.h"
 #include "single_instance.h"
+#include "split_tunnel_apps.h"
+#include "split_tunnel_driver_package.h"
 #include "startup_command.h"
 #include "utils.h"
 #include "window_close_policy.h"
@@ -230,6 +234,75 @@ const bool* BoolArgument(const flutter::EncodableValue* arguments,
   return found == map->end() ? nullptr : std::get_if<bool>(&found->second);
 }
 
+// Excluded applications (split tunnelling, exclusion mode). The picker and
+// the availability check run in the UI as the signed-in user; the service
+// validates the list again and resolves it (split_tunnel_driver.cpp).
+enum class PickedApplication { cancelled, selected, invalid, forbidden, failed };
+
+PickedApplication PickSplitTunnelApplication(HWND owner, const std::wstring& title,
+                                             std::wstring* path) {
+  Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
+  if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&dialog))))
+    return PickedApplication::failed;
+  FILEOPENDIALOGOPTIONS options = 0;
+  dialog->GetOptions(&options);
+  dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST |
+                     FOS_NOCHANGEDIR | FOS_DONTADDTORECENT);
+  static const COMDLG_FILTERSPEC kFilter[] = {{L"*.exe", L"*.exe"}};
+  dialog->SetFileTypes(1, kFilter);
+  dialog->SetDefaultExtension(L"exe");
+  if (!title.empty()) dialog->SetTitle(title.c_str());
+  const HRESULT shown = dialog->Show(owner);
+  if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return PickedApplication::cancelled;
+  if (FAILED(shown)) return PickedApplication::failed;
+  Microsoft::WRL::ComPtr<IShellItem> item;
+  PWSTR selected = nullptr;
+  if (FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &selected)) ||
+      !selected)
+    return PickedApplication::failed;
+  *path = selected;
+  CoTaskMemFree(selected);
+  if (!fuzevpn::IsCanonicalSplitTunnelAppPath(*path)) return PickedApplication::invalid;
+  if (fuzevpn::IsForbiddenSplitTunnelApp(*path)) return PickedApplication::forbidden;
+  // FuzeVPN's own files never leave the tunnel.
+  auto directory = ExecutablePath();
+  const auto separator = directory.find_last_of(L'\\');
+  directory = separator == std::wstring::npos ? std::wstring() : directory.substr(0, separator + 1);
+  if (!directory.empty() && path->size() > directory.size() &&
+      fuzevpn::SameSplitTunnelAppPath(std::wstring_view(*path).substr(0, directory.size()), directory))
+    return PickedApplication::forbidden;
+  return PickedApplication::selected;
+}
+
+flutter::EncodableValue SplitTunnelAppsAvailability() {
+  namespace package = fuzevpn::split_tunnel_package;
+  auto directory = ExecutablePath();
+  const auto separator = directory.find_last_of(L'\\');
+  directory = separator == std::wstring::npos ? std::wstring() : directory.substr(0, separator);
+  const bool portable = fuzevpn_distribution::CurrentMode() != fuzevpn_distribution::Mode::installed;
+  const auto facts = package::ObserveAvailability(directory, portable);
+  const auto availability = package::Classify(facts);
+  flutter::EncodableList products;
+  if (availability == package::Availability::conflict) {
+    const auto installed = package::InstalledProducts();
+    std::vector<std::wstring> labels;
+    for (const auto& conflict : facts.conflicts) {
+      const auto label = package::ConflictLabel(conflict, installed);
+      if (!label.empty() && std::find(labels.begin(), labels.end(), label) == labels.end())
+        labels.push_back(label);
+    }
+    for (const auto& label : labels) {
+      const auto text = Utf8FromUtf16(label.c_str());
+      if (!text.empty()) products.emplace_back(text);
+    }
+  }
+  return flutter::EncodableValue(flutter::EncodableMap{
+      {flutter::EncodableValue("status"),
+       flutter::EncodableValue(std::string(package::AvailabilityCode(availability)))},
+      {flutter::EncodableValue("products"), flutter::EncodableValue(std::move(products))}});
+}
+
 void CALLBACK ConnectivityHintChanged(
     PVOID context, NL_NETWORK_CONNECTIVITY_HINT hint) {
   if (hint.ConnectivityLevel != NetworkConnectivityLevelHintInternetAccess &&
@@ -384,6 +457,10 @@ void FlutterWindow::RegisterWindowChannel() {
       else result->Success();
       return;
     }
+    if (call.method_name() == "splitTunnelAppsAvailability") {
+      result->Success(SplitTunnelAppsAvailability());
+      return;
+    }
     HWND window = GetHandle();
     if (window == nullptr) {
       result->Error("window_unavailable");
@@ -392,6 +469,30 @@ void FlutterWindow::RegisterWindowChannel() {
     if (call.method_name() == "show") {
       ActivateFuzeVpnWindow(window);
       result->Success();
+      return;
+    }
+    if (call.method_name() == "pickSplitTunnelApplication") {
+      // Null when cancelled; otherwise the chosen executable's path.
+      const auto* title_value = StringArgument(call.arguments(), "title");
+      const auto title = title_value == nullptr ? std::wstring() : Utf16FromUtf8(*title_value);
+      std::wstring path;
+      switch (PickSplitTunnelApplication(window, title, &path)) {
+        case PickedApplication::cancelled:
+          result->Success();
+          break;
+        case PickedApplication::selected:
+          result->Success(flutter::EncodableValue(Utf8FromUtf16(path.c_str())));
+          break;
+        case PickedApplication::invalid:
+          result->Error("split_tunnel_app_invalid");
+          break;
+        case PickedApplication::forbidden:
+          result->Error("split_tunnel_app_forbidden");
+          break;
+        case PickedApplication::failed:
+          result->Error("split_tunnel_app_picker_failed");
+          break;
+      }
       return;
     }
     if (call.method_name() == "releaseRuntimeAsAdministrator") {

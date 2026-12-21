@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Jistá volba. Protokol, který se osvědčuje už přes dvacet let, opakovaně prošel auditem a je známý svou spolehlivostí.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Pro sítě, které blokují WireGuard. Zvolte jej, jen pokud se jinak nepodaří připojit: split tunneling s ním není k dispozici.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Jako poslední možnost pro sítě, které blokují všechny VPN. Pomalejší než ostatní protokoly: použijte jej, jen pokud se nepřipojí žádný jiný.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows stále připravuje síťovou součást AmneziaWG. Počkejte několik minut a zkuste to znovu."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows stále připravuje síťovou součást AmneziaWG. Počkejte několik minut a zkuste to znovu.",
+  "Applications exclues": "Vyloučené aplikace",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Tyto aplikace obcházejí VPN i kill switch: jejich provoz není chráněn.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Programy, které spustí, například prohlížeč otevřený z odkazu, také nejsou chráněny.",
+  "Ajouter une application": "Přidat aplikaci",
+  "Cette application ne peut pas être exclue.": "Tuto aplikaci nelze vyloučit.",
+  "Cette application figure déjà dans la liste.": "Tato aplikace už je v seznamu.",
+  "La liste est limitée à 16 applications.": "Seznam je omezen na 16 aplikací.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Nedostupné v přenosné verzi: chcete-li vylučovat aplikace, nainstalujte FuzeVPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Požadovaný ovladač už používá jiný program. Chcete-li vylučovat aplikace, odinstalujte jej.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Chcete-li znovu vylučovat aplikace, restartujte systém Windows.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Chybí součást: chcete-li vylučovat aplikace, přeinstalujte FuzeVPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Vybrané aplikace se nepodařilo vyloučit: procházejí přes VPN."
 }

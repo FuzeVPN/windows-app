@@ -483,6 +483,45 @@ function Assert-DcoPayload {
   }
 }
 
+function Assert-SplitTunnelPayload {
+  param([Parameter(Mandatory)][string]$ReleaseDirectory,
+    [ValidateSet('x64','arm64')][string]$Architecture='x64')
+  # The Mullvad split tunnel driver, byte for byte as pinned: the service
+  # loads it only when its SHA-256 equals the digest compiled in, and it must
+  # keep its vendor and Microsoft signatures (never the FuzeVPN one).
+  $pin = (Get-FuzeDependencyPins).mullvad_split_tunnel
+  if ($null -eq $pin -or [string]$pin.version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+    throw 'tools/dependency-pins.json has no valid mullvad_split_tunnel version.'
+  }
+  $version = [string]$pin.version
+  $driverArchitecture = if ($Architecture -eq 'arm64') { 'arm64' } else { 'amd64' }
+  $root = Split-Path -Parent $PSScriptRoot
+  $manifest = Get-Content -LiteralPath (Join-Path $root $pin.payload_manifest) -Raw | ConvertFrom-Json
+  foreach ($name in @('mullvad-split-tunnel.cat','mullvad-split-tunnel.inf','mullvad-split-tunnel.sys')) {
+    $entry = @($manifest.Files | Where-Object Path -CEQ "$driverArchitecture/$name")
+    if ($entry.Count -ne 1) { throw "The split tunnel driver manifest has no $driverArchitecture/$name." }
+    $file = Join-Path $ReleaseDirectory "split-tunnel\$version\$name"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Incomplete application release: split-tunnel\$version\$name" }
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine $entry[0].Sha256) {
+      throw "The split tunnel driver differs from its pinned bytes: $file"
+    }
+  }
+  $driver = Join-Path $ReleaseDirectory "split-tunnel\$version\mullvad-split-tunnel.sys"
+  if ((Get-Item -LiteralPath $driver).VersionInfo.FileVersion -cne $version) {
+    throw "Split tunnel driver $version is required: $driver"
+  }
+  $catalog = Assert-SignedFile (Join-Path $ReleaseDirectory "split-tunnel\$version\mullvad-split-tunnel.cat")
+  if ($catalog.SignerCertificate.Subject -notmatch '(^|, )CN=Microsoft Windows Hardware Compatibility Publisher(,|$)') {
+    throw 'The split tunnel driver catalog must carry the Microsoft hardware compatibility signature.'
+  }
+  [void](Assert-SignedFile $driver)
+  foreach ($name in @('NOTICE.md','LICENSE-MPL.txt',"source-$version.zip")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ReleaseDirectory "split-tunnel\$name") -PathType Leaf)) {
+      throw "Incomplete application release: split-tunnel\$name"
+    }
+  }
+}
+
 function Get-MsiInspection {
   param([Parameter(Mandatory)][string]$Path)
   $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -619,4 +658,4 @@ function Assert-MsiInspection {
   if (@($Inspection.Component | Where-Object { ([int]$_.Attributes -band 256) -eq 0 }).Count -ne 0) { throw 'Every component must target a 64-bit platform.' }
 }
 
-Export-ModuleMember -Function Assert-ProjectPath,ConvertTo-PublicVersion,Get-ProjectPublicVersion,Get-StableGuid,Get-ReleaseInventory,Write-ReleasePayload,New-ReleaseSigningPolicy,Get-ReleaseSigningParameters,Get-ReleaseVerificationParameters,Read-ArtifactSigningMetadata,Assert-ArtifactSigningInputs,Assert-SignaturePolicy,Assert-SignedFile,Get-ReleaseSigningEvidence,Get-UnsignedRuntimeSigningFiles,Get-PeMachine,Assert-PeArchitecture,Get-ReleasePeFiles,Assert-ReleasePeArchitecture,Get-PeAuthenticodeSha256,Assert-WireGuardRuntimeFile,Assert-WireGuardRuntimeFiles,Assert-WintunRuntimeFile,Assert-AmneziaWGReleaseFiles,Get-ReleasePeSigningEvidence,Assert-DcoPayload,Get-MsiInspection,Assert-MsiInspection
+Export-ModuleMember -Function Assert-ProjectPath,ConvertTo-PublicVersion,Get-ProjectPublicVersion,Get-StableGuid,Get-ReleaseInventory,Write-ReleasePayload,New-ReleaseSigningPolicy,Get-ReleaseSigningParameters,Get-ReleaseVerificationParameters,Read-ArtifactSigningMetadata,Assert-ArtifactSigningInputs,Assert-SignaturePolicy,Assert-SignedFile,Get-ReleaseSigningEvidence,Get-UnsignedRuntimeSigningFiles,Get-PeMachine,Assert-PeArchitecture,Get-ReleasePeFiles,Assert-ReleasePeArchitecture,Get-PeAuthenticodeSha256,Assert-WireGuardRuntimeFile,Assert-WireGuardRuntimeFiles,Assert-WintunRuntimeFile,Assert-AmneziaWGReleaseFiles,Get-ReleasePeSigningEvidence,Assert-DcoPayload,Assert-SplitTunnelPayload,Get-MsiInspection,Assert-MsiInspection

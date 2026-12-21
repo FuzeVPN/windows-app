@@ -1,0 +1,50 @@
+[
+    {
+        "Path":  "amd64/mullvad-split-tunnel.cat",
+        "Source":  "https://raw.githubusercontent.com/mullvad/mullvadvpn-app-binaries/123905c561566a4da4610a1e04f2380fe55c5afa/x86_64-pc-windows-msvc/split-tunnel/mullvad-split-tunnel.cat",
+        "GitBlob":  "5b45022088f1ab6623d1efd68bc86a34cd990fb6",
+        "GitBlobVerified":  true,
+        "Sha256":  "e66e76ca48b8ff83e466c31504d8d310c49b7790676d12b6d4d7cc2eeaf0a2ba",
+        "Bytes":  12350
+    },
+    {
+        "Path":  "amd64/mullvad-split-tunnel.inf",
+        "Source":  "https://raw.githubusercontent.com/mullvad/mullvadvpn-app-binaries/123905c561566a4da4610a1e04f2380fe55c5afa/x86_64-pc-windows-msvc/split-tunnel/mullvad-split-tunnel.inf",
+        "GitBlob":  "0deff3d995ab401349b075decb4960676b61e664",
+        "GitBlobVerified":  true,
+        "Sha256":  "03f2d717ce829cad5a322f178b52ecd71587df35a42434b25aa67ba481f5c6a9",
+        "Bytes":  1796
+    },
+    {
+        "Path":  "amd64/mullvad-split-tunnel.sys",
+        "Source":  "https://raw.githubusercontent.com/mullvad/mullvadvpn-app-binaries/123905c561566a4da4610a1e04f2380fe55c5afa/x86_64-pc-windows-msvc/split-tunnel/mullvad-split-tunnel.sys",
+        "GitBlob":  "e7c95b0bfb104f598ac41666d7b8aed08b325211",
+        "GitBlobVerified":  true,
+        "Sha256":  "b5c6d9a1c5b467dd82cb4fdb78aaa5314cb8df945088b4457d95d14c03061654",
+        "Bytes":  98408
+    },
+    {
+        "Path":  "arm64/mullvad-split-tunnel.cat",
+        "Source":  "https://raw.githubusercontent.com/mullvad/mullvadvpn-app-binaries/123905c561566a4da4610a1e04f2380fe55c5afa/aarch64-pc-windows-msvc/split-tunnel/mullvad-split-tunnel.cat",
+        "GitBlob":  "b69d0033cfbfce5d59c4ea75c2c50912944707f7",
+        "GitBlobVerified":  true,
+        "Sha256":  "ef71663bc46b6fdf731ac12ff13e303f762453c09d003625aca6dafd1813fe0c",
+        "Bytes":  12162
+    },
+    {
+        "Path":  "arm64/mullvad-split-tunnel.inf",
+        "Source":  "https://raw.githubusercontent.com/mullvad/mullvadvpn-app-binaries/123905c561566a4da4610a1e04f2380fe55c5afa/aarch64-pc-windows-msvc/split-tunnel/mullvad-split-tunnel.inf",
+        "GitBlob":  "c314c48a4dbb17caf2477148780b948d15e2c3d3",
+        "GitBlobVerified":  true,
+        "Sha256":  "5ef04193cb43a250f6173833608144bc0cd758f7fc497ea86f81cb9df5dab4fd",
+        "Bytes":  1796
+    },
+    {
+        "Path":  "arm64/mullvad-split-tunnel.sys",
+        "Source":  "https://raw.githubusercontent.com/mullvad/mullvadvpn-app-binaries/123905c561566a4da4610a1e04f2380fe55c5afa/aarch64-pc-windows-msvc/split-tunnel/mullvad-split-tunnel.sys",
+        "GitBlob":  "2bea78e376fec16d09c32ffc3e8be528881f3ad6",
+        "GitBlobVerified":  true,
+        "Sha256":  "59308fd088a27fe86bc65a6036b065eca2816838230bf86c88ab07ec3dfd6757",
+        "Bytes":  101984
+    }
+]

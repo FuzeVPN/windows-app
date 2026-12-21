@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Varma valinta. Yli kaksikymmentä vuotta koeteltu protokolla, joka on auditoitu useaan kertaan ja joka tunnetaan luotettavuudestaan.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Verkkoihin, jotka estävät WireGuardin. Valitse tämä vain, jos yhteys ei muuten onnistu: jaettu tunnelointi ei ole käytettävissä tämän protokollan kanssa.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Viimeisenä keinona verkkoihin, jotka estävät kaikki VPN:t. Hitaampi kuin muut protokollat: käytä tätä vain, jos mikään muu protokolla ei saa yhteyttä.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows valmistelee yhä AmneziaWG:n verkkokomponenttia. Odota muutama minuutti ja yritä uudelleen."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows valmistelee yhä AmneziaWG:n verkkokomponenttia. Odota muutama minuutti ja yritä uudelleen.",
+  "Applications exclues": "Poissuljetut sovellukset",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Nämä sovellukset ohittavat VPN:n ja kill switchin: niiden liikennettä ei suojata.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Myöskään niiden käynnistämiä ohjelmia, kuten linkistä avattua selainta, ei suojata.",
+  "Ajouter une application": "Lisää sovellus",
+  "Cette application ne peut pas être exclue.": "Tätä sovellusta ei voi sulkea pois.",
+  "Cette application figure déjà dans la liste.": "Tämä sovellus on jo luettelossa.",
+  "La liste est limitée à 16 applications.": "Luettelossa voi olla enintään 16 sovellusta.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Ei käytettävissä kannettavassa versiossa: asenna FuzeVPN, jotta voit sulkea sovelluksia pois.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Toinen ohjelma käyttää jo tarvittavaa ohjainta. Poista sen asennus, jotta voit sulkea sovelluksia pois.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Käynnistä Windows uudelleen, jotta voit taas sulkea sovelluksia pois.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Osa puuttuu: asenna FuzeVPN uudelleen, jotta voit sulkea sovelluksia pois.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Valittuja sovelluksia ei voitu sulkea pois: niiden liikenne kulkee VPN:n kautta."
 }

@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Varna izbira. Protokol, preizkušen že več kot dvajset let, večkrat revidiran in znan po svoji zanesljivosti.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Za omrežja, ki blokirajo WireGuard. Izberite ga le, če povezava drugače ne uspe: deljeno tuneliranje z njim ni na voljo.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Kot skrajna rešitev za omrežja, ki blokirajo vse VPN-je. Počasnejši od drugih protokolov: uporabite ga le, če se noben drug ne poveže.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows še pripravlja omrežno komponento AmneziaWG. Počakajte nekaj minut in poskusite znova."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows še pripravlja omrežno komponento AmneziaWG. Počakajte nekaj minut in poskusite znova.",
+  "Applications exclues": "Izključene aplikacije",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Te aplikacije obidejo VPN in kill switch: njihov promet ni zaščiten.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Tudi programi, ki jih zaženejo, na primer brskalnik, odprt iz povezave, niso zaščiteni.",
+  "Ajouter une application": "Dodaj aplikacijo",
+  "Cette application ne peut pas être exclue.": "Te aplikacije ni mogoče izključiti.",
+  "Cette application figure déjà dans la liste.": "Ta aplikacija je že na seznamu.",
+  "La liste est limitée à 16 applications.": "Seznam je omejen na 16 aplikacij.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Ni na voljo v prenosni različici: za izključevanje aplikacij namestite FuzeVPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Potrebni gonilnik že uporablja drug program. Za izključevanje aplikacij ga odstranite.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Za ponovno izključevanje aplikacij znova zaženite Windows.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Manjka komponenta: za izključevanje aplikacij znova namestite FuzeVPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Izbranih aplikacij ni bilo mogoče izključiti: uporabljajo VPN."
 }

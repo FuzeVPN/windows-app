@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ជម្រើសដែលទុកចិត្តបាន។ ប្រូតូកូលដែលត្រូវបានសាកល្បងអស់រយៈពេលជាងម្ភៃឆ្នាំ ធ្លាប់ឆ្លងកាត់សវនកម្មជាច្រើនដង និងល្បីថាមានភាពជឿជាក់ខ្ពស់។",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "សម្រាប់បណ្ដាញដែលរារាំង WireGuard។ ជ្រើសរើសវាតែនៅពេលដែលមិនអាចតភ្ជាប់តាមវិធីផ្សេងបានប៉ុណ្ណោះ៖ split tunneling មិនអាចប្រើបានជាមួយប្រូតូកូលនេះទេ។",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "ជាជម្រើសចុងក្រោយ សម្រាប់បណ្ដាញដែលរារាំង VPN ទាំងអស់។ យឺតជាងប្រូតូកូលផ្សេងទៀត៖ ប្រើវាតែនៅពេលដែលគ្មានប្រូតូកូលផ្សេងណាមួយអាចតភ្ជាប់បានប៉ុណ្ណោះ។",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows នៅតែកំពុងរៀបចំសមាសភាគបណ្ដាញរបស់ AmneziaWG។ សូមរង់ចាំពីរបីនាទី រួចព្យាយាមម្ដងទៀត។"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows នៅតែកំពុងរៀបចំសមាសភាគបណ្ដាញរបស់ AmneziaWG។ សូមរង់ចាំពីរបីនាទី រួចព្យាយាមម្ដងទៀត។",
+  "Applications exclues": "កម្មវិធីដែលបានដកចេញ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "កម្មវិធីទាំងនេះរំលង VPN និង kill switch៖ ចរាចររបស់វាមិនត្រូវបានការពារទេ។",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "កម្មវិធីដែលវាបើក ដូចជាកម្មវិធីរុករកដែលបើកពីតំណ ក៏មិនត្រូវបានការពារដែរ។",
+  "Ajouter une application": "បន្ថែមកម្មវិធី",
+  "Cette application ne peut pas être exclue.": "មិនអាចដកកម្មវិធីនេះចេញបានទេ។",
+  "Cette application figure déjà dans la liste.": "កម្មវិធីនេះមានក្នុងបញ្ជីរួចហើយ។",
+  "La liste est limitée à 16 applications.": "បញ្ជីត្រូវបានកំណត់ត្រឹម 16 កម្មវិធី។",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "មិនមាននៅក្នុងកំណែចល័តទេ៖ ដំឡើង FuzeVPN ដើម្បីដកកម្មវិធីចេញ។",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "កម្មវិធីផ្សេងទៀតកំពុងប្រើកម្មវិធីបញ្ជាដែលត្រូវការរួចហើយ។ លុបវាចេញ ដើម្បីដកកម្មវិធីចេញ។",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "ចាប់ផ្ដើម Windows ឡើងវិញ ដើម្បីដកកម្មវិធីចេញម្ដងទៀត។",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ខ្វះសមាសភាគ៖ ដំឡើង FuzeVPN ឡើងវិញ ដើម្បីដកកម្មវិធីចេញ។",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "មិនអាចដកកម្មវិធីដែលបានជ្រើសចេញបានទេ៖ វាឆ្លងកាត់ VPN។"
 }

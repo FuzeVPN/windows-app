@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "הבחירה הבטוחה. פרוטוקול שהוכיח את עצמו כבר יותר מעשרים שנה, שעבר ביקורות אבטחה מספר פעמים וידוע באמינותו.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "לרשתות שחוסמות את WireGuard. יש לבחור בו רק אם לא ניתן להתחבר בדרך אחרת: Split Tunneling אינו זמין בו.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "כמוצא אחרון, לרשתות שחוסמות כל VPN. איטי יותר משאר הפרוטוקולים: יש להשתמש בו רק אם אף פרוטוקול אחר לא מתחבר.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows עדיין מכין את רכיב הרשת של AmneziaWG. המתן כמה דקות ונסה שוב."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows עדיין מכין את רכיב הרשת של AmneziaWG. המתן כמה דקות ונסה שוב.",
+  "Applications exclues": "אפליקציות מוחרגות",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "האפליקציות האלה עוקפות את ה-VPN ואת מתג הניתוק: התעבורה שלהן אינה מוגנת.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "גם תוכניות שהן מפעילות, כמו דפדפן שנפתח מקישור, אינן מוגנות.",
+  "Ajouter une application": "הוספת אפליקציה",
+  "Cette application ne peut pas être exclue.": "אי אפשר להחריג את האפליקציה הזו.",
+  "Cette application figure déjà dans la liste.": "האפליקציה הזו כבר נמצאת ברשימה.",
+  "La liste est limitée à 16 applications.": "הרשימה מוגבלת ל-16 אפליקציות.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "לא זמין בגרסה הניידת: כדי להחריג אפליקציות יש להתקין את FuzeVPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "תוכנה אחרת כבר משתמשת במנהל ההתקן הדרוש. כדי להחריג אפליקציות יש להסיר אותה.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "כדי להחריג שוב אפליקציות יש להפעיל מחדש את Windows.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "חסר רכיב: כדי להחריג אפליקציות יש להתקין מחדש את FuzeVPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "לא ניתן היה להחריג את האפליקציות שנבחרו: הן עוברות דרך ה-VPN."
 }

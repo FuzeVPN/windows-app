@@ -717,6 +717,86 @@ void main() {
     expect(controller.splitTunnel.excludedRanges, isEmpty);
   });
 
+  testWidgets('exclut des applications et signale un pilote indisponible', (
+    tester,
+  ) async {
+    final controller = TestController()
+      ..locations = locations
+      ..isLoadingLocations = false
+      ..splitTunnel = SplitTunnelSettings.disabled.copyWith(enabled: true)
+      ..pickedApplications.addAll([
+        r'C:\Games\Steam\steam.exe',
+        null,
+        r'C:\Games\Steam\STEAM.EXE',
+      ]);
+    await pumpApp(tester, controller);
+    await tester.tap(find.byTooltip('Réglages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-category-privacy')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Applications exclues'), findsOneWidget);
+    expect(
+      find.text(
+        'Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé. '
+        'Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.',
+      ),
+      findsOneWidget,
+    );
+    final add = find.byKey(const ValueKey('split-tunnel-add-app'));
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(controller.splitTunnel.excludedApps.map((app) => app.path), [
+      r'C:\Games\Steam\steam.exe',
+    ]);
+    expect(controller.splitTunnel.effectiveMode, 'exclude');
+    final tile = find.byKey(
+      const ValueKey(r'split-tunnel-app-c:\games\steam\steam.exe'),
+    );
+    expect(tile, findsOneWidget);
+    expect(find.text('steam.exe'), findsOneWidget);
+
+    // Cancelling the picker changes nothing; the same file twice is refused.
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(controller.splitTunnel.excludedApps, hasLength(1));
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.text(SplitTunnelApp.duplicateError), findsOneWidget);
+    expect(controller.splitTunnel.excludedApps, hasLength(1));
+
+    final remove = find.descendant(
+      of: tile,
+      matching: find.byTooltip('Retirer'),
+    );
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(controller.splitTunnel.excludedApps, isEmpty);
+    expect(find.text(SplitTunnelApp.duplicateError), findsNothing);
+
+    // Another product holds the driver: the list stays, adding is disabled
+    // and the products to uninstall are named.
+    controller.appsAvailability = const SplitTunnelAppsAvailability(
+      SplitTunnelAppsStatus.conflict,
+      ['Mullvad VPN'],
+    );
+    await tester.tap(find.byKey(const ValueKey('settings-category-general')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-category-privacy')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('• Mullvad VPN'), findsOneWidget);
+    await tester.ensureVisible(add);
+    expect(tester.widget<OutlinedButton>(add).onPressed, isNull);
+  });
+
   testWidgets(
     'garde la déconnexion disponible pendant le blocage fail-closed',
     (tester) async {
@@ -848,6 +928,18 @@ class TestController extends AppController {
     splitTunnel = value;
     notifyListeners();
   }
+
+  SplitTunnelAppsAvailability appsAvailability =
+      const SplitTunnelAppsAvailability(SplitTunnelAppsStatus.available);
+  final List<String?> pickedApplications = [];
+
+  @override
+  Future<SplitTunnelAppsAvailability> splitTunnelAppsAvailability() async =>
+      appsAvailability;
+
+  @override
+  Future<String?> pickSplitTunnelApplication({required String title}) async =>
+      pickedApplications.removeAt(0);
 
   TrafficStatistics? traffic;
   int trafficReads = 0;

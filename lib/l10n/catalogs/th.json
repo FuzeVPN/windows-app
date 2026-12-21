@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ตัวเลือกที่วางใจได้ โปรโตคอลที่ผ่านการพิสูจน์มานานกว่ายี่สิบปี ผ่านการตรวจสอบหลายครั้ง และขึ้นชื่อเรื่องความน่าเชื่อถือ",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "สำหรับเครือข่ายที่บล็อก WireGuard เลือกใช้เฉพาะเมื่อเชื่อมต่อด้วยวิธีอื่นไม่สำเร็จ โปรโตคอลนี้ไม่รองรับ Split Tunneling",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "ใช้เป็นทางเลือกสุดท้าย สำหรับเครือข่ายที่บล็อก VPN ทั้งหมด ช้ากว่าโปรโตคอลอื่น ใช้เฉพาะเมื่อไม่มีโปรโตคอลอื่นเชื่อมต่อได้",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ยังคงเตรียมส่วนประกอบเครือข่ายของ AmneziaWG อยู่ โปรดรอสักครู่แล้วลองอีกครั้ง"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ยังคงเตรียมส่วนประกอบเครือข่ายของ AmneziaWG อยู่ โปรดรอสักครู่แล้วลองอีกครั้ง",
+  "Applications exclues": "แอปที่ยกเว้น",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "แอปเหล่านี้ข้าม VPN และ kill switch: ทราฟฟิกของแอปเหล่านี้ไม่ได้รับการปกป้อง",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "โปรแกรมที่แอปเหล่านี้เปิด เช่น เบราว์เซอร์ที่เปิดจากลิงก์ ก็ไม่ได้รับการปกป้องเช่นกัน",
+  "Ajouter une application": "เพิ่มแอป",
+  "Cette application ne peut pas être exclue.": "ไม่สามารถยกเว้นแอปนี้ได้",
+  "Cette application figure déjà dans la liste.": "แอปนี้มีอยู่ในรายการแล้ว",
+  "La liste est limitée à 16 applications.": "รายการจำกัดไว้ที่ 16 แอป",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "ไม่พร้อมใช้งานในเวอร์ชันพกพา: ติดตั้ง FuzeVPN เพื่อยกเว้นแอป",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "มีโปรแกรมอื่นใช้ไดรเวอร์ที่จำเป็นอยู่แล้ว ถอนการติดตั้งโปรแกรมนั้นเพื่อยกเว้นแอป",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "เริ่ม Windows ใหม่เพื่อยกเว้นแอปอีกครั้ง",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ไม่มีคอมโพเนนต์: ติดตั้ง FuzeVPN ใหม่เพื่อยกเว้นแอป",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ไม่สามารถยกเว้นแอปที่เลือกได้: แอปเหล่านั้นใช้ VPN"
 }

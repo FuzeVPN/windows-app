@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ډاډمن انتخاب. یو پروتوکول چې له شلو کلونو زیات وخت راهیسې ازمول شوی، څو ځله پلټل شوی او د خپل باوري والي له امله پېژندل شوی دی.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "د هغو شبکو لپاره چې WireGuard بندوي. یوازې هغه وخت یې وټاکئ چې اتصال په بله لاره ناکام شي: په دې کې split tunneling شتون نه لري.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "د وروستۍ چارې په توګه، د هغو شبکو لپاره چې ټول VPNونه بندوي. له نورو پروتوکولونو ورو دی: یوازې هغه وخت یې وکاروئ چې بل هېڅ پروتوکول وصل نه شي.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows لا هم د AmneziaWG د شبکې برخه چمتو کوي. څو دقیقې انتظار وکړئ، بیا یې بیا هڅه وکړئ."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows لا هم د AmneziaWG د شبکې برخه چمتو کوي. څو دقیقې انتظار وکړئ، بیا یې بیا هڅه وکړئ.",
+  "Applications exclues": "مستثنا شوي اپلیکېشنونه",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "دا اپلیکېشنونه VPN او kill switch ته شا کوي: د دوی ټرافیک نه دی خوندي.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "هغه پروګرامونه چې دوی یې پیلوي، لکه له لینک څخه پرانیستل شوی براوزر، هم خوندي نه دي.",
+  "Ajouter une application": "اپلیکېشن ورزیات کړئ",
+  "Cette application ne peut pas être exclue.": "دا اپلیکېشن نشي مستثنا کېدای.",
+  "Cette application figure déjà dans la liste.": "دا اپلیکېشن له مخکې په لېست کې شته.",
+  "La liste est limitée à 16 applications.": "لېست تر 16 اپلیکېشنونو پورې محدود دی.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "په پورټبل نسخه کې نشته: د اپلیکېشنونو د مستثنا کولو لپاره FuzeVPN نصب کړئ.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "بل پروګرام له مخکې اړین ډرایور کاروي. د اپلیکېشنونو د مستثنا کولو لپاره هغه لرې کړئ.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "د اپلیکېشنونو د بیا مستثنا کولو لپاره Windows بیا پیل کړئ.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "یوه برخه نشته: د اپلیکېشنونو د مستثنا کولو لپاره FuzeVPN بیا نصب کړئ.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ټاکل شوي اپلیکېشنونه مستثنا نشول: هغوی د VPN له لارې تېرېږي."
 }

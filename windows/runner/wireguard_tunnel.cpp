@@ -12,6 +12,7 @@
 #include "wireguard_runtime_state.h"
 #include "split_tunnel_arguments.h"
 #include "split_tunnel_domains.h"
+#include "split_tunnel_resolve.h"
 #include "traffic_statistics.h"
 #include "wireguard_endpoint.h"
 #include "wireguard_address_validation.h"
@@ -2122,7 +2123,10 @@ bool DecodeProtectionOptions(const flutter::EncodableMap& arguments,
   protection->dns_protection = BoolArgument(arguments, "dnsProtection", true);
   protection->web_rtc_protection = BoolArgument(arguments, "webRtcProtection", true);
   protection->ipv4_only = BoolArgument(arguments, "ipv4Only", false);
-  return fuzevpn::DecodeSplitTunnelArguments(arguments, &protection->split);
+  // Excluded applications are resolved here, in the service, outside every
+  // policy lock: the driver matches device paths.
+  return fuzevpn::DecodeSplitTunnelArguments(arguments, &protection->split) &&
+         fuzevpn::ResolveSplitTunnelApps(&protection->split);
 }
 
 bool DecodeConfiguration(const flutter::EncodableValue& argument,
@@ -2747,18 +2751,8 @@ void HandleWireGuardPrivilegedCall(
       const auto unrouted = fuzevpn::SplitTunnelUnroutedPrefixes(
           fuzevpn::WireGuardRoutes(configuration.allowed_ips, false),
           configuration.protection.split);
-      if (unrouted.empty()) {
-        result->Success();
-      } else {
-        flutter::EncodableList ranges;
-        for (const auto& prefix : unrouted)
-          ranges.emplace_back(fuzevpn::FormatIpPrefix(prefix));
-        result->Success(flutter::EncodableValue(flutter::EncodableMap{
-            {flutter::EncodableValue("code"),
-             flutter::EncodableValue(std::string(fuzevpn::kSplitTunnelUnroutedRangesCode))},
-            {flutter::EncodableValue("splitTunnelUnroutedRanges"),
-             flutter::EncodableValue(std::move(ranges))}}));
-      }
+      result->Success(fuzevpn::SplitTunnelConnectReply(
+          unrouted, !configuration.protection.split.apps.empty() && AreSplitTunnelAppsUnavailable()));
     } else {
       ReportConnectFailure(result, failure, storage_failure);
     }

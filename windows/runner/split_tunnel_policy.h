@@ -394,10 +394,25 @@ struct SplitTunnelPolicy {
   // (split_tunnel_domains.h); never part of the static engine routes.
   std::vector<std::string> domains;
   bool allow_lan = false;
+  // Excluded applications (exclusion mode only): the paths the UI listed,
+  // validated and sorted by DecodeSplitTunnelApps (split_tunnel_apps.h).
+  // They make the policy active, so that the engines leave the default
+  // route outside the tunnel (no /0 for WireGuard, no block-local for
+  // OpenVPN) and the driver's exceptions are not overridden. Runtime only:
+  // never persisted with the protection intent.
+  std::vector<std::wstring> apps;
+  // The driver's form of `apps` (NT device paths), resolved by the service
+  // when it decodes a request; an unresolvable path is left out. Derived
+  // from `apps`, hence not compared.
+  std::vector<std::wstring> app_devices;
+  // Some of `apps` could not be resolved (absent, on a network share, a
+  // link to a forbidden executable, or a stalled volume): they stay in the
+  // tunnel and the connect reply says so. Derived as well.
+  bool apps_incomplete = false;
 
   bool active() const {
     if (mode == SplitTunnelMode::exclude)
-      return !prefixes.empty() || !domains.empty() || allow_lan;
+      return !prefixes.empty() || !domains.empty() || allow_lan || !apps.empty();
     if (mode == SplitTunnelMode::include) return !prefixes.empty() || !domains.empty();
     return false;
   }
@@ -406,7 +421,8 @@ struct SplitTunnelPolicy {
 inline bool SameSplitTunnelPolicy(const SplitTunnelPolicy& left,
                                   const SplitTunnelPolicy& right) {
   if (left.mode != right.mode || left.allow_lan != right.allow_lan ||
-      left.prefixes.size() != right.prefixes.size() || left.domains != right.domains)
+      left.prefixes.size() != right.prefixes.size() || left.domains != right.domains ||
+      left.apps != right.apps)
     return false;
   for (std::size_t index = 0; index < left.prefixes.size(); ++index)
     if (!SameIpPrefix(left.prefixes[index], right.prefixes[index])) return false;
@@ -416,10 +432,13 @@ inline bool SameSplitTunnelPolicy(const SplitTunnelPolicy& left,
 // Validates the UI's request at the privileged boundary. An inert request
 // (no range or domain, or local network outside exclusion mode) normalizes
 // to off.
+// `apps` were validated by DecodeSplitTunnelApps; they are kept in
+// exclusion mode only, and an inclusion that lists any is refused.
 inline bool DecodeSplitTunnelPolicy(std::string_view mode,
                                     const std::vector<std::string>& ranges,
                                     const std::vector<std::string>& domains,
-                                    bool allow_lan, SplitTunnelPolicy* policy) {
+                                    bool allow_lan, std::vector<std::wstring> apps,
+                                    SplitTunnelPolicy* policy) {
   if (!policy || ranges.size() > kMaxSplitTunnelPrefixes ||
       domains.size() > kMaxSplitTunnelDomains) return false;
   SplitTunnelPolicy result;
@@ -427,6 +446,8 @@ inline bool DecodeSplitTunnelPolicy(std::string_view mode,
   else if (mode == "exclude") result.mode = SplitTunnelMode::exclude;
   else if (mode == "include") result.mode = SplitTunnelMode::include;
   else return false;
+  if (result.mode == SplitTunnelMode::include && !apps.empty()) return false;
+  if (result.mode == SplitTunnelMode::exclude) result.apps = std::move(apps);
   std::vector<IpPrefix> prefixes;
   for (const auto& text : ranges) {
     IpPrefix prefix;
@@ -447,8 +468,15 @@ inline bool DecodeSplitTunnelPolicy(std::string_view mode,
 
 inline bool DecodeSplitTunnelPolicy(std::string_view mode,
                                     const std::vector<std::string>& ranges,
+                                    const std::vector<std::string>& domains,
                                     bool allow_lan, SplitTunnelPolicy* policy) {
-  return DecodeSplitTunnelPolicy(mode, ranges, {}, allow_lan, policy);
+  return DecodeSplitTunnelPolicy(mode, ranges, domains, allow_lan, {}, policy);
+}
+
+inline bool DecodeSplitTunnelPolicy(std::string_view mode,
+                                    const std::vector<std::string>& ranges,
+                                    bool allow_lan, SplitTunnelPolicy* policy) {
+  return DecodeSplitTunnelPolicy(mode, ranges, {}, allow_lan, {}, policy);
 }
 
 // Host prefixes (/32 or /128) for literal addresses; anything else is skipped.

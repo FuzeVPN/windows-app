@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Varianta sigură. Un protocol verificat de peste douăzeci de ani, auditat în repetate rânduri și recunoscut pentru fiabilitatea sa.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Pentru rețelele care blochează WireGuard. Alegeți-l doar dacă altfel conexiunea nu reușește: split tunneling nu este disponibil cu acest protocol.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Ca ultimă soluție, pentru rețelele care blochează toate VPN-urile. Mai lent decât celelalte protocoale: folosiți-l doar dacă niciun altul nu se conectează.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows încă pregătește componenta de rețea AmneziaWG. Așteaptă câteva minute, apoi încearcă din nou."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows încă pregătește componenta de rețea AmneziaWG. Așteaptă câteva minute, apoi încearcă din nou.",
+  "Applications exclues": "Aplicații excluse",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Aceste aplicații ocolesc VPN-ul și kill switch-ul: traficul lor nu este protejat.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Nici programele pe care le pornesc, de exemplu un browser deschis dintr-un link, nu sunt protejate.",
+  "Ajouter une application": "Adăugați o aplicație",
+  "Cette application ne peut pas être exclue.": "Această aplicație nu poate fi exclusă.",
+  "Cette application figure déjà dans la liste.": "Această aplicație este deja în listă.",
+  "La liste est limitée à 16 applications.": "Lista este limitată la 16 aplicații.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Indisponibil în versiunea portabilă: instalați FuzeVPN pentru a exclude aplicații.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Un alt program folosește deja driverul necesar. Dezinstalați-l pentru a exclude aplicații.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Reporniți Windows pentru a exclude din nou aplicații.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Componentă lipsă: reinstalați FuzeVPN pentru a exclude aplicații.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Aplicațiile selectate nu au putut fi excluse: trec prin VPN."
 }

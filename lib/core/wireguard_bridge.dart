@@ -150,6 +150,11 @@ class WireGuardBridge {
   /// outside the tunnel. Empty otherwise.
   List<String> unroutedSplitTunnelRanges = const [];
 
+  /// The last successful connect lists excluded applications the service
+  /// could not exclude (split tunnel driver unavailable): they use the
+  /// tunnel, or stay blocked by the kill switch.
+  bool splitTunnelAppsUnavailable = false;
+
   Map<String, Object> _activation(DeviceConfiguration configuration) => {
     'deviceId': configuration.deviceId,
     'address': configuration.address,
@@ -168,11 +173,13 @@ class WireGuardBridge {
 
   Future<void> connect(DeviceConfiguration configuration) async {
     unroutedSplitTunnelRanges = const [];
+    splitTunnelAppsUnavailable = false;
     final result = await _channel.invokeMethod<Object?>(
       'connect',
       _activation(configuration),
     );
     unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
+    splitTunnelAppsUnavailable = splitTunnelAppsUnavailableFromReply(result);
   }
 
   Future<void> connectStealth(
@@ -182,6 +189,7 @@ class WireGuardBridge {
     required Map<String, Object> attempt,
   }) async {
     unroutedSplitTunnelRanges = const [];
+    splitTunnelAppsUnavailable = false;
     final result = await _channel.invokeMethod<Object?>('connectStealth', {
       ..._activation(configuration),
       'accountId': accountId,
@@ -189,6 +197,7 @@ class WireGuardBridge {
       'stealth': attempt,
     });
     unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
+    splitTunnelAppsUnavailable = splitTunnelAppsUnavailableFromReply(result);
   }
 
   Future<void> connectAmneziaWg(

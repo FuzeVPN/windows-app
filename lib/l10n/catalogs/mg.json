@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Safidy azo antoka. Protocole voazaha toetra nandritra ny roapolo taona mahery, voamarina imbetsaka ary malaza noho ny fahatokiana azy.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Ho an'ny tambajotra misakana ny WireGuard. Safidio ihany izy raha tsy mety ny fifandraisana amin'ny fomba hafa: tsy azo ampiasaina aminy ny split tunneling.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Vahaolana farany, ho an'ny tambajotra misakana ny VPN rehetra. Miadana kokoa noho ireo protocole hafa: ampiasao ihany raha tsy misy protocole hafa mahavita mifandray.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Mbola manomana ny singa tambajotran’ny AmneziaWG i Windows. Andraso minitra vitsivitsy, dia andramo indray."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Mbola manomana ny singa tambajotran’ny AmneziaWG i Windows. Andraso minitra vitsivitsy, dia andramo indray.",
+  "Applications exclues": "Rindranasa navoaka amin’ny VPN",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Mandingana ny VPN sy ny kill switch ireo rindranasa ireo: tsy voaaro ny fifamoivoizany.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Tsy voaaro koa ireo fandaharana alefany, toy ny mpitety tranonkala nosokafana avy amin’ny rohy.",
+  "Ajouter une application": "Hanampy rindranasa",
+  "Cette application ne peut pas être exclue.": "Tsy azo avoaka amin’ny VPN ity rindranasa ity.",
+  "Cette application figure déjà dans la liste.": "Efa ao amin’ny lisitra ity rindranasa ity.",
+  "La liste est limitée à 16 applications.": "Rindranasa 16 ihany no azo atao ao amin’ny lisitra.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Tsy misy amin’ny kinova azo entina: apetraho i FuzeVPN raha hamoaka rindranasa amin’ny VPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Misy rindrankajy hafa efa mampiasa ny mpamily ilaina. Esory izy raha hamoaka rindranasa amin’ny VPN.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Avereno alefa ny Windows raha hamoaka rindranasa amin’ny VPN indray.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Misy singa tsy ao: apetraho indray i FuzeVPN raha hamoaka rindranasa amin’ny VPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Tsy afaka navoaka tamin’ny VPN ireo rindranasa nofidiana: mandalo amin’ny VPN izy ireo."
 }

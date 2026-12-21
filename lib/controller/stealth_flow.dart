@@ -456,7 +456,10 @@ extension StealthFlow on AppController {
       if (!_acceptConnectionOperation(operationId)) return false;
       if (_markNativeConnected(VpnProtocol.stealth, operationId: operationId)) {
         realDeviceLocation = cache.location;
-        _noteUnroutedSplitTunnelRanges(_wireguard.unroutedSplitTunnelRanges);
+        _noteUnroutedSplitTunnelRanges(
+          _wireguard.unroutedSplitTunnelRanges,
+          appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
+        );
       }
       return true;
     }

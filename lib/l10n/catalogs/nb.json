@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Det trygge valget. En velprøvd protokoll med over tjue år på baken, revidert flere ganger og kjent for å være pålitelig.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "For nettverk som blokkerer WireGuard. Velg denne bare hvis tilkoblingen ellers mislykkes: delt tunnelering er ikke tilgjengelig med denne protokollen.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Som en siste utvei, for nettverk som blokkerer alle VPN-er. Tregere enn de andre protokollene: bruk den bare hvis ingen av de andre klarer å koble til.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows klargjør fortsatt nettverkskomponenten til AmneziaWG. Vent noen minutter, og prøv igjen."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows klargjør fortsatt nettverkskomponenten til AmneziaWG. Vent noen minutter, og prøv igjen.",
+  "Applications exclues": "Utelatte apper",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Disse appene går utenom VPN og kill switch: trafikken deres er ikke beskyttet.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Programmer de starter, for eksempel en nettleser åpnet fra en lenke, er heller ikke beskyttet.",
+  "Ajouter une application": "Legg til en app",
+  "Cette application ne peut pas être exclue.": "Denne appen kan ikke utelates.",
+  "Cette application figure déjà dans la liste.": "Denne appen finnes allerede i listen.",
+  "La liste est limitée à 16 applications.": "Listen er begrenset til 16 apper.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Ikke tilgjengelig i den bærbare versjonen: installer FuzeVPN for å utelate apper.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Et annet program bruker allerede den nødvendige driveren. Avinstaller det for å utelate apper.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Start Windows på nytt for å utelate apper igjen.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Manglende komponent: installer FuzeVPN på nytt for å utelate apper.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "De valgte appene kunne ikke utelates: de går gjennom VPN."
 }

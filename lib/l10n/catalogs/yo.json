@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Àṣàyàn tó dájú. Ìlànà tí a ti dánwò fún ohun tó ju ogún ọdún lọ, tí a ti ṣàyẹ̀wò rẹ̀ ní ìgbà mélòó kan, tí a sì mọ̀ sí èyí tó ṣeé gbẹ́kẹ̀lé.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Fún àwọn nẹ́tíwọ́ọ̀kì tó ń dí WireGuard. Ẹ yàn án kìkì tí ìsopọ̀ kò bá ṣeé ṣe lọ́nà mìíràn: split tunneling kò ṣeé lò lórí rẹ̀.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Gẹ́gẹ́ bí ọ̀nà ìkẹyìn, fún àwọn nẹ́tíwọ́ọ̀kì tó ń dí gbogbo VPN. Ó lọ́ra ju àwọn ìlànà mìíràn lọ: ẹ lò ó kìkì tí kò bá sí ìlànà mìíràn tó lè sopọ̀.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ṣì ń pèsè apá nẹ́tíwọ́ọ̀kì AmneziaWG. Dúró fún ìṣẹ́jú díẹ̀, lẹ́yìn náà gbìyànjú lẹ́ẹ̀kan sí i."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ṣì ń pèsè apá nẹ́tíwọ́ọ̀kì AmneziaWG. Dúró fún ìṣẹ́jú díẹ̀, lẹ́yìn náà gbìyànjú lẹ́ẹ̀kan sí i.",
+  "Applications exclues": "Àwọn áàpù tí a yọ kúrò nínú VPN",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Àwọn áàpù wọ̀nyí ń kọjá VPN àti kill switch: a kò dáàbò bo ìrìnnà wọn.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Àwọn ètò tí wọ́n bá ṣí, bíi aṣàwákiri tí a ṣí láti inú ìjápọ̀, kò ní ààbò bákan náà.",
+  "Ajouter une application": "Ṣàfikún áàpù",
+  "Cette application ne peut pas être exclue.": "A kò lè yọ áàpù yìí kúrò nínú VPN.",
+  "Cette application figure déjà dans la liste.": "Áàpù yìí ti wà nínú àtòkọ tẹ́lẹ̀.",
+  "La liste est limitée à 16 applications.": "Àtòkọ náà kò lè ju áàpù 16 lọ.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Kò sí nínú ẹ̀dà amúlòkà: fi FuzeVPN sórí kọ̀ǹpútà láti yọ àwọn áàpù kúrò nínú VPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Ètò mìíràn ti ń lo awakọ̀ tí a nílò. Yọ ọ́ kúrò lórí kọ̀ǹpútà láti yọ àwọn áàpù kúrò nínú VPN.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Tún Windows bẹ̀rẹ̀ láti tún yọ àwọn áàpù kúrò nínú VPN.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Apá kan kò sí: tún fi FuzeVPN sórí kọ̀ǹpútà láti yọ àwọn áàpù kúrò nínú VPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "A kò lè yọ àwọn áàpù tí o yàn kúrò nínú VPN: wọ́n ń gba VPN kọjá."
 }

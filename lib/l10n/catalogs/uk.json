@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Надійна класика. Протокол, перевірений понад двадцятьма роками використання, який неодноразово проходив аудит і відомий своєю надійністю.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Для мереж, які блокують WireGuard. Обирайте його, лише якщо інакше з’єднатися не вдається: роздільне тунелювання з ним недоступне.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "В крайньому разі — для мереж, які блокують усі VPN. Повільніший за інші протоколи: використовуйте його, лише якщо жоден інший не підключається.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ще готує мережевий компонент AmneziaWG. Зачекайте кілька хвилин і спробуйте знову."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ще готує мережевий компонент AmneziaWG. Зачекайте кілька хвилин і спробуйте знову.",
+  "Applications exclues": "Виключені застосунки",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Ці застосунки обходять VPN і аварійний вимикач: їхній трафік не захищений.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Запущені ними програми, наприклад браузер, відкритий за посиланням, теж не захищені.",
+  "Ajouter une application": "Додати застосунок",
+  "Cette application ne peut pas être exclue.": "Цей застосунок не можна виключити.",
+  "Cette application figure déjà dans la liste.": "Цей застосунок уже є у списку.",
+  "La liste est limitée à 16 applications.": "Список обмежено 16 застосунками.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Недоступно в портативній версії: установіть FuzeVPN, щоб виключати застосунки.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Інша програма вже використовує потрібний драйвер. Видаліть її, щоб виключати застосунки.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Перезапустіть Windows, щоб знову виключати застосунки.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Бракує компонента: перевстановіть FuzeVPN, щоб виключати застосунки.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Не вдалося виключити вибрані застосунки: вони працюють через VPN."
 }

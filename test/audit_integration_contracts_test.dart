@@ -157,6 +157,24 @@ void main() {
       );
       expect(openVpn.unroutedSplitTunnelRanges, ['fd00::/8']);
     });
+
+    test('both engines keep the excluded-apps notice of their last '
+        'connect', () async {
+      messenger.setMockMethodCallHandler(
+        wireGuardChannel,
+        (call) async => {'splitTunnelAppsUnavailable': true},
+      );
+      final wireGuard = WireGuardBridge();
+      await wireGuard.connect(DeviceConfiguration.fromJson(_wireGuard()));
+      expect(wireGuard.splitTunnelAppsUnavailable, isTrue);
+      expect(wireGuard.unroutedSplitTunnelRanges, isEmpty);
+      messenger.setMockMethodCallHandler(
+        wireGuardChannel,
+        (call) async => null,
+      );
+      await wireGuard.connect(DeviceConfiguration.fromJson(_wireGuard()));
+      expect(wireGuard.splitTunnelAppsUnavailable, isFalse);
+    });
   });
 
   test('L-Cancel is answered by both native channels', () async {

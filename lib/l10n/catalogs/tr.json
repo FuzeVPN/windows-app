@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Güvenilir tercih. Yirmi yılı aşkın süredir kendini kanıtlamış, birçok kez denetlenmiş ve güvenilirliğiyle tanınan bir protokol.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard'ı engelleyen ağlar için. Yalnızca başka türlü bağlantı kurulamıyorsa seçin: bu protokolde split tunneling kullanılamaz.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Son çare olarak, tüm VPN'leri engelleyen ağlar için. Diğer protokollerden daha yavaştır: yalnızca başka hiçbir protokol bağlanamıyorsa kullanın.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows, AmneziaWG ağ bileşenini hâlâ hazırlıyor. Birkaç dakika bekleyip yeniden deneyin."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows, AmneziaWG ağ bileşenini hâlâ hazırlıyor. Birkaç dakika bekleyip yeniden deneyin.",
+  "Applications exclues": "Hariç tutulan uygulamalar",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Bu uygulamalar VPN’i ve kill switch’i atlar: trafikleri korunmaz.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Başlattıkları programlar da korunmaz; örneğin bir bağlantıdan açılan tarayıcı.",
+  "Ajouter une application": "Uygulama ekle",
+  "Cette application ne peut pas être exclue.": "Bu uygulama hariç tutulamaz.",
+  "Cette application figure déjà dans la liste.": "Bu uygulama zaten listede.",
+  "La liste est limitée à 16 applications.": "Liste 16 uygulamayla sınırlıdır.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Taşınabilir sürümde kullanılamaz: uygulamaları hariç tutmak için FuzeVPN’i yükleyin.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Gerekli sürücüyü başka bir program zaten kullanıyor. Uygulamaları hariç tutmak için onu kaldırın.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Uygulamaları yeniden hariç tutmak için Windows’u yeniden başlatın.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Eksik bileşen: uygulamaları hariç tutmak için FuzeVPN’i yeniden yükleyin.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Seçilen uygulamalar hariç tutulamadı: VPN üzerinden geçiyorlar."
 }

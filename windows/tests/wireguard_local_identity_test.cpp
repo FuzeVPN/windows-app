@@ -190,6 +190,14 @@ namespace fuzevpn {
 bool AttachSplitTunnelDomains(const SplitTunnelDomainSession&) { return false; }
 void DetachSplitTunnelDomains(NetworkProtectionOwner) {}
 bool StopSplitTunnelDomains(NetworkProtectionOwner) { return true; }
+std::vector<std::wstring> ResolveSplitTunnelAppDevices(const std::vector<std::wstring>& apps, std::size_t* resolved) {
+  if (resolved) *resolved = apps.size();
+  return apps;
+}
+bool ResolveSplitTunnelApps(SplitTunnelPolicy* policy) {
+  policy->app_devices = policy->apps;
+  return true;
+}
 }  // namespace fuzevpn
 
 #define OpenSCManagerW IdentityOpenSCManagerW
@@ -303,6 +311,7 @@ bool ConfirmAmneziaWgNetworkProtection(std::uint64_t) {
 bool IsAmneziaWgNetworkProtection() { return !fixture::amneziawg_protection_owner.empty(); }
 bool IsStealthNetworkProtection() { return false; }
 bool IsRetainedNetworkProtectionUnowned() { return false; }
+bool AreSplitTunnelAppsUnavailable() { return false; }
 PersistedNetworkProtection ReadPersistedNetworkProtection(NetworkProtectionOwner*, bool*, std::string* user) {
   if (!IsAmneziaWgNetworkProtection()) return PersistedNetworkProtection::absent;
   if (user) *user = fixture::amneziawg_protection_owner;

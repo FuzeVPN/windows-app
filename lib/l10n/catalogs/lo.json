@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ທາງເລືອກທີ່ໝັ້ນໃຈໄດ້. ໂປໂຕຄອນທີ່ຜ່ານການພິສູດມາຫຼາຍກວ່າຊາວປີ, ໄດ້ຮັບການກວດສອບຫຼາຍຄັ້ງ ແລະ ເປັນທີ່ຍອມຮັບໃນດ້ານຄວາມໜ້າເຊື່ອຖື.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "ສຳລັບເຄືອຂ່າຍທີ່ປິດກັ້ນ WireGuard. ເລືອກໃຊ້ສະເພາະເມື່ອບໍ່ສາມາດເຊື່ອມຕໍ່ດ້ວຍວິທີອື່ນໄດ້ເທົ່ານັ້ນ: ໂປໂຕຄອນນີ້ບໍ່ຮອງຮັບ split tunneling.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "ທາງເລືອກສຸດທ້າຍ ສຳລັບເຄືອຂ່າຍທີ່ປິດກັ້ນ VPN ທັງໝົດ. ຊ້າກວ່າໂປໂຕຄອນອື່ນໆ: ໃຊ້ສະເພາະເມື່ອບໍ່ມີໂປໂຕຄອນອື່ນໃດເຊື່ອມຕໍ່ໄດ້ເທົ່ານັ້ນ.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ຍັງກຳລັງກະກຽມອົງປະກອບເຄືອຂ່າຍຂອງ AmneziaWG. ກະລຸນາລໍຖ້າສອງສາມນາທີ ແລ້ວລອງໃໝ່."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ຍັງກຳລັງກະກຽມອົງປະກອບເຄືອຂ່າຍຂອງ AmneziaWG. ກະລຸນາລໍຖ້າສອງສາມນາທີ ແລ້ວລອງໃໝ່.",
+  "Applications exclues": "ແອັບທີ່ຍົກເວັ້ນ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ແອັບເຫຼົ່ານີ້ຂ້າມ VPN ແລະ ສະວິດຕັດການເຊື່ອມຕໍ່: ທຣາບຟິກຂອງພວກມັນບໍ່ໄດ້ຮັບການປ້ອງກັນ.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "ໂປຣແກຣມທີ່ພວກມັນເປີດ ເຊັ່ນ ບຣາວເຊີທີ່ເປີດຈາກລິ້ງ ກໍບໍ່ໄດ້ຮັບການປ້ອງກັນເຊັ່ນກັນ.",
+  "Ajouter une application": "ເພີ່ມແອັບ",
+  "Cette application ne peut pas être exclue.": "ບໍ່ສາມາດຍົກເວັ້ນແອັບນີ້ໄດ້.",
+  "Cette application figure déjà dans la liste.": "ແອັບນີ້ມີຢູ່ໃນລາຍການແລ້ວ.",
+  "La liste est limitée à 16 applications.": "ລາຍການຈຳກັດໄວ້ທີ່ 16 ແອັບ.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "ບໍ່ມີໃນລຸ້ນພົກພາ: ຕິດຕັ້ງ FuzeVPN ເພື່ອຍົກເວັ້ນແອັບ.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "ມີໂປຣແກຣມອື່ນໃຊ້ໄດຣເວີທີ່ຈຳເປັນຢູ່ແລ້ວ. ຖອນການຕິດຕັ້ງມັນເພື່ອຍົກເວັ້ນແອັບ.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "ຣີສະຕາດ Windows ເພື່ອຍົກເວັ້ນແອັບອີກຄັ້ງ.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ຂາດອົງປະກອບ: ຕິດຕັ້ງ FuzeVPN ຄືນໃໝ່ເພື່ອຍົກເວັ້ນແອັບ.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ບໍ່ສາມາດຍົກເວັ້ນແອັບທີ່ເລືອກໄດ້: ພວກມັນຜ່ານ VPN."
 }

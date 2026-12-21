@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Amintaccen zaɓi. Protocol da aka gwada sama da shekaru ashirin, an bincika shi sau da dama, kuma an san shi da amincinsa.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Don hanyoyin sadarwa da ke toshe WireGuard. Ku zaɓe shi kawai idan ba za ku iya haɗawa ta wata hanya ba: babu split tunneling a cikinsa.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "A matsayin mafita ta ƙarshe, don hanyoyin sadarwa da ke toshe dukkan VPN. Ya fi sauran protocol jinkiri: ku yi amfani da shi kawai idan babu wani protocol da ya iya haɗawa.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows na ci gaba da shirya sashen hanyar sadarwa na AmneziaWG. Jira mintuna kaɗan, sannan ka sake gwadawa."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows na ci gaba da shirya sashen hanyar sadarwa na AmneziaWG. Jira mintuna kaɗan, sannan ka sake gwadawa.",
+  "Applications exclues": "Manhajojin da aka keɓe",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Waɗannan manhajoji suna ketare VPN da kill switch: ba a kare zirga-zirgarsu ba.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Shirye-shiryen da suke buɗewa, kamar burauzar da aka buɗe daga hanyar haɗi, su ma ba a kare su ba.",
+  "Ajouter une application": "Ƙara manhaja",
+  "Cette application ne peut pas être exclue.": "Ba za a iya keɓe wannan manhaja ba.",
+  "Cette application figure déjà dans la liste.": "Wannan manhaja tana cikin jerin tuni.",
+  "La liste est limitée à 16 applications.": "Jerin yana da iyakar manhajoji 16.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Babu shi a sigar da ake iya ɗauka: shigar da FuzeVPN don keɓe manhajoji.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Wata manhaja tana amfani da direban da ake buƙata tuni. Cire ta don keɓe manhajoji.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Sake kunna Windows don sake keɓe manhajoji.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Akwai ɓangaren da ya ɓace: sake shigar da FuzeVPN don keɓe manhajoji.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Ba a iya keɓe manhajojin da aka zaɓa ba: suna bi ta VPN."
 }

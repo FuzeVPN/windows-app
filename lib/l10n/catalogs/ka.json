@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "სანდო არჩევანი. ოც წელზე მეტი ხნის განმავლობაში გამოცდილი პროტოკოლი, რომელმაც არაერთი აუდიტი გაიარა და საიმედოობით არის ცნობილი.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "ქსელებისთვის, რომლებიც WireGuard-ს ბლოკავს. აირჩიეთ მხოლოდ მაშინ, თუ სხვა გზით დაკავშირება ვერ ხერხდება: ამ პროტოკოლთან split tunneling ხელმისაწვდომი არ არის.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "უკიდურეს შემთხვევაში, ქსელებისთვის, რომლებიც ყველა VPN-ს ბლოკავს. სხვა პროტოკოლებზე ნელია: გამოიყენეთ მხოლოდ მაშინ, თუ სხვა ვერცერთი პროტოკოლით დაკავშირება ვერ ხერხდება.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ჯერ კიდევ ამზადებს AmneziaWG-ის ქსელის კომპონენტს. დაელოდეთ რამდენიმე წუთს და სცადეთ ხელახლა."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ჯერ კიდევ ამზადებს AmneziaWG-ის ქსელის კომპონენტს. დაელოდეთ რამდენიმე წუთს და სცადეთ ხელახლა.",
+  "Applications exclues": "გამორიცხული აპები",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ეს აპები გვერდს უვლის VPN-ს და kill switch-ს: მათი ტრაფიკი დაცული არ არის.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "მათ მიერ გაშვებული პროგრამებიც, მაგალითად ბმულიდან გახსნილი ბრაუზერი, დაცული არ არის.",
+  "Ajouter une application": "აპის დამატება",
+  "Cette application ne peut pas être exclue.": "ამ აპის გამორიცხვა შეუძლებელია.",
+  "Cette application figure déjà dans la liste.": "ეს აპი უკვე არის სიაში.",
+  "La liste est limitée à 16 applications.": "სია შეზღუდულია 16 აპით.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "მიუწვდომელია პორტატულ ვერსიაში: აპების გამოსარიცხად დააინსტალირეთ FuzeVPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "საჭირო დრაივერს უკვე იყენებს სხვა პროგრამა. აპების გამოსარიცხად წაშალეთ ის.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "აპების ხელახლა გამოსარიცხად გადატვირთეთ Windows.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "აკლია კომპონენტი: აპების გამოსარიცხად ხელახლა დააინსტალირეთ FuzeVPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "არჩეული აპების გამორიცხვა ვერ მოხერხდა: ისინი VPN-ით გადის."
 }

@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Lựa chọn an toàn. Giao thức đã được kiểm chứng qua hơn hai mươi năm, nhiều lần được kiểm định bảo mật và được đánh giá cao về độ tin cậy.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Dành cho mạng chặn WireGuard. Chỉ chọn khi không thể kết nối bằng cách khác: giao thức này không hỗ trợ split tunneling.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Phương án cuối cùng, dành cho mạng chặn mọi VPN. Chậm hơn các giao thức khác: chỉ dùng khi không có giao thức nào khác kết nối được.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows vẫn đang chuẩn bị thành phần mạng của AmneziaWG. Hãy đợi vài phút rồi thử lại."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows vẫn đang chuẩn bị thành phần mạng của AmneziaWG. Hãy đợi vài phút rồi thử lại.",
+  "Applications exclues": "Ứng dụng được loại trừ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Các ứng dụng này bỏ qua VPN và kill switch: lưu lượng của chúng không được bảo vệ.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Các chương trình mà chúng khởi chạy, như trình duyệt mở từ một liên kết, cũng không được bảo vệ.",
+  "Ajouter une application": "Thêm ứng dụng",
+  "Cette application ne peut pas être exclue.": "Không thể loại trừ ứng dụng này.",
+  "Cette application figure déjà dans la liste.": "Ứng dụng này đã có trong danh sách.",
+  "La liste est limitée à 16 applications.": "Danh sách giới hạn tối đa 16 ứng dụng.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Không khả dụng trong phiên bản portable: hãy cài đặt FuzeVPN để loại trừ ứng dụng.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Một chương trình khác đang dùng trình điều khiển cần thiết. Hãy gỡ cài đặt chương trình đó để loại trừ ứng dụng.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Hãy khởi động lại Windows để loại trừ ứng dụng trở lại.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Thiếu thành phần: hãy cài đặt lại FuzeVPN để loại trừ ứng dụng.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Không thể loại trừ các ứng dụng đã chọn: chúng đi qua VPN."
 }

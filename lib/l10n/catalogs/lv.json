@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Drošā izvēle. Vairāk nekā divdesmit gadu laikā pārbaudīts protokols, vairākkārt auditēts un atzīts par uzticamu.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Tīkliem, kas bloķē WireGuard. Izvēlieties to tikai tad, ja citādi savienojumu neizdodas izveidot: sadalītā tunelēšana (split tunneling) ar to nav pieejama.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Pēdējā iespēja – tīkliem, kas bloķē visus VPN. Lēnāks par citiem protokoliem: izmantojiet tikai tad, ja ar citiem savienojumu izveidot neizdodas.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows joprojām sagatavo AmneziaWG tīkla komponentu. Uzgaidiet dažas minūtes un mēģiniet vēlreiz."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows joprojām sagatavo AmneziaWG tīkla komponentu. Uzgaidiet dažas minūtes un mēģiniet vēlreiz.",
+  "Applications exclues": "Izslēgtās lietotnes",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Šīs lietotnes apiet VPN un kill switch: to datplūsma nav aizsargāta.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Arī to palaistās programmas, piemēram, no saites atvērta pārlūkprogramma, nav aizsargātas.",
+  "Ajouter une application": "Pievienot lietotni",
+  "Cette application ne peut pas être exclue.": "Šo lietotni nevar izslēgt.",
+  "Cette application figure déjà dans la liste.": "Šī lietotne jau ir sarakstā.",
+  "La liste est limitée à 16 applications.": "Sarakstā var būt ne vairāk kā 16 lietotnes.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Nav pieejams portatīvajā versijā: lai izslēgtu lietotnes, instalējiet FuzeVPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Cita programma jau izmanto nepieciešamo draiveri. Lai izslēgtu lietotnes, atinstalējiet to.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Restartējiet Windows, lai atkal izslēgtu lietotnes.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Trūkst komponenta: lai izslēgtu lietotnes, atkārtoti instalējiet FuzeVPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Atlasītās lietotnes neizdevās izslēgt: tās izmanto VPN."
 }

@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "믿을 수 있는 선택. 20년 넘게 검증된 프로토콜로, 여러 차례 보안 감사를 거쳤으며 신뢰성을 인정받고 있습니다.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard를 차단하는 네트워크용. 다른 방법으로 연결되지 않을 때만 선택하세요. 이 프로토콜에서는 스플릿 터널링을 사용할 수 없습니다.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "모든 VPN을 차단하는 네트워크를 위한 최후의 수단. 다른 프로토콜보다 느리므로 어떤 프로토콜로도 연결되지 않을 때만 사용하세요.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows가 아직 AmneziaWG 네트워크 구성 요소를 준비하고 있습니다. 몇 분 기다린 후 다시 시도하세요."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows가 아직 AmneziaWG 네트워크 구성 요소를 준비하고 있습니다. 몇 분 기다린 후 다시 시도하세요.",
+  "Applications exclues": "제외된 앱",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "이 앱은 VPN과 Kill switch를 우회합니다. 트래픽이 보호되지 않습니다.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "링크에서 열린 브라우저처럼 이 앱이 실행한 프로그램도 보호되지 않습니다.",
+  "Ajouter une application": "앱 추가",
+  "Cette application ne peut pas être exclue.": "이 앱은 제외할 수 없습니다.",
+  "Cette application figure déjà dans la liste.": "이 앱은 이미 목록에 있습니다.",
+  "La liste est limitée à 16 applications.": "목록에는 앱을 16개까지만 추가할 수 있습니다.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "휴대용 버전에서는 사용할 수 없습니다. 앱을 제외하려면 FuzeVPN을 설치하세요.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "다른 프로그램이 이미 필요한 드라이버를 사용하고 있습니다. 앱을 제외하려면 해당 프로그램을 제거하세요.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "앱을 다시 제외하려면 Windows를 다시 시작하세요.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "구성 요소가 없습니다. 앱을 제외하려면 FuzeVPN을 다시 설치하세요.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "선택한 앱을 제외하지 못했습니다. 해당 앱은 VPN을 통해 연결됩니다."
 }

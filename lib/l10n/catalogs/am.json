@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "አስተማማኙ ምርጫ። ከሃያ ዓመታት በላይ የተፈተነ፣ በተደጋጋሚ ኦዲት የተደረገ እና በአስተማማኝነቱ የሚታወቅ ፕሮቶኮል።",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuardን ለሚያግዱ አውታረ መረቦች። ግንኙነቱ በሌላ መንገድ ካልተሳካ ብቻ ይምረጡት፤ በዚህ ፕሮቶኮል split tunneling አይገኝም።",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "እንደ መጨረሻ አማራጭ፣ ሁሉንም VPNዎች ለሚያግዱ አውታረ መረቦች። ከሌሎቹ ፕሮቶኮሎች ቀርፋፋ ነው፤ ሌላ ምንም ፕሮቶኮል ካልተገናኘ ብቻ ይጠቀሙበት።",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows የAmneziaWG አውታረ መረብ ክፍልን አሁንም እያዘጋጀ ነው። ጥቂት ደቂቃዎች ይጠብቁ፣ ከዚያ እንደገና ይሞክሩ።"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows የAmneziaWG አውታረ መረብ ክፍልን አሁንም እያዘጋጀ ነው። ጥቂት ደቂቃዎች ይጠብቁ፣ ከዚያ እንደገና ይሞክሩ።",
+  "Applications exclues": "የተገለሉ መተግበሪያዎች",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "እነዚህ መተግበሪያዎች VPN ን እና kill switch ን ያልፋሉ፤ ትራፊካቸው አይጠበቅም።",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "የሚያስጀምሯቸው ፕሮግራሞች፣ ለምሳሌ ከአገናኝ የተከፈተ አሳሽ፣ እንዲሁ አይጠበቁም።",
+  "Ajouter une application": "መተግበሪያ ያክሉ",
+  "Cette application ne peut pas être exclue.": "ይህን መተግበሪያ ማግለል አይቻልም።",
+  "Cette application figure déjà dans la liste.": "ይህ መተግበሪያ አስቀድሞ በዝርዝሩ ውስጥ አለ።",
+  "La liste est limitée à 16 applications.": "ዝርዝሩ በ16 መተግበሪያዎች የተገደበ ነው።",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "በተንቀሳቃሽ ስሪቱ አይገኝም፦ መተግበሪያዎችን ለማግለል FuzeVPN ን ይጫኑ።",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "ሌላ ፕሮግራም አስፈላጊውን ድራይቨር አስቀድሞ እየተጠቀመ ነው። መተግበሪያዎችን ለማግለል ያራግፉት።",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "መተግበሪያዎችን እንደገና ለማግለል Windows ን እንደገና ያስጀምሩ።",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "አካል ይጎድላል፦ መተግበሪያዎችን ለማግለል FuzeVPN ን እንደገና ይጫኑ።",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "የተመረጡት መተግበሪያዎች ሊገለሉ አልቻሉም፤ በ VPN በኩል ያልፋሉ።"
 }

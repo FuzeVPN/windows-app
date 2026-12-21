@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "穩妥之選。歷經二十多年考驗的協定，曾多次接受稽核，可靠性備受肯定。",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "適用於封鎖 WireGuard 的網路。僅在其他方式皆無法連線時選用。此協定不支援分割通道。",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "作為最後手段，適用於封鎖所有 VPN 的網路。速度比其他協定慢，僅在其他協定皆無法連線時使用。",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows 仍在準備 AmneziaWG 的網路元件。請等待幾分鐘後再試一次。"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows 仍在準備 AmneziaWG 的網路元件。請等待幾分鐘後再試一次。",
+  "Applications exclues": "排除的應用程式",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "這些應用程式會略過 VPN 和終止開關：其流量不受保護。",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "它們啟動的程式（例如從連結開啟的瀏覽器）也不受保護。",
+  "Ajouter une application": "新增應用程式",
+  "Cette application ne peut pas être exclue.": "無法排除此應用程式。",
+  "Cette application figure déjà dans la liste.": "此應用程式已在清單中。",
+  "La liste est limitée à 16 applications.": "清單最多可包含 16 個應用程式。",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "便攜版無法使用：請安裝 FuzeVPN 以排除應用程式。",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "另一個軟體已在使用所需的驅動程式。請解除安裝該軟體以排除應用程式。",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "請重新啟動 Windows 以再次排除應用程式。",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "缺少元件：請重新安裝 FuzeVPN 以排除應用程式。",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "無法排除所選的應用程式：它們會透過 VPN 傳送。"
 }

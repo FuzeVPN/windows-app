@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Chaguo la kuaminika. Itifaki iliyojaribiwa kwa zaidi ya miaka ishirini, iliyokaguliwa mara kadhaa na inayojulikana kwa kutegemewa kwake.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Kwa mitandao inayozuia WireGuard. Ichague tu ikiwa muunganisho utashindikana kwa njia nyingine: split tunneling haipatikani kwa itifaki hii.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Kama suluhisho la mwisho, kwa mitandao inayozuia VPN zote. Ni polepole kuliko itifaki nyingine: itumie tu ikiwa hakuna nyingine inayoweza kuunganisha.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows bado inaandaa kijenzi cha mtandao cha AmneziaWG. Subiri dakika chache, kisha ujaribu tena."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows bado inaandaa kijenzi cha mtandao cha AmneziaWG. Subiri dakika chache, kisha ujaribu tena.",
+  "Applications exclues": "Programu zilizoondolewa kwenye VPN",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Programu hizi hupita kando ya VPN na kill switch: trafiki yake hailindwi.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Programu zinazoanzishwa nazo, kama kivinjari kilichofunguliwa kutoka kwenye kiungo, pia hazilindwi.",
+  "Ajouter une application": "Ongeza programu",
+  "Cette application ne peut pas être exclue.": "Programu hii haiwezi kuondolewa kwenye VPN.",
+  "Cette application figure déjà dans la liste.": "Programu hii tayari iko kwenye orodha.",
+  "La liste est limitée à 16 applications.": "Orodha ina kikomo cha programu 16.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Haipatikani katika toleo la portable: sakinisha FuzeVPN ili kuondoa programu kwenye VPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Programu nyingine tayari inatumia kiendeshi kinachohitajika. Iondoe kwenye kompyuta ili kuondoa programu kwenye VPN.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Anzisha upya Windows ili kuondoa tena programu kwenye VPN.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Kijenzi kinakosekana: sakinisha upya FuzeVPN ili kuondoa programu kwenye VPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Programu ulizochagua hazikuweza kuondolewa kwenye VPN: zinapitia VPN."
 }

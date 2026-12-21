@@ -17,6 +17,7 @@ Import-Module (Join-Path $PSScriptRoot 'BuildSupport.psm1') -Force
 $root = Get-FuzeProjectRoot
 $pins = Get-FuzeDependencyPins
 Assert-FuzeDcoDependency
+Assert-FuzeSplitTunnelDependency
 Assert-FuzeWireGuardDependency
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64') { throw 'The public build tools require a Windows x64 host; ARM64 is a cross-compilation target.' }
 $architectures = if ($Architecture -eq 'both') {@('x64','arm64')} else {@($Architecture)}

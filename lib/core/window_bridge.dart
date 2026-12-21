@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'split_tunnel.dart';
+
 enum WindowsConnectivityEvent { networkAvailable, systemResumed }
 
 /// Outcome of [RuntimeReleaseBridge.releaseRuntimeAsAdministrator].
@@ -100,6 +102,30 @@ class WindowBridge {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Whether applications can be excluded from the tunnel here (read-only
+  /// check of the split tunnel driver, no privilege needed).
+  Future<SplitTunnelAppsAvailability> splitTunnelAppsAvailability() async {
+    if (!Platform.isWindows) return SplitTunnelAppsAvailability.unknown;
+    try {
+      return SplitTunnelAppsAvailability.fromReply(
+        await _channel.invokeMethod<Object?>('splitTunnelAppsAvailability'),
+      );
+    } catch (_) {
+      return SplitTunnelAppsAvailability.unknown;
+    }
+  }
+
+  /// The executable the user picks to exclude from the tunnel, or null when
+  /// the picker is cancelled. Throws a [PlatformException]
+  /// (split_tunnel_app_invalid, split_tunnel_app_forbidden) for a file that
+  /// cannot be excluded.
+  Future<String?> pickSplitTunnelApplication({required String title}) async {
+    if (!Platform.isWindows) return null;
+    return _channel.invokeMethod<String>('pickSplitTunnelApplication', {
+      'title': title,
+    });
   }
 
   Future<String> deviceName() async {

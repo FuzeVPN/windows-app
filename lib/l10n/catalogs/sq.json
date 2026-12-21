@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Zgjedhja e sigurt. Një protokoll i provuar prej më shumë se njëzet vitesh, i audituar disa herë dhe i njohur për besueshmërinë e tij.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Për rrjetet që bllokojnë WireGuard. Zgjidheni vetëm nëse përndryshe lidhja dështon: split tunneling nuk është i disponueshëm me të.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Si zgjidhje e fundit, për rrjetet që bllokojnë të gjitha VPN-të. Më i ngadaltë se protokollet e tjera: përdoreni vetëm nëse nuk lidhet asnjë tjetër.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ende po përgatit komponentin e rrjetit të AmneziaWG. Prit disa minuta, pastaj provo sërish."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ende po përgatit komponentin e rrjetit të AmneziaWG. Prit disa minuta, pastaj provo sërish.",
+  "Applications exclues": "Aplikacionet e përjashtuara",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Këto aplikacione anashkalojnë VPN-në dhe kill switch-in: trafiku i tyre nuk mbrohet.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "As programet që ato nisin, si një shfletues i hapur nga një lidhje, nuk mbrohen.",
+  "Ajouter une application": "Shto një aplikacion",
+  "Cette application ne peut pas être exclue.": "Ky aplikacion nuk mund të përjashtohet.",
+  "Cette application figure déjà dans la liste.": "Ky aplikacion është tashmë në listë.",
+  "La liste est limitée à 16 applications.": "Lista është e kufizuar në 16 aplikacione.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Nuk ofrohet në versionin portativ: instaloni FuzeVPN për të përjashtuar aplikacione.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Një program tjetër po e përdor tashmë drejtuesin e nevojshëm. Çinstalojeni për të përjashtuar aplikacione.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Rinisni Windows për të përjashtuar sërish aplikacione.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Mungon një përbërës: riinstaloni FuzeVPN për të përjashtuar aplikacione.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Aplikacionet e zgjedhura nuk u përjashtuan dot: ato kalojnë përmes VPN-së."
 }

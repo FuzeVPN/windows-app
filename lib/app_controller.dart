@@ -3184,6 +3184,16 @@ class AppController extends ChangeNotifier {
   Future<void> setAutomaticReconnect(bool value) =>
       _persistSecuritySettingsChange(automaticReconnect: value);
 
+  /// Whether applications can be excluded from the tunnel on this computer.
+  Future<SplitTunnelAppsAvailability> splitTunnelAppsAvailability() =>
+      _window.splitTunnelAppsAvailability();
+
+  /// Opens the Windows file picker for an executable to exclude; null when
+  /// cancelled. Throws a PlatformException for a file that cannot be
+  /// excluded.
+  Future<String?> pickSplitTunnelApplication({required String title}) =>
+      _window.pickSplitTunnelApplication(title: title);
+
   /// Saves the split-tunnel preferences, only while disconnected like the
   /// other network protections. They take effect at the next connection.
   Future<void> setSplitTunnel(SplitTunnelSettings value) {
@@ -4947,7 +4957,10 @@ class AppController extends ChangeNotifier {
         VpnProtocol.wireGuard,
         operationId: operationId,
       )) {
-        _noteUnroutedSplitTunnelRanges(_wireguard.unroutedSplitTunnelRanges);
+        _noteUnroutedSplitTunnelRanges(
+          _wireguard.unroutedSplitTunnelRanges,
+          appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
+        );
       }
       await DiagnosticLog.record(
         area: 'wireguard',
@@ -5448,7 +5461,10 @@ class AppController extends ChangeNotifier {
       // Do not turn that confirmation into a false GUI error with an immediate
       // second IPC query while the broker is rotating its pipe instance.
       if (_markNativeConnected(VpnProtocol.openVpn, operationId: operationId)) {
-        _noteUnroutedSplitTunnelRanges(_openVpn.unroutedSplitTunnelRanges);
+        _noteUnroutedSplitTunnelRanges(
+          _openVpn.unroutedSplitTunnelRanges,
+          appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
+        );
       }
       // A renewed certificate connected: its pending key is the active one.
       // A tunnel started with the current certificate after a failed renewal
@@ -6118,7 +6134,10 @@ class AppController extends ChangeNotifier {
       await _openVpn.importAndConnect(activation);
       if (!_acceptConnectionOperation(operationId)) return;
       if (_markNativeConnected(VpnProtocol.openVpn, operationId: operationId)) {
-        _noteUnroutedSplitTunnelRanges(_openVpn.unroutedSplitTunnelRanges);
+        _noteUnroutedSplitTunnelRanges(
+          _openVpn.unroutedSplitTunnelRanges,
+          appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
+        );
       }
       await _forgetOpenVpnRenewalRequest();
     } on ApiException catch (error) {
@@ -6331,10 +6350,18 @@ class AppController extends ChangeNotifier {
       splitTunnelRangesUnroutedMessage;
 
   /// A connect succeeded but some included ranges have no route (M9): they
-  /// stay blocked outside the tunnel. Shown as a notice on the connection.
-  void _noteUnroutedSplitTunnelRanges(List<String> ranges) {
-    if (ranges.isEmpty || vpnStatus != VpnStatus.connected) return;
-    errorMessage = _splitTunnelRangesUnroutedMessage;
+  /// stay blocked outside the tunnel; or the excluded applications could not
+  /// be excluded, which matters more. Shown as a notice on the connection.
+  void _noteUnroutedSplitTunnelRanges(
+    List<String> ranges, {
+    bool appsUnavailable = false,
+  }) {
+    if (vpnStatus != VpnStatus.connected) return;
+    if (appsUnavailable) {
+      errorMessage = splitTunnelAppsUnavailableMessage;
+    } else if (ranges.isNotEmpty) {
+      errorMessage = _splitTunnelRangesUnroutedMessage;
+    }
   }
 
   String _openVpnPlatformErrorMessage(String code) =>

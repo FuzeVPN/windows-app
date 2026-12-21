@@ -20,6 +20,7 @@ Read the [full licence](LICENSE) and the
 | --- | --- |
 | OpenVPN 3 Core | The MPL-2.0 option is selected for FuzeVPN. Keep `third_party/openvpn3-core/LICENSE.md`, `LICENSES/` and source notices. The upstream alternative AGPL option is not the option selected by this distribution. |
 | OpenVPN DCO for Windows | MIT; `third_party/openvpn-dco/2.8.15/LICENSE.txt` and `NOTICE.md` |
+| Mullvad split tunnel driver (original binaries) | GPL-3.0-or-later OR MPL-2.0, used under MPL-2.0; `third_party/mullvad-split-tunnel/1.3.1.0/LICENSE-MPL.txt` and `NOTICE.md`, with the source archive beside them |
 | WireGuard Windows embeddable service | MIT with Go, module and LLVM notices; `third_party/wireguard/1.1/NOTICE.md` and the accompanying licence files |
 | WireGuardNT original prebuilt DLL | WireGuardNT Prebuilt Binaries License; `third_party/wireguard/1.1/LICENSE-WireGuardNT.txt`. It is not MPL-covered and must not be modified or relicensed. |
 | AmneziaWG Windows tunnel and Go engine | MIT, with linked module and Go notices supplied in `licenses/AmneziaWG-NOTICES.txt` in the binary distribution |
@@ -65,10 +66,11 @@ MPL-licensed. Bundled redistributions must comply with its original licence.
 ## Binary releases and corresponding source
 
 Keep [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), the runtime `licenses/`
-directory, `openvpn-dco/` notices and Flutter's `NOTICES.Z` with each package.
-OpenVPN's actual local source is included in
-`licenses/OpenVPN3-corresponding-source.zip`. WireGuard Windows and DCO source
-archives are included in the packages as described by their notices.
+directory, `openvpn-dco/` and `split-tunnel/` notices and Flutter's `NOTICES.Z`
+with each package. OpenVPN's actual local source is included in
+`licenses/OpenVPN3-corresponding-source.zip`. WireGuard Windows, DCO and split
+tunnel driver source archives are included in the packages as described by
+their notices.
 
 Installer releases also provide `WiX-corresponding-source.zip` and
 `WiX-MS-RL.txt`. The source archive includes the WiX modifications and build
@@ -87,8 +89,9 @@ Not every published release has a source tag in this repository:
 
 Each package of every release, tagged or not, carries its own third-party
 notices and the third-party corresponding sources it requires
-(`licenses/OpenVPN3-corresponding-source.zip`, the WireGuard Windows and DCO
-source archives, and `WiX-corresponding-source.zip` for installers). If you
+(`licenses/OpenVPN3-corresponding-source.zip`, the WireGuard Windows, DCO and
+split tunnel driver source archives, and `WiX-corresponding-source.zip` for
+installers). If you
 received an untagged release and need the FuzeVPN-authored source for it,
 ask through the contact listed in [SECURITY.md](SECURITY.md); the maintainers
 will provide what they hold. The nearest tagged sources are `v1.0.8` (before

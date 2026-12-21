@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "भरोसेमंद विकल्प। बीस से ज़्यादा सालों से आज़माया हुआ प्रोटोकॉल, जिसका कई बार ऑडिट हो चुका है और जो अपनी विश्वसनीयता के लिए जाना जाता है।",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "उन नेटवर्क के लिए जो WireGuard को ब्लॉक करते हैं। इसे सिर्फ़ तभी चुनें जब कनेक्शन किसी और तरीके से न हो पाए: इसमें स्प्लिट टनलिंग उपलब्ध नहीं है।",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "आख़िरी उपाय के तौर पर, उन नेटवर्क के लिए जो सभी VPN को ब्लॉक करते हैं। बाकी प्रोटोकॉल से धीमा: इसका इस्तेमाल सिर्फ़ तभी करें जब कोई और प्रोटोकॉल कनेक्ट न हो।",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows अभी भी AmneziaWG का नेटवर्क घटक तैयार कर रहा है। कुछ मिनट प्रतीक्षा करें, फिर दोबारा कोशिश करें।"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows अभी भी AmneziaWG का नेटवर्क घटक तैयार कर रहा है। कुछ मिनट प्रतीक्षा करें, फिर दोबारा कोशिश करें।",
+  "Applications exclues": "बाहर रखे गए ऐप",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ये ऐप VPN और kill switch को बायपास करते हैं: इनका ट्रैफ़िक सुरक्षित नहीं है।",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "ये जो प्रोग्राम शुरू करते हैं, जैसे किसी लिंक से खुला ब्राउज़र, वे भी सुरक्षित नहीं हैं।",
+  "Ajouter une application": "ऐप जोड़ें",
+  "Cette application ne peut pas être exclue.": "इस ऐप को बाहर नहीं रखा जा सकता।",
+  "Cette application figure déjà dans la liste.": "यह ऐप पहले से सूची में है।",
+  "La liste est limitée à 16 applications.": "सूची 16 ऐप तक सीमित है।",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "पोर्टेबल संस्करण में उपलब्ध नहीं: ऐप बाहर रखने के लिए FuzeVPN इंस्टॉल करें।",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "कोई दूसरा प्रोग्राम पहले से आवश्यक ड्राइवर का उपयोग कर रहा है। ऐप बाहर रखने के लिए उसे अनइंस्टॉल करें।",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "ऐप फिर से बाहर रखने के लिए Windows को पुनः आरंभ करें।",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "घटक मौजूद नहीं: ऐप बाहर रखने के लिए FuzeVPN फिर से इंस्टॉल करें।",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "चुने गए ऐप बाहर नहीं रखे जा सके: वे VPN से होकर जाते हैं।"
 }

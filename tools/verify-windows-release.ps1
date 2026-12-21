@@ -57,6 +57,7 @@ foreach ($pair in @(@{Report=$portableReport;Directory=$taskStaging},@{Report=$i
  Require ($actualInventory.Count -eq $pair.Report.files.Count) 'Inventory count mismatch.'
  foreach ($entry in $pair.Report.files) { $file=Join-Path $pair.Directory $entry.Path; Require ((Get-Item -LiteralPath $file).Length -eq $entry.Length -and (Hash $file) -ceq $entry.Sha256) ('Inventory hash mismatch: '+$entry.Path) }
  Assert-DcoPayload $pair.Directory -Architecture $Architecture
+ Assert-SplitTunnelPayload $pair.Directory -Architecture $Architecture
 }
 . (Join-Path $taskProject 'tools/prepare-portable-runtime.ps1') -FunctionsOnly -Architecture $Architecture
 Initialize-PortableResourceApi

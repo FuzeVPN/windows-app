@@ -103,8 +103,14 @@ class OpenVpnBridge {
   /// blocked outside the tunnel. Empty otherwise.
   List<String> unroutedSplitTunnelRanges = const [];
 
+  /// The last successful connect lists excluded applications the service
+  /// could not exclude (split tunnel driver unavailable): they use the
+  /// tunnel, or stay blocked by the kill switch.
+  bool splitTunnelAppsUnavailable = false;
+
   Future<void> importAndConnect(OpenVpnActivation activation) async {
     unroutedSplitTunnelRanges = const [];
+    splitTunnelAppsUnavailable = false;
     final result = await _channel.invokeMethod<Object?>('importAndConnect', {
       'certificatePem': activation.certificatePem,
       'caCertificatePem': activation.caCertificatePem,
@@ -126,6 +132,7 @@ class OpenVpnBridge {
       ...?activation.serverAuthorization?.channelArguments,
     });
     unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
+    splitTunnelAppsUnavailable = splitTunnelAppsUnavailableFromReply(result);
   }
 
   Future<void> disconnect() => _channel.invokeMethod<void>('disconnect');

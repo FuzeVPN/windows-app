@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Ang siguradong pagpipilian. Isang protocol na subok na nang mahigit dalawampung taon, ilang beses nang na-audit, at kilala sa pagiging maaasahan.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Para sa mga network na humaharang sa WireGuard. Piliin lang ito kung hindi ka makakonekta sa ibang paraan: hindi available dito ang split tunneling.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Bilang huling paraan, para sa mga network na humaharang sa lahat ng VPN. Mas mabagal kaysa sa ibang protocol: gamitin lang ito kung walang ibang protocol na makakonekta.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Inihahanda pa ng Windows ang network component ng AmneziaWG. Maghintay ng ilang minuto, pagkatapos ay subukan muli."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Inihahanda pa ng Windows ang network component ng AmneziaWG. Maghintay ng ilang minuto, pagkatapos ay subukan muli.",
+  "Applications exclues": "Mga ibinukod na app",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Nilalampasan ng mga app na ito ang VPN at ang kill switch: hindi protektado ang kanilang traffic.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Hindi rin protektado ang mga program na sinisimulan nila, gaya ng browser na binuksan mula sa isang link.",
+  "Ajouter une application": "Magdagdag ng app",
+  "Cette application ne peut pas être exclue.": "Hindi maaaring ibukod ang app na ito.",
+  "Cette application figure déjà dans la liste.": "Nasa listahan na ang app na ito.",
+  "La liste est limitée à 16 applications.": "Hanggang 16 na app lang ang listahan.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Hindi available sa portable na bersyon: i-install ang FuzeVPN para makapagbukod ng mga app.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "May ibang program na gumagamit na ng kinakailangang driver. I-uninstall ito para makapagbukod ng mga app.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "I-restart ang Windows para muling makapagbukod ng mga app.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Kulang ang isang component: i-install muli ang FuzeVPN para makapagbukod ng mga app.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Hindi naibukod ang mga napiling app: dumadaan sila sa VPN."
 }

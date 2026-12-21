@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "စိတ်ချရသော ရွေးချယ်မှု။ နှစ်ပေါင်း နှစ်ဆယ်ကျော်ကြာ စမ်းသပ်အတည်ပြုပြီးဖြစ်သော ပရိုတိုကောဖြစ်ပြီး အကြိမ်ကြိမ် စစ်ဆေးအတည်ပြုခံထားရကာ ယုံကြည်စိတ်ချရမှုအတွက် လူသိများပါသည်။",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard ကို ပိတ်ဆို့သော ကွန်ရက်များအတွက်။ အခြားနည်းဖြင့် ချိတ်ဆက်၍ မရမှသာ ရွေးချယ်ပါ။ ဤပရိုတိုကောတွင် split tunneling ကို အသုံးမပြုနိုင်ပါ။",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "နောက်ဆုံးနည်းလမ်းအဖြစ်၊ VPN အားလုံးကို ပိတ်ဆို့သော ကွန်ရက်များအတွက်။ အခြားပရိုတိုကောများထက် နှေးပါသည်။ အခြားမည်သည့် ပရိုတိုကောဖြင့်မျှ ချိတ်ဆက်၍ မရမှသာ အသုံးပြုပါ။",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows သည် AmneziaWG ၏ ကွန်ရက်အစိတ်အပိုင်းကို ပြင်ဆင်နေဆဲဖြစ်သည်။ မိနစ်အနည်းငယ်စောင့်ပြီး ထပ်မံကြိုးစားပါ။"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows သည် AmneziaWG ၏ ကွန်ရက်အစိတ်အပိုင်းကို ပြင်ဆင်နေဆဲဖြစ်သည်။ မိနစ်အနည်းငယ်စောင့်ပြီး ထပ်မံကြိုးစားပါ။",
+  "Applications exclues": "ချန်လှပ်ထားသော အက်ပ်များ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ဤအက်ပ်များသည် VPN နှင့် kill switch ကို ကျော်ဖြတ်သည်- ၎င်းတို့၏ traffic ကို မကာကွယ်ပါ။",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "၎င်းတို့ စတင်သည့် ပရိုဂရမ်များ၊ ဥပမာ လင့်ခ်မှ ဖွင့်သည့် ဘရောက်ဇာကိုလည်း မကာကွယ်ပါ။",
+  "Ajouter une application": "အက်ပ် ထည့်ရန်",
+  "Cette application ne peut pas être exclue.": "ဤအက်ပ်ကို ချန်လှပ်၍ မရပါ။",
+  "Cette application figure déjà dans la liste.": "ဤအက်ပ်သည် စာရင်းတွင် ရှိပြီးဖြစ်သည်။",
+  "La liste est limitée à 16 applications.": "စာရင်းတွင် အက်ပ် 16 ခုအထိသာ ထည့်နိုင်သည်။",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Portable ဗားရှင်းတွင် မရနိုင်ပါ- အက်ပ်များကို ချန်လှပ်ရန် FuzeVPN ကို ထည့်သွင်းပါ။",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "အခြားပရိုဂရမ်တစ်ခုက လိုအပ်သော driver ကို အသုံးပြုနေပြီ။ အက်ပ်များကို ချန်လှပ်ရန် ၎င်းကို ဖယ်ရှားပါ။",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "အက်ပ်များကို ထပ်မံချန်လှပ်ရန် Windows ကို ပြန်စပါ။",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "အစိတ်အပိုင်း ပျောက်နေသည်- အက်ပ်များကို ချန်လှပ်ရန် FuzeVPN ကို ပြန်ထည့်သွင်းပါ။",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ရွေးထားသော အက်ပ်များကို ချန်လှပ်၍ မရခဲ့ပါ- ၎င်းတို့သည် VPN မှတစ်ဆင့် သွားသည်။"
 }

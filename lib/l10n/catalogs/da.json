@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Det sikre valg. En protokol, der har bevist sit værd i over tyve år, er blevet auditeret flere gange og er kendt for sin pålidelighed.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Til netværk, der blokerer WireGuard. Vælg den kun, hvis forbindelsen ellers mislykkes: split tunneling er ikke tilgængelig med den.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Som sidste udvej til netværk, der blokerer alle VPN'er. Langsommere end de andre protokoller: brug den kun, hvis ingen af de andre kan oprette forbindelse.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows klargør stadig netværkskomponenten til AmneziaWG. Vent et par minutter, og prøv igen."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows klargør stadig netværkskomponenten til AmneziaWG. Vent et par minutter, og prøv igen.",
+  "Applications exclues": "Udelukkede apps",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Disse apps går uden om VPN og kill switch: deres trafik er ikke beskyttet.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Programmer, de starter, f.eks. en browser åbnet fra et link, er heller ikke beskyttet.",
+  "Ajouter une application": "Tilføj en app",
+  "Cette application ne peut pas être exclue.": "Denne app kan ikke udelukkes.",
+  "Cette application figure déjà dans la liste.": "Denne app findes allerede på listen.",
+  "La liste est limitée à 16 applications.": "Listen er begrænset til 16 apps.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Ikke tilgængelig i den bærbare version: installer FuzeVPN for at udelukke apps.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Et andet program bruger allerede den nødvendige driver. Afinstaller det for at udelukke apps.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Genstart Windows for at udelukke apps igen.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Manglende komponent: geninstaller FuzeVPN for at udelukke apps.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "De valgte apps kunne ikke udelukkes: de går gennem VPN."
 }

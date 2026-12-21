@@ -391,6 +391,7 @@ extension AutomaticFlow on AppController {
           if (direct) {
             _noteUnroutedSplitTunnelRanges(
               _wireguard.unroutedSplitTunnelRanges,
+              appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
             );
           }
         } on PlatformException catch (error) {

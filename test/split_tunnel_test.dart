@@ -416,6 +416,181 @@ void main() {
     });
   });
 
+  group('applications', () {
+    String? appError(String path) {
+      String? error;
+      SplitTunnelApp.tryParse(path, error: (value) => error = value);
+      return error;
+    }
+
+    test('acceptent un exécutable local et refusent le reste', () {
+      final app = SplitTunnelApp.tryParse(r'C:\Games\Steam\steam.exe')!;
+      expect(app.path, r'C:\Games\Steam\steam.exe');
+      expect(app.fileName, 'steam.exe');
+      expect(
+        SplitTunnelApp.tryParse(r'c:\GAMES\steam\STEAM.EXE'),
+        app,
+        reason: 'Windows ignore la casse',
+      );
+      for (final path in [
+        '',
+        'steam.exe',
+        r'\\server\share\app.exe',
+        r'\\?\C:\app.exe',
+        r'C:steam.exe',
+        r'C:/Games/steam.exe',
+        r'C:\Games\..\steam.exe',
+        r'C:\Games\.\steam.exe',
+        r'C:\Games\\steam.exe',
+        r'C:\Games \steam.exe',
+        r'C:\Games.\steam.exe',
+        r'C:\Games\steam.exe.',
+        r'C:\Games\steam.txt',
+        r'C:\Games\.exe',
+        r'C:\Games\st*am.exe',
+        r'C:\Games\st:am.exe',
+        'C:\\Games\\st\u0001am.exe',
+        'C:\\${'a' * 1020}.exe',
+        r'C:\Windows\System32\svchost.exe',
+        r'C:\Windows\explorer.exe',
+        r'C:\Windows\System32\cmd.exe',
+        r'C:\Program Files\PowerShell\7\pwsh.exe',
+        r'C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\WindowsTerminal.exe',
+        r'C:\Program Files\FuzeVPN\FUZEVPN-SERVICE.EXE',
+      ]) {
+        expect(appError(path), SplitTunnelApp.invalidError, reason: path);
+      }
+    });
+
+    test('s’ajoutent sans doublon, dans la limite de 16', () {
+      final errors = <String>[];
+      var settings = SplitTunnelSettings.disabled.copyWith(enabled: true);
+      expect(settings.effectiveMode, 'off');
+      settings = settings.withAddedApp(
+        r'C:\Games\steam.exe',
+        error: errors.add,
+      )!;
+      expect(settings.effectiveMode, 'exclude');
+      expect(
+        settings.withAddedApp(r'C:\GAMES\STEAM.EXE', error: errors.add),
+        isNull,
+      );
+      expect(errors, [SplitTunnelApp.duplicateError]);
+      for (var index = 1; index < SplitTunnelApp.maximumCount; index++) {
+        settings = settings.withAddedApp(
+          'C:\\Apps\\app$index.exe',
+          error: errors.add,
+        )!;
+      }
+      expect(settings.excludedApps, hasLength(SplitTunnelApp.maximumCount));
+      expect(
+        settings.withAddedApp(r'C:\Apps\extra.exe', error: errors.add),
+        isNull,
+      );
+      expect(errors.last, SplitTunnelApp.limitError);
+      final removed = settings.withoutApp(settings.excludedApps.first);
+      expect(removed.excludedApps, hasLength(SplitTunnelApp.maximumCount - 1));
+      expect(removed.excludedApps.first.fileName, 'app1.exe');
+    });
+
+    test('ne partent qu’en mode exclusion', () {
+      final settings = SplitTunnelSettings.disabled
+          .copyWith(enabled: true)
+          .withAddedApp(r'D:\Tools\game.exe', error: (_) {})!;
+      expect(settings.channelArguments, {
+        'splitTunnelMode': 'exclude',
+        'splitTunnelRoutes': <String>[],
+        'splitTunnelLan': false,
+        'splitTunnelApps': [r'D:\Tools\game.exe'],
+      });
+      final include = settings.copyWith(
+        mode: SplitTunnelMode.include,
+        includedRanges: [_range('198.51.100.0/24')],
+      );
+      expect(include.channelArguments.containsKey('splitTunnelApps'), isFalse);
+      expect(settings.copyWith(enabled: false).channelArguments, isEmpty);
+    });
+
+    test('passent en version 3 de stockage et y survivent', () {
+      final settings = SplitTunnelSettings.disabled
+          .copyWith(enabled: true, excludedDomains: [_domain('example.com')])
+          .withAddedApp(r'C:\Games\steam.exe', error: (_) {})!;
+      expect(_storageVersion(settings.toStorageValue()), 3);
+      final restored = SplitTunnelSettings.tryParse(settings.toStorageValue())!;
+      expect(restored.excludedApps, settings.excludedApps);
+      expect(restored.excludedDomains, settings.excludedDomains);
+      expect(
+        _storageVersion(settings.withoutApp(settings.excludedApps.single)
+            .toStorageValue()),
+        2,
+      );
+
+      final cleaned = SplitTunnelSettings.tryParse(
+        '{"v":3,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+        '"lan":false,"excludeDomains":[],"includeDomains":[],'
+        r'"excludeApps":["C:\\A\\a.exe","C:\\a\\A.EXE",7,'
+        r'"C:\\Windows\\explorer.exe","relative.exe"]}',
+      )!;
+      expect(cleaned.excludedApps.map((app) => app.path), [r'C:\A\a.exe']);
+      expect(
+        SplitTunnelSettings.tryParse(
+          '{"v":3,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+          '"lan":false,"excludeDomains":[],"includeDomains":[]}',
+        ),
+        isNull,
+        reason: 'la version 3 exige sa liste d’applications',
+      );
+      final older = SplitTunnelSettings.tryParse(
+        '{"v":2,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+        '"lan":false,"excludeDomains":[],"includeDomains":[],'
+        r'"excludeApps":["C:\\A\\a.exe"]}',
+      )!;
+      expect(older.excludedApps, isEmpty);
+    });
+
+    test('lisent la disponibilité et l’avis du service', () {
+      expect(splitTunnelAppsUnavailableFromReply(null), isFalse);
+      expect(
+        splitTunnelAppsUnavailableFromReply({
+          'splitTunnelAppsUnavailable': 'true',
+        }),
+        isFalse,
+      );
+      expect(
+        splitTunnelAppsUnavailableFromReply({
+          'splitTunnelAppsUnavailable': true,
+        }),
+        isTrue,
+      );
+      expect(
+        SplitTunnelAppsAvailability.fromReply(null).status,
+        SplitTunnelAppsStatus.unknown,
+      );
+      expect(
+        SplitTunnelAppsAvailability.fromReply({'status': 'available'})
+            .available,
+        isTrue,
+      );
+      final conflict = SplitTunnelAppsAvailability.fromReply({
+        'status': 'conflict',
+        'products': ['Mullvad VPN', '', 3, 'Other VPN'],
+      });
+      expect(conflict.status, SplitTunnelAppsStatus.conflict);
+      expect(conflict.products, ['Mullvad VPN', 'Other VPN']);
+      for (final entry in {
+        'not_bundled': SplitTunnelAppsStatus.notBundled,
+        'portable': SplitTunnelAppsStatus.portable,
+        'restart_required': SplitTunnelAppsStatus.restartRequired,
+        'later': SplitTunnelAppsStatus.unknown,
+      }.entries) {
+        expect(
+          SplitTunnelAppsAvailability.fromReply({'status': entry.key}).status,
+          entry.value,
+        );
+      }
+    });
+  });
+
   group('stockage sécurisé', () {
     const channel = MethodChannel('com.fuzevpn/windows_secure_store');
     late Map<String, String> disk;

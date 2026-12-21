@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Pilihan yang aman. Protokol yang telah teruji selama lebih dari dua puluh tahun, sudah diaudit berkali-kali, dan dikenal karena keandalannya.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Untuk jaringan yang memblokir WireGuard. Pilih hanya jika koneksi tidak bisa tersambung dengan cara lain: split tunneling tidak tersedia pada protokol ini.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Sebagai upaya terakhir, untuk jaringan yang memblokir semua VPN. Lebih lambat daripada protokol lainnya: gunakan hanya jika tidak ada protokol lain yang bisa tersambung.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows masih menyiapkan komponen jaringan AmneziaWG. Tunggu beberapa menit, lalu coba lagi."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows masih menyiapkan komponen jaringan AmneziaWG. Tunggu beberapa menit, lalu coba lagi.",
+  "Applications exclues": "Aplikasi yang dikecualikan",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Aplikasi ini melewati VPN dan kill switch: lalu lintasnya tidak dilindungi.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Program yang dijalankannya, seperti browser yang dibuka dari tautan, juga tidak dilindungi.",
+  "Ajouter une application": "Tambahkan aplikasi",
+  "Cette application ne peut pas être exclue.": "Aplikasi ini tidak dapat dikecualikan.",
+  "Cette application figure déjà dans la liste.": "Aplikasi ini sudah ada dalam daftar.",
+  "La liste est limitée à 16 applications.": "Daftar dibatasi hingga 16 aplikasi.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Tidak tersedia di versi portabel: instal FuzeVPN untuk mengecualikan aplikasi.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Program lain sudah menggunakan driver yang diperlukan. Copot pemasangannya untuk mengecualikan aplikasi.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Mulai ulang Windows untuk mengecualikan aplikasi lagi.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Komponen tidak ada: instal ulang FuzeVPN untuk mengecualikan aplikasi.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Aplikasi yang dipilih tidak dapat dikecualikan: aplikasi tersebut melewati VPN."
 }

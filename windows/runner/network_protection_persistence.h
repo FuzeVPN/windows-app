@@ -144,7 +144,12 @@ inline bool ProviderEnforced(HANDLE engine) {
   return enforced;
 }
 
-inline DWORD RemoveInTransaction(HANDLE engine, bool persistent_only = false) {
+// `shared_sublayer`: the split tunnel driver could not be reset and still
+// holds filters of its own in kSublayer until Windows restarts
+// (split_tunnel_driver.h). The sublayer, and the provider it names, then
+// stay in use: FuzeVPN's own filters are removed and both are left in place.
+inline DWORD RemoveInTransaction(HANDLE engine, bool persistent_only = false,
+                                 bool shared_sublayer = false) {
   using fuzevpn_network_failure::Capture;
   using fuzevpn_network_failure::Stage;
   // A non-null template requires an actual layer GUID. GUID_NULL is not an
@@ -156,6 +161,8 @@ inline DWORD RemoveInTransaction(HANDLE engine, bool persistent_only = false) {
   if (status == static_cast<DWORD>(FWP_E_PROVIDER_NOT_FOUND)) return ERROR_SUCCESS;
   if (status != ERROR_SUCCESS) return Capture(Stage::filter_enum_create, status);
   std::vector<UINT64> identifiers;
+  // Filters of another provider (the split tunnel driver's) in the sublayer.
+  bool foreign_in_sublayer = false;
   for (;;) {
     FWPM_FILTER0** filters = nullptr;
     UINT32 count = 0;
@@ -163,9 +170,12 @@ inline DWORD RemoveInTransaction(HANDLE engine, bool persistent_only = false) {
     if (status == ERROR_SUCCESS) {
       for (UINT32 i = 0; i < count; ++i) {
         const auto* filter = filters[i];
-        if (filter && filter->providerKey && IsEqualGUID(*filter->providerKey, kProvider) &&
-            IsEqualGUID(filter->subLayerKey, kSublayer) &&
-            (!persistent_only || (filter->flags & (FWPM_FILTER_FLAG_PERSISTENT | FWPM_FILTER_FLAG_BOOTTIME))))
+        if (!filter || !IsEqualGUID(filter->subLayerKey, kSublayer)) continue;
+        if (!filter->providerKey || !IsEqualGUID(*filter->providerKey, kProvider)) {
+          foreign_in_sublayer = true;
+          continue;
+        }
+        if (!persistent_only || (filter->flags & (FWPM_FILTER_FLAG_PERSISTENT | FWPM_FILTER_FLAG_BOOTTIME)))
           identifiers.push_back(filter->filterId);
       }
     }
@@ -180,10 +190,17 @@ inline DWORD RemoveInTransaction(HANDLE engine, bool persistent_only = false) {
     if (status != ERROR_SUCCESS) return Capture(Stage::filter_delete, status);
   }
   if (persistent_only) return ERROR_SUCCESS;
+  // The driver's filters still fill the sublayer: deleting it (or the
+  // provider it names) can only fail, so the call is not made inside the
+  // caller's transaction. FWP_E_IN_USE stays accepted below in case the
+  // enumeration did not show them.
+  if (shared_sublayer && foreign_in_sublayer) return ERROR_SUCCESS;
   status = FwpmSubLayerDeleteByKey0(engine, &kSublayer);
+  if (shared_sublayer && status == static_cast<DWORD>(FWP_E_IN_USE)) return ERROR_SUCCESS;
   if (status != ERROR_SUCCESS && status != static_cast<DWORD>(FWP_E_SUBLAYER_NOT_FOUND))
     return Capture(Stage::sublayer_delete, status);
   status = FwpmProviderDeleteByKey0(engine, &kProvider);
+  if (shared_sublayer && status == static_cast<DWORD>(FWP_E_IN_USE)) return ERROR_SUCCESS;
   return status == static_cast<DWORD>(FWP_E_PROVIDER_NOT_FOUND) ? ERROR_SUCCESS :
       Capture(Stage::provider_delete, status);
 }
@@ -223,13 +240,13 @@ inline DWORD RefreshManagementDescriptors(HANDLE engine) {
 // Only call after the installer has acquired its protected maintenance gate,
 // stopped every runtime, and acquired the machine runtime mutex. This is also
 // the recovery route if the previous portable copy was moved or deleted.
-inline DWORD RemoveForMaintenance() {
+inline DWORD RemoveForMaintenance(bool shared_sublayer = false) {
   HANDLE engine = nullptr;
   DWORD status = FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, nullptr, &engine);
   if (status != ERROR_SUCCESS) return status;
   status = FwpmTransactionBegin0(engine, 0);
   if (status == ERROR_SUCCESS) {
-    status = RemoveInTransaction(engine);
+    status = RemoveInTransaction(engine, false, shared_sublayer);
     if (status == ERROR_SUCCESS) status = FwpmTransactionCommit0(engine);
     if (status != ERROR_SUCCESS) FwpmTransactionAbort0(engine);
   }

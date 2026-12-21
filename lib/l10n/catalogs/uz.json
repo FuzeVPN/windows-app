@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Ishonchli tanlov. Yigirma yildan ortiq vaqt davomida sinovdan o‘tgan, bir necha bor audit qilingan va puxtaligi bilan tanilgan protokol.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard’ni bloklaydigan tarmoqlar uchun. Faqat boshqa usulda ulanib bo‘lmasa tanlang: unda split tunneling mavjud emas.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Oxirgi chora sifatida, barcha VPN’larni bloklaydigan tarmoqlar uchun. Boshqa protokollarga qaraganda sekinroq: faqat boshqa hech qaysi protokol ulanmasa, undan foydalaning.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows hali ham AmneziaWG tarmoq komponentini tayyorlamoqda. Bir necha daqiqa kuting, soʻng qayta urinib koʻring."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows hali ham AmneziaWG tarmoq komponentini tayyorlamoqda. Bir necha daqiqa kuting, soʻng qayta urinib koʻring.",
+  "Applications exclues": "Chiqarib tashlangan ilovalar",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Bu ilovalar VPN va kill switch’ni chetlab o‘tadi: ularning trafigi himoyalanmaydi.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Ular ishga tushirgan dasturlar, masalan, havoladan ochilgan brauzer ham himoyalanmaydi.",
+  "Ajouter une application": "Ilova qo‘shish",
+  "Cette application ne peut pas être exclue.": "Bu ilovani chiqarib tashlab bo‘lmaydi.",
+  "Cette application figure déjà dans la liste.": "Bu ilova ro‘yxatda allaqachon bor.",
+  "La liste est limitée à 16 applications.": "Ro‘yxat 16 ta ilova bilan cheklangan.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Portativ versiyada mavjud emas: ilovalarni chiqarib tashlash uchun FuzeVPN’ni o‘rnating.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Kerakli drayverdan boshqa dastur allaqachon foydalanmoqda. Ilovalarni chiqarib tashlash uchun uni o‘chirib tashlang.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Ilovalarni yana chiqarib tashlash uchun Windows’ni qayta ishga tushiring.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Komponent yetishmaydi: ilovalarni chiqarib tashlash uchun FuzeVPN’ni qayta o‘rnating.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Tanlangan ilovalarni chiqarib tashlab bo‘lmadi: ular VPN orqali o‘tadi."
 }

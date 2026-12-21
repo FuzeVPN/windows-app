@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Saugus pasirinkimas. Per daugiau nei dvidešimt metų išbandytas protokolas, kelis kartus audituotas ir garsėjantis patikimumu.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Tinklams, kurie blokuoja WireGuard. Rinkitės jį tik tuo atveju, jei kitaip prisijungti nepavyksta: su juo skaidytasis tuneliavimas (split tunneling) negalimas.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Paskutinė išeitis – tinklams, kurie blokuoja visus VPN. Lėtesnis už kitus protokolus: naudokite tik tuo atveju, jei nepavyksta prisijungti jokiu kitu.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "„Windows“ vis dar ruošia „AmneziaWG“ tinklo komponentą. Palaukite kelias minutes ir bandykite dar kartą."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "„Windows“ vis dar ruošia „AmneziaWG“ tinklo komponentą. Palaukite kelias minutes ir bandykite dar kartą.",
+  "Applications exclues": "Neįtrauktos programos",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Šios programos apeina VPN ir apsaugos jungiklį: jų srautas neapsaugotas.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Jų paleistos programos, pavyzdžiui, iš nuorodos atidaryta naršyklė, taip pat neapsaugotos.",
+  "Ajouter une application": "Pridėti programą",
+  "Cette application ne peut pas être exclue.": "Šios programos negalima išimti iš VPN.",
+  "Cette application figure déjà dans la liste.": "Ši programa jau yra sąraše.",
+  "La liste est limitée à 16 applications.": "Sąraše gali būti ne daugiau kaip 16 programų.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Nepasiekiama nešiojamojoje versijoje: įdiekite FuzeVPN, kad galėtumėte išimti programas iš VPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Reikiamą tvarkyklę jau naudoja kita programinė įranga. Pašalinkite ją, kad galėtumėte išimti programas iš VPN.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Paleiskite Windows iš naujo, kad vėl galėtumėte išimti programas iš VPN.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Trūksta komponento: iš naujo įdiekite FuzeVPN, kad galėtumėte išimti programas iš VPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Pasirinktų programų nepavyko išimti iš VPN: jos naudoja VPN."
 }

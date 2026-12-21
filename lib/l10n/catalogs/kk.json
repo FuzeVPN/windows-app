@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Сенімді таңдау. Жиырма жылдан астам уақыт бойы сыналған, бірнеше рет аудиттен өткен және сенімділігімен танымал протокол.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard-ты бұғаттайтын желілер үшін. Басқа жолмен қосылу мүмкін болмаған жағдайда ғана таңдаңыз: бұл протоколда split tunneling қолжетімді емес.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Соңғы амал ретінде, барлық VPN-ді бұғаттайтын желілер үшін. Басқа протоколдарға қарағанда баяуырақ: басқа ешбір протокол қосылмаған жағдайда ғана пайдаланыңыз.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows әлі AmneziaWG желілік компонентін дайындап жатыр. Бірнеше минут күтіп, қайталап көріңіз."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows әлі AmneziaWG желілік компонентін дайындап жатыр. Бірнеше минут күтіп, қайталап көріңіз.",
+  "Applications exclues": "Шығарылған қолданбалар",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Бұл қолданбалар VPN мен kill switch-ті айналып өтеді: олардың трафигі қорғалмайды.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Олар іске қосқан бағдарламалар да, мысалы сілтемеден ашылған браузер, қорғалмайды.",
+  "Ajouter une application": "Қолданба қосу",
+  "Cette application ne peut pas être exclue.": "Бұл қолданбаны шығару мүмкін емес.",
+  "Cette application figure déjà dans la liste.": "Бұл қолданба тізімде бар.",
+  "La liste est limitée à 16 applications.": "Тізім 16 қолданбамен шектелген.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Портативті нұсқада қолжетімсіз: қолданбаларды шығару үшін FuzeVPN орнатыңыз.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Қажетті драйверді басқа бағдарлама пайдаланып жатыр. Қолданбаларды шығару үшін оны жойыңыз.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Қолданбаларды қайта шығару үшін Windows жүйесін қайта іске қосыңыз.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Құрамдас бөлік жоқ: қолданбаларды шығару үшін FuzeVPN қайта орнатыңыз.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Таңдалған қолданбаларды шығару мүмкін болмады: олар VPN арқылы өтеді."
 }

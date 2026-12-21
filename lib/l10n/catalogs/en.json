@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "The safe bet. A protocol proven over more than twenty years, audited multiple times and known for its reliability.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "For networks that block WireGuard. Only choose it if you can’t connect otherwise: split tunneling isn’t available with it.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "As a last resort, for networks that block all VPNs. Slower than the other protocols: only use it if none of the others will connect.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows is still preparing the AmneziaWG network component. Wait a few minutes, then try again."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows is still preparing the AmneziaWG network component. Wait a few minutes, then try again.",
+  "Applications exclues": "Excluded apps",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "These apps bypass the VPN and the kill switch: their traffic is not protected.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Programs they start, such as a browser opened from a link, are not protected either.",
+  "Ajouter une application": "Add an app",
+  "Cette application ne peut pas être exclue.": "This app cannot be excluded.",
+  "Cette application figure déjà dans la liste.": "This app is already in the list.",
+  "La liste est limitée à 16 applications.": "The list is limited to 16 apps.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Unavailable in the portable version: install FuzeVPN to exclude apps.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Another program is already using the required driver. Uninstall it to exclude apps.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Restart Windows to exclude apps again.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Missing component: reinstall FuzeVPN to exclude apps.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "The selected apps could not be excluded: they go through the VPN."
 }

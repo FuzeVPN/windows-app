@@ -1,7 +1,8 @@
 # FuzeVPN Windows — third-party notices
 
-Keep this file, the complete `licenses` directory, the `openvpn-dco` notices
-and Flutter's `data/flutter_assets/NOTICES.Z` with every Windows distribution.
+Keep this file, the complete `licenses` directory, the `openvpn-dco` and
+`split-tunnel` notices and Flutter's `data/flutter_assets/NOTICES.Z` with every
+Windows distribution.
 Individual source files retain their own copyright and license notices.
 
 The public source repository applies MPL-2.0 to FuzeVPN-authored material only.
@@ -18,6 +19,7 @@ published unchanged with their existing notices and source archives.
 | Wintun | 0.14.1, original vendor-signed AMD64/ARM64 DLLs | Wintun Prebuilt Binaries License, `licenses/Wintun-LICENSE.txt` and `licenses/Wintun-README.md`; upstream source is GPL-2.0 |
 | OpenVPN 3 Core | 566cd3a5e9edaa835911468dc1e6c4cae2af143e (master merge of the signed release/3.11.8), FuzeVPN changes in `fuzevpn-patches/`, local build source | MPL-2.0 option, `licenses/OpenVPN3-MPL-2.0.txt` |
 | OpenVPN DCO driver | 2.8.15, a9e9f5d546c2beebb07b29867e42692b6241eeb5; AMD64/ARM64 | MIT, `openvpn-dco/NOTICE.md` and `openvpn-dco/LICENSE.txt` |
+| Mullvad split tunnel driver | 1.3.1.0, 81ada9f3ca1e0233f8cf41617d5aecc8c812089b; original AMD64/ARM64 binaries | MPL-2.0 (the GPL-3.0-or-later OR MPL-2.0 option selected), `split-tunnel/NOTICE.md` and `split-tunnel/LICENSE-MPL.txt` |
 | OpenSSL | 3.5.10 | Apache-2.0, `licenses/openssl-copyright.txt` |
 | Asio | 1.36.0 | Boost-1.0, `licenses/asio-copyright.txt` |
 | fmt | 12.2.0#1 | MIT, `licenses/fmt-copyright.txt` |
@@ -108,3 +110,13 @@ The original OpenVPN DCO 2.8.15 source is supplied in
 kernel-signing chain. Release 2.8.15 includes the CVE-2026-115402 fix from 2.8.14
 and the CVE-2026-105390 fix from 2.8.13; see the vendor advisory linked in
 `openvpn-dco/NOTICE.md`.
+
+## Split tunnel driver provenance
+
+The Mullvad split tunnel driver 1.3.1.0 is shipped unmodified in
+`split-tunnel/1.3.1.0/`, with its original source in
+`split-tunnel/source-1.3.1.0.zip`. Its SYS keeps the Mullvad VPN AB and
+Microsoft Windows Hardware Compatibility Publisher signatures and its CAT the
+Microsoft signature; FuzeVPN never re-signs them. It is available under
+GPL-3.0-or-later OR MPL-2.0, and FuzeVPN uses it under MPL-2.0. The Mullvad
+VPN application is not included.

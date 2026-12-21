@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "സുരക്ഷിതമായ തിരഞ്ഞെടുപ്പ്. ഇരുപത് വർഷത്തിലേറെയായി മികവ് തെളിയിച്ച, പലതവണ ഓഡിറ്റ് ചെയ്യപ്പെട്ട, വിശ്വാസ്യതയ്ക്ക് പേരുകേട്ട പ്രോട്ടോക്കോൾ.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard തടയുന്ന നെറ്റ്‌വർക്കുകൾക്കായി. മറ്റ് രീതികളിൽ കണക്ഷൻ പരാജയപ്പെട്ടാൽ മാത്രം ഇത് തിരഞ്ഞെടുക്കുക: ഇതിൽ സ്പ്ലിറ്റ് ടണലിംഗ് ലഭ്യമല്ല.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "അവസാന ആശ്രയമായി, എല്ലാ VPN-കളും തടയുന്ന നെറ്റ്‌വർക്കുകൾക്കായി. മറ്റ് പ്രോട്ടോക്കോളുകളെക്കാൾ വേഗത കുറവാണ്: മറ്റൊരു പ്രോട്ടോക്കോളും കണക്റ്റ് ആകുന്നില്ലെങ്കിൽ മാത്രം ഉപയോഗിക്കുക.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ഇപ്പോഴും AmneziaWG-യുടെ നെറ്റ്‌വർക്ക് ഘടകം തയ്യാറാക്കുകയാണ്. കുറച്ച് മിനിറ്റ് കാത്തിരുന്ന് വീണ്ടും ശ്രമിക്കുക."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ഇപ്പോഴും AmneziaWG-യുടെ നെറ്റ്‌വർക്ക് ഘടകം തയ്യാറാക്കുകയാണ്. കുറച്ച് മിനിറ്റ് കാത്തിരുന്ന് വീണ്ടും ശ്രമിക്കുക.",
+  "Applications exclues": "ഒഴിവാക്കിയ ആപ്പുകൾ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ഈ ആപ്പുകൾ VPN-ഉം കിൽ സ്വിച്ചും മറികടക്കുന്നു: അവയുടെ ട്രാഫിക് സംരക്ഷിക്കപ്പെടുന്നില്ല.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "അവ തുടങ്ങുന്ന പ്രോഗ്രാമുകളും, ഉദാഹരണത്തിന് ഒരു ലിങ്കിൽ നിന്ന് തുറന്ന ബ്രൗസർ, സംരക്ഷിക്കപ്പെടുന്നില്ല.",
+  "Ajouter une application": "ആപ്പ് ചേർക്കുക",
+  "Cette application ne peut pas être exclue.": "ഈ ആപ്പ് ഒഴിവാക്കാനാകില്ല.",
+  "Cette application figure déjà dans la liste.": "ഈ ആപ്പ് ഇതിനകം പട്ടികയിലുണ്ട്.",
+  "La liste est limitée à 16 applications.": "പട്ടിക 16 ആപ്പുകളായി പരിമിതപ്പെടുത്തിയിരിക്കുന്നു.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "പോർട്ടബിൾ പതിപ്പിൽ ലഭ്യമല്ല: ആപ്പുകൾ ഒഴിവാക്കാൻ FuzeVPN ഇൻസ്റ്റാൾ ചെയ്യുക.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "മറ്റൊരു പ്രോഗ്രാം ഇതിനകം ആവശ്യമായ ഡ്രൈവർ ഉപയോഗിക്കുന്നു. ആപ്പുകൾ ഒഴിവാക്കാൻ അത് അൺഇൻസ്റ്റാൾ ചെയ്യുക.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "വീണ്ടും ആപ്പുകൾ ഒഴിവാക്കാൻ Windows പുനരാരംഭിക്കുക.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ഘടകം കാണുന്നില്ല: ആപ്പുകൾ ഒഴിവാക്കാൻ FuzeVPN വീണ്ടും ഇൻസ്റ്റാൾ ചെയ്യുക.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "തിരഞ്ഞെടുത്ത ആപ്പുകൾ ഒഴിവാക്കാനായില്ല: അവ VPN വഴി പോകുന്നു."
 }

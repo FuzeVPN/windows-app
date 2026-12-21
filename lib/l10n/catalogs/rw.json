@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Ihitamo ryizewe. Porotokole imaze imyaka irenga makumyabiri igeragezwa, yagenzuwe inshuro nyinshi kandi izwiho kwizerwa.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Ku miyoboro ibuza WireGuard. Muyihitemo gusa iyo kwihuza binaniranye ukundi: split tunneling ntiboneka kuri yo.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Nk'amahitamo ya nyuma, ku miyoboro ibuza VPN zose. Iratinda kurusha izindi porotokole: muyikoreshe gusa iyo nta yindi ibasha kwihuza.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows iracyategura igice cy’urusobe cya AmneziaWG. Tegereza iminota mike, hanyuma wongere ugerageze."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows iracyategura igice cy’urusobe cya AmneziaWG. Tegereza iminota mike, hanyuma wongere ugerageze.",
+  "Applications exclues": "Porogaramu zakuwe muri VPN",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Izi porogaramu zinyura iruhande rwa VPN na kill switch: urujya n’uruza rwazo ntirurinzwe.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Porogaramu zitangiza, nka mushakisha ifunguwe binyuze kuri link, na zo ntizirinzwe.",
+  "Ajouter une application": "Ongeraho porogaramu",
+  "Cette application ne peut pas être exclue.": "Iyi porogaramu ntishobora gukurwa muri VPN.",
+  "Cette application figure déjà dans la liste.": "Iyi porogaramu isanzwe iri ku rutonde.",
+  "La liste est limitée à 16 applications.": "Urutonde ntirurenza porogaramu 16.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "Ntiboneka muri verisiyo igendanwa: shyiraho FuzeVPN kugira ngo ukure porogaramu muri VPN.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Indi porogaramu isanzwe ikoresha porogaramu-shoferi ikenewe. Yikureho kugira ngo ukure porogaramu muri VPN.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Ongera utangize Windows kugira ngo wongere ukure porogaramu muri VPN.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Igice kirabura: ongera ushyireho FuzeVPN kugira ngo ukure porogaramu muri VPN.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Porogaramu wahisemo ntizashoboye gukurwa muri VPN: zinyura muri VPN."
 }

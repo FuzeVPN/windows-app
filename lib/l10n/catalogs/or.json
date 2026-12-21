@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ନିର୍ଭରଯୋଗ୍ୟ ବିକଳ୍ପ। କୋଡ଼ିଏ ବର୍ଷରୁ ଅଧିକ ସମୟ ଧରି ପରୀକ୍ଷିତ ଏକ ପ୍ରୋଟୋକଲ, ଏକାଧିକ ଥର ଅଡିଟ୍ କରାଯାଇଛି ଏବଂ ଏହାର ବିଶ୍ୱସନୀୟତା ପାଇଁ ଜଣାଶୁଣା।",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard ଅବରୋଧ କରୁଥିବା ନେଟୱାର୍କ ପାଇଁ। କେବଳ ଅନ୍ୟ ଉପାୟରେ ସଂଯୋଗ ବିଫଳ ହେଲେ ହିଁ ଏହାକୁ ବାଛନ୍ତୁ: ଏଥିରେ ସ୍ପ୍ଲିଟ୍ ଟନେଲିଂ ଉପଲବ୍ଧ ନାହିଁ।",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "ଶେଷ ଉପାୟ ଭାବେ, ସମସ୍ତ VPN ଅବରୋଧ କରୁଥିବା ନେଟୱାର୍କ ପାଇଁ। ଅନ୍ୟ ପ୍ରୋଟୋକଲଗୁଡ଼ିକ ଅପେକ୍ଷା ଧୀର: କେବଳ ଅନ୍ୟ କୌଣସି ପ୍ରୋଟୋକଲ ସଂଯୋଗ ନ ହେଲେ ହିଁ ଏହାକୁ ବ୍ୟବହାର କରନ୍ତୁ।",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ଏବେ ବି AmneziaWG ର ନେଟୱର୍କ ଉପାଦାନ ପ୍ରସ୍ତୁତ କରୁଛି। କିଛି ମିନିଟ୍ ଅପେକ୍ଷା କରନ୍ତୁ, ତାପରେ ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ଏବେ ବି AmneziaWG ର ନେଟୱର୍କ ଉପାଦାନ ପ୍ରସ୍ତୁତ କରୁଛି। କିଛି ମିନିଟ୍ ଅପେକ୍ଷା କରନ୍ତୁ, ତାପରେ ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
+  "Applications exclues": "ବାଦ ଦିଆଯାଇଥିବା ଆପ୍",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ଏହି ଆପ୍‌ଗୁଡ଼ିକ VPN ଓ kill switch କୁ ବାଇପାସ୍ କରନ୍ତି: ସେମାନଙ୍କ ଟ୍ରାଫିକ୍ ସୁରକ୍ଷିତ ନୁହେଁ।",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "ସେମାନେ ଆରମ୍ଭ କରୁଥିବା ପ୍ରୋଗ୍ରାମ, ଯେପରି ଲିଙ୍କରୁ ଖୋଲାଯାଇଥିବା ବ୍ରାଉଜର, ମଧ୍ୟ ସୁରକ୍ଷିତ ନୁହେଁ।",
+  "Ajouter une application": "ଆପ୍ ଯୋଡ଼ନ୍ତୁ",
+  "Cette application ne peut pas être exclue.": "ଏହି ଆପ୍‌କୁ ବାଦ ଦିଆଯାଇପାରିବ ନାହିଁ।",
+  "Cette application figure déjà dans la liste.": "ଏହି ଆପ୍ ଆଗରୁ ତାଲିକାରେ ଅଛି।",
+  "La liste est limitée à 16 applications.": "ତାଲିକା 16ଟି ଆପ୍ ପର୍ଯ୍ୟନ୍ତ ସୀମିତ।",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "ପୋର୍ଟେବଲ୍ ସଂସ୍କରଣରେ ଉପଲବ୍ଧ ନାହିଁ: ଆପ୍ ବାଦ ଦେବା ପାଇଁ FuzeVPN ଇନଷ୍ଟଲ୍ କରନ୍ତୁ।",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "ଅନ୍ୟ ଏକ ପ୍ରୋଗ୍ରାମ୍ ଆଗରୁ ଆବଶ୍ୟକ ଡ୍ରାଇଭର ବ୍ୟବହାର କରୁଛି। ଆପ୍ ବାଦ ଦେବା ପାଇଁ ତାହାକୁ ଅନଇନଷ୍ଟଲ୍ କରନ୍ତୁ।",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "ପୁଣି ଆପ୍ ବାଦ ଦେବା ପାଇଁ Windows ପୁନଃଚାଲୁ କରନ୍ତୁ।",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ଉପାଦାନ ନାହିଁ: ଆପ୍ ବାଦ ଦେବା ପାଇଁ FuzeVPN ପୁଣି ଇନଷ୍ଟଲ୍ କରନ୍ତୁ।",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ବଛାଯାଇଥିବା ଆପ୍‌ଗୁଡ଼ିକୁ ବାଦ ଦିଆଯାଇପାରିଲା ନାହିଁ: ସେଗୁଡ଼ିକ VPN ଦେଇ ଯାଏ।"
 }

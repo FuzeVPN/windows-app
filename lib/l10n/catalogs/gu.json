@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ભરોસાપાત્ર પસંદગી. વીસ વર્ષથી વધુ સમયથી પરખાયેલો પ્રોટોકોલ, ઘણી વખત ઑડિટ થયેલો અને તેની વિશ્વસનીયતા માટે જાણીતો.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard ને બ્લૉક કરતા નેટવર્ક્સ માટે. બીજી કોઈ રીતે કનેક્ટ ન થઈ શકાય તો જ આ પસંદ કરો: તેમાં સ્પ્લિટ ટનલિંગ ઉપલબ્ધ નથી.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "છેલ્લા ઉપાય તરીકે, બધા VPN ને બ્લૉક કરતા નેટવર્ક્સ માટે. અન્ય પ્રોટોકોલ કરતાં ધીમો: બીજો કોઈ પ્રોટોકોલ કનેક્ટ ન થાય ત્યારે જ તેનો ઉપયોગ કરો.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows હજી AmneziaWG નો નેટવર્ક ઘટક તૈયાર કરી રહ્યું છે. થોડી મિનિટ રાહ જુઓ, પછી ફરી પ્રયાસ કરો."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows હજી AmneziaWG નો નેટવર્ક ઘટક તૈયાર કરી રહ્યું છે. થોડી મિનિટ રાહ જુઓ, પછી ફરી પ્રયાસ કરો.",
+  "Applications exclues": "બાકાત રાખેલી ઍપ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "આ ઍપ VPN અને kill switch ને બાયપાસ કરે છે: તેમનો ટ્રાફિક સુરક્ષિત નથી.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "તેઓ શરૂ કરે છે તે પ્રોગ્રામ, જેમ કે લિંકમાંથી ખોલેલું બ્રાઉઝર, પણ સુરક્ષિત નથી.",
+  "Ajouter une application": "ઍપ ઉમેરો",
+  "Cette application ne peut pas être exclue.": "આ ઍપને બાકાત રાખી શકાતી નથી.",
+  "Cette application figure déjà dans la liste.": "આ ઍપ પહેલેથી યાદીમાં છે.",
+  "La liste est limitée à 16 applications.": "યાદી 16 ઍપ સુધી મર્યાદિત છે.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "પોર્ટેબલ સંસ્કરણમાં ઉપલબ્ધ નથી: ઍપ બાકાત રાખવા FuzeVPN ઇન્સ્ટોલ કરો.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "બીજો પ્રોગ્રામ પહેલેથી જરૂરી ડ્રાઇવર વાપરી રહ્યો છે. ઍપ બાકાત રાખવા તેને અનઇન્સ્ટોલ કરો.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "ફરીથી ઍપ બાકાત રાખવા Windows ફરી શરૂ કરો.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ઘટક ખૂટે છે: ઍપ બાકાત રાખવા FuzeVPN ફરી ઇન્સ્ટોલ કરો.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "પસંદ કરેલી ઍપ બાકાત રાખી શકાઈ નહીં: તે VPN મારફતે જાય છે."
 }

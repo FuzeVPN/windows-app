@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "විශ්වාසදායක තේරීම. වසර විස්සකට වැඩි කාලයක් තිස්සේ පරීක්ෂාවට ලක් වූ, කිහිප වතාවක් විගණනය කරන ලද සහ විශ්වසනීයත්වය නිසා පිළිගත් ප්‍රොටෝකෝලයකි.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard අවහිර කරන ජාල සඳහා. වෙනත් ආකාරයකින් සම්බන්ධ වීම අසාර්ථක වුවහොත් පමණක් තෝරන්න: මෙහි split tunneling ලබා ගත නොහැක.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "අවසාන විකල්පය ලෙස, සියලු VPN අවහිර කරන ජාල සඳහා. අනෙකුත් ප්‍රොටෝකෝලවලට වඩා මන්දගාමීයි: වෙනත් කිසිදු ප්‍රොටෝකෝලයක් සම්බන්ධ නොවන්නේ නම් පමණක් භාවිත කරන්න.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows තවමත් AmneziaWG හි ජාල සංරචකය සූදානම් කරමින් සිටී. මිනිත්තු කිහිපයක් රැඳී සිට නැවත උත්සාහ කරන්න."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows තවමත් AmneziaWG හි ජාල සංරචකය සූදානම් කරමින් සිටී. මිනිත්තු කිහිපයක් රැඳී සිට නැවත උත්සාහ කරන්න.",
+  "Applications exclues": "බැහැර කළ යෙදුම්",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "මෙම යෙදුම් VPN සහ kill switch මඟ හරියි: ඒවායේ තදබදය ආරක්ෂා නොවේ.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "ඒවා ආරම්භ කරන වැඩසටහන්, උදාහරණයක් ලෙස සබැඳියකින් විවෘත කළ බ්‍රවුසරයක්, ද ආරක්ෂා නොවේ.",
+  "Ajouter une application": "යෙදුමක් එක් කරන්න",
+  "Cette application ne peut pas être exclue.": "මෙම යෙදුම බැහැර කළ නොහැක.",
+  "Cette application figure déjà dans la liste.": "මෙම යෙදුම දැනටමත් ලැයිස්තුවේ ඇත.",
+  "La liste est limitée à 16 applications.": "ලැයිස්තුව යෙදුම් 16කට සීමා වේ.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "අතේ ගෙන යා හැකි අනුවාදයේ නොමැත: යෙදුම් බැහැර කිරීමට FuzeVPN ස්ථාපනය කරන්න.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "වෙනත් වැඩසටහනක් දැනටමත් අවශ්‍ය ධාවකය භාවිත කරයි. යෙදුම් බැහැර කිරීමට එය අස්ථාපනය කරන්න.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "නැවත යෙදුම් බැහැර කිරීමට Windows නැවත ආරම්භ කරන්න.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "සංරචකයක් නොමැත: යෙදුම් බැහැර කිරීමට FuzeVPN නැවත ස්ථාපනය කරන්න.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "තෝරාගත් යෙදුම් බැහැර කළ නොහැකි විය: ඒවා VPN හරහා යයි."
 }

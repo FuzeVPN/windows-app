@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "நம்பகமான தேர்வு. இருபது ஆண்டுகளுக்கும் மேலாக நிரூபிக்கப்பட்டு, பலமுறை தணிக்கை செய்யப்பட்டு, நம்பகத்தன்மைக்குப் பெயர் பெற்ற நெறிமுறை.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard-ஐத் தடுக்கும் நெட்வொர்க்குகளுக்கு. வேறு எந்த வகையிலும் இணைக்க முடியாவிட்டால் மட்டுமே இதைத் தேர்ந்தெடுக்கவும்: இதில் split tunneling கிடைக்காது.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "கடைசி முயற்சியாக, அனைத்து VPN-களையும் தடுக்கும் நெட்வொர்க்குகளுக்கு. மற்ற நெறிமுறைகளை விட மெதுவானது: வேறு எந்த நெறிமுறையும் இணையாதபோது மட்டுமே பயன்படுத்தவும்.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows இன்னும் AmneziaWG இன் நெட்வொர்க் கூறை தயார் செய்கிறது. சில நிமிடங்கள் காத்திருந்து மீண்டும் முயலவும்."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows இன்னும் AmneziaWG இன் நெட்வொர்க் கூறை தயார் செய்கிறது. சில நிமிடங்கள் காத்திருந்து மீண்டும் முயலவும்.",
+  "Applications exclues": "விலக்கப்பட்ட பயன்பாடுகள்",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "இந்தப் பயன்பாடுகள் VPN மற்றும் kill switch ஐத் தவிர்க்கின்றன: அவற்றின் போக்குவரத்து பாதுகாக்கப்படவில்லை.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "அவை தொடங்கும் நிரல்களும், எடுத்துக்காட்டாக ஒரு இணைப்பிலிருந்து திறக்கப்பட்ட உலாவி, பாதுகாக்கப்படவில்லை.",
+  "Ajouter une application": "பயன்பாட்டைச் சேர்",
+  "Cette application ne peut pas être exclue.": "இந்தப் பயன்பாட்டை விலக்க முடியாது.",
+  "Cette application figure déjà dans la liste.": "இந்தப் பயன்பாடு ஏற்கனவே பட்டியலில் உள்ளது.",
+  "La liste est limitée à 16 applications.": "பட்டியலில் அதிகபட்சம் 16 பயன்பாடுகளைச் சேர்க்கலாம்.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "எடுத்துச் செல்லக்கூடிய பதிப்பில் கிடைக்காது: பயன்பாடுகளை விலக்க FuzeVPN ஐ நிறுவவும்.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "தேவையான இயக்கியை மற்றொரு நிரல் ஏற்கனவே பயன்படுத்துகிறது. பயன்பாடுகளை விலக்க அதை நிறுவல் நீக்கவும்.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "மீண்டும் பயன்பாடுகளை விலக்க Windows ஐ மறுதொடக்கம் செய்யவும்.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "கூறு இல்லை: பயன்பாடுகளை விலக்க FuzeVPN ஐ மீண்டும் நிறுவவும்.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "தேர்ந்தெடுத்த பயன்பாடுகளை விலக்க முடியவில்லை: அவை VPN வழியாகச் செல்கின்றன."
 }

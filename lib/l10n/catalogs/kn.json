@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "ವಿಶ್ವಾಸಾರ್ಹ ಆಯ್ಕೆ. ಇಪ್ಪತ್ತು ವರ್ಷಗಳಿಗೂ ಹೆಚ್ಚು ಕಾಲದಿಂದ ಪರೀಕ್ಷಿಸಲ್ಪಟ್ಟ, ಹಲವು ಬಾರಿ ಆಡಿಟ್ ಮಾಡಲಾದ ಮತ್ತು ವಿಶ್ವಾಸಾರ್ಹತೆಗೆ ಹೆಸರಾದ ಪ್ರೋಟೋಕಾಲ್.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "WireGuard ಅನ್ನು ನಿರ್ಬಂಧಿಸುವ ನೆಟ್‌ವರ್ಕ್‌ಗಳಿಗಾಗಿ. ಬೇರೆ ರೀತಿಯಲ್ಲಿ ಸಂಪರ್ಕ ವಿಫಲವಾದರೆ ಮಾತ್ರ ಇದನ್ನು ಆಯ್ಕೆಮಾಡಿ: ಇದರಲ್ಲಿ ಸ್ಪ್ಲಿಟ್ ಟನಲಿಂಗ್ ಲಭ್ಯವಿಲ್ಲ.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "ಕೊನೆಯ ಆಯ್ಕೆಯಾಗಿ, ಎಲ್ಲಾ VPNಗಳನ್ನು ನಿರ್ಬಂಧಿಸುವ ನೆಟ್‌ವರ್ಕ್‌ಗಳಿಗಾಗಿ. ಇತರ ಪ್ರೋಟೋಕಾಲ್‌ಗಳಿಗಿಂತ ನಿಧಾನ: ಬೇರೆ ಯಾವುದೇ ಪ್ರೋಟೋಕಾಲ್ ಸಂಪರ್ಕಗೊಳ್ಳದಿದ್ದರೆ ಮಾತ್ರ ಇದನ್ನು ಬಳಸಿ.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ಇನ್ನೂ AmneziaWG ನ ನೆಟ್‌ವರ್ಕ್ ಘಟಕವನ್ನು ಸಿದ್ಧಪಡಿಸುತ್ತಿದೆ. ಕೆಲವು ನಿಮಿಷ ಕಾಯಿರಿ, ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows ಇನ್ನೂ AmneziaWG ನ ನೆಟ್‌ವರ್ಕ್ ಘಟಕವನ್ನು ಸಿದ್ಧಪಡಿಸುತ್ತಿದೆ. ಕೆಲವು ನಿಮಿಷ ಕಾಯಿರಿ, ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+  "Applications exclues": "ಹೊರಗಿಟ್ಟ ಆ್ಯಪ್‌ಗಳು",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "ಈ ಆ್ಯಪ್‌ಗಳು VPN ಮತ್ತು ಕಿಲ್ ಸ್ವಿಚ್ ಅನ್ನು ಬೈಪಾಸ್ ಮಾಡುತ್ತವೆ: ಅವುಗಳ ಟ್ರಾಫಿಕ್ ಸಂರಕ್ಷಿತವಾಗಿಲ್ಲ.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "ಅವು ಪ್ರಾರಂಭಿಸುವ ಪ್ರೋಗ್ರಾಂಗಳು, ಉದಾಹರಣೆಗೆ ಲಿಂಕ್‌ನಿಂದ ತೆರೆದ ಬ್ರೌಸರ್, ಸಹ ಸಂರಕ್ಷಿತವಾಗಿಲ್ಲ.",
+  "Ajouter une application": "ಆ್ಯಪ್ ಸೇರಿಸಿ",
+  "Cette application ne peut pas être exclue.": "ಈ ಆ್ಯಪ್ ಅನ್ನು ಹೊರಗಿಡಲು ಸಾಧ್ಯವಿಲ್ಲ.",
+  "Cette application figure déjà dans la liste.": "ಈ ಆ್ಯಪ್ ಈಗಾಗಲೇ ಪಟ್ಟಿಯಲ್ಲಿದೆ.",
+  "La liste est limitée à 16 applications.": "ಪಟ್ಟಿಯು 16 ಆ್ಯಪ್‌ಗಳಿಗೆ ಸೀಮಿತವಾಗಿದೆ.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "ಪೋರ್ಟಬಲ್ ಆವೃತ್ತಿಯಲ್ಲಿ ಲಭ್ಯವಿಲ್ಲ: ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು FuzeVPN ಸ್ಥಾಪಿಸಿ.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "ಮತ್ತೊಂದು ಪ್ರೋಗ್ರಾಂ ಈಗಾಗಲೇ ಅಗತ್ಯವಿರುವ ಚಾಲಕವನ್ನು ಬಳಸುತ್ತಿದೆ. ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು ಅದನ್ನು ಅನ್‌ಇನ್‌ಸ್ಟಾಲ್ ಮಾಡಿ.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "ಮತ್ತೆ ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು Windows ಮರುಪ್ರಾರಂಭಿಸಿ.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ಘಟಕ ಕಾಣೆಯಾಗಿದೆ: ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು FuzeVPN ಮರುಸ್ಥಾಪಿಸಿ.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ಆಯ್ಕೆ ಮಾಡಿದ ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ: ಅವು VPN ಮೂಲಕ ಹೋಗುತ್ತವೆ."
 }

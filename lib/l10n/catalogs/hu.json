@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "A biztos választás. Több mint húsz éve bevált protokoll, amelyet már többször is auditáltak, és amely megbízhatóságáról ismert.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Olyan hálózatokhoz, amelyek blokkolják a WireGuardot. Csak akkor válassza, ha másként nem sikerül kapcsolódni: ezzel a protokollal a split tunneling nem érhető el.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Végső megoldásként, olyan hálózatokhoz, amelyek minden VPN-t blokkolnak. Lassabb a többi protokollnál: csak akkor használja, ha a többi protokoll egyikével sem sikerül kapcsolódni.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "A Windows még előkészíti az AmneziaWG hálózati összetevőjét. Várjon néhány percet, majd próbálja újra."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "A Windows még előkészíti az AmneziaWG hálózati összetevőjét. Várjon néhány percet, majd próbálja újra.",
+  "Applications exclues": "Kizárt alkalmazások",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Ezek az alkalmazások megkerülik a VPN-t és a kill switchet: forgalmuk nem védett.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Az általuk indított programok, például egy hivatkozásból megnyitott böngésző, szintén nem védettek.",
+  "Ajouter une application": "Alkalmazás hozzáadása",
+  "Cette application ne peut pas être exclue.": "Ez az alkalmazás nem zárható ki.",
+  "Cette application figure déjà dans la liste.": "Ez az alkalmazás már szerepel a listában.",
+  "La liste est limitée à 16 applications.": "A lista legfeljebb 16 alkalmazást tartalmazhat.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "A hordozható verzióban nem érhető el: alkalmazások kizárásához telepítse a FuzeVPN-t.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Egy másik program már használja a szükséges illesztőprogramot. Alkalmazások kizárásához távolítsa el.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Indítsa újra a Windowst, hogy ismét kizárhasson alkalmazásokat.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Hiányzó összetevő: alkalmazások kizárásához telepítse újra a FuzeVPN-t.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "A kiválasztott alkalmazásokat nem sikerült kizárni: a VPN-en keresztül kommunikálnak."
 }

@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "নির্ভরযোগ্য পছন্দ। বিশ বছরেরও বেশি সময় ধরে পরীক্ষিত একটি প্রোটোকল, একাধিকবার অডিট করা এবং নির্ভরযোগ্যতার জন্য সুপরিচিত।",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "যেসব নেটওয়ার্ক WireGuard ব্লক করে সেগুলোর জন্য। অন্যভাবে সংযোগ ব্যর্থ হলে তবেই এটি বেছে নিন: এতে স্প্লিট টানেলিং উপলভ্য নয়।",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "শেষ উপায় হিসেবে, যেসব নেটওয়ার্ক সব VPN ব্লক করে সেগুলোর জন্য। অন্যান্য প্রোটোকলের চেয়ে ধীর: অন্য কোনো প্রোটোকল সংযুক্ত না হলে তবেই এটি ব্যবহার করুন।",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows এখনও AmneziaWG-এর নেটওয়ার্ক উপাদান প্রস্তুত করছে। কয়েক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।"
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows এখনও AmneziaWG-এর নেটওয়ার্ক উপাদান প্রস্তুত করছে। কয়েক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
+  "Applications exclues": "বাদ দেওয়া অ্যাপ",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "এই অ্যাপগুলো VPN ও kill switch এড়িয়ে যায়: এদের ট্রাফিক সুরক্ষিত নয়।",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "এগুলো যে প্রোগ্রাম চালু করে, যেমন লিংক থেকে খোলা ব্রাউজার, সেগুলোও সুরক্ষিত নয়।",
+  "Ajouter une application": "অ্যাপ যোগ করুন",
+  "Cette application ne peut pas être exclue.": "এই অ্যাপটি বাদ দেওয়া যাবে না।",
+  "Cette application figure déjà dans la liste.": "এই অ্যাপটি ইতিমধ্যে তালিকায় আছে।",
+  "La liste est limitée à 16 applications.": "তালিকায় সর্বোচ্চ 16টি অ্যাপ রাখা যায়।",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "পোর্টেবল সংস্করণে উপলভ্য নয়: অ্যাপ বাদ দিতে FuzeVPN ইনস্টল করুন।",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "অন্য একটি প্রোগ্রাম ইতিমধ্যে প্রয়োজনীয় ড্রাইভার ব্যবহার করছে। অ্যাপ বাদ দিতে সেটি আনইনস্টল করুন।",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "আবার অ্যাপ বাদ দিতে Windows পুনরায় চালু করুন।",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "উপাদান অনুপস্থিত: অ্যাপ বাদ দিতে FuzeVPN পুনরায় ইনস্টল করুন।",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "নির্বাচিত অ্যাপগুলো বাদ দেওয়া যায়নি: সেগুলো VPN-এর মাধ্যমে যায়।"
 }

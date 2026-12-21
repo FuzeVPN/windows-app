@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "الخيار الموثوق. بروتوكول مُجرَّب منذ أكثر من عشرين عامًا، خضع للتدقيق عدة مرات ويُعرف بموثوقيته.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "للشبكات التي تحظر WireGuard. لا تختره إلا إذا تعذّر الاتصال بطريقة أخرى: ميزة تقسيم النفق غير متاحة معه.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "كحلّ أخير، للشبكات التي تحظر جميع شبكات VPN. أبطأ من البروتوكولات الأخرى: لا تستخدمه إلا إذا تعذّر الاتصال بأي بروتوكول آخر.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "ما زال Windows يجهّز مكوّن الشبكة الخاص بـ AmneziaWG. انتظر بضع دقائق ثم حاول مرة أخرى."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "ما زال Windows يجهّز مكوّن الشبكة الخاص بـ AmneziaWG. انتظر بضع دقائق ثم حاول مرة أخرى.",
+  "Applications exclues": "التطبيقات المستثناة",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "تتجاوز هذه التطبيقات VPN وkill switch: حركة بياناتها غير محمية.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "البرامج التي تشغّلها، مثل متصفح يُفتح من رابط، غير محمية أيضًا.",
+  "Ajouter une application": "إضافة تطبيق",
+  "Cette application ne peut pas être exclue.": "لا يمكن استثناء هذا التطبيق.",
+  "Cette application figure déjà dans la liste.": "هذا التطبيق موجود بالفعل في القائمة.",
+  "La liste est limitée à 16 applications.": "تقتصر القائمة على 16 تطبيقًا.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "غير متاح في الإصدار المحمول: ثبّت FuzeVPN لاستثناء التطبيقات.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "يستخدم برنامج آخر بالفعل برنامج التشغيل المطلوب. ألغِ تثبيته لاستثناء التطبيقات.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "أعد تشغيل Windows لاستثناء التطبيقات مجددًا.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "مكوّن مفقود: أعد تثبيت FuzeVPN لاستثناء التطبيقات.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "تعذّر استثناء التطبيقات المحددة: إنها تمر عبر VPN."
 }

@@ -952,5 +952,17 @@
   "La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.": "Die sichere Wahl. Ein seit über zwanzig Jahren bewährtes Protokoll, mehrfach auditiert und für seine Zuverlässigkeit bekannt.",
   "Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.": "Für Netzwerke, die WireGuard blockieren. Wählen Sie es nur, wenn die Verbindung sonst fehlschlägt: Split-Tunneling ist damit nicht verfügbar.",
   "En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.": "Als letzter Ausweg für Netzwerke, die alle VPNs blockieren. Langsamer als die anderen Protokolle: Verwenden Sie ihn nur, wenn sich mit keinem anderen eine Verbindung herstellen lässt.",
-  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows bereitet die Netzwerkkomponente von AmneziaWG noch vor. Warte ein paar Minuten und versuche es dann erneut."
+  "Windows prépare encore le composant réseau d’AmneziaWG. Patientez quelques minutes, puis réessayez.": "Windows bereitet die Netzwerkkomponente von AmneziaWG noch vor. Warte ein paar Minuten und versuche es dann erneut.",
+  "Applications exclues": "Ausgeschlossene Apps",
+  "Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.": "Diese Apps umgehen das VPN und den Kill Switch: Ihr Datenverkehr ist nicht geschützt.",
+  "Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.": "Von ihnen gestartete Programme, etwa ein über einen Link geöffneter Browser, sind ebenfalls nicht geschützt.",
+  "Ajouter une application": "App hinzufügen",
+  "Cette application ne peut pas être exclue.": "Diese App kann nicht ausgeschlossen werden.",
+  "Cette application figure déjà dans la liste.": "Diese App ist bereits in der Liste enthalten.",
+  "La liste est limitée à 16 applications.": "Die Liste ist auf 16 Apps begrenzt.",
+  "Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.": "In der portablen Version nicht verfügbar: Installieren Sie FuzeVPN, um Apps auszuschließen.",
+  "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Ein anderes Programm verwendet bereits den benötigten Treiber. Deinstallieren Sie es, um Apps auszuschließen.",
+  "Redémarrez Windows pour exclure à nouveau des applications.": "Starten Sie Windows neu, um wieder Apps auszuschließen.",
+  "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Fehlende Komponente: Installieren Sie FuzeVPN erneut, um Apps auszuschließen.",
+  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Die ausgewählten Apps konnten nicht ausgeschlossen werden: Sie laufen über das VPN."
 }

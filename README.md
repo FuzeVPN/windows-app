@@ -57,7 +57,9 @@ started by 1.4.6 retain the entire previous folder until you remove it.
 See [supported releases](SECURITY.md#supported-versions).
 
 The current source also includes domain-based split tunnelling for WireGuard
-and OpenVPN, and an **IPv4 only** setting for all Windows VPN modes.
+and OpenVPN, the exclusion of chosen applications from the VPN (installed
+version, through the signed Mullvad split tunnel driver), and an **IPv4 only**
+setting for all Windows VPN modes.
 On a location offering AmneziaWG, the client can switch between AmneziaWG and
 WireGuard on the same device without using another device slot. See
 [network protection](docs/network-protection-recovery.md) and
