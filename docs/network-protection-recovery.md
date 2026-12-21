@@ -808,10 +808,18 @@ Limites :
   séparé) suit la règle de ce processus.
 - L’avis d’exclusion impossible peut disparaître après une reconnexion
   automatique, comme celui des plages non routées.
-- À valider sur machine virtuelle : chargement et déchargement du pilote,
-  contournement du kill switch, reconnexions WireGuard et OpenVPN,
-  changement de réseau, IPv4 uniquement, désinstallation, conflit avec un
-  autre produit qui utilise ce pilote, sur x64 et ARM64.
+- Vérifié sur machine virtuelle x64, avec les paquets DevTest non signés
+  (Windows 11 25H2 et le MSI, Insider et l’EXE, Tiny11 et la version
+  portable) : chargement et déchargement du pilote ; WireGuard, OpenVPN et
+  Furtif ; IPv4 uniquement avec OpenVPN ; contournement du kill switch
+  tunnel coupé, puis reprise de WireGuard ; redémarrage de Windows avec le
+  kill switch ; arrêt brutal du processus privilégié ; désinstallation EXE
+  et MSI ; conflit avec un produit dont le pilote est installé mais arrêté ;
+  version portable.
+- À valider sur machine virtuelle : changement de réseau, reconnexion
+  OpenVPN, conflit avec un pilote étranger démarré, échec de
+  réinitialisation du pilote, relance du service signé après un plantage
+  (les paquets DevTest passent par le broker de développement), ARM64.
 
 ### Routes et adaptateur OpenVPN
 
