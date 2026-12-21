@@ -274,6 +274,7 @@ class _WindowsUpdateCache {
   String? etag;
   Duration? cachedAt;
   Duration freshness = const Duration(seconds: 60);
+  List<String> directives = const [];
   Future<WindowsUpdateRelease?>? request;
   bool requestRevalidates = false;
 }
@@ -445,6 +446,7 @@ class ApiClient {
   void _clearWindowsUpdateCache(_WindowsUpdateCache cache) {
     cache.release = null;
     cache.etag = null;
+    cache.directives = const [];
     cache.cachedAt = null;
     cache.freshness = const Duration(seconds: 60);
   }
@@ -504,10 +506,13 @@ class ApiClient {
               .split(',')
               .map((value) => value.trim())
               .toList() ??
-          const <String>[];
+          (response.statusCode == HttpStatus.notModified
+              ? cache.directives
+              : const <String>[]);
       if (cacheDirectives.contains('no-store')) {
         _clearWindowsUpdateCache(cache);
       } else {
+        cache.directives = cacheDirectives;
         cache.release = release;
         cache.etag =
             etag ??

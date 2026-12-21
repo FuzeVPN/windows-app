@@ -482,6 +482,20 @@ void main() {
       );
   }
 
+  test('AUDIT refresh with a still valid but overdue grant is bounded', () async {
+    seedCache();
+    now = api.grant.refreshAfter.add(const Duration(hours: 1));
+    final app = await initialize();
+    await app.quickConnect();
+    // The local API double always returns the same still valid grant.
+    await pumpEventQueue(times: 12);
+    final observed = api.requests;
+    api.grant = _grant(refreshAfter: '2030-01-06T00:00:00Z');
+    await pumpEventQueue(times: 3);
+    expect(app.activeProtocol, VpnProtocol.stealth);
+    expect(observed, 1, reason: 'Defer the next refresh after the first response.');
+  });
+
   group('Automatic', () {
     const wg = VpnProtocol.wireGuard;
     const awg = VpnProtocol.amneziaWg;

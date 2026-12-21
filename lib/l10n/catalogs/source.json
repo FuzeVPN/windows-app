@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "La signature de cette mise à jour n’a pas pu être vérifiée.",
   "Lancer avec Windows": "Lancer avec Windows",
   "Langue": "Langue",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Redémarrez Windows pour exclure à nouveau des applications.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Composant manquant : réinstallez FuzeVPN pour exclure des applications.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Impossible de confirmer toutes les exclusions d’applications."
 }

@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "A frissítési aláírás nem ellenőrizhető.",
   "Lancer avec Windows": "Indítás Windows-szal",
   "Langue": "Nyelv",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "A DNS mindig a VPN-en halad át. Bekapcsolt kill switch mellett ezek a kivételek akkor is érvényben maradnak, ha a VPN megszakad.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "A DNS mindig a VPN-en halad át. Bekapcsolt kill switch mellett a listában szereplő címek blokkolva maradnak, ha a VPN megszakad.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Aktív VPN-kapcsolat esetén a Windows DNS-kérései a VPN-en haladnak át. A kizárt alkalmazások a VPN-en kívül is használhatják saját DNS-üket. Bekapcsolt kill switch mellett ezek a kivételek akkor is érvényben maradnak, ha a VPN megszakad.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Aktív VPN-kapcsolat esetén a Windows DNS-kérései a VPN-en haladnak át. Bekapcsolt kill switch mellett a listában szereplő címek blokkolva maradnak, ha a VPN megszakad.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "A VPN megszakadt. Néhány védelem aktív marad, de a hálózati forgalom nincs teljesen blokkolva.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "A VPN-t egy másik Windows-munkamenet használja. A folytatáshoz zárja be a VPN-t abban a munkamenetben.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "A VPN megszakad, és a FuzeVPN bezáródik a telepítés során. A preferenciáit megőrizzük.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Egy másik program már használja a szükséges illesztőprogramot. Alkalmazások kizárásához távolítsa el.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Indítsa újra a Windowst, hogy ismét kizárhasson alkalmazásokat.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Hiányzó összetevő: alkalmazások kizárásához telepítse újra a FuzeVPN-t.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "A kiválasztott alkalmazásokat nem sikerült kizárni: a VPN-en keresztül kommunikálnak."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Nem sikerült minden alkalmazáskivételt megerősíteni."
 }

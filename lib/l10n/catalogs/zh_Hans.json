@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "无法验证此更新的签名。",
   "Lancer avec Windows": "随 Windows 启动",
   "Langue": "语言",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS 始终通过 VPN。启用 Kill switch 后，即使 VPN 断开，这些例外仍然有效。",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS 始终通过 VPN。启用 Kill switch 后，如果 VPN 断开，列表中的地址仍会被阻止。",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "连接 VPN 时，Windows 的 DNS 请求通过 VPN 发送。排除的应用可以在 VPN 之外使用自己的 DNS。启用 Kill switch 后，即使 VPN 断开，这些例外仍然有效。",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "连接 VPN 时，Windows 的 DNS 请求通过 VPN 发送。启用 Kill switch 后，如果 VPN 断开，列表中的地址仍会被阻止。",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN 已中断。部分保护仍处于活动状态，但网络流量未被完全阻止。",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN 正被另一个 Windows 会话使用。请从该会话关闭它以继续。",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "安装期间 VPN 将断开连接，FuzeVPN 将关闭。您的首选项将被保留。",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "另一款软件已在使用所需的驱动程序。请卸载该软件以排除应用。",
   "Redémarrez Windows pour exclure à nouveau des applications.": "请重启 Windows 以再次排除应用。",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "缺少组件：请重新安装 FuzeVPN 以排除应用。",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "无法排除所选应用：它们将通过 VPN。"
+  "Impossible de confirmer toutes les exclusions d’applications.": "未能确认所有应用排除设置。"
 }

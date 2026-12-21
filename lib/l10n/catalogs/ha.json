@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Ba a iya tabbatar da sa hannun sabuntawa ba.",
   "Lancer avec Windows": "Fara da Windows",
   "Langue": "Harshe",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS koyaushe yana bi ta VPN. Idan kill switch yana kunne, waɗannan keɓancewar suna ci gaba da aiki idan VPN ya katse.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS koyaushe yana bi ta VPN. Idan kill switch yana kunne, adiresoshin da ke cikin jerin suna ci gaba da kasancewa a toshe idan VPN ya katse.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Idan an haɗa VPN, buƙatun DNS na Windows suna bi ta VPN. Manhajojin da aka keɓe na iya amfani da nasu DNS a wajen VPN. Idan kill switch yana kunne, waɗannan keɓancewar suna ci gaba da aiki idan VPN ya katse.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Idan an haɗa VPN, buƙatun DNS na Windows suna bi ta VPN. Idan kill switch yana kunne, adiresoshin da ke cikin jerin suna ci gaba da kasancewa a toshe idan VPN ya katse.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "An katse VPN. Wasu kariyar suna aiki, amma ba a toshe duk zirga-zirgar hanyar sadarwa ba.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "Wani zaman Windows yana amfani da VPN. Katse shi daga wannan zaman don ci gaba.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "Za a katse VPN kuma FuzeVPN zai rufe yayin shigarwa. Za a riƙe zaɓuɓɓukanka.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Wata manhaja tana amfani da direban da ake buƙata tuni. Cire ta don keɓe manhajoji.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Sake kunna Windows don sake keɓe manhajoji.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Akwai ɓangaren da ya ɓace: sake shigar da FuzeVPN don keɓe manhajoji.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Ba a iya keɓe manhajojin da aka zaɓa ba: suna bi ta VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Ba a iya tabbatar da duk keɓancewar manhajoji ba."
 }

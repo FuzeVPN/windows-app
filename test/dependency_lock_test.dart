@@ -263,6 +263,13 @@ void main() {
     expect(pub, isNotNull);
     // Exact pins: only security updates, never routine version bumps.
     expect(pub, contains('open-pull-requests-limit: 0'));
+    final go = RegExp(
+      r'- package-ecosystem: gomod\n(?:    .*\n|\n)*?(?=  - |$)',
+    ).firstMatch(dependabot)?.group(0);
+    expect(go, contains('directory: /windows/amneziawg\n'));
+    expect(go, contains('interval: weekly'));
+    expect(go, contains('default-days: 7'));
+    expect(File('windows/amneziawg/go.mod').existsSync(), isTrue);
   });
 
   test('verrouille les dépendances et le SDK Flutter', () {

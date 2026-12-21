@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "යාවත්කාලීනයේ අත්සන තහවුරු කිරීමට නොහැකි විය.",
   "Lancer avec Windows": "Windows සමඟ ආරම්භ කරන්න",
   "Langue": "භාෂාව",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS සැමවිටම VPN හරහා යයි. Kill switch සමඟ, VPN විසන්ධි වුවද මෙම ව්‍යතිරේක සක්‍රීයව පවතී.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS සැමවිටම VPN හරහා යයි. Kill switch සමඟ, VPN විසන්ධි වුවහොත් ලැයිස්තුවේ ඇති ලිපින අවහිරව පවතී.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN සම්බන්ධ වී ඇති විට Windows DNS ඉල්ලීම් VPN හරහා යයි. බැහැර කළ යෙදුම්වලට VPN පිටත තමන්ගේම DNS භාවිත කළ හැක. Kill switch සමඟ, VPN විසන්ධි වුවද මෙම ව්‍යතිරේක සක්‍රීයව පවතී.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN සම්බන්ධ වී ඇති විට Windows DNS ඉල්ලීම් VPN හරහා යයි. Kill switch සමඟ, VPN විසන්ධි වුවහොත් ලැයිස්තුවේ ඇති ලිපින අවහිරව පවතී.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN සම්බන්ධතාව බාධා විය. සමහර ආරක්ෂණ සක්‍රීයව පවතින නමුත් ජාල ගමනාගමනය සම්පූර්ණයෙන් අවහිර නොවේ.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN වෙනත් Windows සැසියක භාවිත වේ. ඉදිරියට යාමට එම සැසියෙන් එය වසන්න.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "ස්ථාපනය අතරතුර VPN විසන්ධි වී FuzeVPN වැසෙනු ඇත. ඔබේ මනාප රැකේ.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "වෙනත් වැඩසටහනක් දැනටමත් අවශ්‍ය ධාවකය භාවිත කරයි. යෙදුම් බැහැර කිරීමට එය අස්ථාපනය කරන්න.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "නැවත යෙදුම් බැහැර කිරීමට Windows නැවත ආරම්භ කරන්න.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "සංරචකයක් නොමැත: යෙදුම් බැහැර කිරීමට FuzeVPN නැවත ස්ථාපනය කරන්න.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "තෝරාගත් යෙදුම් බැහැර කළ නොහැකි විය: ඒවා VPN හරහා යයි."
+  "Impossible de confirmer toutes les exclusions d’applications.": "සියලුම යෙදුම් බැහැර කිරීම් තහවුරු කළ නොහැකි විය."
 }

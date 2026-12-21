@@ -183,14 +183,17 @@ void HandleOpenVpnPrivilegedCall(
       if (const auto* flag = FlagValue(*args, "ipv4Only")) ipv4_only = *flag;
     }
     bool cache_available = false;
-    const bool connected = OpenVpnCoreReconnect(&cache_available, ipv4_only);
+    std::vector<fuzevpn::IpPrefix> unrouted;
+    const bool connected = OpenVpnCoreReconnect(&cache_available, ipv4_only, &unrouted);
     if (cache_available && !connected) {
       const auto code = OpenVpnCoreFailureCode();
       if (code == "network_protection_failed")
         result->Error(code, "OpenVPN operation failed.", NetworkProtectionFailureDetails());
       else result->Error(code, "OpenVPN operation failed.");
+    } else if (connected) {
+      result->Success(fuzevpn::SplitTunnelConnectReply(unrouted, GetSplitTunnelAppsState(), true));
     } else {
-      result->Success(flutter::EncodableValue(connected));
+      result->Success(flutter::EncodableValue(false));
     }
 #else
     result->Success(flutter::EncodableValue(false));
@@ -258,14 +261,9 @@ void HandleOpenVpnPrivilegedCall(
         args && Activation(*args, &input) && OpenVpnCoreConnect(input);
     // M9: without IPv6 in the tunnel, included IPv6 ranges get no route; the
     // service policy blocks them off-tunnel. Reported, not a failure.
-    const std::vector<std::string> full = input.ipv6_enabled
-        ? std::vector<std::string>{"0.0.0.0/0", "::/0"}
-        : std::vector<std::string>{"0.0.0.0/0"};
-    const auto unrouted = connected
-        ? fuzevpn::SplitTunnelUnroutedPrefixes(full, input.protection.split)
-        : std::vector<fuzevpn::IpPrefix>{};
-    const bool apps_unavailable =
-        connected && !input.protection.split.apps.empty() && AreSplitTunnelAppsUnavailable();
+    const auto unrouted = connected ? OpenVpnUnrouted(input) : std::vector<fuzevpn::IpPrefix>{};
+    const auto apps = connected && !input.protection.split.apps.empty()
+        ? GetSplitTunnelAppsState() : fuzevpn::SplitAppsState::none;
     WipeActivation(&input);
     if (!connected) {
       const std::string code = OpenVpnCoreFailureCode();
@@ -274,7 +272,7 @@ void HandleOpenVpnPrivilegedCall(
       else result->Error(code, "OpenVPN operation failed.");
       return;
     }
-    result->Success(fuzevpn::SplitTunnelConnectReply(unrouted, apps_unavailable));
+    result->Success(fuzevpn::SplitTunnelConnectReply(unrouted, apps));
     return;
 #else
     result->Error("openvpn_signer_unavailable",

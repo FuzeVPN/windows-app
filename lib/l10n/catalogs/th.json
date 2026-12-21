@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "ไม่สามารถตรวจสอบลายเซ็นของการอัปเดตนี้ได้",
   "Lancer avec Windows": "เปิดใช้งานพร้อม Windows",
   "Langue": "ภาษา",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS ผ่าน VPN เสมอ เมื่อใช้ kill switch ข้อยกเว้นเหล่านี้จะยังคงมีผลหากการเชื่อมต่อ VPN ขาดหาย",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS ผ่าน VPN เสมอ เมื่อใช้ kill switch ที่อยู่ที่ระบุในรายการจะยังคงถูกบล็อกหากการเชื่อมต่อ VPN ขาดหาย",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "เมื่อเชื่อมต่อ VPN คำขอ DNS ของ Windows จะผ่าน VPN แอปที่ยกเว้นอาจใช้ DNS ของตนเองนอก VPN เมื่อใช้ kill switch ข้อยกเว้นเหล่านี้จะยังคงมีผลหากการเชื่อมต่อ VPN ขาดหาย",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "เมื่อเชื่อมต่อ VPN คำขอ DNS ของ Windows จะผ่าน VPN เมื่อใช้ kill switch ที่อยู่ที่ระบุในรายการจะยังคงถูกบล็อกหากการเชื่อมต่อ VPN ขาดหาย",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN ถูกขัดจังหวะ การป้องกันบางส่วนยังทำงานอยู่ แต่การรับส่งข้อมูลเครือข่ายไม่ได้ถูกบล็อกทั้งหมด",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN ถูกใช้งานโดยเซสชัน Windows อื่น ปิดจากเซสชันนี้เพื่อดำเนินการต่อ",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN จะถูกตัดการเชื่อมต่อและ FuzeVPN จะปิดระหว่างการติดตั้ง ค่ากำหนดของคุณจะยังคงอยู่",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "มีโปรแกรมอื่นใช้ไดรเวอร์ที่จำเป็นอยู่แล้ว ถอนการติดตั้งโปรแกรมนั้นเพื่อยกเว้นแอป",
   "Redémarrez Windows pour exclure à nouveau des applications.": "เริ่ม Windows ใหม่เพื่อยกเว้นแอปอีกครั้ง",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ไม่มีคอมโพเนนต์: ติดตั้ง FuzeVPN ใหม่เพื่อยกเว้นแอป",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ไม่สามารถยกเว้นแอปที่เลือกได้: แอปเหล่านั้นใช้ VPN"
+  "Impossible de confirmer toutes les exclusions d’applications.": "ไม่สามารถยืนยันการยกเว้นแอปได้ครบทุกแอป"
 }

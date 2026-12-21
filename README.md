@@ -48,13 +48,21 @@ and driver files. Verify downloads against the checksums provided with the relea
 > Its updater can delete files before the new version starts.
 > Follow the [first upgrade instructions](docs/distribution.md#first-upgrade-from-an-earlier-portable-helper).
 
-## Changes in the 1.4.6 source
+## Windows versions
+
+As of 21 December 2026, the latest published release is
+[1.4.7](https://github.com/FuzeVPN/windows-app/releases/tag/v1.4.7).
+This repository contains **1.5.0** in development.
+See the [support policy](SECURITY.md#supported-versions).
+
+### Changes introduced in 1.4.6
 
 The client preserves the selected location when the server list is temporarily
 unavailable. Signing back in to view the account no longer starts a VPN
 connection. Changing protocol cancels a pending retry. Portable updates
 started by 1.4.6 retain the entire previous folder until you remove it.
-See [supported releases](SECURITY.md#supported-versions).
+
+### 1.5.0 source
 
 The current source also includes domain-based split tunnelling for WireGuard
 and OpenVPN, the exclusion of chosen applications from the VPN (installed

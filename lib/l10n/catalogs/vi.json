@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Không thể xác minh chữ ký của bản cập nhật này.",
   "Lancer avec Windows": "Khởi chạy cùng Windows",
   "Langue": "Ngôn ngữ",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS luôn đi qua VPN. Khi bật kill switch, các ngoại lệ này vẫn có hiệu lực nếu VPN bị ngắt.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS luôn đi qua VPN. Khi bật kill switch, các địa chỉ trong danh sách vẫn bị chặn nếu VPN bị ngắt.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Khi VPN được kết nối, các yêu cầu DNS của Windows đi qua VPN. Ứng dụng bị loại trừ có thể dùng DNS riêng bên ngoài VPN. Khi bật kill switch, các ngoại lệ này vẫn có hiệu lực nếu VPN bị ngắt.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Khi VPN được kết nối, các yêu cầu DNS của Windows đi qua VPN. Khi bật kill switch, các địa chỉ trong danh sách vẫn bị chặn nếu VPN bị ngắt.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN bị gián đoạn. Một phần biện pháp bảo vệ vẫn hoạt động, nhưng lưu lượng mạng chưa bị chặn hoàn toàn.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN đang được sử dụng bởi một phiên Windows khác. Hãy đóng VPN từ phiên đó để tiếp tục.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN sẽ ngắt kết nối và FuzeVPN sẽ đóng trong quá trình cài đặt. Các tùy chọn của bạn sẽ được giữ lại.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Một chương trình khác đang dùng trình điều khiển cần thiết. Hãy gỡ cài đặt chương trình đó để loại trừ ứng dụng.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Hãy khởi động lại Windows để loại trừ ứng dụng trở lại.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Thiếu thành phần: hãy cài đặt lại FuzeVPN để loại trừ ứng dụng.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Không thể loại trừ các ứng dụng đã chọn: chúng đi qua VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Không thể xác nhận tất cả các trường hợp loại trừ ứng dụng."
 }

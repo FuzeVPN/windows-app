@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "この更新プログラムの署名を確認できませんでした。",
   "Lancer avec Windows": "Windowsで起動",
   "Langue": "言語",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNSは常にVPNを経由します。キルスイッチを使用している場合、VPNが切断されてもこれらの例外は有効なままです。",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNSは常にVPNを経由します。キルスイッチを使用している場合、VPNが切断されるとリスト内のアドレスはブロックされたままになります。",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN接続中、WindowsのDNS要求はVPNを経由します。除外したアプリはVPNの外で独自のDNSを使用することがあります。キルスイッチを使用している場合、VPNが切断されてもこれらの例外は有効なままです。",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN接続中、WindowsのDNS要求はVPNを経由します。キルスイッチを使用している場合、VPNが切断されるとリスト内のアドレスはブロックされたままになります。",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPNが中断されています。一部の保護は有効ですが、ネットワークトラフィックは完全にはブロックされていません。",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPNは別のWindowsセッションで使用されています。続行するには、そのセッションからVPNを終了してください。",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "インストール中にVPNが切断され、FuzeVPNが終了します。設定は保持されます。",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "必要なドライバーは別のソフトウェアが使用中です。アプリを除外するには、そのソフトウェアをアンインストールしてください。",
   "Redémarrez Windows pour exclure à nouveau des applications.": "アプリを再び除外するにはWindowsを再起動してください。",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "コンポーネントがありません。アプリを除外するにはFuzeVPNを再インストールしてください。",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "選択したアプリを除外できませんでした。これらのアプリはVPNを経由します。"
+  "Impossible de confirmer toutes les exclusions d’applications.": "すべてのアプリの除外を確認できませんでした。"
 }

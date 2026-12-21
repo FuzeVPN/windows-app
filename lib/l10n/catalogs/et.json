@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Värskenduse allkirja ei saanud kontrollida.",
   "Lancer avec Windows": "Käivita koos Windowsiga",
   "Langue": "Keel",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS liigub alati läbi VPN-i. Kui hädaseiskamine on lubatud, jäävad need erandid aktiivseks ka VPN-i katkemisel.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS liigub alati läbi VPN-i. Kui hädaseiskamine on lubatud, jäävad loendis olevad aadressid VPN-i katkemisel blokeerituks.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Kui VPN on ühendatud, liiguvad Windowsi DNS-päringud läbi VPN-i. Välistatud rakendused võivad kasutada oma DNS-i väljaspool VPN-i. Kui hädaseiskamine on lubatud, jäävad need erandid aktiivseks ka VPN-i katkemisel.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Kui VPN on ühendatud, liiguvad Windowsi DNS-päringud läbi VPN-i. Kui hädaseiskamine on lubatud, jäävad loendis olevad aadressid VPN-i katkemisel blokeerituks.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN katkes. Osalised kaitsed jäävad aktiivseks, kuid võrguliiklus pole täielikult blokeeritud.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN-i kasutab teine Windowsi seanss. Jätkamiseks katkestage ühendus selles seansis.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN-ühendus katkeb ja FuzeVPN sulgub installimise ajaks. Teie eelistused säilitatakse.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Vajalikku draiverit kasutab juba teine programm. Rakenduste välistamiseks desinstallige see.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Rakenduste uuesti välistamiseks taaskäivitage Windows.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Komponent puudub: rakenduste välistamiseks installige FuzeVPN uuesti.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Valitud rakendusi ei õnnestunud välistada: need kasutavad VPN-i."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Kõiki rakenduste erandeid ei saanud kinnitada."
 }

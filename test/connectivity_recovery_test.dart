@@ -146,6 +146,47 @@ void main() {
   );
 
   testWidgets(
+    'a cached reconnect retains its warning until exclusions recover',
+    (tester) async {
+      final clock = _Clock();
+      final window = _ConnectivityWindow();
+      final wireGuard = _RecoveryWireGuard()..connected = true;
+      final controller = AppController(
+        api: _RecoveryApi(),
+        store: _RecoveryStore(protocol: 'wireguard'),
+        wireguard: wireGuard,
+        openVpn: _RecoveryOpenVpn(),
+        window: window,
+        now: clock.call,
+      );
+      await controller.initialize();
+      controller.splitTunnel = SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        excludedApps: [SplitTunnelApp.tryParse(r'C:\Apps\game.exe')!],
+      );
+      clock.advance(const Duration(seconds: 11));
+      wireGuard
+        ..connected = false
+        ..splitTunnelAppsUnavailable = true
+        ..appsState = 'partial';
+      await window.emit(WindowsConnectivityEvent.networkAvailable);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(wireGuard.connectCalls, 1);
+      expect(controller.vpnStatus, VpnStatus.connected);
+      expect(controller.errorMessage, isNull);
+      expect(controller.splitTunnelNotice, isNotNull);
+      wireGuard.appsState = 'applied';
+      await controller.checkTunnelHealthNow();
+      expect(controller.splitTunnelNotice, isNull);
+      wireGuard.appsState = 'unavailable';
+      await controller.checkTunnelHealthNow();
+      expect(controller.splitTunnelNotice, isNotNull);
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
     'reprend OpenVPN après la sortie de veille sans changer de protocole',
     (tester) async {
       final clock = _Clock();
@@ -1595,6 +1636,19 @@ class _RecoveryWireGuard extends WireGuardBridge
   Future<bool> cancelConnect() async => false;
 
   _RecoveryWireGuard({this.trace});
+
+  String? appsState;
+
+  @override
+  Future<NetworkProtectionStatus> networkProtectionStatus() async {
+    if (appsState == null) return super.networkProtectionStatus();
+    return NetworkProtectionStatus.fromMap({
+      'active': true,
+      'killSwitch': true,
+      'phase': 'tunnel',
+      'splitTunnelAppsState': appsState,
+    });
+  }
 
   final List<String>? trace;
   bool cacheAvailable = true;

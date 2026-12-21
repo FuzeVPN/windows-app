@@ -1237,8 +1237,8 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
             child: Text(
               context.tr(
                 exclude
-                    ? 'Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.'
-                    : 'Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.',
+                    ? 'Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.'
+                    : 'Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.',
               ),
               style: muted,
             ),

@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Saxeexa cusboonaysiinta lama xaqiijin karo.",
   "Lancer avec Windows": "Ku bilow Windows",
   "Langue": "Luqadda",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS had iyo jeer wuxuu maraa VPN-ka. Marka kill switch uu shaqaynayo, ka-reebitaannadani way sii shaqaynayaan haddii VPN-ku go'o.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS had iyo jeer wuxuu maraa VPN-ka. Marka kill switch uu shaqaynayo, cinwaannada liiska ku jira way sii xannibnaanayaan haddii VPN-ku go'o.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Marka VPN-ku ku xiran yahay, codsiyada DNS ee Windows waxay maraan VPN-ka. Abka laga reebay waxay isticmaali karaan DNS u gaar ah oo ka baxsan VPN-ka. Marka kill switch uu shaqaynayo, ka-reebitaannadani way sii shaqaynayaan haddii VPN-ku go'o.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Marka VPN-ku ku xiran yahay, codsiyada DNS ee Windows waxay maraan VPN-ka. Marka kill switch uu shaqaynayo, cinwaannada liiska ku jira way sii xannibnaanayaan haddii VPN-ku go'o.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN-ka waa la hakiyay. Ilaalinta qaar way firfircoon yihiin, balse taraafikada shabakadda si buuxda looma xannibin.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN-ka waxaa isticmaalaya fadhi kale oo Windows ah. Ka xir fadhigaas si aad u sii waddo.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN-ka waa la goynayaa FuzeVPN-na wuu xirmayaa inta la rakibayo. Dookhyadaada waa la haynayaa.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Barnaamij kale ayaa horeba isticmaalaya darawalka loo baahan yahay. Ka saar si aad barnaamijyo uga reebto VPN-ka.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Dib u bilow Windows si aad mar kale barnaamijyo uga reebto VPN-ka.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Qayb ayaa maqan: dib u rakib FuzeVPN si aad barnaamijyo uga reebto VPN-ka.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Barnaamijyada aad dooratay lagama reebi karin VPN-ka: waxay maraan VPN-ka."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Dhammaan ka-reebitaannada abka lama xaqiijin karin."
 }

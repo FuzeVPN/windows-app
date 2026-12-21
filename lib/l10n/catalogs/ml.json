@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "അപ്‌ഡേറ്റിന്റെ ഒപ്പ് സ്ഥിരീകരിക്കാനായില്ല.",
   "Lancer avec Windows": "Windows-നൊപ്പം ആരംഭിക്കുക",
   "Langue": "ഭാഷ",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS എപ്പോഴും VPN വഴി പോകുന്നു. കിൽ സ്വിച്ച് ഉള്ളപ്പോൾ, VPN വിച്ഛേദിക്കപ്പെട്ടാലും ഈ ഒഴിവാക്കലുകൾ സജീവമായി തുടരും.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS എപ്പോഴും VPN വഴി പോകുന്നു. കിൽ സ്വിച്ച് ഉള്ളപ്പോൾ, VPN വിച്ഛേദിക്കപ്പെട്ടാൽ പട്ടികയിലെ വിലാസങ്ങൾ തടഞ്ഞിരിക്കും.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN കണക്റ്റ് ചെയ്തിരിക്കുമ്പോൾ Windows DNS അഭ്യർത്ഥനകൾ VPN വഴി പോകുന്നു. ഒഴിവാക്കിയ ആപ്പുകൾക്ക് VPN-ന് പുറത്ത് സ്വന്തം DNS ഉപയോഗിക്കാം. കിൽ സ്വിച്ച് ഉള്ളപ്പോൾ, VPN വിച്ഛേദിക്കപ്പെട്ടാലും ഈ ഒഴിവാക്കലുകൾ സജീവമായി തുടരും.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN കണക്റ്റ് ചെയ്തിരിക്കുമ്പോൾ Windows DNS അഭ്യർത്ഥനകൾ VPN വഴി പോകുന്നു. കിൽ സ്വിച്ച് ഉള്ളപ്പോൾ, VPN വിച്ഛേദിക്കപ്പെട്ടാൽ പട്ടികയിലെ വിലാസങ്ങൾ തടഞ്ഞിരിക്കും.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN തടസ്സപ്പെട്ടു. ചില പരിരക്ഷകൾ സജീവമാണെങ്കിലും നെറ്റ്‌വർക്ക് ട്രാഫിക് പൂർണ്ണമായി തടഞ്ഞിട്ടില്ല.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "മറ്റൊരു Windows സെഷൻ VPN ഉപയോഗിക്കുന്നു. തുടരാൻ ആ സെഷനിൽ നിന്ന് അത് അടയ്ക്കുക.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "ഇൻസ്റ്റാളേഷൻ സമയത്ത് VPN വിച്ഛേദിക്കുകയും FuzeVPN അടയ്ക്കുകയും ചെയ്യും. നിങ്ങളുടെ മുൻഗണനകൾ നിലനിർത്തും.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "മറ്റൊരു പ്രോഗ്രാം ഇതിനകം ആവശ്യമായ ഡ്രൈവർ ഉപയോഗിക്കുന്നു. ആപ്പുകൾ ഒഴിവാക്കാൻ അത് അൺഇൻസ്റ്റാൾ ചെയ്യുക.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "വീണ്ടും ആപ്പുകൾ ഒഴിവാക്കാൻ Windows പുനരാരംഭിക്കുക.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ഘടകം കാണുന്നില്ല: ആപ്പുകൾ ഒഴിവാക്കാൻ FuzeVPN വീണ്ടും ഇൻസ്റ്റാൾ ചെയ്യുക.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "തിരഞ്ഞെടുത്ത ആപ്പുകൾ ഒഴിവാക്കാനായില്ല: അവ VPN വഴി പോകുന്നു."
+  "Impossible de confirmer toutes les exclusions d’applications.": "എല്ലാ ആപ്പ് ഒഴിവാക്കലുകളും സ്ഥിരീകരിക്കാനായില്ല."
 }

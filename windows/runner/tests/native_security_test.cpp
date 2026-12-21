@@ -1188,6 +1188,21 @@ void TestProtocolValidation() {
   Check(!accepted(EncodedCall("wireguard.prepareIdentityForAccount", &too_long)),
         "field length budget enforced");
   const auto& codec = flutter::StandardMethodCodec::GetInstance();
+  for (const auto state : {fuzevpn::SplitAppsState::applied, fuzevpn::SplitAppsState::partial,
+                           fuzevpn::SplitAppsState::unavailable, fuzevpn::SplitAppsState::unknown}) {
+    const auto reply = fuzevpn::SplitTunnelConnectReply({}, state, true);
+    const auto& fields = std::get<flutter::EncodableMap>(reply);
+    const bool warn = state != fuzevpn::SplitAppsState::applied;
+    Check(fields.size() == (warn ? 3u : 2u) &&
+              std::get<bool>(fields.at(flutter::EncodableValue("connected"))) &&
+              std::get<std::string>(fields.at(flutter::EncodableValue("splitTunnelAppsState"))) ==
+                  fuzevpn::SplitAppsStateName(state) &&
+              (fields.count(flutter::EncodableValue("splitTunnelAppsUnavailable")) != 0) == warn,
+          "cached reconnect returns the applied state without application paths");
+    const auto envelope = codec.EncodeSuccessEnvelope(&reply);
+    Check(fuzevpn_ipc::ValidateResponseEnvelope(envelope->data(), envelope->size()),
+          "the reconnect notice fits the IPC response contract");
+  }
   const auto response = codec.EncodeSuccessEnvelope(&protection);
   Check(fuzevpn_ipc::ValidateResponseEnvelope(response->data(), response->size()),
         "valid bounded status map response accepted");

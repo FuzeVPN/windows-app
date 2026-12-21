@@ -2,6 +2,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'windows_idna.dart';
+
 /// Which traffic the listed ranges select.
 enum SplitTunnelMode {
   /// Everything uses the VPN except the listed ranges (and, optionally, the
@@ -224,7 +226,7 @@ class SplitTunnelDomain {
     String input, {
     void Function(String)? error,
   }) {
-    var text = input.trim().toLowerCase();
+    var text = input.trim();
     final scheme = text.indexOf('://');
     if (scheme >= 0) text = text.substring(scheme + 3);
     final end = text.indexOf(RegExp(r'[/?#]'));
@@ -237,9 +239,8 @@ class SplitTunnelDomain {
     if (text.endsWith('.')) text = text.substring(0, text.length - 1);
     final labels = <String>[];
     for (final label in text.split('.')) {
-      final ascii = label.runes.every((rune) => rune < 0x80)
-          ? label
-          : _punycodeEncode(label);
+      // Let UTS #46 handle Unicode case mapping, including expansions.
+      final ascii = WindowsIdna.canonical(label);
       if (ascii == null) {
         error?.call(invalidError);
         return null;
@@ -279,7 +280,7 @@ class SplitTunnelDomain {
   String get displayName => [
     for (final label in name.split('.'))
       if (label.startsWith('xn--'))
-        _punycodeDecode(label.substring(4)) ?? label
+        WindowsIdna.decode(label) ?? label
       else
         label,
   ].join('.');
@@ -293,118 +294,6 @@ class SplitTunnelDomain {
 
   @override
   int get hashCode => name.hashCode;
-}
-
-// Punycode (RFC 3492) for internationalized labels. Dart offers no Unicode
-// normalization, so a label is encoded as typed, lowercased.
-const _base = 36;
-const _tMin = 1;
-const _tMax = 26;
-const _skew = 38;
-const _damp = 700;
-const _initialBias = 72;
-const _initialN = 128;
-const _maximumCodePoint = 0x10ffff;
-
-int _adapt(int delta, int points, bool first) {
-  var value = first ? delta ~/ _damp : delta ~/ 2;
-  value += value ~/ points;
-  var k = 0;
-  while (value > ((_base - _tMin) * _tMax) ~/ 2) {
-    value ~/= _base - _tMin;
-    k += _base;
-  }
-  return k + (_base - _tMin + 1) * value ~/ (value + _skew);
-}
-
-int _threshold(int k, int bias) => k <= bias
-    ? _tMin
-    : k >= bias + _tMax
-    ? _tMax
-    : k - bias;
-
-String? _punycodeEncode(String label) {
-  final points = label.runes.toList();
-  if (points.isEmpty || points.length > 63) return null;
-  final output = StringBuffer();
-  for (final point in points) {
-    if (point < 0x80) output.writeCharCode(point);
-  }
-  final basic = output.length;
-  if (basic > 0) output.write('-');
-  var handled = basic;
-  var n = _initialN;
-  var delta = 0;
-  var bias = _initialBias;
-  while (handled < points.length) {
-    var next = _maximumCodePoint + 1;
-    for (final point in points) {
-      if (point >= n && point < next) next = point;
-    }
-    delta += (next - n) * (handled + 1);
-    n = next;
-    for (final point in points) {
-      if (point < n) delta++;
-      if (point != n) continue;
-      var q = delta;
-      for (var k = _base; ; k += _base) {
-        final t = _threshold(k, bias);
-        if (q < t) break;
-        final digit = t + (q - t) % (_base - t);
-        output.writeCharCode(digit < 26 ? 0x61 + digit : 0x16 + digit);
-        q = (q - t) ~/ (_base - t);
-      }
-      output.writeCharCode(q < 26 ? 0x61 + q : 0x16 + q);
-      bias = _adapt(delta, handled + 1, handled == basic);
-      delta = 0;
-      handled++;
-    }
-    delta++;
-    n++;
-  }
-  return 'xn--$output';
-}
-
-String? _punycodeDecode(String input) {
-  final output = <int>[];
-  final delimiter = input.lastIndexOf('-');
-  var position = 0;
-  if (delimiter > 0) {
-    for (final unit in input.substring(0, delimiter).codeUnits) {
-      if (unit >= 0x80) return null;
-      output.add(unit);
-    }
-    position = delimiter + 1;
-  }
-  var n = _initialN;
-  var i = 0;
-  var bias = _initialBias;
-  while (position < input.length) {
-    final previous = i;
-    var weight = 1;
-    for (var k = _base; ; k += _base) {
-      if (position >= input.length) return null;
-      final unit = input.codeUnitAt(position++);
-      final digit = unit >= 0x30 && unit <= 0x39
-          ? unit - 0x16
-          : unit >= 0x61 && unit <= 0x7a
-          ? unit - 0x61
-          : -1;
-      if (digit < 0) return null;
-      i += digit * weight;
-      final t = _threshold(k, bias);
-      if (digit < t) break;
-      weight *= _base - t;
-      if (i > 0x7fffffff || weight > 0x7fffffff) return null;
-    }
-    bias = _adapt(i - previous, output.length + 1, previous == 0);
-    n += i ~/ (output.length + 1);
-    if (n > _maximumCodePoint) return null;
-    i %= output.length + 1;
-    output.insert(i, n);
-    i++;
-  }
-  return String.fromCharCodes(output);
 }
 
 /// An application excluded from the tunnel (exclusion mode only): the
@@ -423,8 +312,7 @@ class SplitTunnelApp {
 
   /// Error keys are French catalogue keys; callers translate them.
   static const invalidError = 'Cette application ne peut pas être exclue.';
-  static const duplicateError =
-      'Cette application figure déjà dans la liste.';
+  static const duplicateError = 'Cette application figure déjà dans la liste.';
   static const limitError = 'La liste est limitée à 16 applications.';
 
   /// Executables whose exclusion would take Windows itself (its services,
@@ -739,8 +627,8 @@ class SplitTunnelSettings {
     });
   }
 
-  /// Null for an unreadable record. Invalid entries are dropped rather than
-  /// trusted: the native boundary would reject the whole request otherwise.
+  /// Never restore a truncated inclusion list: that would silently send
+  /// traffic outside the tunnel. A malformed exclusion can be dropped.
   static SplitTunnelSettings? tryParse(String value) {
     final Object? decoded;
     try {
@@ -759,41 +647,49 @@ class SplitTunnelSettings {
       _ => null,
     };
     if (enabled is! bool || lan is! bool || mode == null) return null;
-    List<SplitTunnelRange>? ranges(Object? items) {
+    List<SplitTunnelRange>? ranges(Object? items, {bool include = false}) {
       if (items is! List) return null;
       final result = <SplitTunnelRange>[];
       for (final item in items) {
-        if (item is! String) continue;
-        final range = SplitTunnelRange.tryParse(item);
-        if (range != null &&
-            !result.contains(range) &&
-            result.length < SplitTunnelRange.maximumCount) {
-          result.add(range);
+        final range = item is String ? SplitTunnelRange.tryParse(item) : null;
+        if (range != null && result.contains(range)) continue;
+        if (include &&
+            range != null &&
+            result.length >= SplitTunnelRange.maximumCount) {
+          if (result.any((known) => known.contains(range))) continue;
+          result.removeWhere(range.contains);
         }
+        if (range == null || result.length >= SplitTunnelRange.maximumCount) {
+          if (include) return null;
+          continue;
+        }
+        result.add(range);
       }
       return List.unmodifiable(result);
     }
 
-    List<SplitTunnelDomain>? domains(Object? items) {
+    List<SplitTunnelDomain>? domains(Object? items, {bool include = false}) {
       if (items is! List) return null;
       final result = <SplitTunnelDomain>[];
       for (final item in items) {
-        if (item is! String) continue;
-        final domain = SplitTunnelDomain.tryParse(item);
-        if (domain != null &&
-            domain.name == item &&
-            !result.any((known) => known.covers(domain)) &&
-            result.length < SplitTunnelDomain.maximumCount) {
-          result
-            ..removeWhere(domain.covers)
-            ..add(domain);
+        final domain = item is String ? SplitTunnelDomain.tryParse(item) : null;
+        if (domain == null || domain.name != item) {
+          if (include) return null;
+          continue;
         }
+        if (result.any((known) => known.covers(domain))) continue;
+        result.removeWhere(domain.covers);
+        if (result.length >= SplitTunnelDomain.maximumCount) {
+          if (include) return null;
+          continue;
+        }
+        result.add(domain);
       }
       return List.unmodifiable(result);
     }
 
     final excluded = ranges(decoded['exclude']);
-    final included = ranges(decoded['include']);
+    final included = ranges(decoded['include'], include: true);
     if (excluded == null || included == null) return null;
     List<SplitTunnelApp>? apps(Object? items) {
       if (items is! List) return null;
@@ -814,7 +710,7 @@ class SplitTunnelSettings {
         ? domains(decoded['excludeDomains'])
         : const <SplitTunnelDomain>[];
     final includedNames = version != 1
-        ? domains(decoded['includeDomains'])
+        ? domains(decoded['includeDomains'], include: true)
         : const <SplitTunnelDomain>[];
     final excludedApps = version == 3
         ? apps(decoded['excludeApps'])
@@ -841,11 +737,28 @@ class SplitTunnelSettings {
 /// ranges of an address family the tunnel does not carry get no route (M9).
 const splitTunnelRangesUnroutedCode = 'split_tunnel_ranges_unrouted';
 
-/// Whether a native connect reply says that the excluded applications could
-/// not be excluded (split tunnel driver unavailable or failed): they use the
-/// tunnel, or stay blocked by the kill switch. A notice, not a failure.
-bool splitTunnelAppsUnavailableFromReply(Object? reply) =>
-    reply is Map && reply['splitTunnelAppsUnavailable'] == true;
+/// Effective policy state, separate from the installed driver's availability.
+enum SplitAppsState {
+  applied,
+  partial,
+  unavailable,
+  unknown;
+
+  static SplitAppsState? fromReply(Map<Object?, Object?> reply) =>
+      switch (reply['splitTunnelAppsState']) {
+        'applied' => applied,
+        'partial' => partial,
+        'unavailable' => unavailable,
+        null => reply['splitTunnelAppsUnavailable'] == true ? unknown : null,
+        _ => unknown,
+      };
+}
+
+bool splitTunnelAppsUnavailableFromReply(Object? reply) {
+  if (reply is! Map) return false;
+  final state = SplitAppsState.fromReply(reply);
+  return state != null && state != SplitAppsState.applied;
+}
 
 /// Whether applications can be excluded on this computer, as the UI reads it
 /// (no privilege needed). The service decides again at every connection.

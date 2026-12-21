@@ -141,18 +141,25 @@ class WireGuardBridge {
 
   /// Reuses the last native configuration without a control-plane request.
   /// False means no configuration is available; failures remain exceptions.
-  Future<bool> reconnect() async =>
-      await _channel.invokeMethod<bool>('reconnect', {'ipv4Only': _ipv4Only}) ??
-      false;
+  Future<bool> reconnect() async {
+    unroutedSplitTunnelRanges = const [];
+    splitTunnelAppsUnavailable = false;
+    final result = await _channel.invokeMethod<Object?>('reconnect', {
+      'ipv4Only': _ipv4Only,
+    });
+    if (result is! Map) return result == true;
+    if (result['connected'] != true) return false;
+    unroutedSplitTunnelRanges = unroutedSplitTunnelRangesFromReply(result);
+    splitTunnelAppsUnavailable = splitTunnelAppsUnavailableFromReply(result);
+    return true;
+  }
 
   /// Included split-tunnel ranges the last successful [connect] could not
   /// route (no IPv6 in the tunnel, M9): the service keeps them blocked
   /// outside the tunnel. Empty otherwise.
   List<String> unroutedSplitTunnelRanges = const [];
 
-  /// The last successful connect lists excluded applications the service
-  /// could not exclude (split tunnel driver unavailable): they use the
-  /// tunnel, or stay blocked by the kill switch.
+  /// The service could not confirm every requested app exclusion.
   bool splitTunnelAppsUnavailable = false;
 
   Map<String, Object> _activation(DeviceConfiguration configuration) => {

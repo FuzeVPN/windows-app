@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "আপডেটের স্বাক্ষর যাচাই করা যায়নি।",
   "Lancer avec Windows": "Windows-এর সঙ্গে চালু করুন",
   "Langue": "ভাষা",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS সবসময় VPN-এর মাধ্যমে যায়। kill switch থাকলে, VPN বিচ্ছিন্ন হলেও এই ব্যতিক্রমগুলো সক্রিয় থাকে।",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS সবসময় VPN-এর মাধ্যমে যায়। kill switch থাকলে, VPN বিচ্ছিন্ন হলে তালিকার ঠিকানাগুলো ব্লক থাকে।",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN সংযুক্ত থাকলে Windows-এর DNS অনুরোধ VPN দিয়ে যায়। বাদ দেওয়া অ্যাপগুলো VPN-এর বাইরে নিজস্ব DNS ব্যবহার করতে পারে। kill switch থাকলে, VPN বিচ্ছিন্ন হলেও এই ব্যতিক্রমগুলো সক্রিয় থাকে।",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN সংযুক্ত থাকলে Windows-এর DNS অনুরোধ VPN দিয়ে যায়। kill switch থাকলে, VPN বিচ্ছিন্ন হলে তালিকার ঠিকানাগুলো ব্লক থাকে।",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN বিচ্ছিন্ন হয়েছে। কিছু সুরক্ষা সক্রিয় থাকলেও নেটওয়ার্ক ট্রাফিক সম্পূর্ণ ব্লক নয়।",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "অন্য একটি Windows সেশনে VPN ব্যবহৃত হচ্ছে। চালিয়ে যেতে সেই সেশন থেকে VPN বন্ধ করুন।",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "ইনস্টলেশনের সময় VPN সংযোগ বিচ্ছিন্ন হবে এবং FuzeVPN বন্ধ হবে। আপনার পছন্দগুলো সংরক্ষিত থাকবে।",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "অন্য একটি প্রোগ্রাম ইতিমধ্যে প্রয়োজনীয় ড্রাইভার ব্যবহার করছে। অ্যাপ বাদ দিতে সেটি আনইনস্টল করুন।",
   "Redémarrez Windows pour exclure à nouveau des applications.": "আবার অ্যাপ বাদ দিতে Windows পুনরায় চালু করুন।",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "উপাদান অনুপস্থিত: অ্যাপ বাদ দিতে FuzeVPN পুনরায় ইনস্টল করুন।",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "নির্বাচিত অ্যাপগুলো বাদ দেওয়া যায়নি: সেগুলো VPN-এর মাধ্যমে যায়।"
+  "Impossible de confirmer toutes les exclusions d’applications.": "অ্যাপের সব ব্যতিক্রম নিশ্চিত করা যায়নি।"
 }

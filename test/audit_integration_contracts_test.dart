@@ -113,6 +113,38 @@ void main() {
       );
     });
 
+    test(
+      'cached replies carry fresh notices and accept legacy booleans',
+      () async {
+        final wireGuard = WireGuardBridge();
+        final openVpn = OpenVpnBridge();
+        Object reply = {
+          'connected': true,
+          'splitTunnelAppsState': 'partial',
+          'code': splitTunnelRangesUnroutedCode,
+          'splitTunnelUnroutedRanges': ['2001:db8::/32'],
+        };
+        for (final channel in [wireGuardChannel, openVpnChannel]) {
+          messenger.setMockMethodCallHandler(channel, (call) async => reply);
+        }
+        expect(await wireGuard.reconnect(), isTrue);
+        expect(await openVpn.reconnect(), isTrue);
+        expect(wireGuard.unroutedSplitTunnelRanges, ['2001:db8::/32']);
+        expect(openVpn.unroutedSplitTunnelRanges, ['2001:db8::/32']);
+        expect(wireGuard.splitTunnelAppsUnavailable, isTrue);
+        expect(openVpn.splitTunnelAppsUnavailable, isTrue);
+        reply = true;
+        expect(await wireGuard.reconnect(), isTrue);
+        expect(await openVpn.reconnect(), isTrue);
+        expect(wireGuard.splitTunnelAppsUnavailable, isFalse);
+        expect(openVpn.splitTunnelAppsUnavailable, isFalse);
+        expect(openVpn.unroutedSplitTunnelRanges, isEmpty);
+        reply = {'connected': false};
+        expect(await wireGuard.reconnect(), isFalse);
+        expect(await openVpn.reconnect(), isFalse);
+      },
+    );
+
     test('both engines keep the ranges of their last connect reply', () async {
       messenger.setMockMethodCallHandler(
         wireGuardChannel,

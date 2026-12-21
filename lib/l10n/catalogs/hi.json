@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "इस अपडेट के हस्ताक्षर की पुष्टि नहीं की जा सकी।",
   "Lancer avec Windows": "Windows के साथ शुरू करें",
   "Langue": "भाषा",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS हमेशा VPN से होकर जाता है। kill switch के साथ, VPN कटने पर भी ये अपवाद सक्रिय रहते हैं।",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS हमेशा VPN से होकर जाता है। kill switch के साथ, VPN कटने पर सूची के पते अवरुद्ध रहते हैं।",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN कनेक्ट होने पर Windows के DNS अनुरोध VPN से होकर जाते हैं। बाहर रखे गए ऐप VPN के बाहर अपने DNS का इस्तेमाल कर सकते हैं। kill switch के साथ, VPN कटने पर भी ये अपवाद सक्रिय रहते हैं।",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN कनेक्ट होने पर Windows के DNS अनुरोध VPN से होकर जाते हैं। kill switch के साथ, VPN कटने पर सूची के पते अवरुद्ध रहते हैं।",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN बाधित है। आंशिक सुरक्षा सक्रिय है, लेकिन नेटवर्क ट्रैफ़िक पूरी तरह अवरुद्ध नहीं है।",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN का उपयोग किसी अन्य Windows सत्र द्वारा किया जा रहा है। जारी रखने के लिए उस सत्र से इसे बंद करें।",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "इंस्टॉल के दौरान VPN डिस्कनेक्ट होगा और FuzeVPN बंद हो जाएगा। आपकी वरीयताएँ सुरक्षित रहेंगी।",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "कोई दूसरा प्रोग्राम पहले से आवश्यक ड्राइवर का उपयोग कर रहा है। ऐप बाहर रखने के लिए उसे अनइंस्टॉल करें।",
   "Redémarrez Windows pour exclure à nouveau des applications.": "ऐप फिर से बाहर रखने के लिए Windows को पुनः आरंभ करें।",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "घटक मौजूद नहीं: ऐप बाहर रखने के लिए FuzeVPN फिर से इंस्टॉल करें।",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "चुने गए ऐप बाहर नहीं रखे जा सके: वे VPN से होकर जाते हैं।"
+  "Impossible de confirmer toutes les exclusions d’applications.": "ऐप के सभी अपवादों की पुष्टि नहीं हो सकी।"
 }

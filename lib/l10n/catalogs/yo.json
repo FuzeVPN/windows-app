@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "A kò lè ṣàyẹ̀wò ìfọwọ́sí ìmúdójúìwọ̀n náà.",
   "Lancer avec Windows": "Bẹ̀rẹ̀ pẹ̀lú Windows",
   "Langue": "Èdè",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS máa ń gba VPN kọjá nígbà gbogbo. Pẹ̀lú kill switch, àwọn àyàfi wọ̀nyí ṣì ń ṣiṣẹ́ bí VPN bá já.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS máa ń gba VPN kọjá nígbà gbogbo. Pẹ̀lú kill switch, àwọn àdírẹ́sì inú àtòkọ ṣì wà ní dídí bí VPN bá já.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Nígbà tí VPN bá sopọ̀, àwọn ìbéèrè DNS ti Windows máa ń gba VPN kọjá. Àwọn ìṣàfilọ́lẹ̀ tí a yọ kúrò lè lo DNS tiwọn níta VPN. Pẹ̀lú kill switch, àwọn àyàfi wọ̀nyí ṣì ń ṣiṣẹ́ bí VPN bá já.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Nígbà tí VPN bá sopọ̀, àwọn ìbéèrè DNS ti Windows máa ń gba VPN kọjá. Pẹ̀lú kill switch, àwọn àdírẹ́sì inú àtòkọ ṣì wà ní dídí bí VPN bá já.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN dáwọ́ dúró. Àwọn ààbò kan ṣì ń ṣiṣẹ́, ṣùgbọ́n a kò dí ìrìnàjò dátà nẹ́tíwọ́ọ̀kì pátápátá.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "Ìgbà ìwọlé Windows mìíràn ń lo VPN. Ti VPN láti inú ìgbà ìwọlé náà láti tẹ̀síwájú.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN yóò gé ìsopọ̀, FuzeVPN yóò sì tì nígbà fífi sílẹ̀. A ó pa àwọn ààyò rẹ mọ́.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Ètò mìíràn ti ń lo awakọ̀ tí a nílò. Yọ ọ́ kúrò lórí kọ̀ǹpútà láti yọ àwọn áàpù kúrò nínú VPN.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Tún Windows bẹ̀rẹ̀ láti tún yọ àwọn áàpù kúrò nínú VPN.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Apá kan kò sí: tún fi FuzeVPN sórí kọ̀ǹpútà láti yọ àwọn áàpù kúrò nínú VPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "A kò lè yọ àwọn áàpù tí o yàn kúrò nínú VPN: wọ́n ń gba VPN kọjá."
+  "Impossible de confirmer toutes les exclusions d’applications.": "A kò lè fìdí gbogbo àwọn àyàfi ìṣàfilọ́lẹ̀ múlẹ̀."
 }

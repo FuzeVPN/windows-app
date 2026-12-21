@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "ບໍ່ສາມາດກວດສອບລາຍເຊັນຂອງອັບເດດໄດ້.",
   "Lancer avec Windows": "ເປີດພ້ອມ Windows",
   "Langue": "ພາສາ",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS ຜ່ານ VPN ສະເໝີ. ເມື່ອໃຊ້ສະວິດຕັດການເຊື່ອມຕໍ່, ຂໍ້ຍົກເວັ້ນເຫຼົ່ານີ້ຍັງມີຜົນຢູ່ ຖ້າ VPN ຖືກຕັດ.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS ຜ່ານ VPN ສະເໝີ. ເມື່ອໃຊ້ສະວິດຕັດການເຊື່ອມຕໍ່, ທີ່ຢູ່ທີ່ລະບຸໃນລາຍການຍັງຖືກບລັອກຢູ່ ຖ້າ VPN ຖືກຕັດ.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "ເມື່ອເຊື່ອມຕໍ່ VPN, ຄຳຂໍ DNS ຂອງ Windows ຈະຜ່ານ VPN. ແອັບທີ່ຖືກຍົກເວັ້ນອາດໃຊ້ DNS ຂອງຕົນເອງນອກ VPN. ເມື່ອໃຊ້ສະວິດຕັດການເຊື່ອມຕໍ່, ຂໍ້ຍົກເວັ້ນເຫຼົ່ານີ້ຍັງມີຜົນຢູ່ ຖ້າ VPN ຖືກຕັດ.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "ເມື່ອເຊື່ອມຕໍ່ VPN, ຄຳຂໍ DNS ຂອງ Windows ຈະຜ່ານ VPN. ເມື່ອໃຊ້ສະວິດຕັດການເຊື່ອມຕໍ່, ທີ່ຢູ່ທີ່ລະບຸໃນລາຍການຍັງຖືກບລັອກຢູ່ ຖ້າ VPN ຖືກຕັດ.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN ຂັດຂ້ອງ. ການປ້ອງກັນບາງຢ່າງຍັງເຮັດວຽກ ແຕ່ການຮັບສົ່ງເຄືອຂ່າຍບໍ່ຖືກບລັອກທັງໝົດ.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN ກຳລັງຖືກໃຊ້ໂດຍເຊດຊັນ Windows ອື່ນ. ປິດ VPN ຈາກເຊດຊັນນັ້ນເພື່ອສືບຕໍ່.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN ຈະຕັດການເຊື່ອມຕໍ່ ແລະ FuzeVPN ຈະປິດໃນລະຫວ່າງຕິດຕັ້ງ. ການຕັ້ງຄ່າຂອງທ່ານຈະຖືກເກັບໄວ້.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "ມີໂປຣແກຣມອື່ນໃຊ້ໄດຣເວີທີ່ຈຳເປັນຢູ່ແລ້ວ. ຖອນການຕິດຕັ້ງມັນເພື່ອຍົກເວັ້ນແອັບ.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "ຣີສະຕາດ Windows ເພື່ອຍົກເວັ້ນແອັບອີກຄັ້ງ.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ຂາດອົງປະກອບ: ຕິດຕັ້ງ FuzeVPN ຄືນໃໝ່ເພື່ອຍົກເວັ້ນແອັບ.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ບໍ່ສາມາດຍົກເວັ້ນແອັບທີ່ເລືອກໄດ້: ພວກມັນຜ່ານ VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "ບໍ່ສາມາດຢືນຢັນຂໍ້ຍົກເວັ້ນຂອງແອັບທັງໝົດໄດ້."
 }

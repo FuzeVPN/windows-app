@@ -55,7 +55,7 @@ class SplitTunnelDriverIo {
   virtual bool InternetAddresses(std::uint64_t tunnel_luid, split_tunnel_driver::IpAddresses* addresses) = 0;
   // Calls `changed` (on a system thread, without any lock) when routes or
   // addresses change; an empty function stops watching.
-  virtual void Watch(std::function<void()> changed) = 0;
+  virtual bool Watch(std::function<void()> changed) = 0;
   // A driver of ours that FuzeVPN no longer holds (crashed service): reset
   // and unload it.
   enum class Orphan { none, released, held, restart_required };
@@ -117,13 +117,20 @@ class SplitTunnelDriver {
     }
     tunnel_luid_ = tunnel_luid;
     ipv6_allowed_ = ipv6_allowed;
+    // Subscribe before reading the addresses so a change during setup is
+    // observed too. Retry once, then release the exclusions on failure.
+    if (!watching_) {
+      const auto changed = [this] { if (address_handler_) address_handler_(); };
+      if (!io_->Watch(changed) && !io_->Watch(changed)) {
+        error_ = "split_tunnel_driver_watch_failed";
+        ReleaseAfterFailure();
+        return false;
+      }
+      watching_ = true;
+    }
     if (!RegisterAddresses(true)) {
       ReleaseAfterFailure();
       return false;
-    }
-    if (!watching_) {
-      io_->Watch([this] { if (address_handler_) address_handler_(); });
-      watching_ = true;
     }
     return true;
   }
@@ -147,6 +154,7 @@ class SplitTunnelDriver {
     }
     if (!held_) return !zombie_;
     held_ = false;
+    engaged_ = false;
     configured_.clear();
     registered_ = {};
     // A driver found as a zombie while it was acquired is not reset again.
@@ -187,6 +195,7 @@ class SplitTunnelDriver {
   }
 
   bool held() const { return held_; }
+  bool engaged() const { return engaged_; }
   bool restart_required() const { return zombie_; }
   // The driver may hold filters in FuzeVPN's sublayer: removing the policy
   // must then keep the sublayer instead of failing on FWP_E_IN_USE.
@@ -266,6 +275,15 @@ class SplitTunnelDriver {
       error_ = "split_tunnel_driver_addresses_failed";
       return false;
     }
+    split_tunnel_driver::State state{};
+    if (!QueryState(&state) || (state != split_tunnel_driver::State::ready &&
+                               state != split_tunnel_driver::State::engaged)) {
+      error_ = "split_tunnel_driver_protocol_failed";
+      return false;
+    }
+    // A ready driver without an address remains subscribed for recovery.
+    engaged_ = state == split_tunnel_driver::State::engaged &&
+               split_tunnel_driver::TunnelActive(addresses);
     registered_ = addresses;
     return true;
   }
@@ -297,6 +315,7 @@ class SplitTunnelDriver {
   bool zombie_ = false;
   bool orphan_held_ = false;
   bool watching_ = false;
+  bool engaged_ = false;
   std::string error_;
 };
 

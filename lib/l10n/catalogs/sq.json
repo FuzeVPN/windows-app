@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Nënshkrimi i përditësimit nuk u verifikua.",
   "Lancer avec Windows": "Nis me Windows",
   "Langue": "Gjuha",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS-ja kalon gjithmonë përmes VPN-së. Me kill switch, këto përjashtime mbeten aktive nëse VPN-ja ndërpritet.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS-ja kalon gjithmonë përmes VPN-së. Me kill switch, adresat në listë mbeten të bllokuara nëse VPN-ja ndërpritet.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Kur VPN-ja është e lidhur, kërkesat DNS të Windows kalojnë përmes VPN-së. Aplikacionet e përjashtuara mund të përdorin DNS-në e tyre jashtë VPN-së. Me kill switch, këto përjashtime mbeten aktive nëse VPN-ja ndërpritet.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Kur VPN-ja është e lidhur, kërkesat DNS të Windows kalojnë përmes VPN-së. Me kill switch, adresat në listë mbeten të bllokuara nëse VPN-ja ndërpritet.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN-ja u ndërpre. Disa mbrojtje mbeten aktive, por trafiku i rrjetit nuk është plotësisht i bllokuar.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN-ja po përdoret nga një sesion tjetër Windows. Shkëputeni nga ai sesion për të vazhduar.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN-ja do të shkëputet dhe FuzeVPN do të mbyllet gjatë instalimit. Preferencat tuaja do të ruhen.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Një program tjetër po e përdor tashmë drejtuesin e nevojshëm. Çinstalojeni për të përjashtuar aplikacione.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Rinisni Windows për të përjashtuar sërish aplikacione.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Mungon një përbërës: riinstaloni FuzeVPN për të përjashtuar aplikacione.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Aplikacionet e zgjedhura nuk u përjashtuan dot: ato kalojnë përmes VPN-së."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Nuk u konfirmuan dot të gjitha përjashtimet e aplikacioneve."
 }

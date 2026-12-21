@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "이 업데이트의 서명을 확인하지 못했습니다.",
   "Lancer avec Windows": "Windows와 함께 시작",
   "Langue": "언어",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS는 항상 VPN을 통과합니다. Kill switch를 사용하면 VPN 연결이 끊겨도 이 예외는 계속 적용됩니다.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS는 항상 VPN을 통과합니다. Kill switch를 사용하면 VPN 연결이 끊겨도 목록에 있는 주소는 계속 차단됩니다.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN 연결 중에는 Windows DNS 요청이 VPN을 통과합니다. 제외된 앱은 VPN 외부에서 자체 DNS를 사용할 수 있습니다. Kill switch를 사용하면 VPN 연결이 끊겨도 이 예외는 계속 적용됩니다.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN 연결 중에는 Windows DNS 요청이 VPN을 통과합니다. Kill switch를 사용하면 VPN 연결이 끊겨도 목록에 있는 주소는 계속 차단됩니다.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN 연결이 중단되었습니다. 일부 보호 기능은 계속 활성 상태지만 네트워크 트래픽이 완전히 차단되지는 않습니다.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "다른 Windows 세션에서 VPN을 사용 중입니다. 계속하려면 해당 세션에서 VPN을 닫으세요.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "설치 중 VPN 연결이 끊기고 FuzeVPN이 종료됩니다. 설정은 유지됩니다.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "다른 프로그램이 이미 필요한 드라이버를 사용하고 있습니다. 앱을 제외하려면 해당 프로그램을 제거하세요.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "앱을 다시 제외하려면 Windows를 다시 시작하세요.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "구성 요소가 없습니다. 앱을 제외하려면 FuzeVPN을 다시 설치하세요.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "선택한 앱을 제외하지 못했습니다. 해당 앱은 VPN을 통해 연결됩니다."
+  "Impossible de confirmer toutes les exclusions d’applications.": "모든 앱 제외 설정을 확인할 수 없습니다."
 }

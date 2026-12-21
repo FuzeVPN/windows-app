@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "تعذّر التحقق من توقيع هذا التحديث.",
   "Lancer avec Windows": "التشغيل مع Windows",
   "Langue": "اللغة",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "يمر DNS دائمًا عبر VPN. مع تفعيل kill switch، تظل هذه الاستثناءات فعّالة إذا انقطع VPN.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "يمر DNS دائمًا عبر VPN. مع تفعيل kill switch، تظل العناوين الموجودة في القائمة محظورة إذا انقطع VPN.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "يمر DNS الخاص بنظام Windows عبر VPN عند الاتصال به. قد تستخدم التطبيقات المستثناة DNS خاصًا بها خارج VPN. مع تفعيل kill switch، تظل هذه الاستثناءات فعّالة إذا انقطع VPN.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "يمر DNS الخاص بنظام Windows عبر VPN عند الاتصال به. مع تفعيل kill switch، تظل العناوين الموجودة في القائمة محظورة إذا انقطع VPN.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "انقطع VPN. ما زالت بعض الحمايات النشطة تعمل، لكن حركة مرور الشبكة ليست محظورة بالكامل.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "يُستخدم VPN في جلسة Windows أخرى. أغلقه من تلك الجلسة للمتابعة.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "سيتم قطع اتصال VPN وسيُغلق FuzeVPN أثناء التثبيت. ستُحفظ تفضيلاتك.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "يستخدم برنامج آخر بالفعل برنامج التشغيل المطلوب. ألغِ تثبيته لاستثناء التطبيقات.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "أعد تشغيل Windows لاستثناء التطبيقات مجددًا.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "مكوّن مفقود: أعد تثبيت FuzeVPN لاستثناء التطبيقات.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "تعذّر استثناء التطبيقات المحددة: إنها تمر عبر VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "تعذّر تأكيد جميع استثناءات التطبيقات."
 }

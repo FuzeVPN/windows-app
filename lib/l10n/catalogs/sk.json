@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Podpis aktualizácie sa nepodarilo overiť.",
   "Lancer avec Windows": "Spustiť so systémom Windows",
   "Langue": "Jazyk",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS vždy prechádza cez VPN. So zapnutým núdzovým odpojením zostávajú tieto výnimky aktívne aj pri výpadku VPN.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS vždy prechádza cez VPN. So zapnutým núdzovým odpojením zostávajú adresy v zozname pri výpadku VPN blokované.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Pri pripojení k VPN prechádzajú požiadavky DNS systému Windows cez VPN. Vylúčené aplikácie môžu používať vlastné DNS mimo VPN. So zapnutým núdzovým odpojením zostávajú tieto výnimky aktívne aj pri výpadku VPN.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Pri pripojení k VPN prechádzajú požiadavky DNS systému Windows cez VPN. So zapnutým núdzovým odpojením zostávajú adresy v zozname pri výpadku VPN blokované.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN bola prerušená. Niektoré ochrany zostávajú aktívne, ale sieťová prevádzka nie je úplne blokovaná.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN používa iná relácia systému Windows. Ak chcete pokračovať, ukončite ju v tejto relácii.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "Počas inštalácie sa VPN odpojí a FuzeVPN sa zatvorí. Vaše nastavenia zostanú zachované.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Potrebný ovládač už používa iný program. Ak chcete vylučovať aplikácie, odinštalujte ho.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Ak chcete znova vylučovať aplikácie, reštartujte systém Windows.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Chýba súčasť: ak chcete vylučovať aplikácie, preinštalujte FuzeVPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Vybrané aplikácie sa nepodarilo vylúčiť: prechádzajú cez VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Nepodarilo sa potvrdiť všetky výnimky pre aplikácie."
 }

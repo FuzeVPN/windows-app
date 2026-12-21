@@ -307,7 +307,7 @@ class WindowsSplitTunnelDriverIo final : public fuzevpn::SplitTunnelDriverIo {
     return !protocol::IsZeroAddress(addresses->internet_ipv4) || !protocol::IsZeroAddress(addresses->internet_ipv6);
   }
 
-  void Watch(std::function<void()> changed) override {
+  bool Watch(std::function<void()> changed) override {
     // Cancelling waits for running callbacks, which only take watch_mutex_
     // briefly: never cancel while holding it.
     for (auto* handle : {&route_notification_, &interface_notification_, &address_notification_}) {
@@ -317,11 +317,15 @@ class WindowsSplitTunnelDriverIo final : public fuzevpn::SplitTunnelDriverIo {
     {
       std::lock_guard<std::mutex> lock(watch_mutex_);
       changed_ = std::move(changed);
-      if (!changed_) return;
+      if (!changed_) return true;
     }
-    NotifyRouteChange2(AF_UNSPEC, &RouteChanged, this, FALSE, &route_notification_);
-    NotifyIpInterfaceChange(AF_UNSPEC, &InterfaceChanged, this, FALSE, &interface_notification_);
-    NotifyUnicastIpAddressChange(AF_UNSPEC, &AddressChanged, this, FALSE, &address_notification_);
+    if (NotifyRouteChange2(AF_UNSPEC, &RouteChanged, this, FALSE, &route_notification_) != NO_ERROR ||
+        NotifyIpInterfaceChange(AF_UNSPEC, &InterfaceChanged, this, FALSE, &interface_notification_) != NO_ERROR ||
+        NotifyUnicastIpAddressChange(AF_UNSPEC, &AddressChanged, this, FALSE, &address_notification_) != NO_ERROR) {
+      Watch({});  // Cancel any registrations that already succeeded.
+      return false;
+    }
+    return true;
   }
 
   Orphan UnloadOrphan() override {

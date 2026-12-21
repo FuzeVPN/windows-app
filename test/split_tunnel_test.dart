@@ -32,6 +32,88 @@ int _storageVersion(String value) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('AUDIT canonically equivalent names must select one domain', () {
+    final nfc = _domain('caf\u00e9.example');
+    final nfd = _domain('cafe\u0301.example');
+    expect(nfd.name, nfc.name);
+    expect(nfc.name, 'xn--caf-dma.example');
+    final settings = SplitTunnelSettings.disabled.withAddedDomain(
+      'café.example',
+      error: fail,
+    )!;
+    String? error;
+    expect(
+      settings.withAddedDomain('cafe\u0301.example', error: (e) => error = e),
+      isNull,
+    );
+    expect(error, SplitTunnelDomain.duplicateError);
+    expect(_domain('faß.de').name, 'xn--fa-hia.de');
+    expect(_domain('XN--FA-HIA.de').displayName, 'faß.de');
+  });
+
+  test('AUDIT invalid A-label cannot select a destination', () {
+    for (final name in [
+      'xn--0.pt',
+      'xn--a.pt',
+      'xn--cafe-yvc.example',
+      '\u0301.pt',
+      'a\u200Db.net',
+    ]) {
+      expect(SplitTunnelDomain.tryParse(name), isNull, reason: name);
+    }
+  });
+
+  test('AUDIT do not partially restore an invalid inclusion list', () {
+    const json =
+        '{"v":1,"enabled":true,"mode":"include","exclude":[],'
+        '"include":["192.0.2.1/32","bad"],"lan":false}';
+    final restored = SplitTunnelSettings.tryParse(json);
+    expect(
+      restored?.channelArguments ?? const {},
+      isEmpty,
+      reason: 'A damaged inclusion list must not silently become narrower.',
+    );
+  });
+
+  for (final version in [1, 2, 3]) {
+    test('inclusion v$version rejects lost entries but accepts duplicates', () {
+      SplitTunnelSettings? restore(
+        List<Object> ranges, [
+        List<Object> domains = const [],
+      ]) => SplitTunnelSettings.tryParse(
+        jsonEncode({
+          'v': version,
+          'enabled': true,
+          'mode': 'include',
+          'lan': false,
+          'exclude': ['bad'],
+          'include': ranges,
+          if (version >= 2) 'excludeDomains': [],
+          if (version >= 2) 'includeDomains': domains,
+          if (version == 3) 'excludeApps': [],
+        }),
+      );
+      const ip = '192.0.2.1';
+      final full = [for (var i = 1; i <= 16; i++) '192.0.2.$i'];
+      expect(restore([ip, 42]), isNull);
+      expect(restore([ip, 'bad']), isNull);
+      expect(restore([...full, ip])?.includedRanges, hasLength(16));
+      expect(restore([...full, '192.0.2.17']), isNull);
+      if (version >= 2) {
+        expect(restore([ip], ['ok.org', 'xn--0.pt']), isNull);
+        expect(restore([ip], ['ok.org', 42]), isNull);
+        expect(
+          restore([ip], ['ok.org', 'a.ok.org', 'ok.org'])?.includedDomains,
+          hasLength(1),
+        );
+        expect(
+          restore([ip], [for (var i = 0; i < 17; i++) 'site$i.example']),
+          isNull,
+        );
+      }
+    });
+  }
+
   group('plages', () {
     test('normalise IPv4, IPv6 et les adresses seules', () {
       expect(_range('192.168.1.5/24').toString(), '192.168.1.0/24');
@@ -626,6 +708,21 @@ void main() {
       final restored = await SecureStore().splitTunnelSettings();
       expect(restored.excludedRanges, value.excludedRanges);
     });
+
+    test(
+      'preserves the original record after a partial inclusion error',
+      () async {
+        const record =
+            '{"v":1,"enabled":true,"mode":"include","exclude":[],'
+            '"include":["192.0.2.1","bad"],"lan":false}';
+        disk['split_tunnel_settings'] = record;
+        await expectLater(
+          SecureStore().splitTunnelSettings(),
+          throwsFormatException,
+        );
+        expect(disk['split_tunnel_settings'], record);
+      },
+    );
 
     test('un enregistrement corrompu est une erreur', () async {
       disk['split_tunnel_settings'] = 'not json';

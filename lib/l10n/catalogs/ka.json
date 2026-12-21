@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "ამ განახლების ხელმოწერის შემოწმება ვერ მოხერხდა.",
   "Lancer avec Windows": "Windows-თან ერთად გაშვება",
   "Langue": "ენა",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS ყოველთვის VPN-ით გადის. ჩართული kill switch-ის შემთხვევაში ეს გამონაკლისები აქტიური რჩება, თუ VPN გაწყდება.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS ყოველთვის VPN-ით გადის. ჩართული kill switch-ის შემთხვევაში სიაში მოცემული მისამართები დაბლოკილი რჩება, თუ VPN გაწყდება.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "როცა VPN დაკავშირებულია, Windows-ის DNS მოთხოვნები VPN-ით გადის. გამორიცხულ აპებს შეუძლიათ საკუთარი DNS გამოიყენონ VPN-ის გარეთ. ჩართული kill switch-ის შემთხვევაში ეს გამონაკლისები აქტიური რჩება, თუ VPN გაწყდება.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "როცა VPN დაკავშირებულია, Windows-ის DNS მოთხოვნები VPN-ით გადის. ჩართული kill switch-ის შემთხვევაში სიაში მოცემული მისამართები დაბლოკილი რჩება, თუ VPN გაწყდება.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN შეწყვეტილია. ნაწილობრივი დაცვა აქტიური რჩება, მაგრამ ქსელის ტრაფიკი სრულად დაბლოკილი არ არის.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN-ს Windows-ის სხვა სესია იყენებს. გასაგრძელებლად დახურეთ ის იმ სესიიდან.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "ინსტალაციისას VPN გაითიშება და FuzeVPN დაიხურება. თქვენი პარამეტრები შენარჩუნდება.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "საჭირო დრაივერს უკვე იყენებს სხვა პროგრამა. აპების გამოსარიცხად წაშალეთ ის.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "აპების ხელახლა გამოსარიცხად გადატვირთეთ Windows.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "აკლია კომპონენტი: აპების გამოსარიცხად ხელახლა დააინსტალირეთ FuzeVPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "არჩეული აპების გამორიცხვა ვერ მოხერხდა: ისინი VPN-ით გადის."
+  "Impossible de confirmer toutes les exclusions d’applications.": "ყველა აპის გამონაკლისის დადასტურება ვერ მოხერხდა."
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "openvpn_core_module.h"
+#include "split_tunnel_resolve.h"
 #include "openvpn_dco_driver.h"
 #include "protected_store.h"
 #include "openvpn_identity_record.h"
@@ -1091,9 +1092,22 @@ bool OpenVpnCoreConnect(const OpenVpnActivationInput& activation) {
   std::lock_guard<std::mutex> lock(core_mutex);
   return ConnectLocked(activation);
 }
-bool OpenVpnCoreReconnect(bool* cache_available, std::optional<bool> ipv4_only) {
-  std::lock_guard<std::mutex> lock(core_mutex);
+bool OpenVpnCoreReconnect(bool* cache_available, std::optional<bool> ipv4_only,
+                         std::vector<fuzevpn::IpPrefix>* unrouted) {
+  std::unique_lock<std::mutex> lock(core_mutex);
   *cache_available = false;
+  if (!reconnect_cache) return false;
+  auto split = reconnect_cache->activation.protection.split;
+  if (!split.apps.empty()) {
+    // Resolve only the requested paths outside the core lock. Revalidate
+    // both the policy and the account binding before using the cache.
+    const auto generation = diagnostic_generation;
+    lock.unlock();
+    fuzevpn::ResolveSplitTunnelApps(&split);
+    lock.lock();
+    if (diagnostic_generation != generation || !reconnect_cache ||
+        !fuzevpn::SameSplitTunnelPolicy(split, reconnect_cache->activation.protection.split)) return false;
+  }
   Identity identity;
   const std::string user = ProtectedStoreUserId();
   std::string current_account;
@@ -1109,7 +1123,10 @@ bool OpenVpnCoreReconnect(bool* cache_available, std::optional<bool> ipv4_only) 
   // Copy before ConnectLocked replaces the cache after successful connection.
   ReconnectCache candidate = *reconnect_cache;
   if (ipv4_only.has_value()) candidate.activation.protection.ipv4_only = *ipv4_only;
-  return ConnectLocked(candidate.activation);
+  candidate.activation.protection.split = std::move(split);
+  if (!ConnectLocked(candidate.activation)) return false;
+  if (unrouted) *unrouted = OpenVpnUnrouted(candidate.activation);
+  return true;
 }
 std::string OpenVpnCoreFailureCode() { std::lock_guard<std::mutex> lock(failure_mutex); return failure_code; }
 bool OpenVpnCoreConnected() {

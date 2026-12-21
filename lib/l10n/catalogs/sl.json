@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Podpisa posodobitve ni bilo mogoče preveriti.",
   "Lancer avec Windows": "Zaženi z Windows",
   "Langue": "Jezik",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS vedno poteka skozi VPN. S funkcijo kill switch te izjeme ostanejo aktivne, če se VPN prekine.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS vedno poteka skozi VPN. S funkcijo kill switch naslovi s seznama ostanejo blokirani, če se VPN prekine.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Ko je VPN povezan, gredo poizvedbe DNS sistema Windows skozi VPN. Izvzete aplikacije lahko uporabljajo lasten DNS zunaj VPN. S funkcijo kill switch te izjeme ostanejo aktivne, če se VPN prekine.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Ko je VPN povezan, gredo poizvedbe DNS sistema Windows skozi VPN. S funkcijo kill switch naslovi s seznama ostanejo blokirani, če se VPN prekine.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN je prekinjen. Nekatere zaščite ostajajo aktivne, vendar omrežni promet ni popolnoma blokiran.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN uporablja druga seja Windows. Za nadaljevanje prekinite povezavo v tej seji.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "Med namestitvijo se bo povezava VPN prekinila in FuzeVPN se bo zaprl. Vaše nastavitve bodo ohranjene.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Potrebni gonilnik že uporablja drug program. Za izključevanje aplikacij ga odstranite.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Za ponovno izključevanje aplikacij znova zaženite Windows.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Manjka komponenta: za izključevanje aplikacij znova namestite FuzeVPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Izbranih aplikacij ni bilo mogoče izključiti: uporabljajo VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Vseh izjem za aplikacije ni bilo mogoče potrditi."
 }

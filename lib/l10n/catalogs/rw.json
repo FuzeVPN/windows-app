@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Umukono w'ivugurura ntiwashoboye kugenzurwa.",
   "Lancer avec Windows": "Tangirana na Windows",
   "Langue": "Ururimi",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS ihora inyura muri VPN. Iyo kill switch ifunguye, ibi bidasanzwe bikomeza gukora iyo VPN icitse.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS ihora inyura muri VPN. Iyo kill switch ifunguye, aderesi ziri ku rutonde zikomeza guhagarikwa iyo VPN icitse.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Iyo VPN ihujwe, ubusabe bwa DNS bwa Windows bunyura muri VPN. Porogaramu zasigajwe hanze zishobora gukoresha DNS yazo hanze ya VPN. Iyo kill switch ifunguye, ibi bidasanzwe bikomeza gukora iyo VPN icitse.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Iyo VPN ihujwe, ubusabe bwa DNS bwa Windows bunyura muri VPN. Iyo kill switch ifunguye, aderesi ziri ku rutonde zikomeza guhagarikwa iyo VPN icitse.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN yarahagaze. Ubwoko bumwe bw'uburinzi buracyakora, ariko amakuru y'urusobe ntabwo ahagaritswe yose.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN ikoreshwa ahandi hinjiwe muri Windows. Funga VPN aho ikoreshwa kugira ngo ukomeze.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN izahagarikwa kandi FuzeVPN ifungwe mu gihe cyo gushyiraho. Amahitamo yawe azabikwa.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Indi porogaramu isanzwe ikoresha porogaramu-shoferi ikenewe. Yikureho kugira ngo ukure porogaramu muri VPN.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Ongera utangize Windows kugira ngo wongere ukure porogaramu muri VPN.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Igice kirabura: ongera ushyireho FuzeVPN kugira ngo ukure porogaramu muri VPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Porogaramu wahisemo ntizashoboye gukurwa muri VPN: zinyura muri VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Ntibyashobotse kwemeza ko porogaramu zose zatoranyijwe zasigajwe hanze."
 }

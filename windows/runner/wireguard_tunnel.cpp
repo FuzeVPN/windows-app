@@ -2518,7 +2518,7 @@ bool WireGuardDiagnosticsCurrent(const std::string& user, const fuzevpn_diagnost
 void HandleWireGuardPrivilegedCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     flutter::MethodResult<flutter::EncodableValue>* result) {
-  std::lock_guard<std::mutex> lock(tunnel_mutex);
+  std::unique_lock<std::mutex> lock(tunnel_mutex);
   if (call.method_name() != "isConnected" && call.method_name() != "isNetworkProtectionActive" &&
       call.method_name() != "networkProtectionStatus" && call.method_name() != "resolveApiAddresses" &&
       call.method_name() != "trafficStatistics" && call.method_name() != "activeProtocol")
@@ -2729,6 +2729,12 @@ void HandleWireGuardPrivilegedCall(
     }
     return;
   }
+  const auto split_reply = [reconnecting](const TunnelConfiguration& configuration) {
+    const auto& split = configuration.protection.split;
+    return fuzevpn::SplitTunnelConnectReply(
+        fuzevpn::SplitTunnelUnroutedPrefixes(fuzevpn::WireGuardRoutes(configuration.allowed_ips, false), split),
+        split.apps.empty() ? fuzevpn::SplitAppsState::none : GetSplitTunnelAppsState(), reconnecting);
+  };
   if (call.method_name() == "connect" || call.method_name() == "connectStealth") {
     TunnelConfiguration configuration;
     const auto* arguments = call.arguments();
@@ -2748,17 +2754,28 @@ void HandleWireGuardPrivilegedCall(
     if (ConnectTunnel(configuration, &failure, &storage_failure, stealth)) {
       // M9: included ranges of a family the tunnel does not carry get no
       // route; the service policy blocks them off-tunnel. Not a failure.
-      const auto unrouted = fuzevpn::SplitTunnelUnroutedPrefixes(
-          fuzevpn::WireGuardRoutes(configuration.allowed_ips, false),
-          configuration.protection.split);
-      result->Success(fuzevpn::SplitTunnelConnectReply(
-          unrouted, !configuration.protection.split.apps.empty() && AreSplitTunnelAppsUnavailable()));
+      result->Success(split_reply(configuration));
     } else {
       ReportConnectFailure(result, failure, storage_failure);
     }
     return;
   }
   if (reconnecting) {
+    fuzevpn::SplitTunnelPolicy split;
+    if (reconnect_cache && !reconnect_cache->configuration.protection.split.apps.empty()) {
+      // A stalled volume must not hold up the engine. Only keep the
+      // requested policy while unlocked and check the binding afterwards.
+      const auto generation = diagnostic_generation;
+      split = reconnect_cache->configuration.protection.split;
+      lock.unlock();
+      fuzevpn::ResolveSplitTunnelApps(&split);
+      lock.lock();
+      if (diagnostic_generation != generation || !reconnect_cache ||
+          !fuzevpn::SameSplitTunnelPolicy(split, reconnect_cache->configuration.protection.split)) {
+        result->Success(flutter::EncodableValue(false));
+        return;
+      }
+    }
     const std::string user = ProtectedStoreUserId();
     std::string current_public_key;
     std::string current_account;
@@ -2771,13 +2788,14 @@ void HandleWireGuardPrivilegedCall(
       return;
     }
     auto configuration = reconnect_cache->configuration;
+    if (!split.apps.empty()) configuration.protection.split = std::move(split);
     if (reconnect_arguments)
       configuration.protection.ipv4_only = BoolArgument(
           *reconnect_arguments, "ipv4Only", configuration.protection.ipv4_only);
     TunnelFailure failure = TunnelFailure::kNone;
     fuzevpn_installation::RuntimeStorageFailure storage_failure;
     if (ConnectTunnel(configuration, &failure, &storage_failure)) {
-      result->Success(flutter::EncodableValue(true));
+      result->Success(split_reply(configuration));
     } else {
       ReportConnectFailure(result, failure, storage_failure);
     }

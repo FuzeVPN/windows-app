@@ -794,6 +794,9 @@ class AppController extends ChangeNotifier {
   set revokingDeviceId(String? value) =>
       _deviceRegistry.revokingDeviceId = value;
   String? errorMessage;
+  String? _splitTunnelNotice;
+  String? get splitTunnelNotice =>
+      vpnStatus == VpnStatus.connected ? _splitTunnelNotice : null;
   String? get deviceErrorMessage => _deviceRegistry.errorMessage;
   set deviceErrorMessage(String? value) => _deviceRegistry.errorMessage = value;
   DeviceEnrollmentIssue? deviceEnrollmentIssue;
@@ -2426,6 +2429,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       stage = 'startup_state_commit';
+      _restoreSplitAppsNotice(activeProtocol);
       if (_runtimeVerificationPending) errorMessage = null;
       _clearRuntimeVerification();
       // Passive verification cannot resolve duplicate tunnels by stopping one.
@@ -2746,6 +2750,34 @@ class AppController extends ChangeNotifier {
           _transitionConnection(null, VpnStatus.connected);
           errorMessage = null;
           notifyListeners();
+        }
+        if (splitTunnel.effectiveMode == 'exclude' &&
+            splitTunnel.excludedApps.isNotEmpty &&
+            protocol != VpnProtocol.amneziaWg) {
+          final status = await _readNativeState<NetworkProtectionStatus>(
+            protocol.nativeOwner == VpnProtocol.wireGuard
+                ? _wireguard.networkProtectionStatus()
+                : _openVpn.networkProtectionStatus(),
+          );
+          if (!_isCurrentConnectionGeneration(generation) ||
+              isConnectionBusy ||
+              activeProtocol != protocol ||
+              vpnStatus != VpnStatus.connected ||
+              status?.ownedByAnotherUser == true) {
+            return;
+          }
+          // An older broker has no app state. Keep its original notice.
+          final state = status?.phase == 'tunnel'
+              ? status?.splitAppsState
+              : SplitAppsState.unknown;
+          if (state == null) return;
+          final notice = state == SplitAppsState.applied
+              ? null
+              : splitTunnelAppsUnavailableMessage;
+          if (_splitTunnelNotice != notice) {
+            _splitTunnelNotice = notice;
+            notifyListeners();
+          }
         }
         return;
       }
@@ -3447,11 +3479,24 @@ class AppController extends ChangeNotifier {
             : await _openVpn.reconnect();
         if (!_acceptConnectionOperation(operationId)) return;
         if (restored) {
-          _markNativeConnected(
+          if (!_markNativeConnected(
             protocol,
             operationId: operationId,
             cached: true,
-          );
+          )) {
+            return;
+          }
+          if (protocol == VpnProtocol.openVpn) {
+            _noteUnroutedSplitTunnelRanges(
+              _openVpn.unroutedSplitTunnelRanges,
+              appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
+            );
+          } else if (protocol.usesWireGuardActivation) {
+            _noteUnroutedSplitTunnelRanges(
+              _wireguard.unroutedSplitTunnelRanges,
+              appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
+            );
+          }
         } else {
           final protectionNow = await _networkProtectionOwner();
           if (!_acceptConnectionOperation(operationId)) return;
@@ -6337,6 +6382,7 @@ class AppController extends ChangeNotifier {
     _connectivityCycleRestarts = 0;
     connectedAt = _now();
     _preferences.recordRecent(tunnelLocationId);
+    _splitTunnelNotice = null;
     errorMessage = null;
     deviceEnrollmentIssue = null;
     _ignoreConnectivityEvents(const Duration(seconds: 12));
@@ -6345,6 +6391,18 @@ class AppController extends ChangeNotifier {
 
   String _wireGuardPlatformErrorMessage(String code) =>
       wireGuardPlatformErrorMessage(code);
+
+  void _restoreSplitAppsNotice(VpnProtocol? protocol) {
+    final status = _nativeProtectionStates[protocol?.nativeOwner];
+    final state = status?.splitAppsState;
+    if (protocol == null) {
+      _splitTunnelNotice = null;
+    } else if (status?.ownedByAnotherUser == false && state != null) {
+      _splitTunnelNotice = state == SplitAppsState.applied
+          ? null
+          : splitTunnelAppsUnavailableMessage;
+    }
+  }
 
   static const _splitTunnelRangesUnroutedMessage =
       splitTunnelRangesUnroutedMessage;
@@ -6357,11 +6415,11 @@ class AppController extends ChangeNotifier {
     bool appsUnavailable = false,
   }) {
     if (vpnStatus != VpnStatus.connected) return;
-    if (appsUnavailable) {
-      errorMessage = splitTunnelAppsUnavailableMessage;
-    } else if (ranges.isNotEmpty) {
-      errorMessage = _splitTunnelRangesUnroutedMessage;
-    }
+    _splitTunnelNotice = appsUnavailable
+        ? splitTunnelAppsUnavailableMessage
+        : ranges.isNotEmpty
+        ? _splitTunnelRangesUnroutedMessage
+        : null;
   }
 
   String _openVpnPlatformErrorMessage(String code) =>
@@ -6373,6 +6431,7 @@ class AppController extends ChangeNotifier {
     }
     _clearRuntimeVerification();
     _runtimeInteractionStarted = false;
+    _splitTunnelNotice = null;
     activeProtocol = null;
     _retainedProtectionProtocol = null;
     // Nothing is retained: whether a runtime exists no longer matters, and
@@ -6765,6 +6824,7 @@ class AppController extends ChangeNotifier {
         : protectionOwner != null && _retainedProtectionBlocksTraffic
         ? VpnStatus.blocked
         : VpnStatus.error;
+    _restoreSplitAppsNotice(connected);
     if (connected == null) {
       tunnelLocationId = null;
       connectedAt = null;

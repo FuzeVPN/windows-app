@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Tandatangan kemas kini ini tidak dapat disahkan.",
   "Lancer avec Windows": "Jalankan dengan Windows",
   "Langue": "Bahasa",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS sentiasa melalui VPN. Dengan kill switch, pengecualian ini kekal aktif jika VPN terputus.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS sentiasa melalui VPN. Dengan kill switch, alamat dalam senarai kekal disekat jika VPN terputus.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Apabila VPN disambungkan, permintaan DNS Windows melalui VPN. Aplikasi yang dikecualikan boleh menggunakan DNS sendiri di luar VPN. Dengan kill switch, pengecualian ini kekal aktif jika VPN terputus.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Apabila VPN disambungkan, permintaan DNS Windows melalui VPN. Dengan kill switch, alamat dalam senarai kekal disekat jika VPN terputus.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN terputus. Perlindungan separa masih aktif, tetapi trafik rangkaian tidak disekat sepenuhnya.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN digunakan oleh sesi Windows lain. Tutup VPN daripada sesi itu untuk meneruskan.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN akan diputuskan dan FuzeVPN akan ditutup semasa pemasangan. Keutamaan anda akan dikekalkan.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Program lain sudah menggunakan pemacu yang diperlukan. Nyahpasangnya untuk mengecualikan aplikasi.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Mulakan semula Windows untuk mengecualikan aplikasi sekali lagi.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Komponen tiada: pasang semula FuzeVPN untuk mengecualikan aplikasi.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Aplikasi yang dipilih tidak dapat dikecualikan: ia melalui VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Tidak semua pengecualian aplikasi dapat disahkan."
 }

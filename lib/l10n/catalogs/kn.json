@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "ನವೀಕರಣದ ಸಹಿಯನ್ನು ಪರಿಶೀಲಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
   "Lancer avec Windows": "Windows ಜೊತೆಗೆ ಪ್ರಾರಂಭಿಸಿ",
   "Langue": "ಭಾಷೆ",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS ಯಾವಾಗಲೂ VPN ಮೂಲಕ ಹೋಗುತ್ತದೆ. ಕಿಲ್ ಸ್ವಿಚ್ ಇದ್ದಾಗ, VPN ಕಡಿತಗೊಂಡರೂ ಈ ವಿನಾಯಿತಿಗಳು ಸಕ್ರಿಯವಾಗಿರುತ್ತವೆ.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS ಯಾವಾಗಲೂ VPN ಮೂಲಕ ಹೋಗುತ್ತದೆ. ಕಿಲ್ ಸ್ವಿಚ್ ಇದ್ದಾಗ, VPN ಕಡಿತಗೊಂಡರೆ ಪಟ್ಟಿಯಲ್ಲಿರುವ ವಿಳಾಸಗಳು ನಿರ್ಬಂಧಿತವಾಗಿಯೇ ಇರುತ್ತವೆ.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN ಸಂಪರ್ಕದಲ್ಲಿರುವಾಗ Windows DNS ವಿನಂತಿಗಳು VPN ಮೂಲಕ ಹೋಗುತ್ತವೆ. ಹೊರಗಿಟ್ಟ ಆ್ಯಪ್‌ಗಳು VPN ಹೊರಗೆ ತಮ್ಮದೇ DNS ಬಳಸಬಹುದು. ಕಿಲ್ ಸ್ವಿಚ್ ಇದ್ದಾಗ, VPN ಕಡಿತಗೊಂಡರೂ ಈ ವಿನಾಯಿತಿಗಳು ಸಕ್ರಿಯವಾಗಿರುತ್ತವೆ.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN ಸಂಪರ್ಕದಲ್ಲಿರುವಾಗ Windows DNS ವಿನಂತಿಗಳು VPN ಮೂಲಕ ಹೋಗುತ್ತವೆ. ಕಿಲ್ ಸ್ವಿಚ್ ಇದ್ದಾಗ, VPN ಕಡಿತಗೊಂಡರೆ ಪಟ್ಟಿಯಲ್ಲಿರುವ ವಿಳಾಸಗಳು ನಿರ್ಬಂಧಿತವಾಗಿಯೇ ಇರುತ್ತವೆ.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN ಅಡ್ಡಿಯಾಗಿದೆ. ಕೆಲವು ರಕ್ಷಣೆಗಳು ಸಕ್ರಿಯವಾಗಿವೆ, ಆದರೆ ನೆಟ್‌ವರ್ಕ್ ಸಂಚಾರ ಸಂಪೂರ್ಣವಾಗಿ ನಿರ್ಬಂಧಿತವಾಗಿಲ್ಲ.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "ಮತ್ತೊಂದು Windows ಸೆಷನ್‌ನಲ್ಲಿ VPN ಬಳಸಲಾಗುತ್ತಿದೆ. ಮುಂದುವರಿಯಲು ಆ ಸೆಷನ್‌ನಿಂದ ಅದನ್ನು ಮುಚ್ಚಿ.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "ಸ್ಥಾಪನೆಯ ಸಮಯದಲ್ಲಿ VPN ಸಂಪರ್ಕ ಕಡಿತಗೊಳ್ಳುತ್ತದೆ ಮತ್ತು FuzeVPN ಮುಚ್ಚುತ್ತದೆ. ನಿಮ್ಮ ಆದ್ಯತೆಗಳನ್ನು ಉಳಿಸಲಾಗುತ್ತದೆ.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "ಮತ್ತೊಂದು ಪ್ರೋಗ್ರಾಂ ಈಗಾಗಲೇ ಅಗತ್ಯವಿರುವ ಚಾಲಕವನ್ನು ಬಳಸುತ್ತಿದೆ. ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು ಅದನ್ನು ಅನ್‌ಇನ್‌ಸ್ಟಾಲ್ ಮಾಡಿ.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "ಮತ್ತೆ ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು Windows ಮರುಪ್ರಾರಂಭಿಸಿ.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ಘಟಕ ಕಾಣೆಯಾಗಿದೆ: ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು FuzeVPN ಮರುಸ್ಥಾಪಿಸಿ.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ಆಯ್ಕೆ ಮಾಡಿದ ಆ್ಯಪ್‌ಗಳನ್ನು ಹೊರಗಿಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ: ಅವು VPN ಮೂಲಕ ಹೋಗುತ್ತವೆ."
+  "Impossible de confirmer toutes les exclusions d’applications.": "ಎಲ್ಲಾ ಆ್ಯಪ್ ವಿನಾಯಿತಿಗಳನ್ನು ದೃಢೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ."
 }

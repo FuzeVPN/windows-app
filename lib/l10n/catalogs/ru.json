@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Не удалось проверить подпись этого обновления.",
   "Lancer avec Windows": "Запускать вместе с Windows",
   "Langue": "Язык",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS всегда идёт через VPN. При включённом аварийном выключателе эти исключения остаются активными, если VPN обрывается.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS всегда идёт через VPN. При включённом аварийном выключателе адреса из списка остаются заблокированными, если VPN обрывается.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "При активном подключении к VPN DNS-запросы Windows идут через VPN. Исключённые приложения могут использовать собственный DNS вне VPN. При включённом аварийном выключателе эти исключения остаются активными, если VPN обрывается.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "При активном подключении к VPN DNS-запросы Windows идут через VPN. При включённом аварийном выключателе адреса из списка остаются заблокированными, если VPN обрывается.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN прерван. Частичные меры защиты остаются активными, но сетевой трафик заблокирован не полностью.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN используется другим сеансом Windows. Закройте его в том сеансе, чтобы продолжить.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "Во время установки VPN будет отключён, а FuzeVPN закрыт. Ваши настройки будут сохранены.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Другая программа уже использует необходимый драйвер. Удалите её, чтобы исключать приложения.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Перезапустите Windows, чтобы снова исключать приложения.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Отсутствует компонент: переустановите FuzeVPN, чтобы исключать приложения.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Не удалось исключить выбранные приложения: они идут через VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Не удалось подтвердить все исключения для приложений."
 }

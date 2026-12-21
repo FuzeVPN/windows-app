@@ -627,6 +627,13 @@ Tant que le tunnel fractionné est actif :
 Un domaine couvre aussi ses sous-domaines (`example.com` couvre
 `www.example.com`). 16 domaines au plus par mode, sous forme canonique : ASCII
 en minuscules, noms internationalisés en `xn--`, au moins deux étiquettes.
+Le client utilise ICU fourni par Windows pour normaliser et valider les
+étiquettes internationalisées (UTS #46, traitement non transitionnel).
+Deux écritures canoniquement équivalentes forment une seule règle.
+Si une règle d’inclusion enregistrée est illisible ou si une liste ne
+tient plus dans les limites, le client conserve la valeur enregistrée,
+désactive le tunnel fractionné et signale l’erreur. Une ancienne étiquette
+`xn--` non valide doit être saisie à nouveau depuis son nom Unicode.
 Les noms à usage local (`localhost`, `.local`, `.invalid`, `.arpa`, `.onion`)
 sont refusés, dans l’interface comme à la frontière privilégiée.
 
@@ -774,14 +781,20 @@ Microsoft (Windows Hardware Compatibility Publisher). Le contrôleur est
   le tunnel. Les noms qu’il résout pour une application exclue passent donc
   par le DNS du VPN. Une application qui résout elle-même (DoH d’un
   navigateur, par exemple) le fait hors tunnel.
-- **Échec** : une exclusion impossible ne fait jamais échouer la connexion.
-  Les applications restent dans le tunnel, ou bloquées par le kill switch.
-  La réponse de connexion porte `splitTunnelAppsUnavailable` et l’interface
-  affiche un avis après la connexion. Un pilote perdu en cours de session
-  (adresses refusées après un changement de réseau) remet les applications
-  dans le tunnel sans avis immédiat : l’avis vient à la connexion suivante.
-  Seul un pilote bloqué (plus bas) élargit quelque chose. Les codes du contrôleur (`split_tunnel_driver_*`) ne
-  contiennent jamais de chemin.
+- **État des exclusions** — Une exclusion impossible ne fait pas échouer
+  la connexion. Les applications résolues peuvent rester hors tunnel
+  même si une autre exclusion échoue. La connexion, la reprise et le
+  contrôle du tunnel indiquent l’état effectif dans `splitTunnelAppsState`
+  (`applied`, `partial`, `unavailable` ou `unknown`). Le drapeau historique
+  `splitTunnelAppsUnavailable` signale aussi les trois derniers états
+  à la connexion. Si une adresse manque, le pilote reste en attente et
+  peut reprendre les exclusions à son retour. Si le minuteur ou le suivi
+  du réseau échoue deux fois, le service libère le pilote et affiche un
+  avis. Les codes du contrôleur ne contiennent jamais de chemin.
+- **Reconnexion** — Le service résout à nouveau les chemins des
+  applications. L’interface conserve les avis d’exclusion et de plages
+  non routées après la reprise. Le contrôle périodique du tunnel actualise
+  l’avis d’exclusion si l’état du pilote change.
 - **Arrêt** : déconnexion, désactivation et maintenance réinitialisent puis
   déchargent le pilote avant de retirer les filtres de FuzeVPN. Au
   démarrage, le service réinitialise d’abord un pilote resté engagé par un
@@ -806,8 +819,6 @@ Limites :
 - L’exclusion porte sur le programme et ce qu’il lance : le trafic qu’il
   confie à un processus existant (service Windows, programme de mise à jour
   séparé) suit la règle de ce processus.
-- L’avis d’exclusion impossible peut disparaître après une reconnexion
-  automatique, comme celui des plages non routées.
 - Vérifié sur machine virtuelle x64, avec les paquets DevTest non signés
   (Windows 11 25H2 et le MSI, Insider et l’EXE, Tiny11 et la version
   portable) : chargement et déchargement du pilote ; WireGuard, OpenVPN et

@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "د تازه معلوماتو لاسلیک تایید نه شو.",
   "Lancer avec Windows": "له Windows سره پیل کړئ",
   "Langue": "ژبه",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS تل د VPN له لارې تېرېږي. د kill switch په فعالېدو سره، که VPN پرې شي دا استثناوې فعالې پاتې کېږي.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS تل د VPN له لارې تېرېږي. د kill switch په فعالېدو سره، که VPN پرې شي د لېست پتې بندې پاتې کېږي.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "کله چې VPN وصل وي، د Windows د DNS غوښتنې د VPN له لارې تېرېږي. مستثنا شوي اپلېکېشنونه له VPN بهر خپل DNS کارولای شي. د kill switch په فعالېدو سره، که VPN پرې شي دا استثناوې فعالې پاتې کېږي.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "کله چې VPN وصل وي، د Windows د DNS غوښتنې د VPN له لارې تېرېږي. د kill switch په فعالېدو سره، که VPN پرې شي د لېست پتې بندې پاتې کېږي.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN پرې شو. ځینې خوندیتوبونه فعال پاتې دي، خو د شبکې ټرافیک په بشپړ ډول بند نه دی.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN د بلې Windows ناستې له خوا کارول کېږي. د دوام لپاره یې له هماغې ناستې څخه پرې کړئ.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "د نصب پر مهال به VPN پرې او FuzeVPN وتړل شي. ستاسو غوره توبونه به وساتل شي.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "بل پروګرام له مخکې اړین ډرایور کاروي. د اپلیکېشنونو د مستثنا کولو لپاره هغه لرې کړئ.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "د اپلیکېشنونو د بیا مستثنا کولو لپاره Windows بیا پیل کړئ.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "یوه برخه نشته: د اپلیکېشنونو د مستثنا کولو لپاره FuzeVPN بیا نصب کړئ.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ټاکل شوي اپلیکېشنونه مستثنا نشول: هغوی د VPN له لارې تېرېږي."
+  "Impossible de confirmer toutes les exclusions d’applications.": "د ټولو اپلېکېشنونو استثناوې تایید نه شوې."
 }

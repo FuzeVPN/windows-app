@@ -19,6 +19,12 @@
 #define FUZEVPN_OPENVPN_CORE_TEST_RUN_LOOP
 #include "../runner/openvpn_core_module.cpp"
 
+bool fuzevpn::ResolveSplitTunnelApps(SplitTunnelPolicy* policy) {
+  policy->app_devices = {L"\\Device\\HarddiskVolume9\\game.exe"};
+  policy->apps_incomplete = false;
+  return true;
+}
+
 #include <atomic>
 #include <initializer_list>
 #include <iostream>
@@ -559,12 +565,18 @@ void TestIpv4OnlyReconnect() {
   activation.allowed_ips.push_back("::/0");
   activation.protection.kill_switch = false;
   activation.protection.ipv4_only = true;
+  activation.protection.split.mode = fuzevpn::SplitTunnelMode::exclude;
+  activation.protection.split.apps = {L"C:\\game.exe"};
+  activation.protection.split.apps_incomplete = true;
 
   Check(Connect(activation) && fixture::armed.ipv4_only && !fixture::armed.kill_switch,
       "a dual-stack activation applies IPv4-only protection with the kill switch off");
   bool cache_available = false;
   Check(OpenVpnCoreReconnect(&cache_available) && cache_available && fixture::armed.ipv4_only,
       "a legacy reconnect retains the cached IPv4-only protection");
+  Check(!fixture::armed.split.apps_incomplete && fixture::armed.split.app_devices ==
+        std::vector<std::wstring>{L"\\Device\\HarddiskVolume9\\game.exe"},
+        "reconnect refreshes the excluded application paths");
   Check(OpenVpnCoreReconnect(&cache_available, false) && cache_available && !fixture::armed.ipv4_only,
       "an explicit reconnect setting replaces the cached IPv4-only protection");
   Check(OpenVpnCoreReconnect(&cache_available, true) && cache_available && fixture::armed.ipv4_only,

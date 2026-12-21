@@ -59,9 +59,6 @@ thread_local unsigned internal_stop_depth = 0;
 // belong to. Dynamic sessions built for another policy never receive them.
 fuzevpn::SplitTunnelPolicy split_domain_policy;
 std::vector<fuzevpn::IpPrefix> split_domain_addresses;
-// The current attempt lists excluded applications the split tunnel driver
-// could not exclude (AreSplitTunnelAppsUnavailable).
-bool split_apps_unavailable = false;
 // API addresses returned by this engine's own bootstrap resolver, most recent
 // last. They narrow the prepared UI exception (RecordNetworkProtectionApiAddresses).
 std::vector<fuzevpn::IpPrefix> api_bootstrap_hosts;
@@ -1691,7 +1688,23 @@ VOID CALLBACK SplitAddressTick(PTP_CALLBACK_INSTANCE, PVOID, PTP_TIMER) {
   }
   if (!split_addresses_changed.exchange(false)) return;
   auto& driver = fuzevpn::SplitTunnelDriverForNetworkProtection();
-  if (driver.held() && !driver.Refresh()) split_apps_unavailable = true;
+  if (driver.held()) driver.Refresh();
+}
+
+fuzevpn::SplitAppsState SplitAppsStateLocked() {
+  using State = fuzevpn::SplitAppsState;
+  const auto& split = protection_lifecycle.options().split;
+  if (split.mode != fuzevpn::SplitTunnelMode::exclude || split.apps.empty()) return State::none;
+  const auto& driver = fuzevpn::SplitTunnelDriverForNetworkProtection();
+  if (driver.restart_required() || (!driver.held() && driver.sublayer_in_use())) return State::unknown;
+  if (!driver.engaged()) return State::unavailable;
+  return split.apps_incomplete ? State::partial : State::applied;
+}
+
+NetworkProtectionStatus ProtectionStatusLocked(NetworkProtectionOwner owner) {
+  auto status = protection_lifecycle.Status(owner);
+  if (status.active) status.apps = SplitAppsStateLocked();
+  return status;
 }
 
 // Excluded applications follow the published policy. The driver engages
@@ -1703,7 +1716,6 @@ void ApplySplitAppsLocked(const NetworkProtectionOptions& options, bool prepared
                           std::uint64_t tunnel_luid) {
   auto& driver = fuzevpn::SplitTunnelDriverForNetworkProtection();
   const auto& split = options.split;
-  if (split.mode == fuzevpn::SplitTunnelMode::exclude && split.apps_incomplete) split_apps_unavailable = true;
   const bool wanted = split.mode == fuzevpn::SplitTunnelMode::exclude && !split.app_devices.empty() &&
                       (prepared ? options.kill_switch : tunnel_luid != 0);
   if (!wanted) {
@@ -1711,14 +1723,18 @@ void ApplySplitAppsLocked(const NetworkProtectionOptions& options, bool prepared
     return;
   }
   if (!split_address_watch.timer) {
-    split_address_watch.timer = CreateThreadpoolTimer(SplitAddressTick, nullptr, nullptr);
+    for (int attempt = 0; attempt < 2 && !split_address_watch.timer; ++attempt)
+      split_address_watch.timer = CreateThreadpoolTimer(SplitAddressTick, nullptr, nullptr);
+    if (!split_address_watch.timer) {
+      driver.Release();
+      return;
+    }
     driver.SetAddressChangeHandler([] {
       split_addresses_changed = true;
       ArmSplitAddressWatch(kSplitAddressSettleMs);
     });
   }
-  if (!driver.Engage(split.app_devices, prepared ? 0 : tunnel_luid, !options.ipv4_only))
-    split_apps_unavailable = true;
+  driver.Engage(split.app_devices, prepared ? 0 : tunnel_luid, !options.ipv4_only);
 }
 
 bool PrepareAfterTunnelLossLocked(NetworkProtectionOwner owner) {
@@ -2007,7 +2023,6 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
     // blocking every connection while no tunnel carries it.
     if (!CanManageNetworkProtection()) return !options.stealth;
     std::lock_guard<std::mutex> lock(protection_mutex);
-    split_apps_unavailable = false;
     // Its promotion installs the transport of this attempt.
     if (!BeginTransportAttemptLocked(owner, options)) return false;
     if (engine_handle && !protection_intent.kill_switch && protection_lifecycle.IsActive(owner))
@@ -2022,7 +2037,6 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
     return false;
   }
   std::lock_guard<std::mutex> lock(protection_mutex);
-  split_apps_unavailable = false;
   // W-EnginePermit: this attempt admits the transport its request declared.
   const auto previous_transport = attempt_transport;
   // The attempt belongs to the account the broker bound for this request,
@@ -2211,9 +2225,9 @@ void ClearSplitTunnelDomainAddresses() {
   split_domain_addresses.clear();
 }
 
-bool AreSplitTunnelAppsUnavailable() {
+fuzevpn::SplitAppsState GetSplitTunnelAppsState() {
   std::lock_guard<std::mutex> lock(protection_mutex);
-  return split_apps_unavailable;
+  return SplitAppsStateLocked();
 }
 
 bool IsNetworkProtectionActive(NetworkProtectionOwner owner) {
@@ -2240,7 +2254,7 @@ NetworkProtectionStatus GetNetworkProtectionStatus(NetworkProtectionOwner owner)
   if (!CanManageNetworkProtection()) return {};
   std::lock_guard<std::mutex> lock(protection_mutex);
   ReleaseVanishedTunnelLocked(false);
-  return engine_handle && VerifyFiltersLocked() ? protection_lifecycle.Status(owner)
+  return engine_handle && VerifyFiltersLocked() ? ProtectionStatusLocked(owner)
                         : NetworkProtectionStatus{};
 }
 
@@ -2290,8 +2304,8 @@ NetworkProtectionObservation ObserveNetworkProtection() {
       if (transient == installed_filter_ids.end()) return observation;
       identifiers.insert(identifiers.end(), transient->second.begin(), transient->second.end());
     }
-    observation.wireguard = protection_lifecycle.Status(NetworkProtectionOwner::wire_guard);
-    observation.openvpn = protection_lifecycle.Status(NetworkProtectionOwner::open_vpn);
+    observation.wireguard = ProtectionStatusLocked(NetworkProtectionOwner::wire_guard);
+    observation.openvpn = ProtectionStatusLocked(NetworkProtectionOwner::open_vpn);
   }
   // Never borrow engine_handle: disconnect can close the owning dynamic
   // session concurrently. This session performs only read operations.

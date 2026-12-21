@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Enweghị ike inyocha mbinye aka mmelite ahụ.",
   "Lancer avec Windows": "Malite na Windows",
   "Langue": "Asụsụ",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS na-esi na VPN agafe mgbe niile. Mgbe kill switch na-arụ ọrụ, mwepụ ndị a ka na-arụ ọrụ ma ọ bụrụ na VPN akwụsị.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS na-esi na VPN agafe mgbe niile. Mgbe kill switch na-arụ ọrụ, a ka na-egbochi adreesị ndị dị na ndepụta ma ọ bụrụ na VPN akwụsị.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Mgbe VPN jikọrọ, arịrịọ DNS nke Windows na-esi na VPN agafe. Ngwa ewepụrụ nwere ike iji DNS nke ha na mpụga VPN. Mgbe kill switch na-arụ ọrụ, mwepụ ndị a ka na-arụ ọrụ ma ọ bụrụ na VPN akwụsị.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Mgbe VPN jikọrọ, arịrịọ DNS nke Windows na-esi na VPN agafe. Mgbe kill switch na-arụ ọrụ, a ka na-egbochi adreesị ndị dị na ndepụta ma ọ bụrụ na VPN akwụsị.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN kwụsịrị. Ụfọdụ nchedo ka na-arụ ọrụ, mana a naghị egbochi okporo ụzọ netwọkụ kpamkpam.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "Nnọkọ Windows ọzọ na-eji VPN. Kwụsị VPN site na nnọkọ ahụ iji gaa n'ihu.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN ga-akwụsị njikọ ma FuzeVPN ga-emechi n'oge nrụnye. A ga-edobe nhọrọ gị.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Mmemme ọzọ na-eji draịva achọrọ ugbu a. Wepụ ya na kọmputa iji wepụ ngwa na VPN.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Malitegharịa Windows iji wepụ ngwa na VPN ọzọ.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Akụkụ adịghị: wụnyegharịa FuzeVPN iji wepụ ngwa na VPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Enweghị ike iwepụ ngwa ndị a họọrọ na VPN: ha na-agafe na VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Enweghị ike ikwenye na mwepụ ngwa niile."
 }

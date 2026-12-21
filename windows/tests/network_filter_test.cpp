@@ -106,6 +106,7 @@ unsigned char timer_object = 0;
 // The split tunnel driver's address watch (a one-shot timer of its own).
 PTP_TIMER_CALLBACK split_timer_callback = nullptr;
 bool split_timer_armed = false;
+int split_timer_failures = 0;
 unsigned char split_timer_object = 0;
 // A split tunnel driver that could not be reset keeps filters of its own in
 // FuzeVPN's sublayer until Windows restarts: the sublayer and its provider
@@ -587,6 +588,10 @@ DWORD WINAPI FakeFwpmFilterEnum0(HANDLE, HANDLE enumeration, UINT32 requested, F
 
 PTP_TIMER WINAPI FakeCreateThreadpoolTimer(PTP_TIMER_CALLBACK callback, PVOID, PTP_CALLBACK_ENVIRON) {
   if (callback == SplitAddressTick) {
+    if (capture::split_timer_failures > 0) {
+      --capture::split_timer_failures;
+      return nullptr;
+    }
     capture::Check(capture::split_timer_callback == nullptr, "the split address watch timer is created once");
     capture::split_timer_callback = callback;
     return reinterpret_cast<PTP_TIMER>(&capture::split_timer_object);
@@ -730,7 +735,10 @@ class FakeSplitTunnelDriverIo final : public fuzevpn::SplitTunnelDriverIo {
     addresses->internet_ipv6 = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x20};
     return true;
   }
-  void Watch(std::function<void()> changed) override { split_driver.changed = std::move(changed); }
+  bool Watch(std::function<void()> changed) override {
+    split_driver.changed = std::move(changed);
+    return true;
+  }
   Orphan UnloadOrphan() override { return Orphan::none; }
   void MarkRestartRequired() override { ++split_driver.restart_marks; }
 };
@@ -1034,6 +1042,11 @@ void SplitTunnelApps() {
   const auto owner = NetworkProtectionOwner::wire_guard;
   Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "application fixture owner");
   const auto guarded = AppOptions(true);
+  using Apps = fuzevpn::SplitAppsState;
+  split_timer_failures = 3;
+  Check(PrepareNetworkProtection(owner, guarded) && !split_driver.loaded &&
+        GetSplitTunnelAppsState() == Apps::unavailable && split_timer_failures == 1,
+        "failure to create the timer is reported after one retry");
 
   events.clear();
   Check(PrepareNetworkProtection(owner, guarded), "prepare with an excluded application");
@@ -1045,16 +1058,16 @@ void SplitTunnelApps() {
         "a stand-in tunnel address engages the driver before the tunnel exists");
   Check(EventIndex("commit") < EventIndex("split_load"),
         "the driver engages only once FuzeVPN's policy is committed");
-  Check(!AreSplitTunnelAppsUnavailable(), "the exclusion is applied");
+  Check(GetSplitTunnelAppsState() == Apps::applied, "the exclusion is applied");
   {
     // A listed application that could not be resolved stays in the tunnel,
     // and the reply says so, while the others are excluded.
     auto partial = guarded;
     partial.split.apps_incomplete = true;
-    Check(PrepareNetworkProtection(owner, partial) && AreSplitTunnelAppsUnavailable() &&
+    Check(PrepareNetworkProtection(owner, partial) && GetSplitTunnelAppsState() == Apps::partial &&
           split_driver.state == driver::State::engaged,
           "an unresolved application is reported while the others stay excluded");
-    Check(PrepareNetworkProtection(owner, guarded) && !AreSplitTunnelAppsUnavailable(),
+    Check(PrepareNetworkProtection(owner, guarded) && GetSplitTunnelAppsState() == Apps::applied,
           "the next attempt starts without the notice");
   }
   Check(!Permitted(To("198.51.100.1", 443)), "FuzeVPN's own block is unchanged for other applications");
@@ -1095,6 +1108,39 @@ void SplitTunnelApps() {
   Check(DisableNetworkProtection(owner) && sessions.empty() && !split_driver.loaded,
         "selective application fixture removed");
 
+  // AUDIT: two synthetic changes between prepare and promotion.
+  auto partial = guarded;
+  partial.split.apps.push_back(L"C:\\Games\\other.exe");
+  partial.split.apps_incomplete = true;
+  auto complete = partial;
+  complete.split.apps_incomplete = false;
+  complete.split.app_devices.push_back(L"\\Device\\HarddiskVolume3\\Games\\other.exe");
+  Check(PrepareNetworkProtection(owner, partial) && PromoteNetworkProtection(owner, 42, complete),
+        "AUDIT: the second application becomes available");
+  Check(split_driver.configured == 2 && split_driver.state == driver::State::engaged,
+        "AUDIT: both applications are now excluded");
+  Check(GetNetworkProtectionStatus(owner).apps == Apps::applied,
+        "promotion replaces the partial preparation notice");
+  Check(DisableNetworkProtection(owner), "AUDIT: remove the complete policy");
+
+  auto v4 = guarded;
+  v4.ipv4_only = true;
+  const auto saved_ip = split_driver.internet_ipv4;
+  split_driver.internet_ipv4 = {};
+  Check(PrepareNetworkProtection(owner, v4) && PromoteNetworkProtection(owner, 42, v4),
+        "AUDIT: tunnel can connect when the driver has no usable address");
+  Check(split_driver.state == driver::State::ready, "AUDIT: driver is not engaged");
+  Check(GetNetworkProtectionStatus(owner).apps == Apps::unavailable, "an inactive driver is reported");
+  split_driver.internet_ipv4 = saved_ip;
+  split_driver.changed();
+  split_timer_callback(nullptr, nullptr, reinterpret_cast<PTP_TIMER>(&split_timer_object));
+  Check(GetNetworkProtectionStatus(owner).apps == Apps::applied, "address recovery clears the warning");
+  Check(DisableNetworkProtection(owner), "remove the IPv4 policy");
+  partial.split.app_devices.clear();
+  Check(PrepareNetworkProtection(owner, partial) && GetSplitTunnelAppsState() == Apps::unavailable &&
+        !split_driver.loaded, "no application resolved");
+  Check(DisableNetworkProtection(owner) && GetSplitTunnelAppsState() == Apps::none, "clear the policy");
+
   // A reset that fails leaves the driver's filters in the sublayer until
   // Windows restarts (unloading it then would bug-check the machine).
   split_driver.fail_reset = true;
@@ -1111,7 +1157,7 @@ void SplitTunnelApps() {
         layer_present && provider_present,
         "the sublayer and its provider stay for the driver until Windows restarts");
   events.clear();
-  Check(PrepareNetworkProtection(owner, guarded) && AreSplitTunnelAppsUnavailable() &&
+  Check(PrepareNetworkProtection(owner, guarded) && GetSplitTunnelAppsState() == Apps::unknown &&
         EventIndex("split_load") == events.size(),
         "the kill switch still arms, without the exclusion, and the reply says so");
   Check(!Permitted(To("198.51.100.1", 443)), "the block holds while the exclusion is unavailable");

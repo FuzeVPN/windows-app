@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "לא ניתן לאמת את חתימת העדכון.",
   "Lancer avec Windows": "הפעלה עם Windows",
   "Langue": "שפה",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "ה-DNS עובר תמיד דרך ה-VPN. עם מתג הניתוק, החריגות האלה נשארות פעילות אם ה-VPN מתנתק.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "ה-DNS עובר תמיד דרך ה-VPN. עם מתג הניתוק, הכתובות שברשימה נשארות חסומות אם ה-VPN מתנתק.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "כשה-VPN מחובר, בקשות ה-DNS של Windows עוברות דרך ה-VPN. יישומים שהוחרגו יכולים להשתמש ב-DNS משלהם מחוץ ל-VPN. עם מתג הניתוק, החריגות האלה נשארות פעילות אם ה-VPN מתנתק.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "כשה-VPN מחובר, בקשות ה-DNS של Windows עוברות דרך ה-VPN. עם מתג הניתוק, הכתובות שברשימה נשארות חסומות אם ה-VPN מתנתק.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "ה-VPN נותק. חלק מההגנות נותרו פעילות, אך תעבורת הרשת אינה חסומה לחלוטין.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "ה-VPN נמצא בשימוש בהפעלה אחרת של Windows. יש לסגור אותו מאותה הפעלה כדי להמשיך.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "ה-VPN יתנתק ו-FuzeVPN ייסגר במהלך ההתקנה. ההעדפות שלך יישמרו.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "תוכנה אחרת כבר משתמשת במנהל ההתקן הדרוש. כדי להחריג אפליקציות יש להסיר אותה.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "כדי להחריג שוב אפליקציות יש להפעיל מחדש את Windows.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "חסר רכיב: כדי להחריג אפליקציות יש להתקין מחדש את FuzeVPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "לא ניתן היה להחריג את האפליקציות שנבחרו: הן עוברות דרך ה-VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "לא ניתן היה לאשר את כל החרגות היישומים."
 }

@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Atjauninājuma parakstu neizdevās pārbaudīt.",
   "Lancer avec Windows": "Startēt kopā ar Windows",
   "Langue": "Valoda",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS vienmēr iet caur VPN. Ja ieslēgts kill switch, šie izņēmumi paliek spēkā, ja VPN pārtrūkst.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS vienmēr iet caur VPN. Ja ieslēgts kill switch, sarakstā norādītās adreses paliek bloķētas, ja VPN pārtrūkst.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Kad VPN ir savienots, Windows DNS pieprasījumi tiek sūtīti caur VPN. Izslēgtās lietotnes var izmantot savu DNS ārpus VPN. Ja ieslēgts kill switch, šie izņēmumi paliek spēkā, ja VPN pārtrūkst.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Kad VPN ir savienots, Windows DNS pieprasījumi tiek sūtīti caur VPN. Ja ieslēgts kill switch, sarakstā norādītās adreses paliek bloķētas, ja VPN pārtrūkst.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN savienojums tika pārtraukts. Daļa aizsardzības paliek aktīva, taču tīkla datplūsma nav pilnībā bloķēta.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN izmanto cita Windows sesija. Lai turpinātu, atvienojiet to šajā sesijā.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "Instalēšanas laikā VPN tiks atvienots un FuzeVPN aizvērts. Jūsu iestatījumi tiks saglabāti.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Cita programma jau izmanto nepieciešamo draiveri. Lai izslēgtu lietotnes, atinstalējiet to.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Restartējiet Windows, lai atkal izslēgtu lietotnes.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Trūkst komponenta: lai izslēgtu lietotnes, atkārtoti instalējiet FuzeVPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Atlasītās lietotnes neizdevās izslēgt: tās izmanto VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Neizdevās apstiprināt visus lietotņu izņēmumus."
 }

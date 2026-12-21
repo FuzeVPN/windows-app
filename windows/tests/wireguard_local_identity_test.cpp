@@ -311,7 +311,7 @@ bool ConfirmAmneziaWgNetworkProtection(std::uint64_t) {
 bool IsAmneziaWgNetworkProtection() { return !fixture::amneziawg_protection_owner.empty(); }
 bool IsStealthNetworkProtection() { return false; }
 bool IsRetainedNetworkProtectionUnowned() { return false; }
-bool AreSplitTunnelAppsUnavailable() { return false; }
+fuzevpn::SplitAppsState GetSplitTunnelAppsState() { return fuzevpn::SplitAppsState::none; }
 PersistedNetworkProtection ReadPersistedNetworkProtection(NetworkProtectionOwner*, bool*, std::string* user) {
   if (!IsAmneziaWgNetworkProtection()) return PersistedNetworkProtection::absent;
   if (user) *user = fixture::amneziawg_protection_owner;

@@ -32,10 +32,9 @@ const localIdentityUnavailableMessage =
 const splitTunnelRangesUnroutedMessage =
     'Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.';
 
-/// The VPN connected, but the split tunnel driver could not exclude the
-/// listed applications: they use the tunnel (or the kill switch blocks them).
+/// Exclusions may be partial. Never assert how every listed app is routed.
 const splitTunnelAppsUnavailableMessage =
-    'Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.';
+    'Impossible de confirmer toutes les exclusions d’applications.';
 
 const _installationRequiredMessage =
     'Installez FuzeVPN dans un dossier protégé pour activer le VPN.';

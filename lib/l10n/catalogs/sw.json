@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Sahihi ya sasisho haikuweza kuthibitishwa.",
   "Lancer avec Windows": "Anzisha pamoja na Windows",
   "Langue": "Lugha",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS hupitia VPN kila wakati. Kill switch ikiwa imewashwa, vighairi hivi hubaki vikifanya kazi VPN ikikatika.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS hupitia VPN kila wakati. Kill switch ikiwa imewashwa, anwani zilizo kwenye orodha hubaki zimezuiwa VPN ikikatika.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN inapounganishwa, maombi ya DNS ya Windows hupitia VPN. Programu zilizotengwa zinaweza kutumia DNS zao nje ya VPN. Kill switch ikiwa imewashwa, vighairi hivi hubaki vikifanya kazi VPN ikikatika.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN inapounganishwa, maombi ya DNS ya Windows hupitia VPN. Kill switch ikiwa imewashwa, anwani zilizo kwenye orodha hubaki zimezuiwa VPN ikikatika.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN imekatika. Baadhi ya ulinzi unaendelea kufanya kazi, lakini trafiki ya mtandao haijazuiwa kabisa.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN inatumiwa na kipindi kingine cha Windows. Ifunge kutoka kwenye kipindi hicho ili kuendelea.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN itakatwa na FuzeVPN itafungwa wakati wa usakinishaji. Mapendeleo yako yatahifadhiwa.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Programu nyingine tayari inatumia kiendeshi kinachohitajika. Iondoe kwenye kompyuta ili kuondoa programu kwenye VPN.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Anzisha upya Windows ili kuondoa tena programu kwenye VPN.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Kijenzi kinakosekana: sakinisha upya FuzeVPN ili kuondoa programu kwenye VPN.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Programu ulizochagua hazikuweza kuondolewa kwenye VPN: zinapitia VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Haikuwezekana kuthibitisha vighairi vyote vya programu."
 }

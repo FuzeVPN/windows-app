@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Hindi ma-verify ang signature ng update na ito.",
   "Lancer avec Windows": "Simulan kasama ng Windows",
   "Langue": "Wika",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Laging dumadaan sa VPN ang DNS. Kapag naka-enable ang kill switch, mananatiling aktibo ang mga exception na ito kung maputol ang VPN.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Laging dumadaan sa VPN ang DNS. Kapag naka-enable ang kill switch, mananatiling naka-block ang mga address na nasa listahan kung maputol ang VPN.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Kapag nakakonekta ang VPN, dumadaan dito ang mga DNS request ng Windows. Maaaring gumamit ang mga ibinukod na app ng sariling DNS sa labas ng VPN. Kapag naka-enable ang kill switch, mananatiling aktibo ang mga exception na ito kung maputol ang VPN.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Kapag nakakonekta ang VPN, dumadaan dito ang mga DNS request ng Windows. Kapag naka-enable ang kill switch, mananatiling naka-block ang mga address na nasa listahan kung maputol ang VPN.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "Naputol ang VPN. Nananatiling aktibo ang ilang proteksiyon, ngunit hindi ganap na naka-block ang trapiko sa network.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "Ginagamit ang VPN ng ibang Windows session. Isara ito mula sa session na iyon upang magpatuloy.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "Madi-disconnect ang VPN at magsasara ang FuzeVPN habang nag-i-install. Mapapanatili ang iyong mga preference.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "May ibang program na gumagamit na ng kinakailangang driver. I-uninstall ito para makapagbukod ng mga app.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "I-restart ang Windows para muling makapagbukod ng mga app.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Kulang ang isang component: i-install muli ang FuzeVPN para makapagbukod ng mga app.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Hindi naibukod ang mga napiling app: dumadaan sila sa VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Hindi makumpirma ang lahat ng pagbubukod ng app."
 }

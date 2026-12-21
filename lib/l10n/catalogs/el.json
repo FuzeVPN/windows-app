@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "Δεν ήταν δυνατή η επαλήθευση της υπογραφής αυτής της ενημέρωσης.",
   "Lancer avec Windows": "Εκκίνηση με τα Windows",
   "Langue": "Γλώσσα",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Το DNS περνά πάντα μέσω του VPN. Με το kill switch, αυτές οι εξαιρέσεις παραμένουν ενεργές αν διακοπεί το VPN.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Το DNS περνά πάντα μέσω του VPN. Με το kill switch, οι διευθύνσεις της λίστας παραμένουν αποκλεισμένες αν διακοπεί το VPN.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Όταν το VPN είναι συνδεδεμένο, τα αιτήματα DNS των Windows περνούν μέσω του VPN. Οι εξαιρούμενες εφαρμογές μπορούν να χρησιμοποιούν δικό τους DNS εκτός VPN. Με το kill switch, αυτές οι εξαιρέσεις παραμένουν ενεργές αν διακοπεί το VPN.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Όταν το VPN είναι συνδεδεμένο, τα αιτήματα DNS των Windows περνούν μέσω του VPN. Με το kill switch, οι διευθύνσεις της λίστας παραμένουν αποκλεισμένες αν διακοπεί το VPN.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "Το VPN έχει διακοπεί. Μερικές προστασίες παραμένουν ενεργές, αλλά η κίνηση δικτύου δεν αποκλείεται πλήρως.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "Το VPN χρησιμοποιείται από άλλη περίοδο λειτουργίας των Windows. Κλείστε το από εκείνη την περίοδο για να συνεχίσετε.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "Το VPN θα αποσυνδεθεί και το FuzeVPN θα κλείσει κατά την εγκατάσταση. Οι προτιμήσεις σας θα διατηρηθούν.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Ένα άλλο πρόγραμμα χρησιμοποιεί ήδη το απαιτούμενο πρόγραμμα οδήγησης. Απεγκαταστήστε το για να εξαιρείτε εφαρμογές.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Επανεκκινήστε τα Windows για να εξαιρείτε ξανά εφαρμογές.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Λείπει ένα στοιχείο: εγκαταστήστε ξανά το FuzeVPN για να εξαιρείτε εφαρμογές.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "Οι επιλεγμένες εφαρμογές δεν ήταν δυνατό να εξαιρεθούν: περνούν μέσω του VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Δεν ήταν δυνατή η επιβεβαίωση όλων των εξαιρέσεων εφαρμογών."
 }

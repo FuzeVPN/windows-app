@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "अद्यतनाच्या स्वाक्षरीची पडताळणी करता आली नाही.",
   "Lancer avec Windows": "Windows सोबत सुरू करा",
   "Langue": "भाषा",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS नेहमी VPN मधून जाते. Kill switch सह, VPN खंडित झाल्यास हे अपवाद सक्रिय राहतात.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS नेहमी VPN मधून जाते. Kill switch सह, VPN खंडित झाल्यास यादीतील पत्ते अवरोधित राहतात.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN कनेक्ट असताना Windows च्या DNS विनंत्या VPN मधून जातात. वगळलेली अ‍ॅप्स VPN बाहेर स्वतःचे DNS वापरू शकतात. Kill switch सह, VPN खंडित झाल्यास हे अपवाद सक्रिय राहतात.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN कनेक्ट असताना Windows च्या DNS विनंत्या VPN मधून जातात. Kill switch सह, VPN खंडित झाल्यास यादीतील पत्ते अवरोधित राहतात.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN मध्ये व्यत्यय आला. काही संरक्षण सक्रिय आहे, पण नेटवर्क रहदारी पूर्णपणे अवरोधित नाही.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "दुसऱ्या Windows सत्रात VPN वापरात आहे. पुढे जाण्यासाठी त्या सत्रातून VPN बंद करा.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "स्थापनेदरम्यान VPN ची जोडणी तुटेल आणि FuzeVPN बंद होईल. तुमची प्राधान्ये जतन केली जातील.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "दुसरा प्रोग्राम आधीच आवश्यक ड्रायव्हर वापरत आहे. ॲप्स वगळण्यासाठी तो अनइंस्टॉल करा.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "पुन्हा ॲप्स वगळण्यासाठी Windows रीस्टार्ट करा.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "घटक गहाळ आहे: ॲप्स वगळण्यासाठी FuzeVPN पुन्हा इंस्टॉल करा.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "निवडलेली ॲप्स वगळता आली नाहीत: ती VPN मधून जातात."
+  "Impossible de confirmer toutes les exclusions d’applications.": "अ‍ॅप्सचे सर्व अपवाद निश्चित करता आले नाहीत."
 }

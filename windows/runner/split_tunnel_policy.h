@@ -16,6 +16,22 @@
 
 namespace fuzevpn {
 
+enum class SplitAppsState { none, applied, partial, unavailable, unknown };
+
+inline const char* SplitAppsStateName(SplitAppsState state) {
+  switch (state) {
+    case SplitAppsState::none: return "none";
+    case SplitAppsState::applied: return "applied";
+    case SplitAppsState::partial: return "partial";
+    case SplitAppsState::unavailable: return "unavailable";
+    default: return "unknown";
+  }
+}
+
+inline bool SplitAppsNeedNotice(SplitAppsState state) {
+  return state != SplitAppsState::none && state != SplitAppsState::applied;
+}
+
 enum class SplitTunnelMode : std::uint8_t { off, exclude, include };
 
 // Bounded by the UI and re-checked at the privileged boundary.

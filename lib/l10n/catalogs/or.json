@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "ଏହି ଅପଡେଟ୍‌ର ସ୍ୱାକ୍ଷର ଯାଞ୍ଚ କରିହେଲା ନାହିଁ।",
   "Lancer avec Windows": "Windows ସହ ଚଲାନ୍ତୁ",
   "Langue": "ଭାଷା",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS ସବୁବେଳେ VPN ଦେଇ ଯାଏ। Kill switch ସହିତ, VPN ବିଚ୍ଛିନ୍ନ ହେଲେ ମଧ୍ୟ ଏହି ବ୍ୟତିକ୍ରମଗୁଡ଼ିକ ସକ୍ରିୟ ରହେ।",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS ସବୁବେଳେ VPN ଦେଇ ଯାଏ। Kill switch ସହିତ, VPN ବିଚ୍ଛିନ୍ନ ହେଲେ ତାଲିକାର ଠିକଣାଗୁଡ଼ିକ ଅବରୋଧିତ ରହେ।",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "VPN ସଂଯୁକ୍ତ ଥିବାବେଳେ Windows ର DNS ଅନୁରୋଧ VPN ଦେଇ ଯାଏ। ବାଦ୍ ଦିଆଯାଇଥିବା ଆପ୍ VPN ବାହାରେ ନିଜ DNS ବ୍ୟବହାର କରିପାରିବେ। Kill switch ସହିତ, VPN ବିଚ୍ଛିନ୍ନ ହେଲେ ମଧ୍ୟ ଏହି ବ୍ୟତିକ୍ରମଗୁଡ଼ିକ ସକ୍ରିୟ ରହେ।",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "VPN ସଂଯୁକ୍ତ ଥିବାବେଳେ Windows ର DNS ଅନୁରୋଧ VPN ଦେଇ ଯାଏ। Kill switch ସହିତ, VPN ବିଚ୍ଛିନ୍ନ ହେଲେ ତାଲିକାର ଠିକଣାଗୁଡ଼ିକ ଅବରୋଧିତ ରହେ।",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN ବାଧାପ୍ରାପ୍ତ ହୋଇଛି। କିଛି ସୁରକ୍ଷା ସକ୍ରିୟ ଅଛି, କିନ୍ତୁ ନେଟୱର୍କ ଟ୍ରାଫିକ୍ ସମ୍ପୂର୍ଣ୍ଣ ଅବରୋଧିତ ନୁହେଁ।",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "ଅନ୍ୟ ଏକ Windows ସେସନ୍ VPN ବ୍ୟବହାର କରୁଛି। ଜାରି ରଖିବା ପାଇଁ ସେହି ସେସନ୍‌ରୁ ଏହା ବନ୍ଦ କରନ୍ତୁ।",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "ସ୍ଥାପନ ସମୟରେ VPN ବିଚ୍ଛିନ୍ନ ହେବ ଏବଂ FuzeVPN ବନ୍ଦ ହେବ। ଆପଣଙ୍କ ପସନ୍ଦଗୁଡ଼ିକ ରହିବ।",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "ଅନ୍ୟ ଏକ ପ୍ରୋଗ୍ରାମ୍ ଆଗରୁ ଆବଶ୍ୟକ ଡ୍ରାଇଭର ବ୍ୟବହାର କରୁଛି। ଆପ୍ ବାଦ ଦେବା ପାଇଁ ତାହାକୁ ଅନଇନଷ୍ଟଲ୍ କରନ୍ତୁ।",
   "Redémarrez Windows pour exclure à nouveau des applications.": "ପୁଣି ଆପ୍ ବାଦ ଦେବା ପାଇଁ Windows ପୁନଃଚାଲୁ କରନ୍ତୁ।",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ଉପାଦାନ ନାହିଁ: ଆପ୍ ବାଦ ଦେବା ପାଇଁ FuzeVPN ପୁଣି ଇନଷ୍ଟଲ୍ କରନ୍ତୁ।",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "ବଛାଯାଇଥିବା ଆପ୍‌ଗୁଡ଼ିକୁ ବାଦ ଦିଆଯାଇପାରିଲା ନାହିଁ: ସେଗୁଡ଼ିକ VPN ଦେଇ ଯାଏ।"
+  "Impossible de confirmer toutes les exclusions d’applications.": "ସମସ୍ତ ଆପ୍ ବ୍ୟତିକ୍ରମ ନିଶ୍ଚିତ କରିହେଲା ନାହିଁ।"
 }

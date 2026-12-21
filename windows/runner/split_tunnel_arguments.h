@@ -76,11 +76,12 @@ inline bool DecodeSplitTunnelArguments(const flutter::EncodableMap& arguments,
 // The reply to a successful connect. Null when there is nothing to report;
 // otherwise a map with, independently:
 // - code kSplitTunnelUnroutedRangesCode and splitTunnelUnroutedRanges (M9);
-// - splitTunnelAppsUnavailable: true, when excluded applications could not
-//   be excluded (AreSplitTunnelAppsUnavailable).
+// - the effective app state and the legacy warning flag.
+// Reconnect keeps its boolean result when there is no split policy to report.
 inline flutter::EncodableValue SplitTunnelConnectReply(const std::vector<IpPrefix>& unrouted,
-                                                       bool apps_unavailable) {
-  if (unrouted.empty() && !apps_unavailable) return flutter::EncodableValue();
+                                                       SplitAppsState apps, bool reconnect = false) {
+  if (unrouted.empty() && apps == SplitAppsState::none)
+    return reconnect ? flutter::EncodableValue(true) : flutter::EncodableValue();
   flutter::EncodableMap reply;
   if (!unrouted.empty()) {
     flutter::EncodableList ranges;
@@ -89,7 +90,10 @@ inline flutter::EncodableValue SplitTunnelConnectReply(const std::vector<IpPrefi
         flutter::EncodableValue(std::string(kSplitTunnelUnroutedRangesCode));
     reply[flutter::EncodableValue("splitTunnelUnroutedRanges")] = flutter::EncodableValue(std::move(ranges));
   }
-  if (apps_unavailable)
+  if (apps != SplitAppsState::none)
+    reply[flutter::EncodableValue("splitTunnelAppsState")] = flutter::EncodableValue(SplitAppsStateName(apps));
+  if (reconnect) reply[flutter::EncodableValue("connected")] = flutter::EncodableValue(true);
+  if (SplitAppsNeedNotice(apps))
     reply[flutter::EncodableValue("splitTunnelAppsUnavailable")] = flutter::EncodableValue(true);
   return flutter::EncodableValue(std::move(reply));
 }

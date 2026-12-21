@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "មិនអាចផ្ទៀងផ្ទាត់ហត្ថលេខានៃបច្ចុប្បន្នភាពបានទេ។",
   "Lancer avec Windows": "ចាប់ផ្ដើមជាមួយ Windows",
   "Langue": "ភាសា",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS តែងតែឆ្លងកាត់ VPN។ ជាមួយ kill switch ករណីលើកលែងទាំងនេះនៅតែមានសុពលភាព ប្រសិនបើ VPN ដាច់។",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS តែងតែឆ្លងកាត់ VPN។ ជាមួយ kill switch អាសយដ្ឋានក្នុងបញ្ជីនៅតែត្រូវបានទប់ស្កាត់ ប្រសិនបើ VPN ដាច់។",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "ពេល VPN ភ្ជាប់ សំណើ DNS របស់ Windows ឆ្លងកាត់ VPN។ កម្មវិធីដែលបានលើកលែងអាចប្រើ DNS ផ្ទាល់ខ្លួននៅក្រៅ VPN។ ជាមួយ kill switch ករណីលើកលែងទាំងនេះនៅតែមានសុពលភាព ប្រសិនបើ VPN ដាច់។",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "ពេល VPN ភ្ជាប់ សំណើ DNS របស់ Windows ឆ្លងកាត់ VPN។ ជាមួយ kill switch អាសយដ្ឋានក្នុងបញ្ជីនៅតែត្រូវបានទប់ស្កាត់ ប្រសិនបើ VPN ដាច់។",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "VPN ត្រូវបានរំខាន។ ការការពារខ្លះនៅតែសកម្ម ប៉ុន្តែចរាចរណ៍បណ្ដាញមិនត្រូវបានទប់ស្កាត់ទាំងស្រុងទេ។",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "VPN កំពុងត្រូវបានប្រើដោយសម័យ Windows ផ្សេង។ បិទវាពីសម័យនោះដើម្បីបន្ត។",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "VPN នឹងត្រូវផ្ដាច់ ហើយ FuzeVPN នឹងបិទអំឡុងពេលដំឡើង។ ចំណូលចិត្តរបស់អ្នកនឹងត្រូវរក្សាទុក។",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "កម្មវិធីផ្សេងទៀតកំពុងប្រើកម្មវិធីបញ្ជាដែលត្រូវការរួចហើយ។ លុបវាចេញ ដើម្បីដកកម្មវិធីចេញ។",
   "Redémarrez Windows pour exclure à nouveau des applications.": "ចាប់ផ្ដើម Windows ឡើងវិញ ដើម្បីដកកម្មវិធីចេញម្ដងទៀត។",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ខ្វះសមាសភាគ៖ ដំឡើង FuzeVPN ឡើងវិញ ដើម្បីដកកម្មវិធីចេញ។",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "មិនអាចដកកម្មវិធីដែលបានជ្រើសចេញបានទេ៖ វាឆ្លងកាត់ VPN។"
+  "Impossible de confirmer toutes les exclusions d’applications.": "មិនអាចបញ្ជាក់ការលើកលែងកម្មវិធីទាំងអស់បានទេ។"
 }

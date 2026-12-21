@@ -198,8 +198,8 @@
   "La signature de cette mise à jour n’a pas pu être vérifiée.": "De handtekening van deze update kon niet worden gecontroleerd.",
   "Lancer avec Windows": "Starten met Windows",
   "Langue": "Taal",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "DNS gaat altijd via de VPN. Met de kill switch blijven deze uitzonderingen actief als de VPN wegvalt.",
-  "Le DNS passe toujours par le VPN. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "DNS gaat altijd via de VPN. Met de kill switch blijven de adressen in de lijst geblokkeerd als de VPN wegvalt.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.": "Bij een actieve VPN-verbinding gaan DNS-verzoeken van Windows via de VPN. Uitgesloten apps kunnen hun eigen DNS buiten de VPN gebruiken. Met de kill switch blijven deze uitzonderingen actief als de VPN wegvalt.",
+  "Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.": "Bij een actieve VPN-verbinding gaan DNS-verzoeken van Windows via de VPN. Met de kill switch blijven de adressen in de lijst geblokkeerd als de VPN wegvalt.",
   "Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.": "De VPN is onderbroken. Sommige beveiligingen blijven actief, maar netwerkverkeer is niet volledig geblokkeerd.",
   "Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.": "De VPN wordt gebruikt door een andere Windows-sessie. Verbreek daar de verbinding om door te gaan.",
   "Le VPN sera déconnecté et FuzeVPN se fermera pendant l’installation. Vos préférences seront conservées.": "De VPN wordt verbroken en FuzeVPN sluit tijdens de installatie. Uw voorkeuren blijven behouden.",
@@ -964,5 +964,5 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Een ander programma gebruikt het benodigde stuurprogramma al. Verwijder het om apps uit te sluiten.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Start Windows opnieuw op om weer apps uit te sluiten.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Ontbrekend onderdeel: installeer FuzeVPN opnieuw om apps uit te sluiten.",
-  "Les applications choisies n’ont pas pu être exclues : elles passent par le VPN.": "De gekozen apps konden niet worden uitgesloten: ze gaan via de VPN."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Niet alle app-uitzonderingen konden worden bevestigd."
 }

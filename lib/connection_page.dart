@@ -119,6 +119,14 @@ class _ConnectionPage extends StatelessWidget {
                   : null,
             ),
           ],
+          if (controller.splitTunnelNotice case final notice?) ...[
+            const SizedBox(height: 12),
+            _NoticeCard(
+              icon: Icons.warning_amber_outlined,
+              title: 'À vérifier',
+              message: notice,
+            ),
+          ],
           if (controller.deviceEnrollmentIssue != null &&
               !subscriptionRequired) ...[
             const SizedBox(height: 12),
@@ -241,6 +249,7 @@ class _ConnectionHero extends StatelessWidget {
       final subscriptionRequired = _showsSubscriptionRequiredHero(controller);
       final hasNotice =
           controller.isLocationMigrationActive ||
+          controller.splitTunnelNotice != null ||
           controller.locationMigrationError != null ||
           (controller.deviceEnrollmentIssue != null && !subscriptionRequired) ||
           (controller.errorMessage != null && !subscriptionRequired);

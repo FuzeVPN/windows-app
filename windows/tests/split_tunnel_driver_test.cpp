@@ -257,6 +257,7 @@ struct Script {
   std::array<std::uint8_t, 4> internet_ipv4{192, 168, 1, 20};
   std::function<void()> changed;
   bool watching = false;
+  int watch_failures = 0;
   unsigned restart_marks = 0;
   fuzevpn::SplitTunnelDriverIo::Orphan orphan = fuzevpn::SplitTunnelDriverIo::Orphan::none;
 };
@@ -312,6 +313,7 @@ class ScriptedIo final : public fuzevpn::SplitTunnelDriverIo {
       case driver::kRegisterIpAddresses:
         Check(input_size == sizeof(driver::IpAddresses), "addresses size");
         std::memcpy(&script_->registered, input, sizeof(driver::IpAddresses));
+        script_->state = driver::TunnelActive(script_->registered) ? driver::State::engaged : driver::State::ready;
         script_->log.push_back("addresses");
         return true;
       case driver::kClearConfiguration:
@@ -344,9 +346,14 @@ class ScriptedIo final : public fuzevpn::SplitTunnelDriverIo {
     addresses->internet_ipv4 = script_->internet_ipv4;
     return true;
   }
-  void Watch(std::function<void()> changed) override {
+  bool Watch(std::function<void()> changed) override {
+    if (changed && script_->watch_failures > 0) {
+      --script_->watch_failures;
+      return false;
+    }
     script_->watching = static_cast<bool>(changed);
     script_->changed = std::move(changed);
+    return true;
   }
   Orphan UnloadOrphan() override { return script_->orphan; }
   void MarkRestartRequired() override { ++script_->restart_marks; }
@@ -406,8 +413,13 @@ void ControllerSequencing() {
         "release stops watching, resets, closes and unloads");
   Check(controller->Release() && script.log.size() == 3, "a second release does nothing");
 
+  script.watch_failures = 3;
+  Check(!controller->Engage(kPaths, 7, true) && script.watch_failures == 1 &&
+            !script.watching && !controller->held() && !controller->engaged() &&
+            controller->error() == "split_tunnel_driver_watch_failed",
+        "two failed subscriptions release the driver");
   // An empty list releases the driver as well.
-  Check(controller->Engage(kPaths, 7, true) && controller->held(), "engage again");
+  Check(controller->Engage(kPaths, 7, true) && controller->engaged() && script.watching, "retry succeeds");
   script.log.clear();
   Check(controller->Engage({}, 7, true) && !controller->held() &&
             (script.log == std::vector<std::string>{"reset", "close", "unload"}),
