@@ -58,11 +58,12 @@ changed files are compiled into the FuzeVPN client. The list below comes from
 | `openvpn/client/cliconnect.hpp`, `cliopt.hpp`, `cliopthelper.hpp`, `dco/dcocli.hpp`, `crypto/data_epoch.hpp`, `crypto/packet_id_data.hpp`, `common/format.hpp`, `common/jsonlib.hpp`, `common/number.hpp` | small | route emulation option fix, 4 future epoch keys instead of 16, include and compiler fixes |
 
 The FuzeVPN profile uses tls-crypt-v2 over UDP, so `proto.hpp` and
-`tls_crypt_v2.hpp` are on the connection path. These changes compile with the
-FuzeVPN glue and the CVE regression test exercises the OpenSSL handshake, but
-none of them has been exercised against a real server yet. Before release, run
-an end-to-end connection (UDP, tls-crypt-v2, with DCO and with TAP) against a
-staging server whose certificate carries key usage and the `serverAuth` EKU.
+`tls_crypt_v2.hpp` are on the connection path. The CVE regression test
+exercises the OpenSSL handshake. Before release, follow the
+[Windows release procedure](../../../docs/releasing.md#test-the-signed-client-on-existing-fuzevpn-servers).
+Select OpenVPN in the signed app, connect to an existing FuzeVPN production
+server from the location list and confirm that the active adapter uses
+`ovpn-dco`. Keep server certificate and name verification enabled.
 
 The alternative considered was to keep base `28469efe` and cherry-pick
 `32f53472`, `96feb82c` and `83ad3b95`. It was rejected because the resulting
@@ -157,14 +158,12 @@ the test private keys `test/ssl/*.key` and
 - `remote-cert-tls server` is enforced again, as in OpenVPN 2.x. The VPN
   server certificate must have a key usage extension and the `serverAuth`
   extended key usage, otherwise the handshake fails with `CERT_VERIFY_FAIL`.
-  Server certificates without these extensions stop working: check them
-  before release.
 - New fatal Core events `SSL_CA_MD_TOO_WEAK` and `SSL_CA_KEY_TOO_SMALL` (weak
   CA signature digest or key in a chain).
 - Bypass route also for IPv6 servers (see the rebase notes).
 - tls-crypt-v2 and control-channel changes in `proto.hpp` and
   `tls_crypt_v2.hpp`, which are on the FuzeVPN connection path (see the table
-  in "Why this base"). They need an end-to-end connection test before release.
+  in "Why this base"). The OpenVPN release check above covers this path.
 - Server-only additions (`openvpn/server*`, `oob_probe`, `serverprober`) that
   the client does not compile.
 
