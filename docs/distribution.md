@@ -26,8 +26,8 @@ version and the manifest hash under `%ProgramFiles%\FuzeVPN Runtime`, and
 verifies the copy before the engine starts from it. Later launches of the
 same build only verify the existing cache. The copy writes each file out and
 flushes the device once, on the last file, before the rename that publishes
-the cache: an interrupted preparation leaves an unreferenced staging folder,
-never a published cache with missing data.
+the cache. If interrupted, the copy leaves an unreferenced temporary folder.
+Only a complete cache becomes available to the engine.
 
 Build scripts expose development and production distribution policies.
 `-DevTest` is for local unsigned validation. Production packages require an
@@ -54,10 +54,12 @@ must retain the notices, licences, driver files and source archives required
 by [LICENSING.md](../LICENSING.md) and
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
-Push the annotated release tag before publishing the packages; published
-tags are never moved or deleted. Verify architecture, signatures, checksums and package
+Before tagging, verify the packages and [test the signed Windows client on
+existing FuzeVPN servers](releasing.md#test-the-signed-client-on-existing-fuzevpn-servers).
+Push the annotated release tag before publishing the packages. Never move or
+delete published tags. Verify architecture, signatures, checksums and package
 contents before uploading. Native ARM64 execution requires an ARM64 Windows
-machine; cross-compilation and signature checks do not replace that validation.
+machine. Cross-compilation and signature checks do not replace that validation.
 
 ## Updates
 

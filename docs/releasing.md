@@ -1,10 +1,11 @@
 # Build and verify signed releases
 
 This procedure builds one EXE, one MSI and one portable ZIP for each of x64 and
-ARM64 from a Windows source checkout. Compilation, signing and package
-verification do not install or launch FuzeVPN or connect a VPN. Rebuilding a
-released version for verification is a local operation; use a new version for
-a new public publication instead of replacing existing release assets.
+ARM64 from a Windows source checkout. The build, signing and verification
+scripts do not install or launch FuzeVPN or connect a VPN. Before publishing
+a new version, test the signed client on the existing FuzeVPN network.
+Rebuilding a published version for verification is a local operation. Never
+replace existing release assets.
 
 The public version is defined in `pubspec.yaml`. When incrementing it, update
 the diagnostic fallback in `lib/core/diagnostics_controller.dart`. Run
@@ -59,14 +60,9 @@ git config core.longpaths true
 ```
 
 Build every public release from the commit that will carry its source tag.
-After the release packages pass verification, create an annotated tag on that
-commit and push it before uploading any release asset or updating the update
-API (`$version` is set in the release shell described below):
-
-```powershell
-git tag -a "v$version" -m "FuzeVPN $version"
-git push origin "v$version"
-```
+Wait until the signed packages pass verification and the
+[live VPN tests](#test-the-signed-client-on-existing-fuzevpn-servers)
+before tagging that commit.
 
 Every published version, including versions distributed only through the
 in-app updater or a store, gets its tag. Published tags are never moved or
@@ -148,7 +144,7 @@ neutral compiled policy resource in five executables (`fuzevpn_windows.exe`,
 package. Changing the CMake cache without rebuilding cannot qualify development binaries
 for production. Signing preserves the compiled receipt, verifies unchanged
 executable sections and asset hashes, then records the final signed bytes.
-The portable package keeps its own receipt beside its staging folder.
+The portable package keeps its own receipt beside the folder used to build the ZIP.
 
 Capture the unsigned inventory before packaging. The final verifier uses it
 to prove that AOT and data assets have not been substituted during signing:
@@ -243,18 +239,52 @@ the bytes extracted from each EXE, MSI and ZIP. It reads installer data without
 executing installation or custom actions. ARM64 execution on real hardware
 requires separate qualification.
 
-### OpenVPN server certificates and end-to-end connection test
+### Test the signed client on existing FuzeVPN servers
 
-The vendored OpenVPN 3 Core (base 566cd3a5, release 3.11.8) enforces
-`remote-cert-tls server` (CVE-2026-106017): every OpenVPN server certificate
-must carry a key usage valid for a TLS server and the `serverAuth` extended key
-usage, or the client refuses the connection. Check the server fleet before
-publishing a release built on this Core.
+Use the exact signed packages intended for publication. Sign in with the test
+account and select existing production VPN servers from the app's location
+list. Use the normal FuzeVPN API and connection settings. Do not provision
+servers, change the backend, build a separate client or install extra drivers
+for these tests.
 
-The new base also changes `proto.hpp` and `tls_crypt_v2.hpp` on the client
-path. Before publication, run an end-to-end connection test against staging
-with UDP and tls-crypt-v2, over both ovpn-dco and TAP, in addition to the
-WireGuard test.
+Test the x64 packages on one Windows VM at a time.
+
+| Windows VM | Package | Connections |
+|---|---|---|
+| 25H2 | MSI | WireGuard, then OpenVPN |
+| Insider | EXE | WireGuard |
+| Tiny11 | Portable ZIP extracted into a new folder | WireGuard |
+
+1. With the VPN disconnected, close browsers, disconnect any proxy and record
+   the normal HTTPS egress address and IPv6 availability.
+2. Select each listed protocol in the app and connect. For OpenVPN, confirm
+   that the active adapter uses `ovpn-dco`. The [Windows client](../windows/runner/openvpn_core_module.cpp)
+   uses UDP and `tls-crypt-v2`. Keep `remote-cert-tls server` and
+   `verify-x509-name` enabled. The certificate must match the server name
+   and include valid TLS server key usage and the `serverAuth` extended key usage.
+3. Confirm the selected node, active adapter and tunnel routes. Make real
+   HTTPS requests and compare the exit address with the expected VPN node.
+   Check both IPv4 and IPv6 on dual-stack nodes.
+4. Disconnect after each connection. Check that the tunnel routes disappear
+   and HTTPS returns to the original network. Record the VM, package hash,
+   node, protocol and results without credentials or VPN keys.
+5. On each VM, remove only the device enrolled by this test (marked
+   **This device**). Restore changed settings, quit the app and shut down
+   the VM normally.
+
+If a required check fails or cannot be completed, record the affected package,
+node and failing step. Hold publication until the signed client passes the
+check on the existing service.
+
+### Tag and publish the verified packages
+
+Create the annotated tag on the tested commit and push it before uploading
+any release asset or updating the update API.
+
+```powershell
+git tag -a "v$version" -m "FuzeVPN $version"
+git push origin "v$version"
+```
 
 Generate checksums only after signing and verification. Provide all six
 packages, checksum files, `WiX-corresponding-source.zip`, `WiX-MS-RL.txt` and
