@@ -29,7 +29,7 @@ Future<void> requestAppExit(
   AppController controller,
 ) async {
   if (!_pendingExitDialogs.add(controller)) return;
-  // Normally loaded by the startup update check, which may have failed.
+  // Normally loaded at startup, where the read may have failed.
   unawaited(controller.updates.ensureInstallationMode());
   try {
     final decision = await showDialog<_ExitDecision>(
@@ -207,9 +207,12 @@ class _ExitDialogState extends State<_ExitDialog> {
       } else if (portable) {
         message =
             'FuzeVPN va se fermer. En version portable, le VPN sera arrêté et ses protections seront retirées si le nettoyage réussit.';
-      } else if (engaged && controller.retainsBlockingProtection) {
-        message =
-            'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.';
+      } else if (engaged &&
+          controller.retainsBlockingProtection &&
+          controller.killSwitchEnabled) {
+        message = controller.splitTunnel.effectiveMode == 'include'
+            ? 'Le kill switch reste actif. Déconnecter lève le blocage.'
+            : 'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.';
       } else {
         message =
             'FuzeVPN va se fermer. Le VPN peut rester actif si le service Windows est installé.';

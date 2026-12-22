@@ -16,6 +16,8 @@ components. Installed mode registers the privileged service and uses the
 installation's protected files. Portable mode keeps its runtime together in
 the extracted application folder and uses an elevated helper when required.
 Extract the complete portable ZIP before launching the app.
+Excluding applications from the VPN requires the installed mode: the
+portable mode never loads the split tunnel driver.
 
 The first connection of a portable build takes longer than later ones. The
 elevated helper verifies the runtime files against the manifest embedded in
@@ -24,8 +26,8 @@ version and the manifest hash under `%ProgramFiles%\FuzeVPN Runtime`, and
 verifies the copy before the engine starts from it. Later launches of the
 same build only verify the existing cache. The copy writes each file out and
 flushes the device once, on the last file, before the rename that publishes
-the cache: an interrupted preparation leaves an unreferenced staging folder,
-never a published cache with missing data.
+the cache. If interrupted, the copy leaves an unreferenced temporary folder.
+Only a complete cache becomes available to the engine.
 
 Build scripts expose development and production distribution policies.
 `-DevTest` is for local unsigned validation. Production packages require an
@@ -52,10 +54,12 @@ must retain the notices, licences, driver files and source archives required
 by [LICENSING.md](../LICENSING.md) and
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
-Push the annotated release tag before publishing the packages; published
-tags are never moved or deleted. Verify architecture, signatures, checksums and package
+Before tagging, verify the packages and [test the signed Windows client on
+existing FuzeVPN servers](releasing.md#test-the-signed-client-on-existing-fuzevpn-servers).
+Push the annotated release tag before publishing the packages. Never move or
+delete published tags. Verify architecture, signatures, checksums and package
 contents before uploading. Native ARM64 execution requires an ARM64 Windows
-machine; cross-compilation and signature checks do not replace that validation.
+machine. Cross-compilation and signature checks do not replace that validation.
 
 ## Updates
 
@@ -137,8 +141,12 @@ A full uninstall removes the service, `%ProgramData%\FuzeVPN`,
 are trusted and not in use, and the ovpn-dco adapters FuzeVPN created. It
 deletes unused ovpn-dco driver packages when no other OpenVPN product is
 registered, and otherwise only vulnerable ones (older than 2.8.14) that have a
-safe replacement. Installation, upgrade, repair and removal report code 3010
-when the driver needs Windows to restart. OpenVPN remains unavailable while
+safe replacement. It also resets and unloads the split tunnel driver
+FuzeVPN loaded and deletes its `FuzeVPNSplitTunnel` service; a driver that
+cannot be reset stays loaded until Windows restarts, which removes the
+service. A split tunnel driver installed by another product is left alone.
+Installation, upgrade, repair and removal report code 3010 when a driver
+needs Windows to restart. OpenVPN remains unavailable while
 its driver restart is pending. A successful full uninstall also removes
 the invoking user's FuzeVPN startup command if it still points at the removed
 executable. Other accounts, portable copies and changed commands are left

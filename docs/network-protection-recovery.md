@@ -71,6 +71,8 @@ La confirmation **Quitter FuzeVPN** n’est jamais désactivée.
   la fin de session (accusé attendu 3 s, nettoyage borné à 20 s). Rien n’est
   fait à `WM_QUERYENDSESSION` : si l’arrêt est annulé, le VPN et son kill
   switch restent en place. Une copie installée laisse le VPN à son service.
+  « Mode inconnu » veut dire « mode illisible » : sa lecture échoue ou reste
+  sans réponse pendant une seconde.
 
 ## Changement de compte et identité VPN
 
@@ -267,7 +269,9 @@ n’est pas le point d’entrée de récupération autonome.
 
 ## Kill switch désactivé
 
-Le kill switch ne décide que de ce qui se passe **sans tunnel**. Tant qu’un
+Le kill switch ne décide que de ce qui se passe **sans tunnel**, à une
+exception près : les adresses des domaines inclus ne sont bloquées hors du
+tunnel qu’avec le kill switch (voir « Domaines »). Pour le reste, tant qu’un
 tunnel est établi, la politique est la même avec ou sans kill switch :
 
 - IPv4, IPv6 et trafic transféré (voir plus bas) ne sortent que par
@@ -292,8 +296,10 @@ Sans kill switch et sans le mode **IPv4 uniquement** :
   filtre persistant, aucune intention lisible par l’interface. Elle disparaît
   avec **Déconnecter**, avec la tentative de connexion suivante du même
   protocole (qui remplace ce tunnel), ou avec le moteur (arrêt, plantage,
-  redémarrage de Windows). DNS, UDP et IPv6 ne restent donc jamais coupés
-  après un redémarrage ou un plantage ;
+  redémarrage de Windows). Aucun filtre ne coupe donc DNS, UDP ou IPv6
+  après un redémarrage ou un plantage. Après un plantage du moteur seul, la
+  règle NRPT d’OpenVPN peut encore empêcher la résolution des noms jusqu’au
+  démarrage suivant du moteur (voir « Routes et adaptateur OpenVPN ») ;
 - elle disparaît aussi avec le tunnel lui-même, sans **Déconnecter** : le
   moteur vérifie chaque seconde l’interface protégée et retire la politique
   dès que cette interface n’existe plus (service de tunnel WireGuard arrêté
@@ -565,10 +571,9 @@ politique en place.
 
 ## Tunnel fractionné
 
-Le tunnel fractionné agit par adresses IP, IPv4 ou IPv6, et par nom de
-domaine (voir ci-dessous). Il ne fonctionne pas par application : cela
-exigerait un pilote noyau signé par Microsoft via le Partner Center, ce
-qu’Artifact Signing ne permet pas. Il est désactivé par défaut. Chaque plage
+Le tunnel fractionné agit par adresses IP, IPv4 ou IPv6, par nom de
+domaine et, en exclusion, par application (voir ci-dessous). Il est désactivé
+par défaut. Chaque plage
 est revalidée à la frontière privilégiée (`split_tunnel_policy.h`) : 16
 plages au plus, bits d’hôte nuls. Boucle locale, multidiffusion, plages
 réservées et route par défaut sont refusées.
@@ -577,9 +582,19 @@ réservées et route par défaut sont refusées.
   - WireGuard reçoit `AllowedIPs` = moitiés `/1` moins les plages exclues.
   - OpenVPN reçoit une route `net_gateway` par plage exclue, sur la passerelle
     physique relevée à la connexion. La reconnexion la met à jour.
+    OpenVPN ignore les routes poussées par le serveur, en exclusion comme en
+    inclusion : elles ramèneraient une plage exclue dans le VPN, ou y feraient
+    entrer une plage absente de la liste. La passerelle poussée reste acceptée.
+    Le sous-réseau de l’interface vient encore du serveur : il entoure toujours
+    l’adresse validée à l’activation, et la connexion est refusée si ce
+    sous-réseau atteint des adresses publiques. Des adresses privées autour de
+    l’adresse VPN peuvent donc encore entrer dans le VPN : en inclusion, hors de
+    la liste ; en exclusion, dans une plage exclue qui contient l’adresse VPN,
+    surtout en IPv6 (par exemple `fc00::/7`).
 - **Inclusion** : seules les plages listées passent par le VPN, moins
   l’adresse du serveur VPN. OpenVPN ignore alors un `redirect-gateway` poussé.
-  Les plages listées sont bloquées hors du tunnel avec ou sans kill switch :
+  Tant que le tunnel est établi, les plages listées sont bloquées hors du
+  tunnel avec ou sans kill switch :
   - si le serveur ne fournit pas d’IPv6, une plage IPv6 incluse n’a aucune
     route dans le tunnel : elle est injoignable, jamais envoyée en clair. Les
     deux moteurs joignent ces plages à leur réponse de connexion sous le code
@@ -590,6 +605,21 @@ réservées et route par défaut sont refusées.
     falsifié qui la fait pointer vers une adresse listée (TunnelCrack
     « ServerIP »), le trafic des applications vers cette adresse échoue au
     lieu de fuir.
+
+  Sans kill switch, une coupure ou une reconnexion retire cette politique :
+  les plages listées peuvent alors sortir hors du VPN jusqu’au retour du
+  tunnel. Avec **IPv4 uniquement**, elles restent bloquées après une coupure
+  et pendant les tentatives de reconnexion, tant que le moteur fonctionne. Si
+  une connexion échoue ou est annulée sans nouvelle tentative prévue,
+  l’interface retire aussi ce blocage. Les adresses des domaines listés n’ont
+  aucun filtre hors du tunnel sans kill switch, même tunnel établi (voir
+  « Domaines »).
+
+  Une fois connecté en inclusion, l’interface et l’infobulle de l’icône
+  affichent « Protection partielle » au lieu de « Protégé ». « Trafic bloqué »
+  ne change pas : l’interface ne sait pas si le blocage est partiel. Devant le
+  tunnel d’un autre compte Windows, elle affiche seulement « VPN connecté » :
+  elle n’en connaît pas les réglages.
 - **Réseau local** (exclusion seulement) : liste fixe de plages non routables
   (RFC 1918, link-local, ULA et multidiffusion locale), jamais « le
   sous-réseau annoncé ». Un réseau hostile ne peut donc pas élargir
@@ -628,6 +658,13 @@ Tant que le tunnel fractionné est actif :
 Un domaine couvre aussi ses sous-domaines (`example.com` couvre
 `www.example.com`). 16 domaines au plus par mode, sous forme canonique : ASCII
 en minuscules, noms internationalisés en `xn--`, au moins deux étiquettes.
+Le client utilise ICU fourni par Windows pour normaliser et valider les
+étiquettes internationalisées (UTS #46, traitement non transitionnel).
+Deux écritures canoniquement équivalentes forment une seule règle.
+Si une règle d’inclusion enregistrée est illisible ou si une liste ne
+tient plus dans les limites, le client conserve la valeur enregistrée,
+désactive le tunnel fractionné et signale l’erreur. Une ancienne étiquette
+`xn--` non valide doit être saisie à nouveau depuis son nom Unicode.
 Les noms à usage local (`localhost`, `.local`, `.invalid`, `.arpa`, `.onion`)
 sont refusés, dans l’interface comme à la frontière privilégiée.
 
@@ -649,6 +686,13 @@ Aucun pilote n’est nécessaire ; tout se fait dans le runtime privilégié
   avec un identifiant aléatoire. Seules les adresses (A, AAAA, indications
   des enregistrements HTTPS/SVCB) du nom demandé ou de sa chaîne CNAME sont
   retenues, 32 au plus par réponse et 1 024 par connexion.
+- Chaque socket vers un DNS du VPN est lié à l’interface du tunnel. Le kill
+  switch autorise en effet le DNS du moteur sur toutes les interfaces : sans ce
+  lien, une question posée après la perte du tunnel partirait en clair par la
+  carte physique. Un socket lié n’a plus de route ; l’application reçoit
+  SERVFAIL. Une réponse reçue après un détachement est rejetée. OpenVPN
+  détache aussi le résolveur dès que le tunnel se ferme, avant le délai de
+  reconnexion.
 - Avant de rendre la réponse, il installe pour chaque adresse :
   - **Exclusion** : un filtre WFP d’autorisation (poids 0xD) et une route
     d’hôte par la passerelle physique, ou en lien direct si l’adresse est sur
@@ -691,7 +735,150 @@ Limites :
   boucle locale par le client DNS, comportement avec le kill switch,
   reconnexions WireGuard et OpenVPN, changement de réseau.
 
+### Applications
+
+En mode exclusion seulement, l’utilisateur peut choisir jusqu’à 16
+programmes dont le trafic sort hors du VPN, avec l’adresse IP réelle. Les
+programmes qu’ils lancent suivent la même règle. Windows ne permet pas de le
+faire sans pilote noyau, et Artifact Signing ne signe pas de pilote :
+FuzeVPN utilise donc, sans le modifier, le pilote de tunnel fractionné de
+Mullvad 1.3.1.0 (`mullvad-split-tunnel.sys`), signé par Mullvad et par
+Microsoft (Windows Hardware Compatibility Publisher). Le contrôleur est
+`split_tunnel_driver.h` ; le paquet, partagé avec l’installeur,
+`split_tunnel_driver_package.h`.
+
+- **Liste** (`split_tunnel_apps.h`, vérifiée dans l’interface et à la
+  frontière privilégiée) : chemins locaux absolus d’au plus 1 024 caractères.
+  Une entrée invalide refuse toute la liste. Sont refusés les chemins
+  relatifs, UNC ou de périphérique, les flux de données alternatifs, les
+  jokers et les noms que Windows réécrirait (point ou espace final). Sont
+  aussi refusés, par nom de fichier, les exécutables qui feraient sortir le
+  système ou FuzeVPN du tunnel : `svchost.exe`, `services.exe`, `lsass.exe`,
+  `csrss.exe`, `wininit.exe`, `winlogon.exe`, `smss.exe`, `explorer.exe`
+  (tout ce que l’utilisateur lance en hériterait) et ceux de FuzeVPN.
+- **Résolution** : à chaque connexion, le service convertit les chemins en
+  chemins de périphérique NT, liens suivis (`split_tunnel_resolve.h`). Un
+  programme absent, sur un partage réseau ou non résolu dans le délai est
+  ignoré.
+- **Chargement** : le pilote n’est jamais installé par son INF. Le service
+  crée son propre service noyau à la demande, `FuzeVPNSplitTunnel`, qui
+  pointe vers `split-tunnel\<version>\mullvad-split-tunnel.sys` dans le
+  dossier d’installation. Il ne le démarre que si l’empreinte SHA-256 du
+  fichier est celle compilée dans le service. Le pilote reste chargé tant
+  que des applications sont exclues, puis il est réinitialisé et déchargé.
+  Une mise à jour qui change de version installe le nouveau fichier à côté
+  de l’ancien, jamais par-dessus un fichier chargé.
+- **Disponibilité** : la version portable ne propose pas la fonction. Le
+  pilote n’admet qu’une instance par machine : si un autre logiciel l’a
+  installé (même arrêté) ou chargé, FuzeVPN n’y touche pas. La fonction est alors désactivée et l’interface nomme le produit à
+  désinstaller (8 au plus). Un pilote en attente de redémarrage ou un
+  fichier manquant la désactivent aussi, avec un message dédié.
+- **Priorité de l’application** : le pilote place ses filtres dans le
+  sous-calque WFP de FuzeVPN. Pour les seules applications exclues, ils
+  l’emportent sur le kill switch, le blocage DNS (ports 53 et 853) et le
+  blocage du réseau local. L’interface rappelle que ce trafic n’est protégé
+  ni par le VPN ni par le kill switch. Le pilote ouvre sa propre session
+  WFP : il n’est jamais appelé pendant une transaction de FuzeVPN.
+- **Kill switch** : avec le kill switch, les applications exclues contournent
+  le blocage dès la préparation de la connexion et pendant les
+  reconnexions. Une adresse de documentation (RFC 5737) tient lieu
+  d’adresse du tunnel jusqu’à son arrivée. Tant que le tunnel manque, leurs
+  nouvelles résolutions de noms échouent pourtant : le client DNS de
+  Windows reste soumis au blocage (voir **DNS**). Seuls les noms en cache,
+  les connexions ouvertes et un DNS propre à l’application (DoH)
+  fonctionnent. Sans kill switch, l’exclusion commence une fois le tunnel
+  établi. Après un redémarrage de Windows, le pilote n’est pas chargé : la
+  base persistante bloque aussi les applications exclues jusqu’au
+  réarmement. Après un crash du service, en revanche, le pilote reste
+  chargé et engagé : les applications exclues contournent la base
+  persistante jusqu’au redémarrage du service, qui le réinitialise d’abord,
+  ou jusqu’au redémarrage de Windows.
+- **Réseau** : le pilote reçoit les adresses du tunnel et celles de
+  l’interface Internet (meilleure route par défaut hors tunnel). Elles lui
+  sont renvoyées 500 ms après un changement d’adresse ou de route. Pour une
+  famille présente dans le tunnel mais sans adresse Internet (IPv6 du VPN
+  sur un réseau IPv4 seulement), le pilote bloque ce trafic des
+  applications exclues dans le tunnel et elles se replient sur l’autre
+  famille. Sans aucune adresse Internet, le pilote reste désengagé. En mode
+  **IPv4 uniquement**, aucune adresse IPv6 n’est transmise.
+- **Processus** : le service transmet au pilote la liste des processus.
+  Un parent n’est retenu que s’il figure dans cette liste et a été créé
+  avant son enfant, comme le fait le client de Mullvad : un identifiant
+  recyclé ne doit pas faire sortir du tunnel un processus étranger. Un
+  processus listé mais déjà terminé est transmis sans image, pour que le
+  pilote efface le lien des enfants qu’il a lancés entre-temps.
+  Retirer une application efface d’abord la configuration du pilote, pour
+  que les processus qu’elle a lancés ne restent pas exclus.
+- **Programmes lancés** : tout programme qu’une application exclue lance est
+  exclu aussi, par exemple un navigateur ouvert depuis un lien dans une
+  messagerie ; l’interface le signale. C’est pourquoi l’Explorateur, les
+  invites de commandes et terminaux (`cmd.exe`, PowerShell, Windows
+  Terminal, `conhost.exe`) et les programmes de FuzeVPN ne peuvent pas être
+  exclus : tout ce qu’on y lance, FuzeVPN compris, sortirait du tunnel.
+- **DNS** : le client DNS de Windows, un service `svchost.exe`, reste dans
+  le tunnel. Les noms qu’il résout pour une application exclue passent donc
+  par le DNS du VPN. Une application qui résout elle-même (DoH d’un
+  navigateur, par exemple) le fait hors tunnel.
+- **État des exclusions** — Une exclusion impossible ne fait pas échouer
+  la connexion. Les applications résolues peuvent rester hors tunnel
+  même si une autre exclusion échoue. La connexion, la reprise et le
+  contrôle du tunnel indiquent l’état effectif dans `splitTunnelAppsState`
+  (`applied`, `partial`, `unavailable` ou `unknown`). Le drapeau historique
+  `splitTunnelAppsUnavailable` signale aussi les trois derniers états
+  à la connexion. Si une adresse manque, le pilote reste en attente et
+  peut reprendre les exclusions à son retour. Si le minuteur ou le suivi
+  du réseau échoue deux fois, le service libère le pilote et affiche un
+  avis. Les codes du contrôleur ne contiennent jamais de chemin.
+- **Reconnexion** — Le service résout à nouveau les chemins des
+  applications. L’interface conserve les avis d’exclusion et de plages
+  non routées après la reprise. Le contrôle périodique du tunnel actualise
+  l’avis d’exclusion si l’état du pilote change.
+- **Arrêt** : déconnexion, désactivation et maintenance réinitialisent puis
+  déchargent le pilote avant de retirer les filtres de FuzeVPN. Au
+  démarrage, le service réinitialise d’abord un pilote resté engagé par un
+  processus FuzeVPN disparu, puis reconstruit la politique. Si un autre
+  processus tient encore ce pilote, la politique est reconstruite autour de
+  lui : le sous-calque de FuzeVPN reste en place au lieu de faire échouer le
+  démarrage.
+- **Pilote bloqué** : si la réinitialisation échoue, le pilote reste chargé
+  avec ses filtres jusqu’au redémarrage de Windows ; le décharger
+  provoquerait un arrêt du système. La clé volatile
+  `HKLM\SOFTWARE\FuzeVPN\PendingSplitTunnelRestart` le signale et la
+  fonction reste indisponible jusque-là. Le sous-calque et le fournisseur
+  WFP de FuzeVPN, que ses filtres occupent encore, restent en place ; le
+  reste de la politique est retiré normalement. Ce cas rare (en général
+  après un redémarrage du moteur de filtrage de Windows) n’est pas
+  neutre : le suivi des processus du pilote est arrêté mais ses filtres
+  restent actifs. De nouvelles connexions peuvent rester bloquées, et un
+  processus qui reprend l’identifiant d’une application exclue disparue
+  passe hors tunnel. Il faut redémarrer Windows.
+
+Limites :
+- L’exclusion porte sur le programme et ce qu’il lance : le trafic qu’il
+  confie à un processus existant (service Windows, programme de mise à jour
+  séparé) suit la règle de ce processus.
+- Vérifié sur machine virtuelle x64, avec les paquets DevTest non signés
+  (Windows 11 25H2 et le MSI, Insider et l’EXE, Tiny11 et la version
+  portable) : chargement et déchargement du pilote ; WireGuard, OpenVPN et
+  Furtif ; IPv4 uniquement avec OpenVPN ; contournement du kill switch
+  tunnel coupé, puis reprise de WireGuard ; redémarrage de Windows avec le
+  kill switch ; arrêt brutal du processus privilégié ; désinstallation EXE
+  et MSI ; conflit avec un produit dont le pilote est installé mais arrêté ;
+  version portable.
+- À valider sur machine virtuelle : changement de réseau, reconnexion
+  OpenVPN, conflit avec un pilote étranger démarré, échec de
+  réinitialisation du pilote, relance du service signé après un plantage
+  (les paquets DevTest passent par le broker de développement), ARM64.
+
 ### Routes et adaptateur OpenVPN
+
+La règle NRPT qu’OpenVPN crée pour le DNS du VPN est une clé volatile, comme
+celle des domaines : après une coupure de courant, Windows redémarre sans elle.
+Si seul le moteur plante, elle reste jusqu’au démarrage suivant du moteur, qui
+la supprime.
+
+Le client ignore un proxy poussé par le serveur (`dhcp-option PROXY_*`) et ne
+modifie jamais le proxy du compte Windows.
 
 Les routes qu’OpenVPN crée hors du tunnel (serveur, exclusions) et
 l’adaptateur DCO qu’il tient sont notés dans une clé volatile,
@@ -724,6 +911,18 @@ question suivante, et que l’arrêt met fin aux attentes en cours : des sockets
 ouverts sans `WSA_FLAG_OVERLAPPED` laissaient le résolveur sans réponse et
 empêchaient la déconnexion d’aboutir. Les règles NRPT, routes et filtres réels
 du résolveur relèvent de la validation en machine virtuelle.
+
+Le test `split_tunnel_driver` couvre sans pilote la validation des chemins,
+le format binaire des requêtes, la détection des conflits et l’enchaînement
+du contrôleur (chargement, reconfiguration, réinitialisation, pilote
+bloqué). Dans `network_filters`, le scénario des applications exclues suit
+la politique avec un pilote simulé : engagement après la validation des
+filtres, suivi du tunnel, changement d’adresse, désactivation, kill switch
+désactivé et échec de réinitialisation. La sonde
+`fuzevpn-split-tunnel-probe.exe` (cible `fuzevpn_split_tunnel_probe`, absente
+des paquets) sert à la qualification : `status` est en lecture seule ;
+`engage <luid|0> <secondes> <C:\app.exe>...` et `reset` chargent le pilote et
+se lancent uniquement sur une machine virtuelle.
 
 Sur la version DevTest 1.4.4 déjà essayée sur Insider, l’inclusion et
 l’exclusion de domaines ont fonctionné avec WireGuard. Les essais OpenVPN ont

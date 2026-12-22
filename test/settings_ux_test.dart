@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/main.dart';
 import 'package:fuzevpn_windows/windows_update_panel.dart';
@@ -313,4 +314,33 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  // Without the kill switch, the service releases every filter when the
+  // tunnel is lost: the inclusion text must not promise otherwise.
+  for (final (mode, expected) in [
+    (
+      SplitTunnelMode.include,
+      'Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.',
+    ),
+    (
+      SplitTunnelMode.exclude,
+      'Tout passe par le VPN, sauf les adresses de la liste.',
+    ),
+  ]) {
+    testWidgets('the ${mode.name} mode text says what can leave the VPN', (
+      tester,
+    ) async {
+      final app = _SettingsController()
+        ..killSwitchEnabled = false
+        ..splitTunnel = SplitTunnelSettings.disabled.copyWith(
+          enabled: true,
+          mode: mode,
+        );
+      await mount(tester, app);
+      await _select(tester, 'privacy');
+      expect(find.text(expected), findsOneWidget);
+      expect(find.textContaining('même sans kill switch'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 }

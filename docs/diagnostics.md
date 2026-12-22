@@ -86,6 +86,10 @@ The application keeps additional detail in the local trace.
 - The native resolver's `split_tunnel_domains` events, including attachment,
   listener and cleanup outcomes, stay in the local native trace. Neither
   domain names nor resolver event details are included in support reports.
+- Excluded application paths stay in the local preferences and the service
+  request. A connection or reconnect reports the aggregate state in
+  `splitTunnelAppsState` and retains the legacy `splitTunnelAppsUnavailable`
+  warning flag. Traces and support reports contain no application path.
 
 Local observations are scoped to one collection. A late observation cannot
 be reused by the next collection.

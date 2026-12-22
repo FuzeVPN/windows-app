@@ -81,6 +81,13 @@ Future<void> cleanUpForSessionEnd(
   WindowBridge window = const WindowBridge(),
   Duration deadline = const Duration(seconds: 18),
 }) async {
+  // Startup may not have read the mode yet. Only a read that fails or stays
+  // silent leaves the copy treated as portable. Windows waits 3 s for the
+  // answer to this event.
+  await controller.updates.ensureInstallationMode().timeout(
+    const Duration(seconds: 1),
+    onTimeout: () {},
+  );
   final portable = !controller.updates.canUseInstaller;
   bool engaged() =>
       controller.isStoppingVpn ||

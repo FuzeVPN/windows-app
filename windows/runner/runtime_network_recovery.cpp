@@ -6,6 +6,7 @@
 #include "broker_security.h"
 #include "maintenance_network_state.h"
 #include "network_protection_persistence.h"
+#include "split_tunnel_driver_package.h"
 #include "update_security.h"
 
 DWORD RecoverStoppedNetworkFromRuntime() {
@@ -48,5 +49,12 @@ DWORD RecoverStoppedNetworkFromRuntime() {
   if (!runtime_lock.AcquireMachineRuntime()) return GetLastError();
   DWORD error = ERROR_SUCCESS;
   if (!fuzevpn_maintenance::ConfirmStoppedNetworkState(executable.parent_path().wstring(), &error)) return error;
-  return fuzevpn_network_persistence::RemoveForMaintenance();
+  // Every FuzeVPN process is stopped: a split tunnel driver still loaded is
+  // an orphan holding filters in the sublayer. One that cannot be reset keeps
+  // the sublayer in use until Windows restarts, and one another process
+  // still holds keeps it as well.
+  const auto unloaded = fuzevpn::split_tunnel_package::ResetAndUnloadOwnDriver();
+  return fuzevpn_network_persistence::RemoveForMaintenance(
+      fuzevpn::split_tunnel_package::RestartPending() ||
+      unloaded == fuzevpn::split_tunnel_package::UnloadResult::failed);
 }

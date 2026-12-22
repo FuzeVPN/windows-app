@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/main.dart';
 
@@ -12,6 +14,11 @@ const protectionInformation =
     'La préparation continue. Internet reste bloqué jusqu’à la connexion ou à l’arrêt des protections.';
 
 class ConnectionUxController extends AppController {
+  bool ownedByAnotherUser = false;
+
+  @override
+  bool get runtimeOwnedByAnotherUser => ownedByAnotherUser;
+
   ConnectionUxController() {
     isInitialized = true;
     isLoadingLocations = false;
@@ -190,4 +197,79 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     app.dispose();
   });
+
+  const partial = (
+    'Protection partielle',
+    'Seules les adresses de votre liste passent par le VPN.',
+  );
+  const full = ('Protégé', 'Votre connexion est protégée par FuzeVPN.');
+  const blocked = (
+    'Trafic bloqué',
+    'Internet est bloqué par les protections du VPN.',
+  );
+  const foreign = ('VPN connecté', otherSessionMessage);
+  final range = SplitTunnelRange.tryParse('198.51.100.0/24')!;
+  final inclusion = SplitTunnelSettings.disabled.copyWith(
+    enabled: true,
+    mode: SplitTunnelMode.include,
+    includedRanges: [range],
+  );
+  for (final (name, settings, status, expected) in [
+    ('inclusion', inclusion, VpnStatus.connected, partial),
+    ("another account's tunnel", inclusion, VpnStatus.connected, foreign),
+    (
+      "another account's tunnel, without split tunneling",
+      SplitTunnelSettings.disabled,
+      VpnStatus.connected,
+      foreign,
+    ),
+    ('blocked inclusion', inclusion, VpnStatus.blocked, blocked),
+    (
+      'an empty inclusion list',
+      inclusion.copyWith(includedRanges: []),
+      VpnStatus.connected,
+      full,
+    ),
+    (
+      'a disabled inclusion',
+      inclusion.copyWith(enabled: false),
+      VpnStatus.connected,
+      full,
+    ),
+    (
+      'exclusion',
+      SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        excludedRanges: [range],
+      ),
+      VpnStatus.connected,
+      full,
+    ),
+    ('a full tunnel', SplitTunnelSettings.disabled, VpnStatus.connected, full),
+  ]) {
+    testWidgets('the connection page shows the actual coverage of $name', (
+      tester,
+    ) async {
+      final app = ConnectionUxController()
+        ..vpnStatus = status
+        ..ownedByAnotherUser = expected == foreign
+        ..splitTunnel = settings;
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(FuzeVpnApp(controller: app));
+      await tester.pumpAndSettle();
+      final (label, description) = expected;
+      for (final (title, text) in [partial, full, blocked, foreign]) {
+        final matcher = title == label ? findsOneWidget : findsNothing;
+        expect(find.text(title), matcher);
+        expect(find.text(text), matcher);
+      }
+      expect(
+        find.bySemanticsLabel('État VPN : $label\n$description'),
+        findsOneWidget,
+      );
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.dispose();
+    });
+  }
 }

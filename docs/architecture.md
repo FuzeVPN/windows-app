@@ -35,7 +35,8 @@ compatible, so that host is the one FuzeVPN executable linked without
 `/CETCOMPAT` besides the UI (the pinned Flutter engine is not CET-compatible
 either); the broker, `fuzevpn-service.exe`, is CET-compatible and never maps
 `tunnel.dll`.
-OpenVPN DCO driver files retain their vendor signatures. These boundaries are
+OpenVPN DCO and Mullvad split tunnel driver files retain their vendor
+signatures. These boundaries are
 technical design choices; each component's licence still applies, as described
 in [LICENSING.md](../LICENSING.md).
 
@@ -196,6 +197,14 @@ At service start the service upgrades an ovpn-dco driver older than the bundled
 one (same major version) without waiting for an OpenVPN connection; the MSI
 does the same during installation, and a full uninstall removes the FuzeVPN
 adapter and driver package when no other OpenVPN product uses it.
+
+Excluding applications from the VPN uses the unmodified Mullvad split tunnel
+driver. In installed mode only, the service loads it as its own demand-start
+kernel service, `FuzeVPNSplitTunnel`, while applications are excluded, after
+checking the image against the SHA-256 digest compiled into the service. It
+resets and unloads the driver when the exclusion ends. A driver another
+product loaded is never touched; the feature is then unavailable. Details are
+in [network protection](network-protection-recovery.md#applications).
 
 ## Updates and portable helper
 

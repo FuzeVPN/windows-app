@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/app_exit.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/l10n/framework_localizations.dart';
@@ -166,8 +167,12 @@ Future<void> _advance(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 350));
 }
 
-Future<void> _open(WidgetTester tester, _Controller controller) async {
-  await tester.pumpWidget(_host(controller));
+Future<void> _open(
+  WidgetTester tester,
+  _Controller controller, {
+  Locale locale = const Locale('en'),
+}) async {
+  await tester.pumpWidget(_host(controller, locale: locale));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Open exit confirmation'));
   await _advance(tester);
@@ -322,6 +327,61 @@ void main() {
     await tester.pumpAndSettle();
     expect(quitCalls, 1);
     expect(controller.stopRequests, 1);
+    await _close(tester, controller);
+  });
+
+  final range = SplitTunnelRange.tryParse('198.51.100.0/24')!;
+  for (final (name, settings, expected) in [
+    (
+      'inclusion',
+      SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        mode: SplitTunnelMode.include,
+        includedRanges: [range],
+      ),
+      'Le kill switch reste actif. Déconnecter lève le blocage.',
+    ),
+    (
+      'exclusion',
+      SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        excludedRanges: [range],
+      ),
+      'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.',
+    ),
+    (
+      'a full tunnel',
+      SplitTunnelSettings.disabled,
+      'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.',
+    ),
+  ]) {
+    testWidgets('installed: the blocked exit dialog claims only what $name '
+        'covers', (tester) async {
+      final controller = _Controller()
+        ..splitTunnel = settings
+        ..block();
+      await _open(tester, controller, locale: const Locale('fr'));
+      expect(find.textContaining('Le kill switch'), findsOneWidget);
+      expect(find.text(expected), findsOneWidget);
+      await _close(tester, controller);
+    });
+  }
+
+  testWidgets('installed: the exit dialog names no kill switch when another '
+      'protection stays', (tester) async {
+    final controller = _Controller()
+      ..killSwitchEnabled = false
+      ..block()
+      ..vpnStatus = VpnStatus.error;
+    expect(controller.retainsBlockingProtection, isTrue);
+    await _open(tester, controller, locale: const Locale('fr'));
+    expect(find.textContaining('kill switch'), findsNothing);
+    expect(
+      find.text(
+        'FuzeVPN va se fermer. Le VPN peut rester actif si le service Windows est installé.',
+      ),
+      findsOneWidget,
+    );
     await _close(tester, controller);
   });
 

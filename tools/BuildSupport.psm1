@@ -65,6 +65,47 @@ function Assert-FuzeDcoDependency {
   }
 }
 
+function Assert-FuzeSplitTunnelDependency {
+  # The Mullvad split tunnel driver (excluded applications): unmodified vendor
+  # binaries, checked against the committed manifest and its source archive.
+  $root = Get-FuzeProjectRoot
+  $pin = (Get-FuzeDependencyPins).mullvad_split_tunnel
+  if ($null -eq $pin -or $pin.version -cnotmatch '^\d+\.\d+\.\d+\.\d+$' -or
+      $pin.directory -cne "third_party/mullvad-split-tunnel/$($pin.version)" -or
+      $pin.commit -cnotmatch '^[0-9a-f]{40}$' -or $pin.license -cne 'MPL-2.0') {
+    throw 'The split tunnel driver dependency pin is missing or invalid.'
+  }
+  Assert-FuzeHash -Path (Join-Path $root $pin.source_archive) -Hash $pin.source_hash
+  $manifest = Get-Content -LiteralPath (Join-Path $root $pin.payload_manifest) -Raw | ConvertFrom-Json
+  if ($manifest.Version -cne $pin.version -or $manifest.SourceCommit -cne $pin.commit -or
+      $manifest.BinariesCommit -cne $pin.binaries_commit) {
+    throw 'The bundled split tunnel driver provenance does not match the dependency pin.'
+  }
+  $files = @($manifest.Files)
+  if ($files.Count -ne 6) { throw 'The bundled split tunnel driver manifest must cover both architectures.' }
+  foreach ($arch in @('amd64','arm64')) {
+    foreach ($name in @('mullvad-split-tunnel.cat','mullvad-split-tunnel.inf','mullvad-split-tunnel.sys')) {
+      $relative = "$arch/$name"
+      $entry = @($files | Where-Object Path -CEQ $relative)
+      if ($entry.Count -ne 1) { throw "Missing or duplicate split tunnel driver manifest entry: $relative" }
+      Assert-FuzeHash -Path (Join-Path (Join-Path $root $pin.directory) $relative) -Hash $entry[0].Sha256
+    }
+  }
+  # Every vendored file must reach a commit: a broad rule such as *.sys or
+  # *.cat would leave every clean checkout without the driver. Checked only in
+  # a Git work tree (a source archive has no .git).
+  $git = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($git -and (Test-Path -LiteralPath (Join-Path $root '.git'))) {
+    $directory = Join-Path $root $pin.directory
+    $vendored = @(Get-ChildItem -LiteralPath $directory -File -Recurse | ForEach-Object {
+      $pin.directory + '/' + $_.FullName.Substring($directory.Length).TrimStart('\', '/').Replace('\', '/')
+    })
+    $ignored = @(& $git.Source -C $root check-ignore --no-index -- @vendored)
+    if ($LASTEXITCODE -gt 1) { throw 'Git could not check the split tunnel driver files against .gitignore.' }
+    if ($ignored.Count -gt 0) { throw "Git ignores vendored split tunnel driver files: $($ignored -join ', ')" }
+  }
+}
+
 function Get-FuzeWireGuardPins {
   # Hashes come from the committed provenance files; the publisher identity of
   # the vendor-signed WireGuardNT DLL comes from dependency-pins.json and must
@@ -681,4 +722,4 @@ function Initialize-FuzeWixSource {
   return $true
 }
 
-Export-ModuleMember -Function Get-FuzeProjectRoot,Get-FuzeDependencyPins,Get-FuzeBuildPlan,Invoke-FuzeChecked,Assert-FuzeHash,Assert-FuzeDcoDependency,Get-FuzePinnedDownload,Expand-FuzeZip,Initialize-FuzeGitDependency,Get-FuzeVisualStudioTools,Publish-FuzeNativeTriplet,Initialize-FuzeWixSource,Get-FuzeWireGuardPins,Assert-FuzeWireGuardSignature,Assert-FuzeWireGuardDependency,Assert-FuzeVcpkgTool,Initialize-FuzeVcpkgTool,Get-FuzeArtifactTreeFiles,Get-FuzeArtifactTreeDigest,Get-FuzeArtifactTreeProblem,Get-FuzePinnedArtifactGroupDigest,Sync-FuzePinnedArtifactTrees,Get-FuzeFlutterArtifactPins,Initialize-FuzePinnedDartSdk,Sync-FuzeFlutterArtifacts,Get-FuzeNuGetPackageFileName,Initialize-FuzeNuGetPinnedFeed,Assert-FuzeNuGetPackageCache
+Export-ModuleMember -Function Get-FuzeProjectRoot,Get-FuzeDependencyPins,Get-FuzeBuildPlan,Invoke-FuzeChecked,Assert-FuzeHash,Assert-FuzeDcoDependency,Assert-FuzeSplitTunnelDependency,Get-FuzePinnedDownload,Expand-FuzeZip,Initialize-FuzeGitDependency,Get-FuzeVisualStudioTools,Publish-FuzeNativeTriplet,Initialize-FuzeWixSource,Get-FuzeWireGuardPins,Assert-FuzeWireGuardSignature,Assert-FuzeWireGuardDependency,Assert-FuzeVcpkgTool,Initialize-FuzeVcpkgTool,Get-FuzeArtifactTreeFiles,Get-FuzeArtifactTreeDigest,Get-FuzeArtifactTreeProblem,Get-FuzePinnedArtifactGroupDigest,Sync-FuzePinnedArtifactTrees,Get-FuzeFlutterArtifactPins,Initialize-FuzePinnedDartSdk,Sync-FuzeFlutterArtifacts,Get-FuzeNuGetPackageFileName,Initialize-FuzeNuGetPinnedFeed,Assert-FuzeNuGetPackageCache

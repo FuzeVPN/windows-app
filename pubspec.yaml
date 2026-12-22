@@ -1,7 +1,7 @@
 name: fuzevpn_windows
 description: FuzeVPN Windows client
 publish_to: none
-version: 1.4.7+1
+version: 1.5.1+1
 
 environment:
   sdk: '>=3.13.7 <3.14.0'

@@ -48,16 +48,27 @@ and driver files. Verify downloads against the checksums provided with the relea
 > Its updater can delete files before the new version starts.
 > Follow the [first upgrade instructions](docs/distribution.md#first-upgrade-from-an-earlier-portable-helper).
 
-## Changes in the 1.4.6 source
+## Windows versions
+
+[FuzeVPN 1.5.1](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.1)
+adds application exclusions to the installed client. Check the
+[latest release](https://github.com/FuzeVPN/windows-app/releases/latest)
+for signed packages.
+See the [support policy](SECURITY.md#supported-versions).
+
+### Changes introduced in 1.4.6
 
 The client preserves the selected location when the server list is temporarily
 unavailable. Signing back in to view the account no longer starts a VPN
 connection. Changing protocol cancels a pending retry. Portable updates
 started by 1.4.6 retain the entire previous folder until you remove it.
-See [supported releases](SECURITY.md#supported-versions).
+
+### Version 1.5.1
 
 The current source also includes domain-based split tunnelling for WireGuard
-and OpenVPN, and an **IPv4 only** setting for all Windows VPN modes.
+and OpenVPN, the exclusion of chosen applications from the VPN (installed
+version, through the signed Mullvad split tunnel driver), and an **IPv4 only**
+setting for all Windows VPN modes.
 On a location offering AmneziaWG, the client can switch between AmneziaWG and
 WireGuard on the same device without using another device slot. See
 [network protection](docs/network-protection-recovery.md) and

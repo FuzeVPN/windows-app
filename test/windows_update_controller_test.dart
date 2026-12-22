@@ -143,6 +143,28 @@ void main() {
     expect(controller.isPortable, isTrue);
   });
 
+  for (final checkFirst in [false, true]) {
+    test('an update check and a mode read share one native read, '
+        'checkFirst=$checkFirst', () async {
+      final gate = Completer<void>();
+      final bridge = _Bridge()..environmentGate = gate.future;
+      final controller = WindowsUpdateController(api: _Api(), bridge: bridge);
+      addTearDown(controller.dispose);
+      late final Future<void> check;
+      if (checkFirst) check = controller.checkForUpdates();
+      final mode = controller.ensureInstallationMode().then(
+        (_) => controller.canUseInstaller,
+      );
+      if (!checkFirst) check = controller.checkForUpdates();
+      expect(controller.isBusy, isTrue);
+      gate.complete();
+      expect(await mode, isTrue);
+      await check;
+      expect(controller.status, WindowsUpdateStatus.available);
+      expect(bridge.environmentReads, 1);
+    });
+  }
+
   test('successful MSI checks expose fixed local acceptance codes', () async {
     final trace = <({String area, String event, String? code})>[];
     final stop = DiagnosticLog.observe((area, event, code) {
@@ -982,10 +1004,12 @@ class _Bridge extends WindowsUpdateBridge {
   Object? prepareFailure;
   final discarded = <String>[];
   Object? environmentFailure;
+  Future<void>? environmentGate;
   int environmentReads = 0;
   @override
   Future<WindowsUpdateEnvironment> getEnvironment() async {
     environmentReads++;
+    await environmentGate;
     final error = environmentFailure;
     if (error != null) throw error;
     return WindowsUpdateEnvironment(

@@ -88,7 +88,13 @@ class Nrpt
         {
             throw nrpt_error("cannot open NRPT base key");
         }
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+        // Volatile: after a power loss, a kept rule would send every name to a
+        // VPN DNS server that is gone. The parent key stays as it is.
+        typename REG::Key rule_key(nrpt(), wstring::from_utf8(rule_id), true, REG_OPTION_VOLATILE);
+#else
         typename REG::Key rule_key(nrpt(), wstring::from_utf8(rule_id), true);
+#endif
         if (!rule_key.defined())
         {
             throw nrpt_error("cannot create NRPT rule subkey");

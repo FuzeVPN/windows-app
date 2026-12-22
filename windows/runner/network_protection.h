@@ -39,6 +39,7 @@ struct NetworkProtectionStatus {
   bool active = false;
   bool kill_switch = false;
   enum class Phase { inactive, prepared, tunnel } phase = Phase::inactive;
+  fuzevpn::SplitAppsState apps = fuzevpn::SplitAppsState::none;
 };
 
 // Only the elevated portable broker may supply this path, after authenticating
@@ -172,6 +173,13 @@ bool RecordNetworkProtectionApiAddresses(const std::vector<std::string>& address
 bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
                                    const std::vector<fuzevpn::IpPrefix>& addresses);
 void ClearSplitTunnelDomainAddresses();
+
+// Excluded applications (options.split.app_devices, exclusion mode): the
+// split tunnel driver (split_tunnel_driver.h) exempts them from the tunnel
+// and from the kill switch, from the prepared phase of a kill-switch
+// connection until the policy is released. Report the effective state,
+// including changes since promotion. Do not expose paths.
+fuzevpn::SplitAppsState GetSplitTunnelAppsState();
 
 // Persistent WFP objects survive UI/runtime exit; startup restores their intent
 // and verifies enforcement. Boot/BFE continuity requires supported-Windows VM

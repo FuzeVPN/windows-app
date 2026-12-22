@@ -199,6 +199,9 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      // Excluded applications: up to 16 paths of at most 1024 UTF-16 units
+      // (split_tunnel_apps.h), hence up to 4 UTF-8 bytes per unit.
+      {"splitTunnelApps", Kind::text_list, false, 4096, 16},
   };
   constexpr Field account[] = {{"accountId", Kind::text, true, 128}};
   constexpr Field optional_account[] = {{"accountId", Kind::text, false, 128}};
@@ -244,6 +247,9 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      // Excluded applications: up to 16 paths of at most 1024 UTF-16 units
+      // (split_tunnel_apps.h), hence up to 4 UTF-8 bytes per unit.
+      {"splitTunnelApps", Kind::text_list, false, 4096, 16},
       // Optional API attestation of the configuration (server_authorization.h).
       {"serverAuthorizationKeyId", Kind::text, false, 64},
       {"serverAuthorizationExpires", Kind::text, false, 20},
@@ -270,6 +276,9 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      // Excluded applications: up to 16 paths of at most 1024 UTF-16 units
+      // (split_tunnel_apps.h), hence up to 4 UTF-8 bytes per unit.
+      {"splitTunnelApps", Kind::text_list, false, 4096, 16},
       {"serverAuthorizationKeyId", Kind::text, false, 64},
       {"serverAuthorizationExpires", Kind::text, false, 20},
       {"serverAuthorizationSignature", Kind::text, false, 128},

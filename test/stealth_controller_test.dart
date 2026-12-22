@@ -91,6 +91,8 @@ class _Api extends audit.ProbeApi {
   // while an AmneziaWG profile holds the device on its server.
   String? movedTo;
   List<String> locationsOffered = [audit.source.id];
+  bool failLocations = false;
+  int locationsCalls = 0;
   String minimum = _version;
   ApiException? getError;
   ApiException? postError;
@@ -108,7 +110,8 @@ class _Api extends audit.ProbeApi {
 
   @override
   Future<List<Location>> locations() async {
-    if (offline) throw const SocketException('offline');
+    locationsCalls++;
+    if (offline || failLocations) throw const SocketException('offline');
     return [advertiseAll ? _allProtocols : audit.source, audit.target];
   }
 
@@ -481,6 +484,20 @@ void main() {
         grant: api.grant,
       );
   }
+
+  test('AUDIT refresh with a still valid but overdue grant is bounded', () async {
+    seedCache();
+    now = api.grant.refreshAfter.add(const Duration(hours: 1));
+    final app = await initialize();
+    await app.quickConnect();
+    // The local API double always returns the same still valid grant.
+    await pumpEventQueue(times: 12);
+    final observed = api.requests;
+    api.grant = _grant(refreshAfter: '2030-01-06T00:00:00Z');
+    await pumpEventQueue(times: 3);
+    expect(app.activeProtocol, VpnProtocol.stealth);
+    expect(observed, 1, reason: 'Defer the next refresh after the first response.');
+  });
 
   group('Automatic', () {
     const wg = VpnProtocol.wireGuard;
@@ -1219,7 +1236,25 @@ void main() {
     expect(api.registrations, isEmpty);
     expect(bridge.attempts, hasLength(1));
     expect(bridge.connectCalls, 0);
+    // The resume never waits for the catalogue that failed at launch.
+    expect(api.locationsCalls, 1);
   });
+
+  test(
+    'a stealth quick connect loads the locations missing since launch',
+    () async {
+      store.preference = 'stealth';
+      api.failLocations = true;
+      final app = await initialize();
+      expect(app.stealthAvailable, isTrue);
+      expect(app.selectedLocation, isNull);
+      api.failLocations = false;
+      await app.quickConnect();
+      expect(api.locationsCalls, 2);
+      expect(app.activeProtocol, VpnProtocol.stealth);
+      expect(app.tunnelLocationId, audit.source.id);
+    },
+  );
 
   test(
     'a retained kill switch resumes stealth without plain WireGuard',

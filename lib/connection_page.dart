@@ -51,7 +51,7 @@ class _ConnectionPage extends StatelessWidget {
             color: AppTheme.warningFor(context),
           )
         : _showsLiveConnectionState(controller)
-        ? _connectionState(controller.vpnStatus, context)
+        ? _connectionState(controller, context)
         : _ConnectionState(
             label: context.tr('Vérification de la protection…'),
             description: context.tr(
@@ -117,6 +117,14 @@ class _ConnectionPage extends StatelessWidget {
                       !controller.isConnectionBusy
                   ? controller.pollLocationMigrationNow
                   : null,
+            ),
+          ],
+          if (controller.splitTunnelNotice case final notice?) ...[
+            const SizedBox(height: 12),
+            _NoticeCard(
+              icon: Icons.warning_amber_outlined,
+              title: 'À vérifier',
+              message: notice,
             ),
           ],
           if (controller.deviceEnrollmentIssue != null &&
@@ -241,6 +249,7 @@ class _ConnectionHero extends StatelessWidget {
       final subscriptionRequired = _showsSubscriptionRequiredHero(controller);
       final hasNotice =
           controller.isLocationMigrationActive ||
+          controller.splitTunnelNotice != null ||
           controller.locationMigrationError != null ||
           (controller.deviceEnrollmentIssue != null && !subscriptionRequired) ||
           (controller.errorMessage != null && !subscriptionRequired);

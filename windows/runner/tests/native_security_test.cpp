@@ -1130,6 +1130,31 @@ void TestProtocolValidation() {
   });
   Check(!accepted(EncodedCall("openvpn.prepareConnection", &long_domain)),
         "split-tunnel domain length bounded at the IPC boundary");
+  // Excluded applications: 16 paths of 1024 UTF-16 units, each up to 4096
+  // UTF-8 bytes, pass the IPC bounds of every connecting method.
+  flutter::EncodableList apps;
+  for (int index = 0; index < 16; ++index)
+    apps.emplace_back(std::string("C:\\") + std::string(4089, 'a') + ".exe");
+  const flutter::EncodableValue split_apps(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelMode"), flutter::EncodableValue("exclude")},
+      {flutter::EncodableValue("splitTunnelApps"), flutter::EncodableValue(apps)},
+  });
+  Check(accepted(EncodedCall("wireguard.prepareConnection", &split_apps)) &&
+        accepted(EncodedCall("openvpn.prepareConnection", &split_apps)),
+        "bounded excluded applications accepted before decoding");
+  apps.emplace_back(std::string("C:\\Tools\\tool.exe"));
+  const flutter::EncodableValue too_many_apps(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelApps"), flutter::EncodableValue(apps)},
+  });
+  Check(!accepted(EncodedCall("wireguard.prepareConnection", &too_many_apps)),
+        "excluded application count bounded at the IPC boundary");
+  const flutter::EncodableValue long_app(flutter::EncodableMap{
+      {flutter::EncodableValue("splitTunnelApps"),
+       flutter::EncodableValue(flutter::EncodableList{
+           flutter::EncodableValue(std::string("C:\\") + std::string(4090, 'a') + ".exe")})},
+  });
+  Check(!accepted(EncodedCall("openvpn.prepareConnection", &long_app)),
+        "excluded application path length bounded at the IPC boundary");
   {
     fuzevpn::SplitTunnelPolicy policy;
     const flutter::EncodableMap decoded{
@@ -1163,6 +1188,21 @@ void TestProtocolValidation() {
   Check(!accepted(EncodedCall("wireguard.prepareIdentityForAccount", &too_long)),
         "field length budget enforced");
   const auto& codec = flutter::StandardMethodCodec::GetInstance();
+  for (const auto state : {fuzevpn::SplitAppsState::applied, fuzevpn::SplitAppsState::partial,
+                           fuzevpn::SplitAppsState::unavailable, fuzevpn::SplitAppsState::unknown}) {
+    const auto reply = fuzevpn::SplitTunnelConnectReply({}, state, true);
+    const auto& fields = std::get<flutter::EncodableMap>(reply);
+    const bool warn = state != fuzevpn::SplitAppsState::applied;
+    Check(fields.size() == (warn ? 3u : 2u) &&
+              std::get<bool>(fields.at(flutter::EncodableValue("connected"))) &&
+              std::get<std::string>(fields.at(flutter::EncodableValue("splitTunnelAppsState"))) ==
+                  fuzevpn::SplitAppsStateName(state) &&
+              (fields.count(flutter::EncodableValue("splitTunnelAppsUnavailable")) != 0) == warn,
+          "cached reconnect returns the applied state without application paths");
+    const auto envelope = codec.EncodeSuccessEnvelope(&reply);
+    Check(fuzevpn_ipc::ValidateResponseEnvelope(envelope->data(), envelope->size()),
+          "the reconnect notice fits the IPC response contract");
+  }
   const auto response = codec.EncodeSuccessEnvelope(&protection);
   Check(fuzevpn_ipc::ValidateResponseEnvelope(response->data(), response->size()),
         "valid bounded status map response accepted");

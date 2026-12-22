@@ -9,6 +9,7 @@ import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/secure_store.dart';
 import 'package:fuzevpn_windows/core/split_tunnel.dart';
+import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/l10n/generated_catalogs.dart';
@@ -24,6 +25,10 @@ const _failedDisconnectMessage =
     'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.';
 const _invalidCredentialsMessage =
     'La connexion au compte a échoué. Vérifiez votre adresse e-mail et votre mot de passe.';
+const _noCompatibleLocationMessage =
+    'Aucun emplacement compatible n’est disponible pour ce protocole.';
+const _locationsUnavailableMessage =
+    'La liste des emplacements ne peut pas être chargée pour le moment.';
 
 class _StartupWireGuard extends fixture.ProbeWireGuard {
   bool statusUnavailable = false;
@@ -106,6 +111,7 @@ class _StartupApi extends fixture.ProbeApi {
   int locationsCalls = 0;
   int loginCalls = 0;
   bool failLocations = false;
+  Completer<void>? locationsGate;
   List<Location>? availableLocations;
   String? registeredLocation;
 
@@ -130,6 +136,7 @@ class _StartupApi extends fixture.ProbeApi {
   @override
   Future<List<Location>> locations() async {
     locationsCalls++;
+    await locationsGate?.future;
     if (failLocations) {
       throw const ApiException(
         statusCode: 503,
@@ -198,17 +205,98 @@ class _NoSessionStore extends _StartupStore {
   Future<String?> token() async => null;
 }
 
+/// A new installation: no session, no device and, unless [chosen], no server.
+class _FirstRunStore extends _StartupStore {
+  String? savedToken;
+  String? deviceId;
+  String? chosen;
+
+  @override
+  Future<String?> token() async => savedToken;
+  @override
+  Future<void> saveToken(String value) async => savedToken = value;
+  @override
+  Future<void> clearToken() async => savedToken = null;
+  @override
+  Future<String?> selectedLocation() async => chosen;
+  @override
+  Future<String?> currentDeviceId() async => deviceId;
+  @override
+  Future<void> saveCurrentDeviceId(String value) async => deviceId = value;
+}
+
+class _FirstRunApi extends _StartupApi {
+  @override
+  Future<AuthSession> login({
+    required String email,
+    required String password,
+  }) async {
+    loginCalls++;
+    return const AuthSession(accessToken: 'audit-synthetic-token');
+  }
+
+  @override
+  Future<DeviceList> devices(String token) async => DeviceList(
+    limit: 2,
+    devices: [if (registeredLocation != null) fixture.device],
+  );
+}
+
+/// An account whose device list takes a moment to answer.
+class _DeviceListApi extends _FirstRunApi {
+  final requests = <String>[];
+  List<VpnDevice> listed = const [fixture.device];
+
+  @override
+  Future<DeviceList> devices(String token) async {
+    requests.add('list');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    requests.add('listed');
+    return DeviceList(limit: 2, devices: listed);
+  }
+
+  @override
+  Future<DeviceConfiguration> registerDevice({
+    required String token,
+    required String name,
+    required String publicKey,
+    required String locationId,
+    List<IpFamily>? ipFamilies,
+  }) {
+    requests.add('enroll');
+    return super.registerDevice(
+      token: token,
+      name: name,
+      publicKey: publicKey,
+      locationId: locationId,
+      ipFamilies: ipFamilies,
+    );
+  }
+}
+
+/// Profiles are prepared in advance only next to the stealth engine.
+class _PreparingWireGuard extends _FirstRunWireGuard {
+  @override
+  Future<String?> stealthEngineVersion() async => '1.0.0';
+}
+
+class _FirstRunWireGuard extends _StartupWireGuard {
+  @override
+  Future<void> prepareIdentityForAccount(String accountId) async {}
+}
+
 AppController _makeController({
   required _StartupApi api,
   _StartupStore? store,
   _StartupWireGuard? wireguard,
   _StartupOpenVpn? openVpn,
+  fixture.ProbeWindow? window,
 }) => AppController(
   api: api,
   store: store ?? _StartupStore(),
   wireguard: wireguard ?? _StartupWireGuard(),
   openVpn: openVpn ?? _StartupOpenVpn(),
-  window: fixture.ProbeWindow(),
+  window: window ?? fixture.ProbeWindow(),
   updates: _NoUpdates(),
 );
 
@@ -352,6 +440,303 @@ void main() {
       (fixture.source.id, fixture.source.id),
       reason: 'Retrying the catalogue must keep the saved server.',
     );
+  });
+
+  group('after a launch that could not load the locations', () {
+    const event = WindowsConnectivityEvent.networkAvailable;
+    late _FirstRunApi api;
+    late _FirstRunStore store;
+    late _FirstRunWireGuard wg;
+    late fixture.ProbeWindow window;
+
+    setUp(() {
+      api = _FirstRunApi()..offline = true;
+      store = _FirstRunStore();
+      wg = _FirstRunWireGuard();
+      window = fixture.ProbeWindow();
+    });
+
+    // A widget test disposes it itself, before its timers are checked.
+    Future<AppController> launch({bool disposeLater = true}) async {
+      final app = _makeController(
+        api: api,
+        store: store,
+        wireguard: wg,
+        window: window,
+      );
+      if (disposeLater) addTearDown(app.dispose);
+      await app.initialize();
+      expect(app.isInitialized, isTrue);
+      expect(app.locations, isEmpty);
+      return app;
+    }
+
+    // The account and the service answer again; only the list is missing.
+    Future<AppController> launchSignedIn({bool disposeLater = true}) {
+      store
+        ..savedToken = 'audit-synthetic-token'
+        ..chosen = fixture.source.id;
+      api
+        ..offline = false
+        ..failLocations = true;
+      return launch(disposeLater: disposeLater);
+    }
+
+    Future<bool> signIn(AppController app) =>
+        app.signIn(email: 'test@example.invalid', password: 'synthetic');
+
+    for (final chosen in [null, fixture.source.id]) {
+      test('a sign-in loads them, chosen server: $chosen', () async {
+        store.chosen = chosen;
+        final app = await launch();
+        api.offline = false;
+        expect(await signIn(app), isTrue);
+        expect(api.locationsCalls, 2);
+        expect(app.locations, hasLength(2));
+        expect(app.selectedLocation?.id, chosen ?? fixture.target.id);
+        await app.quickConnect();
+        expect(app.vpnStatus, VpnStatus.connected);
+        expect(app.errorMessage, isNull);
+        expect(api.registeredLocation, chosen ?? fixture.target.id);
+        expect(api.locationsCalls, 2);
+      });
+    }
+
+    test('a sign-in succeeds even if they still cannot be loaded', () async {
+      final app = await launch();
+      api
+        ..offline = false
+        ..failLocations = true;
+      expect(await signIn(app), isTrue);
+      expect(app.profile, isNotNull);
+      expect(app.errorMessage, isNull);
+      expect(api.locationsCalls, 2);
+      expect(app.locations, isEmpty);
+    });
+
+    for (final (name, devices, requests) in [
+      ('a full account', 2, ['list', 'listed']),
+      ('an account with a free slot', 1, ['list', 'listed', 'enroll']),
+    ]) {
+      test('a second sign-in to $name reads its devices before it enrolls '
+          'this PC', () async {
+        final catalogue = _DeviceListApi()..failLocations = true;
+        store.savedToken = 'audit-synthetic-token';
+        final app = _makeController(
+          api: catalogue,
+          store: store,
+          wireguard: _PreparingWireGuard(),
+          window: window,
+        );
+        addTearDown(app.dispose);
+        await app.initialize();
+        expect(app.profile, isNotNull);
+        expect(app.locations, isEmpty);
+        await app.signOut();
+        catalogue
+          ..failLocations = false
+          ..requests.clear()
+          ..listed = [
+            for (var index = 0; index < devices; index++)
+              VpnDevice(
+                deviceId: 'other-$index',
+                name: 'Other $index',
+                location: fixture.source,
+                createdAt: null,
+              ),
+          ];
+        expect(await signIn(app), isTrue);
+        expect(app.devices, hasLength(devices));
+        await pumpEventQueue();
+        expect(app.locations, hasLength(2));
+        expect(catalogue.requests, requests);
+      });
+    }
+
+    test('a sign-in abandons them when the session changes', () async {
+      final app = await launch();
+      api
+        ..offline = false
+        ..locationsGate = Completer<void>();
+      final signedIn = signIn(app);
+      await pumpEventQueue();
+      expect(api.locationsCalls, 2);
+      await app.signOut();
+      api.locationsGate!.complete();
+      expect(await signedIn, isFalse);
+      expect(app.profile, isNull);
+      expect(app.locations, isEmpty);
+    });
+
+    test('the network return loads them once without a session', () async {
+      final app = await launch();
+      api
+        ..offline = false
+        ..locationsGate = Completer<void>();
+      await window.listener!(event);
+      await window.listener!(event);
+      await pumpEventQueue();
+      await window.listener!(event);
+      await pumpEventQueue();
+      expect(api.locationsCalls, 2);
+      api.locationsGate!.complete();
+      await pumpEventQueue();
+      expect(app.locations, hasLength(2));
+      expect(app.apiReachable, isTrue);
+      // Loaded: later events have nothing to request.
+      await window.listener!(event);
+      await pumpEventQueue();
+      expect(api.locationsCalls, 2);
+    });
+
+    test('a session recovered on the network return loads them once', () async {
+      store.savedToken = 'audit-synthetic-token';
+      final app = await launch();
+      expect(app.savedSessionVerificationPending, isTrue);
+      api
+        ..offline = false
+        ..failLocations = true;
+      await window.listener!(event);
+      await pumpEventQueue();
+      expect(app.profile, isNotNull);
+      expect(api.locationsCalls, 2);
+    });
+
+    test('quick connect loads them and keeps the chosen server', () async {
+      final app = await launchSignedIn();
+      api.failLocations = false;
+      await app.quickConnect();
+      expect(api.locationsCalls, 2);
+      expect(app.vpnStatus, VpnStatus.connected);
+      expect(app.errorMessage, isNull);
+      expect(api.registeredLocation, fixture.source.id);
+    });
+
+    test('quick connect says that they cannot be loaded', () async {
+      final app = await launchSignedIn();
+      await app.quickConnect();
+      expect(api.locationsCalls, 2);
+      expect(app.vpnStatus, VpnStatus.error);
+      expect(app.errorMessage, _locationsUnavailableMessage);
+      expect(wg.prepareCalls, 0);
+    });
+
+    test('a quick connect cancelled while they load stays stopped', () async {
+      final app = await launchSignedIn();
+      api
+        ..failLocations = false
+        ..locationsGate = Completer<void>();
+      final connecting = app.quickConnect();
+      await pumpEventQueue();
+      expect(api.locationsCalls, 2);
+      final stopping = app.disconnectVpn();
+      api.locationsGate!.complete();
+      await connecting;
+      await stopping;
+      expect(app.vpnStatus, VpnStatus.disconnected);
+      expect(app.errorMessage, isNull);
+      expect(wg.connectCalls, 0);
+      expect(api.registeredLocation, isNull);
+    });
+
+    test('the network return requests none while a connection runs', () async {
+      // With no kill switch, the running command alone holds the request.
+      final app = await launchSignedIn()
+        ..killSwitchEnabled = false;
+      api.failLocations = false;
+      await app.refreshLocations();
+      api.failLocations = true;
+      await app.refreshLocations();
+      expect(app.apiReachable, isFalse);
+      expect(api.locationsCalls, 3);
+      wg.connectGate = Completer<void>();
+      final connecting = app.quickConnect();
+      await pumpEventQueue();
+      expect(wg.connectCalls, 1);
+      await window.listener!(event);
+      await pumpEventQueue();
+      expect(api.locationsCalls, 3);
+      wg.connectGate!.complete();
+      await connecting;
+    });
+
+    testWidgets('quick connect does not wait for them without end', (
+      tester,
+    ) async {
+      final app = await launchSignedIn(disposeLater: false);
+      api.locationsGate = Completer<void>();
+      unawaited(app.quickConnect());
+      await tester.pump(const Duration(seconds: 9));
+      expect(app.vpnStatus, VpnStatus.preparing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(app.vpnStatus, VpnStatus.error);
+      expect(app.errorMessage, _locationsUnavailableMessage);
+      app.dispose();
+    });
+  });
+
+  for (final state in [
+    'a retained kill switch',
+    'an unverified native state',
+    'an unconfirmed disconnect',
+  ]) {
+    test('the network return requests no location behind $state', () async {
+      final api = _StartupApi();
+      final window = fixture.ProbeWindow();
+      final unverified = state == 'an unverified native state';
+      final wg = _StartupWireGuard()
+        ..protectionActive = !unverified
+        ..statusUnavailable = unverified;
+      final app = _makeController(
+        api: api,
+        store: _NoSessionStore(),
+        wireguard: wg,
+        window: window,
+      );
+      addTearDown(app.dispose);
+      await app.initialize();
+      expect(app.apiReachable, isFalse);
+      expect(app.runtimeVerificationPending, unverified);
+      if (state == 'an unconfirmed disconnect') {
+        wg
+          ..failDisconnect = true
+          ..protectionActive = false
+          ..protectionUnavailable = true;
+        await app.disconnectVpn();
+        expect(app.vpnStatus, VpnStatus.error);
+      } else if (!unverified) {
+        expect(app.vpnStatus, VpnStatus.blocked);
+      }
+      await window.listener!(WindowsConnectivityEvent.networkAvailable);
+      await pumpEventQueue();
+      expect(api.locationsCalls, 0);
+    });
+  }
+
+  test('quick connect keeps its message when no loaded location is '
+      'compatible', () async {
+    final api = _FirstRunApi()
+      ..availableLocations = const [
+        Location(
+          id: 'target',
+          city: 'Target',
+          countryCode: 'DE',
+          displayName: 'Target',
+          supportedProtocols: {VpnProtocol.openVpn},
+        ),
+      ];
+    final app = _makeController(
+      api: api,
+      store: _FirstRunStore()..savedToken = 'audit-synthetic-token',
+    );
+    addTearDown(app.dispose);
+    await app.initialize();
+    expect(app.locations, hasLength(1));
+    await app.quickConnect();
+    expect(app.vpnStatus, VpnStatus.error);
+    expect(app.errorMessage, _noCompatibleLocationMessage);
+    expect(api.locationsCalls, 1);
   });
 
   for (final protocol in ['wireguard', 'openvpn']) {

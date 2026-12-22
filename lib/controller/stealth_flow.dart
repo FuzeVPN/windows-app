@@ -13,6 +13,7 @@ class _StealthState {
   String? missingWireGuard;
   String? unavailableLocation;
   DateTime? retryAfter;
+  DateTime? nextAutomaticRefresh;
   StealthCache? cache;
   Timer? timer;
   Future<void> writes = Future.value();
@@ -169,6 +170,7 @@ extension StealthFlow on AppController {
   void _forgetStealthActivation() {
     _stealth.timer?.cancel();
     _stealth.unavailableLocation = null;
+    _stealth.nextAutomaticRefresh = null;
     if (_stealth.cache != null) {
       unawaited(_safe<void>(_storeStealthActivation(null)));
     }
@@ -374,6 +376,12 @@ extension StealthFlow on AppController {
       suppressEarlyRefresh: unchanged,
     );
     _stealth.unavailableLocation = null;
+    // A successful reply may itself be overdue. Keep a floor across
+    // rescheduling (including the end of the connection attempt).
+    final received = _now();
+    _stealth.nextAutomaticRefresh = grant.refreshAfter.isAfter(received)
+        ? null
+        : received.add(const Duration(minutes: 5));
     await _safe<void>(_storeStealthActivation(replacement));
     if (!_currentActivation(replacement)) return null;
     _scheduleStealthRefresh();
@@ -393,9 +401,14 @@ extension StealthFlow on AppController {
         vpnStatus == VpnStatus.connected &&
         _stealth.unavailableLocation != cache.location.id) {
       at = grant.refreshAfter;
-      final backoff = _stealth.retryAfter;
-      if (backoff != null && backoff.isAfter(at)) at = backoff;
-      if (retry && !at.isAfter(now)) at = now.add(const Duration(minutes: 5));
+      for (final floor in [_stealth.retryAfter, _stealth.nextAutomaticRefresh]) {
+        if (floor != null && floor.isAfter(at)) at = floor;
+      }
+      if (retry && !at.isAfter(now)) {
+        at = now.add(const Duration(minutes: 5));
+        _stealth.nextAutomaticRefresh = at;
+      }
+      if (at.isAfter(grant.validUntil)) at = grant.validUntil;
     }
     _stealth.timer = Timer(at.difference(now), () async {
       if (!_currentActivation(cache)) return;
@@ -407,7 +420,12 @@ extension StealthFlow on AppController {
         return;
       }
       try {
-        if (isConnectionBusy || _now().isBefore(grant.refreshAfter)) return;
+        final current = _now();
+        if (isConnectionBusy ||
+            !current.isBefore(grant.validUntil) ||
+            current.isBefore(grant.refreshAfter)) {
+          return;
+        }
         final token = await _accessToken();
         if (token != null &&
             !isConnectionBusy &&
@@ -456,7 +474,10 @@ extension StealthFlow on AppController {
       if (!_acceptConnectionOperation(operationId)) return false;
       if (_markNativeConnected(VpnProtocol.stealth, operationId: operationId)) {
         realDeviceLocation = cache.location;
-        _noteUnroutedSplitTunnelRanges(_wireguard.unroutedSplitTunnelRanges);
+        _noteUnroutedSplitTunnelRanges(
+          _wireguard.unroutedSplitTunnelRanges,
+          appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
+        );
       }
       return true;
     }

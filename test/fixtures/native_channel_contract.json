@@ -350,19 +350,31 @@
         "getDeviceName",
         "isLaunchAtStartupEnabled",
         "physicalNetworkId",
+        "pickSplitTunnelApplication",
         "quit",
         "releaseRuntimeAsAdministrator",
         "setLaunchAtStartup",
         "setTrayAvailable",
         "show",
-        "showNotification"
+        "showNotification",
+        "splitTunnelAppsAvailability"
       ],
       "nativeToDart": ["closeRequested", "networkAvailable", "sessionEnding", "systemResumed"],
       "errorSourceGroups": [],
-      "errorCodes": ["invalid_argument", "startup_update_failed", "window_unavailable"],
+      "errorCodes": [
+        "invalid_argument",
+        "split_tunnel_app_forbidden",
+        "split_tunnel_app_invalid",
+        "split_tunnel_app_picker_failed",
+        "startup_update_failed",
+        "window_unavailable"
+      ],
       "dartErrorHandlers": [],
       "genericErrorCodes": {
         "invalid_argument": "window_bridge.dart catches PlatformException per method; the startup preference shows its own failure",
+        "split_tunnel_app_forbidden": "the settings page catches the PlatformException of the picker and shows that this application cannot be excluded",
+        "split_tunnel_app_invalid": "the settings page catches the PlatformException of the picker and shows that this application cannot be excluded",
+        "split_tunnel_app_picker_failed": "the settings page catches the PlatformException of the picker and shows that this application cannot be excluded",
         "startup_update_failed": "the Windows startup preference could not be saved; the settings page keeps the previous value and shows its generic failure",
         "window_unavailable": "window_bridge.dart catches PlatformException: the tray stays usable"
       }

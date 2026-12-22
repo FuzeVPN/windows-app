@@ -8,6 +8,7 @@
 #include <tlhelp32.h>
 #include <array>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <cwchar>
 #include "l10n/generated/installer_catalogs.h"
@@ -22,10 +23,14 @@
 #include "desktop_preference.h"
 #include "protected_data_directories.h"
 #include "openvpn_dco_package.h"
+#include "split_tunnel_driver_package.h"
 
 namespace {
 namespace localization = fuzevpn::installer::l10n;
 namespace driver_restart = fuzevpn::installer::restart;
+static_assert(std::wstring_view(driver_restart::kSplitTunnel) ==
+                  std::wstring_view(fuzevpn::split_tunnel_package::kRestartPendingKey),
+              "the installer reports the split tunnel driver's own restart marker");
 using Message = localization::Message;
 std::wstring Property(MSIHANDLE install, const wchar_t* name) {
   DWORD length = 0;
@@ -495,6 +500,8 @@ extern "C" __declspec(dllexport) UINT __stdcall UpgradeDcoDriver(MSIHANDLE insta
 // - ovpn-dco adapters FuzeVPN registered (and unmarked legacy ones when no
 //   other OpenVPN product is installed) and unused ovpn-dco driver packages,
 //   through the shared routine of windows/runner/openvpn_dco_package.h;
+// - FuzeVPN's split tunnel driver service (FuzeVPNSplitTunnel), reset and
+//   unloaded first (windows/runner/split_tunnel_driver_package.h);
 // - the protected machine data roots and the portable-engine cache, only when
 //   they are trusted FuzeVPN directories that nothing holds open. Untrusted
 //   objects at those names and user folders (portable copies and the
@@ -502,16 +509,36 @@ extern "C" __declspec(dllexport) UINT __stdcall UpgradeDcoDriver(MSIHANDLE insta
 extern "C" __declspec(dllexport) UINT __stdcall RemoveMachineData(MSIHANDLE install) {
   namespace data = fuzevpn::installer::data;
   try {
-    std::wstring dco_error;
-    bool restart = false;
-    const bool dco_removed = fuzevpn::dco::RemoveForUninstall(&dco_error, &restart);
-    // The error text is logged even on success: openvpn_dco_kept_for_other_product
-    // means adapters or packages were deliberately kept for another OpenVPN product.
-    Info(install, std::wstring(L"ovpn-dco cleanup: ") + (dco_removed ? L"complete" : L"incomplete") +
-        (dco_error.empty() ? std::wstring() : L" (" + dco_error + L")") +
-        (restart ? L"; Windows restart required to finish" : L""));
-    if (restart && !RecordRestart(driver_restart::kInstaller))
-      Info(install, L"ovpn-dco cleanup: the pending restart could not be recorded");
+    // Each driver cleanup is attempted even when the other one throws.
+    try {
+      std::wstring dco_error;
+      bool restart = false;
+      const bool dco_removed = fuzevpn::dco::RemoveForUninstall(&dco_error, &restart);
+      // The error text is logged even on success: openvpn_dco_kept_for_other_product
+      // means adapters or packages were deliberately kept for another OpenVPN product.
+      Info(install, std::wstring(L"ovpn-dco cleanup: ") + (dco_removed ? L"complete" : L"incomplete") +
+          (dco_error.empty() ? std::wstring() : L" (" + dco_error + L")") +
+          (restart ? L"; Windows restart required to finish" : L""));
+      if (restart && !RecordRestart(driver_restart::kInstaller))
+        Info(install, L"ovpn-dco cleanup: the pending restart could not be recorded");
+    } catch (...) {
+      Info(install, L"ovpn-dco cleanup interrupted");
+    }
+    // The split tunnel driver: FuzeVPN's own kernel service only, never a
+    // driver another product registered. A driver that cannot be reset stays
+    // loaded until Windows restarts; its service is then deleted at restart.
+    try {
+      std::wstring split_error;
+      bool split_restart = false;
+      const bool split_removed = fuzevpn::split_tunnel_package::RemoveForUninstall(&split_error, &split_restart);
+      Info(install, std::wstring(L"split tunnel driver cleanup: ") + (split_removed ? L"complete" : L"incomplete") +
+          (split_error.empty() ? std::wstring() : L" (" + split_error + L")") +
+          (split_restart ? L"; Windows restart required to finish" : L""));
+      if (split_restart && !RecordRestart(driver_restart::kInstaller))
+        Info(install, L"split tunnel driver cleanup: the pending restart could not be recorded");
+    } catch (...) {
+      Info(install, L"split tunnel driver cleanup interrupted");
+    }
     data::ScopedBackupPrivileges privileges;
     struct Root { REFKNOWNFOLDERID folder; const wchar_t* name; };
     const Root roots[] = {{FOLDERID_ProgramData, data::kMachineDataDirectories[0]},
@@ -566,9 +593,9 @@ extern "C" __declspec(dllexport) UINT __stdcall ReportDriverRestart(MSIHANDLE in
     const auto result = driver_restart::ReportPending(install, RestartStatus, MsiSetMode,
         [](const wchar_t* name) { RegDeleteKeyExW(HKEY_LOCAL_MACHINE, name, KEY_WOW64_64KEY, 0); });
     if (result == driver_restart::Report::failed)
-      Info(install, L"ovpn-dco: the pending restart could not be reported");
+      Info(install, L"drivers: the pending restart could not be reported");
     if (result == driver_restart::Report::reported)
-      Info(install, L"ovpn-dco: a Windows restart is required to finish");
+      Info(install, L"drivers: a Windows restart is required to finish");
   } catch (...) {}
   return ERROR_SUCCESS;
 }

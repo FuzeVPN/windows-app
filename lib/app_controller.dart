@@ -794,6 +794,9 @@ class AppController extends ChangeNotifier {
   set revokingDeviceId(String? value) =>
       _deviceRegistry.revokingDeviceId = value;
   String? errorMessage;
+  String? _splitTunnelNotice;
+  String? get splitTunnelNotice =>
+      vpnStatus == VpnStatus.connected ? _splitTunnelNotice : null;
   String? get deviceErrorMessage => _deviceRegistry.errorMessage;
   set deviceErrorMessage(String? value) => _deviceRegistry.errorMessage = value;
   DeviceEnrollmentIssue? deviceEnrollmentIssue;
@@ -1189,6 +1192,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _initialize() async {
+    // Asked before any VPN command: Windows may end the session during
+    // startup. Not awaited: a lost reply never holds startup.
+    unawaited(updates.ensureInstallationMode());
     await _preferences.load();
     _startupAutoConnectRequested = autoConnectOnLaunch;
     _traceControllerPhase('startup', 'native_preferences', 'begin');
@@ -1819,6 +1825,17 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Loads the catalogue an earlier failure left missing, once [allowed]
+  /// after the saved location is read. A request slower than this wait still
+  /// fills the list when it ends.
+  Future<void> _reloadMissingLocations(bool Function() allowed) async {
+    if (apiReachable && locations.isNotEmpty) return;
+    final saved = await _safe(_store.selectedLocation());
+    if (!allowed()) return;
+    await refreshLocations(saved)
+        .timeout(const Duration(seconds: 10), onTimeout: () {});
+  }
+
   DeviceEnrollmentIssue? _locationCapacityIssue(ApiException error) => switch ((
     error.statusCode,
     error.errorCode,
@@ -2426,6 +2443,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       stage = 'startup_state_commit';
+      _restoreSplitAppsNotice(activeProtocol);
       if (_runtimeVerificationPending) errorMessage = null;
       _clearRuntimeVerification();
       // Passive verification cannot resolve duplicate tunnels by stopping one.
@@ -2746,6 +2764,34 @@ class AppController extends ChangeNotifier {
           _transitionConnection(null, VpnStatus.connected);
           errorMessage = null;
           notifyListeners();
+        }
+        if (splitTunnel.effectiveMode == 'exclude' &&
+            splitTunnel.excludedApps.isNotEmpty &&
+            protocol != VpnProtocol.amneziaWg) {
+          final status = await _readNativeState<NetworkProtectionStatus>(
+            protocol.nativeOwner == VpnProtocol.wireGuard
+                ? _wireguard.networkProtectionStatus()
+                : _openVpn.networkProtectionStatus(),
+          );
+          if (!_isCurrentConnectionGeneration(generation) ||
+              isConnectionBusy ||
+              activeProtocol != protocol ||
+              vpnStatus != VpnStatus.connected ||
+              status?.ownedByAnotherUser == true) {
+            return;
+          }
+          // An older broker has no app state. Keep its original notice.
+          final state = status?.phase == 'tunnel'
+              ? status?.splitAppsState
+              : SplitAppsState.unknown;
+          if (state == null) return;
+          final notice = state == SplitAppsState.applied
+              ? null
+              : splitTunnelAppsUnavailableMessage;
+          if (_splitTunnelNotice != notice) {
+            _splitTunnelNotice = notice;
+            notifyListeners();
+          }
         }
         return;
       }
@@ -3184,6 +3230,16 @@ class AppController extends ChangeNotifier {
   Future<void> setAutomaticReconnect(bool value) =>
       _persistSecuritySettingsChange(automaticReconnect: value);
 
+  /// Whether applications can be excluded from the tunnel on this computer.
+  Future<SplitTunnelAppsAvailability> splitTunnelAppsAvailability() =>
+      _window.splitTunnelAppsAvailability();
+
+  /// Opens the Windows file picker for an executable to exclude; null when
+  /// cancelled. Throws a PlatformException for a file that cannot be
+  /// excluded.
+  Future<String?> pickSplitTunnelApplication({required String title}) =>
+      _window.pickSplitTunnelApplication(title: title);
+
   /// Saves the split-tunnel preferences, only while disconnected like the
   /// other network protections. They take effect at the next connection.
   Future<void> setSplitTunnel(SplitTunnelSettings value) {
@@ -3272,9 +3328,32 @@ class AppController extends ChangeNotifier {
       // session is confirmed (see [_resumeDeferredStartupAutoConnect]).
       _deferredStartupAutoConnect = true;
     }
+    final catalogueRequests = _locationsRefreshEpoch;
     // After an explicit stop the saved session is still validated, but the
     // launch connection it could start is not.
     await _recoverSavedSession(allowAutoConnect: !_userStoppedVpn);
+    // A recovered session has just requested the catalogue itself. Nothing
+    // is sent into a retained or unknown protection.
+    if (event == WindowsConnectivityEvent.networkAvailable &&
+        catalogueRequests == _locationsRefreshEpoch) {
+      unawaited(
+        _reloadMissingLocations(
+          () =>
+              !_disposed &&
+              isInitialized &&
+              !isLoadingLocations &&
+              !_session.recoveryInProgress &&
+              !_session.signInInProgress &&
+              !_session.isSigningOut &&
+              !isConnectionBusy &&
+              !_runtimeVerificationPending &&
+              !_disconnectUnconfirmed &&
+              (!requiresExplicitDisconnect ||
+                  vpnStatus == VpnStatus.connected) &&
+              !runtimeOwnedByAnotherUser,
+        ),
+      );
+    }
     if (!isConnectionBusy &&
         isInitialized &&
         profile != null &&
@@ -3437,11 +3516,24 @@ class AppController extends ChangeNotifier {
             : await _openVpn.reconnect();
         if (!_acceptConnectionOperation(operationId)) return;
         if (restored) {
-          _markNativeConnected(
+          if (!_markNativeConnected(
             protocol,
             operationId: operationId,
             cached: true,
-          );
+          )) {
+            return;
+          }
+          if (protocol == VpnProtocol.openVpn) {
+            _noteUnroutedSplitTunnelRanges(
+              _openVpn.unroutedSplitTunnelRanges,
+              appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
+            );
+          } else if (protocol.usesWireGuardActivation) {
+            _noteUnroutedSplitTunnelRanges(
+              _wireguard.unroutedSplitTunnelRanges,
+              appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
+            );
+          }
         } else {
           final protectionNow = await _networkProtectionOwner();
           if (!_acceptConnectionOperation(operationId)) return;
@@ -4033,6 +4125,21 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    Location? compatibleLocation() => preferredLocation(
+      protocolPreference == VpnProtocolPreference.stealth
+          ? _stealthLocations
+          : locations,
+    );
+    // An offline resume always has its location selected: it never waits.
+    if (selectedLocation == null &&
+        !_locationSelectionUnavailable &&
+        compatibleLocation() == null) {
+      await _reloadMissingLocations(
+        () => _acceptConnectionOperation(operationId),
+      );
+      if (!_acceptConnectionOperation(operationId)) return;
+      _connectionTargetLocation = selectedLocation;
+    }
     if (selectedLocation != null &&
         preferredLocation([selectedLocation!]) == null) {
       _transitionConnection(operationId, VpnStatus.error);
@@ -4049,15 +4156,13 @@ class AppController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      final fallback = preferredLocation(
-        protocolPreference == VpnProtocolPreference.stealth
-            ? _stealthLocations
-            : locations,
-      );
+      final fallback = compatibleLocation();
       if (fallback == null) {
         _transitionConnection(operationId, VpnStatus.error);
         errorMessage =
-            'Aucun emplacement compatible n’est disponible pour ce protocole.';
+            locations.isEmpty && (isLoadingLocations || !apiReachable)
+            ? 'La liste des emplacements ne peut pas être chargée pour le moment.'
+            : 'Aucun emplacement compatible n’est disponible pour ce protocole.';
         notifyListeners();
         return;
       }
@@ -4947,7 +5052,10 @@ class AppController extends ChangeNotifier {
         VpnProtocol.wireGuard,
         operationId: operationId,
       )) {
-        _noteUnroutedSplitTunnelRanges(_wireguard.unroutedSplitTunnelRanges);
+        _noteUnroutedSplitTunnelRanges(
+          _wireguard.unroutedSplitTunnelRanges,
+          appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
+        );
       }
       await DiagnosticLog.record(
         area: 'wireguard',
@@ -5448,7 +5556,10 @@ class AppController extends ChangeNotifier {
       // Do not turn that confirmation into a false GUI error with an immediate
       // second IPC query while the broker is rotating its pipe instance.
       if (_markNativeConnected(VpnProtocol.openVpn, operationId: operationId)) {
-        _noteUnroutedSplitTunnelRanges(_openVpn.unroutedSplitTunnelRanges);
+        _noteUnroutedSplitTunnelRanges(
+          _openVpn.unroutedSplitTunnelRanges,
+          appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
+        );
       }
       // A renewed certificate connected: its pending key is the active one.
       // A tunnel started with the current certificate after a failed renewal
@@ -6118,7 +6229,10 @@ class AppController extends ChangeNotifier {
       await _openVpn.importAndConnect(activation);
       if (!_acceptConnectionOperation(operationId)) return;
       if (_markNativeConnected(VpnProtocol.openVpn, operationId: operationId)) {
-        _noteUnroutedSplitTunnelRanges(_openVpn.unroutedSplitTunnelRanges);
+        _noteUnroutedSplitTunnelRanges(
+          _openVpn.unroutedSplitTunnelRanges,
+          appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
+        );
       }
       await _forgetOpenVpnRenewalRequest();
     } on ApiException catch (error) {
@@ -6318,6 +6432,7 @@ class AppController extends ChangeNotifier {
     _connectivityCycleRestarts = 0;
     connectedAt = _now();
     _preferences.recordRecent(tunnelLocationId);
+    _splitTunnelNotice = null;
     errorMessage = null;
     deviceEnrollmentIssue = null;
     _ignoreConnectivityEvents(const Duration(seconds: 12));
@@ -6327,14 +6442,34 @@ class AppController extends ChangeNotifier {
   String _wireGuardPlatformErrorMessage(String code) =>
       wireGuardPlatformErrorMessage(code);
 
+  void _restoreSplitAppsNotice(VpnProtocol? protocol) {
+    final status = _nativeProtectionStates[protocol?.nativeOwner];
+    final state = status?.splitAppsState;
+    if (protocol == null) {
+      _splitTunnelNotice = null;
+    } else if (status?.ownedByAnotherUser == false && state != null) {
+      _splitTunnelNotice = state == SplitAppsState.applied
+          ? null
+          : splitTunnelAppsUnavailableMessage;
+    }
+  }
+
   static const _splitTunnelRangesUnroutedMessage =
       splitTunnelRangesUnroutedMessage;
 
   /// A connect succeeded but some included ranges have no route (M9): they
-  /// stay blocked outside the tunnel. Shown as a notice on the connection.
-  void _noteUnroutedSplitTunnelRanges(List<String> ranges) {
-    if (ranges.isEmpty || vpnStatus != VpnStatus.connected) return;
-    errorMessage = _splitTunnelRangesUnroutedMessage;
+  /// stay blocked outside the tunnel; or the excluded applications could not
+  /// be excluded, which matters more. Shown as a notice on the connection.
+  void _noteUnroutedSplitTunnelRanges(
+    List<String> ranges, {
+    bool appsUnavailable = false,
+  }) {
+    if (vpnStatus != VpnStatus.connected) return;
+    _splitTunnelNotice = appsUnavailable
+        ? splitTunnelAppsUnavailableMessage
+        : ranges.isNotEmpty
+        ? _splitTunnelRangesUnroutedMessage
+        : null;
   }
 
   String _openVpnPlatformErrorMessage(String code) =>
@@ -6346,6 +6481,7 @@ class AppController extends ChangeNotifier {
     }
     _clearRuntimeVerification();
     _runtimeInteractionStarted = false;
+    _splitTunnelNotice = null;
     activeProtocol = null;
     _retainedProtectionProtocol = null;
     // Nothing is retained: whether a runtime exists no longer matters, and
@@ -6738,6 +6874,7 @@ class AppController extends ChangeNotifier {
         : protectionOwner != null && _retainedProtectionBlocksTraffic
         ? VpnStatus.blocked
         : VpnStatus.error;
+    _restoreSplitAppsNotice(connected);
     if (connected == null) {
       tunnelLocationId = null;
       connectedAt = null;

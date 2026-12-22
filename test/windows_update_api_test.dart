@@ -10,6 +10,44 @@ import 'package:fuzevpn_windows/core/windows_update_models.dart';
 import 'windows_update_models_test.dart' show manifest;
 
 void main() {
+  test('AUDIT 304 without new cache directives retains no-cache', () async {
+    final server = await _Server.open();
+    addTearDown(server.close);
+    server.responses.addAll([
+      _Response(body: manifest(), etag: '"a"', cacheControl: 'no-cache'),
+      const _Response(status: 304, etag: '"a"'),
+      const _Response(status: 304, etag: '"a"'),
+    ]);
+    await server.api.latestWindowsUpdate();
+    await server.api.latestWindowsUpdate();
+    await server.api.latestWindowsUpdate();
+    expect(server.requests, hasLength(3));
+  });
+
+  test(
+    '304 can replace max-age and the next 304 reuses it with a new Age',
+    () async {
+      final server = await _Server.open();
+      addTearDown(server.close);
+      server.responses.addAll([
+        _Response(body: manifest(), etag: '"a"', cacheControl: 'no-cache'),
+        const _Response(status: 304, cacheControl: 'max-age=12'),
+        const _Response(status: 304, age: '10'),
+        const _Response(status: 304),
+      ]);
+      await server.api.latestWindowsUpdate();
+      await server.api.latestWindowsUpdate();
+      server.time = const Duration(seconds: 11);
+      await server.api.latestWindowsUpdate();
+      expect(server.requests, hasLength(2));
+      server.time = const Duration(seconds: 12);
+      await server.api.latestWindowsUpdate();
+      server.time = const Duration(seconds: 14);
+      await server.api.latestWindowsUpdate();
+      expect(server.requests, hasLength(4));
+    },
+  );
+
   for (final tags in [
     ('W/"publication"', '"publication"'),
     ('"publication"', 'W/"publication"'),

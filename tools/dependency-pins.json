@@ -30,6 +30,16 @@
     "source_archive": "third_party/openvpn-dco/2.8.15/source-2.8.15.zip",
     "source_hash": "0218267982427f0a557957b45c557470ce65532361220d1f008c26a17f1dfc8a"
   },
+  "mullvad_split_tunnel": {
+    "version": "1.3.1.0",
+    "directory": "third_party/mullvad-split-tunnel/1.3.1.0",
+    "commit": "81ada9f3ca1e0233f8cf41617d5aecc8c812089b",
+    "binaries_commit": "123905c561566a4da4610a1e04f2380fe55c5afa",
+    "payload_manifest": "third_party/mullvad-split-tunnel/1.3.1.0/payload-sha256.json",
+    "source_archive": "third_party/mullvad-split-tunnel/1.3.1.0/source-1.3.1.0.zip",
+    "source_hash": "61961c1661fc0c5bcab0cc5ff3135ea55049e86e32a5345b9dec7e2a780f9cfd",
+    "license": "MPL-2.0"
+  },
   "go": {
     "version": "1.27.4",
     "name": "go1.27.4.windows-amd64.zip",

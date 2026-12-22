@@ -43,6 +43,10 @@ void DriverRestarts() {
   Require(report() == Report::none, "no pending request after restart");
   write(kInstaller);
   Require(report() == Report::reported && keys.empty(), "full uninstall");
+  write(kSplitTunnel);
+  Require(report() == Report::reported && keys.size() == 1 && keys.contains(kSplitTunnel),
+          "a stuck split tunnel driver asks for a restart on install, repair and upgrade too");
+  keys.clear();
   recorded = RecordUpgrade(true, ERROR_FILE_NOT_FOUND, [&](const wchar_t* name) {
     return name != kRuntime && write(name);
   });

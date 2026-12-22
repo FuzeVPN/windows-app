@@ -35,7 +35,14 @@ bool OpenVpnCoreConnect(const OpenVpnActivationInput& activation);
 // false with cache_available=false means there is no matching local session.
 // A caller that omits ipv4_only resumes the cached network policy.
 bool OpenVpnCoreReconnect(bool* cache_available,
-                         std::optional<bool> ipv4_only = std::nullopt);
+                         std::optional<bool> ipv4_only = std::nullopt,
+                         std::vector<fuzevpn::IpPrefix>* unrouted = nullptr);
+
+inline std::vector<fuzevpn::IpPrefix> OpenVpnUnrouted(const OpenVpnActivationInput& input) {
+  std::vector<std::string> routes{"0.0.0.0/0"};
+  if (input.ipv6_enabled && !input.protection.ipv4_only) routes.emplace_back("::/0");
+  return fuzevpn::SplitTunnelUnroutedPrefixes(routes, input.protection.split);
+}
 // Returns only a bounded category. It never contains profile material, keys,
 // certificates, endpoints, or server-provided error text.
 std::string OpenVpnCoreFailureCode();

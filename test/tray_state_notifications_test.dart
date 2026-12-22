@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/tray_controller.dart';
 import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
@@ -67,7 +68,10 @@ class _TrayApp extends AppController {
   bool signingIn = false;
   bool stopping = false;
   bool resuming = false;
+  bool ownedByAnotherUser = false;
 
+  @override
+  bool get runtimeOwnedByAnotherUser => ownedByAnotherUser;
   @override
   bool get isConnectionCommandRunning => resuming;
   @override
@@ -84,10 +88,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late List<String> badges;
+  late List<String> tooltips;
   late List<List<Map<Object?, Object?>>> menus;
 
   void mockTray() {
     badges = [];
+    tooltips = [];
     menus = [];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -97,6 +103,9 @@ void main() {
       final arguments = call.arguments as Map<Object?, Object?>?;
       if (call.method == 'setIconBadge') {
         badges.add(arguments!['badge']! as String);
+      }
+      if (call.method == 'setToolTip') {
+        tooltips.add(arguments!['toolTip']! as String);
       }
       if (call.method == 'setContextMenu') {
         final menu = arguments!['menu']! as Map<Object?, Object?>;
@@ -159,6 +168,62 @@ void main() {
     await tester.pump();
     expect(badges, hasLength(6));
   });
+
+  final range = SplitTunnelRange.tryParse('198.51.100.0/24')!;
+  for (final (name, settings, status, message) in [
+    (
+      "another account's tunnel",
+      SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        mode: SplitTunnelMode.include,
+        includedRanges: [range],
+      ),
+      'VPN connecté',
+      otherSessionMessage,
+    ),
+    (
+      'inclusion',
+      SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        mode: SplitTunnelMode.include,
+        includedRanges: [range],
+      ),
+      'VPN : protection partielle',
+      'Seules les adresses de votre liste passent par le VPN.',
+    ),
+    (
+      'exclusion',
+      SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        excludedRanges: [range],
+      ),
+      'VPN : protégé',
+      'Votre connexion VPN est maintenant protégée.',
+    ),
+    (
+      'a full tunnel',
+      SplitTunnelSettings.disabled,
+      'VPN : protégé',
+      'Votre connexion VPN est maintenant protégée.',
+    ),
+  ]) {
+    testWidgets('the tray and the notification show the coverage of $name', (
+      tester,
+    ) async {
+      if (!Platform.isWindows) return;
+      final (app, window, _) = await start(tester);
+      app
+        ..splitTunnel = settings
+        ..ownedByAnotherUser = message == otherSessionMessage;
+      await show(tester, app, VpnStatus.connecting);
+      await show(tester, app, VpnStatus.connected);
+      expect(app.tunnelLocation, isNull);
+      expect(tooltips.last, 'FuzeVPN — $status');
+      expect(menus.last.map((item) => item['label']), contains(status));
+      expect(badges.last, 'protected');
+      expect(window.notifications, ['VPN connecté|$message']);
+    });
+  }
 
   testWidgets('a failed connection that keeps Internet blocked is notified', (
     tester,

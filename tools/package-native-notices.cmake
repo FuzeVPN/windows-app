@@ -16,6 +16,19 @@ if(DCO_PIN_ERROR OR NOT DCO_DIRECTORY STREQUAL "third_party/openvpn-dco/${DCO_VE
   message(FATAL_ERROR "tools/dependency-pins.json openvpn_dco directory does not match its version.")
 endif()
 set(DCO "${SOURCE_ROOT}/${DCO_DIRECTORY}")
+# The split tunnel driver follows its pin in the same file.
+string(JSON SPLIT_TUNNEL_VERSION ERROR_VARIABLE SPLIT_TUNNEL_PIN_ERROR
+  GET "${DEPENDENCY_PINS}" mullvad_split_tunnel version)
+if(SPLIT_TUNNEL_PIN_ERROR OR NOT SPLIT_TUNNEL_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "tools/dependency-pins.json has no valid mullvad_split_tunnel version.")
+endif()
+string(JSON SPLIT_TUNNEL_DIRECTORY ERROR_VARIABLE SPLIT_TUNNEL_PIN_ERROR
+  GET "${DEPENDENCY_PINS}" mullvad_split_tunnel directory)
+if(SPLIT_TUNNEL_PIN_ERROR OR
+   NOT SPLIT_TUNNEL_DIRECTORY STREQUAL "third_party/mullvad-split-tunnel/${SPLIT_TUNNEL_VERSION}")
+  message(FATAL_ERROR "tools/dependency-pins.json mullvad_split_tunnel directory does not match its version.")
+endif()
+set(SPLIT_TUNNEL "${SOURCE_ROOT}/${SPLIT_TUNNEL_DIRECTORY}")
 set(LICENSE_DIR "${BUNDLE_DIR}/licenses")
 file(MAKE_DIRECTORY "${LICENSE_DIR}")
 configure_file("${SOURCE_ROOT}/third_party/miniz/LICENSE"
@@ -40,6 +53,15 @@ configure_file("${WIREGUARD}/LICENSE-WireGuardWindows.txt"
   "${LICENSE_DIR}/WireGuardWindows-LICENSE.txt" COPYONLY)
 configure_file("${WIREGUARD}/wireguard-windows-1.1.1-source.zip"
   "${LICENSE_DIR}/wireguard-windows-1.1.1-source.zip" COPYONLY)
+# Beside the driver it covers, like the ovpn-dco notice.
+set(SPLIT_TUNNEL_BUNDLE "${BUNDLE_DIR}/split-tunnel")
+file(MAKE_DIRECTORY "${SPLIT_TUNNEL_BUNDLE}")
+configure_file("${SPLIT_TUNNEL}/NOTICE.md"
+  "${SPLIT_TUNNEL_BUNDLE}/NOTICE.md" COPYONLY)
+configure_file("${SPLIT_TUNNEL}/LICENSE-MPL.txt"
+  "${SPLIT_TUNNEL_BUNDLE}/LICENSE-MPL.txt" COPYONLY)
+configure_file("${SPLIT_TUNNEL}/source-${SPLIT_TUNNEL_VERSION}.zip"
+  "${SPLIT_TUNNEL_BUNDLE}/source-${SPLIT_TUNNEL_VERSION}.zip" COPYONLY)
 if(OPENVPN_ENABLED)
   # The runner passes the exact prefix selected for its target architecture.
   # Keep x64 as the fallback for standalone invocations of this helper.

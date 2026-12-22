@@ -2,6 +2,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'windows_idna.dart';
+
 /// Which traffic the listed ranges select.
 enum SplitTunnelMode {
   /// Everything uses the VPN except the listed ranges (and, optionally, the
@@ -224,7 +226,7 @@ class SplitTunnelDomain {
     String input, {
     void Function(String)? error,
   }) {
-    var text = input.trim().toLowerCase();
+    var text = input.trim();
     final scheme = text.indexOf('://');
     if (scheme >= 0) text = text.substring(scheme + 3);
     final end = text.indexOf(RegExp(r'[/?#]'));
@@ -237,9 +239,8 @@ class SplitTunnelDomain {
     if (text.endsWith('.')) text = text.substring(0, text.length - 1);
     final labels = <String>[];
     for (final label in text.split('.')) {
-      final ascii = label.runes.every((rune) => rune < 0x80)
-          ? label
-          : _punycodeEncode(label);
+      // Let UTS #46 handle Unicode case mapping, including expansions.
+      final ascii = WindowsIdna.canonical(label);
       if (ascii == null) {
         error?.call(invalidError);
         return null;
@@ -279,7 +280,7 @@ class SplitTunnelDomain {
   String get displayName => [
     for (final label in name.split('.'))
       if (label.startsWith('xn--'))
-        _punycodeDecode(label.substring(4)) ?? label
+        WindowsIdna.decode(label) ?? label
       else
         label,
   ].join('.');
@@ -295,116 +296,100 @@ class SplitTunnelDomain {
   int get hashCode => name.hashCode;
 }
 
-// Punycode (RFC 3492) for internationalized labels. Dart offers no Unicode
-// normalization, so a label is encoded as typed, lowercased.
-const _base = 36;
-const _tMin = 1;
-const _tMax = 26;
-const _skew = 38;
-const _damp = 700;
-const _initialBias = 72;
-const _initialN = 128;
-const _maximumCodePoint = 0x10ffff;
+/// An application excluded from the tunnel (exclusion mode only): the
+/// absolute path of its executable, as the Windows file picker returns it.
+/// The VPN service checks it again, resolves it, and has the split tunnel
+/// driver exempt every process started from it, and their children, from the
+/// tunnel and the kill switch.
+class SplitTunnelApp {
+  const SplitTunnelApp._(this.path);
 
-int _adapt(int delta, int points, bool first) {
-  var value = first ? delta ~/ _damp : delta ~/ 2;
-  value += value ~/ points;
-  var k = 0;
-  while (value > ((_base - _tMin) * _tMax) ~/ 2) {
-    value ~/= _base - _tMin;
-    k += _base;
-  }
-  return k + (_base - _tMin + 1) * value ~/ (value + _skew);
-}
+  final String path;
 
-int _threshold(int k, int bias) => k <= bias
-    ? _tMin
-    : k >= bias + _tMax
-    ? _tMax
-    : k - bias;
+  /// Matching the native boundary (windows/runner/split_tunnel_apps.h).
+  static const maximumCount = 16;
+  static const maximumLength = 1024;
 
-String? _punycodeEncode(String label) {
-  final points = label.runes.toList();
-  if (points.isEmpty || points.length > 63) return null;
-  final output = StringBuffer();
-  for (final point in points) {
-    if (point < 0x80) output.writeCharCode(point);
-  }
-  final basic = output.length;
-  if (basic > 0) output.write('-');
-  var handled = basic;
-  var n = _initialN;
-  var delta = 0;
-  var bias = _initialBias;
-  while (handled < points.length) {
-    var next = _maximumCodePoint + 1;
-    for (final point in points) {
-      if (point >= n && point < next) next = point;
+  /// Error keys are French catalogue keys; callers translate them.
+  static const invalidError = 'Cette application ne peut pas être exclue.';
+  static const duplicateError = 'Cette application figure déjà dans la liste.';
+  static const limitError = 'La liste est limitée à 16 applications.';
+
+  /// Executables whose exclusion would take Windows itself (its services,
+  /// sessions and shell, which every started program inherits), the
+  /// command-line shells and terminals (FuzeVPN can be started from them) or
+  /// FuzeVPN out of the tunnel. The service refuses them too
+  /// (split_tunnel_apps.h).
+  static const _forbidden = {
+    'svchost.exe',
+    'services.exe',
+    'lsass.exe',
+    'csrss.exe',
+    'wininit.exe',
+    'winlogon.exe',
+    'smss.exe',
+    'explorer.exe',
+    'cmd.exe',
+    'powershell.exe',
+    'powershell_ise.exe',
+    'pwsh.exe',
+    'windowsterminal.exe',
+    'wt.exe',
+    'openconsole.exe',
+    'conhost.exe',
+    'fuzevpn_windows.exe',
+    'fuzevpn-service.exe',
+    'fuzevpn-runtime.exe',
+    'fuzevpn-tunnel.exe',
+    'fuzevpn-amneziawg.exe',
+    'fuzevpn-update.exe',
+  };
+
+  /// The executable's file name, as shown in the list.
+  String get fileName => path.substring(path.lastIndexOf(r'\') + 1);
+
+  /// Null with [error] set to a catalogue key unless [input] is a local
+  /// absolute path ("C:\dir\app.exe") of an executable that may be excluded.
+  static SplitTunnelApp? tryParse(
+    String input, {
+    void Function(String)? error,
+  }) {
+    SplitTunnelApp? reject() {
+      error?.call(invalidError);
+      return null;
     }
-    delta += (next - n) * (handled + 1);
-    n = next;
-    for (final point in points) {
-      if (point < n) delta++;
-      if (point != n) continue;
-      var q = delta;
-      for (var k = _base; ; k += _base) {
-        final t = _threshold(k, bias);
-        if (q < t) break;
-        final digit = t + (q - t) % (_base - t);
-        output.writeCharCode(digit < 26 ? 0x61 + digit : 0x16 + digit);
-        q = (q - t) ~/ (_base - t);
+
+    final path = input;
+    if (path.length < 8 || path.length > maximumLength) return reject();
+    if (!RegExp(r'^[A-Za-z]:\\').hasMatch(path)) return reject();
+    final components = path.substring(3).split(r'\');
+    for (final component in components) {
+      if (component.isEmpty ||
+          component == '.' ||
+          component == '..' ||
+          component.endsWith('.') ||
+          component.endsWith(' ') ||
+          component.codeUnits.any((unit) => unit < 0x20) ||
+          RegExp(r'[/:*?"<>|]').hasMatch(component)) {
+        return reject();
       }
-      output.writeCharCode(q < 26 ? 0x61 + q : 0x16 + q);
-      bias = _adapt(delta, handled + 1, handled == basic);
-      delta = 0;
-      handled++;
     }
-    delta++;
-    n++;
+    final name = components.last.toLowerCase();
+    if (name.length <= 4 || !name.endsWith('.exe')) return reject();
+    if (_forbidden.contains(name)) return reject();
+    return SplitTunnelApp._(path);
   }
-  return 'xn--$output';
-}
 
-String? _punycodeDecode(String input) {
-  final output = <int>[];
-  final delimiter = input.lastIndexOf('-');
-  var position = 0;
-  if (delimiter > 0) {
-    for (final unit in input.substring(0, delimiter).codeUnits) {
-      if (unit >= 0x80) return null;
-      output.add(unit);
-    }
-    position = delimiter + 1;
-  }
-  var n = _initialN;
-  var i = 0;
-  var bias = _initialBias;
-  while (position < input.length) {
-    final previous = i;
-    var weight = 1;
-    for (var k = _base; ; k += _base) {
-      if (position >= input.length) return null;
-      final unit = input.codeUnitAt(position++);
-      final digit = unit >= 0x30 && unit <= 0x39
-          ? unit - 0x16
-          : unit >= 0x61 && unit <= 0x7a
-          ? unit - 0x61
-          : -1;
-      if (digit < 0) return null;
-      i += digit * weight;
-      final t = _threshold(k, bias);
-      if (digit < t) break;
-      weight *= _base - t;
-      if (i > 0x7fffffff || weight > 0x7fffffff) return null;
-    }
-    bias = _adapt(i - previous, output.length + 1, previous == 0);
-    n += i ~/ (output.length + 1);
-    if (n > _maximumCodePoint) return null;
-    i %= output.length + 1;
-    output.insert(i, n);
-    i++;
-  }
-  return String.fromCharCodes(output);
+  /// Windows compares file names without regard to case.
+  @override
+  bool operator ==(Object other) =>
+      other is SplitTunnelApp && other.path.toLowerCase() == path.toLowerCase();
+
+  @override
+  int get hashCode => path.toLowerCase().hashCode;
+
+  @override
+  String toString() => path;
 }
 
 /// User split-tunnel preferences. Disabled by default: nothing leaves the
@@ -418,6 +403,7 @@ class SplitTunnelSettings {
     required this.allowLocalNetwork,
     this.excludedDomains = const [],
     this.includedDomains = const [],
+    this.excludedApps = const [],
   });
 
   static const disabled = SplitTunnelSettings(
@@ -438,6 +424,10 @@ class SplitTunnelSettings {
   final List<SplitTunnelDomain> excludedDomains;
   final List<SplitTunnelDomain> includedDomains;
 
+  /// Applications that bypass the tunnel and the kill switch (exclusion
+  /// mode only; the inclusion mode has no application list).
+  final List<SplitTunnelApp> excludedApps;
+
   List<SplitTunnelRange> get ranges =>
       mode == SplitTunnelMode.exclude ? excludedRanges : includedRanges;
 
@@ -452,6 +442,7 @@ class SplitTunnelSettings {
       SplitTunnelMode.exclude =>
         excludedRanges.isNotEmpty ||
                 excludedDomains.isNotEmpty ||
+                excludedApps.isNotEmpty ||
                 allowLocalNetwork
             ? 'exclude'
             : 'off',
@@ -467,7 +458,8 @@ class SplitTunnelSettings {
   /// Arguments shared by both engines' prepare and connect calls. They must
   /// be identical for both calls: the native policy refuses to promote a
   /// prepared policy whose split settings differ. Empty when inactive, which
-  /// the native boundary reads as "off". Domains are sent only when listed.
+  /// the native boundary reads as "off". Domains and applications are sent
+  /// only when listed.
   Map<String, Object> get channelArguments {
     final active = effectiveMode;
     if (active == 'off') return const {};
@@ -477,6 +469,8 @@ class SplitTunnelSettings {
       if (domains.isNotEmpty)
         'splitTunnelDomains': [for (final domain in domains) domain.name],
       'splitTunnelLan': active == 'exclude' && allowLocalNetwork,
+      if (active == 'exclude' && excludedApps.isNotEmpty)
+        'splitTunnelApps': [for (final app in excludedApps) app.path],
     };
   }
 
@@ -488,6 +482,7 @@ class SplitTunnelSettings {
     bool? allowLocalNetwork,
     List<SplitTunnelDomain>? excludedDomains,
     List<SplitTunnelDomain>? includedDomains,
+    List<SplitTunnelApp>? excludedApps,
   }) => SplitTunnelSettings(
     enabled: enabled ?? this.enabled,
     mode: mode ?? this.mode,
@@ -496,6 +491,29 @@ class SplitTunnelSettings {
     allowLocalNetwork: allowLocalNetwork ?? this.allowLocalNetwork,
     excludedDomains: excludedDomains ?? this.excludedDomains,
     includedDomains: includedDomains ?? this.includedDomains,
+    excludedApps: excludedApps ?? this.excludedApps,
+  );
+
+  /// Returns the settings with [path] excluded, or null with [error] set.
+  SplitTunnelSettings? withAddedApp(
+    String path, {
+    required void Function(String) error,
+  }) {
+    final app = SplitTunnelApp.tryParse(path, error: error);
+    if (app == null) return null;
+    if (excludedApps.contains(app)) {
+      error(SplitTunnelApp.duplicateError);
+      return null;
+    }
+    if (excludedApps.length >= SplitTunnelApp.maximumCount) {
+      error(SplitTunnelApp.limitError);
+      return null;
+    }
+    return copyWith(excludedApps: List.unmodifiable([...excludedApps, app]));
+  }
+
+  SplitTunnelSettings withoutApp(SplitTunnelApp app) => copyWith(
+    excludedApps: List.unmodifiable(excludedApps.where((item) => item != app)),
   );
 
   /// An address or range when the text looks like one, a domain otherwise.
@@ -588,13 +606,14 @@ class SplitTunnelSettings {
         : copyWith(includedRanges: next);
   }
 
-  /// Version 1 until a domain is listed, so an earlier build still reads
-  /// a record without domains.
+  /// Version 1 until a domain is listed and 3 once an application is, so
+  /// an earlier build still reads a record that does not need them.
   String toStorageValue() {
+    final withApps = excludedApps.isNotEmpty;
     final withDomains =
-        excludedDomains.isNotEmpty || includedDomains.isNotEmpty;
+        withApps || excludedDomains.isNotEmpty || includedDomains.isNotEmpty;
     return jsonEncode({
-      'v': withDomains ? 2 : 1,
+      'v': withApps ? 3 : (withDomains ? 2 : 1),
       'enabled': enabled,
       'mode': mode.name,
       'exclude': [for (final range in excludedRanges) range.cidr],
@@ -604,11 +623,12 @@ class SplitTunnelSettings {
         'excludeDomains': [for (final domain in excludedDomains) domain.name],
         'includeDomains': [for (final domain in includedDomains) domain.name],
       },
+      if (withApps) 'excludeApps': [for (final app in excludedApps) app.path],
     });
   }
 
-  /// Null for an unreadable record. Invalid entries are dropped rather than
-  /// trusted: the native boundary would reject the whole request otherwise.
+  /// Never restore a truncated inclusion list: that would silently send
+  /// traffic outside the tunnel. A malformed exclusion can be dropped.
   static SplitTunnelSettings? tryParse(String value) {
     final Object? decoded;
     try {
@@ -618,7 +638,7 @@ class SplitTunnelSettings {
     }
     if (decoded is! Map) return null;
     final version = decoded['v'];
-    if (version != 1 && version != 2) return null;
+    if (version != 1 && version != 2 && version != 3) return null;
     final enabled = decoded['enabled'];
     final lan = decoded['lan'];
     final mode = switch (decoded['mode']) {
@@ -627,49 +647,79 @@ class SplitTunnelSettings {
       _ => null,
     };
     if (enabled is! bool || lan is! bool || mode == null) return null;
-    List<SplitTunnelRange>? ranges(Object? items) {
+    List<SplitTunnelRange>? ranges(Object? items, {bool include = false}) {
       if (items is! List) return null;
       final result = <SplitTunnelRange>[];
       for (final item in items) {
-        if (item is! String) continue;
-        final range = SplitTunnelRange.tryParse(item);
-        if (range != null &&
-            !result.contains(range) &&
-            result.length < SplitTunnelRange.maximumCount) {
-          result.add(range);
+        final range = item is String ? SplitTunnelRange.tryParse(item) : null;
+        if (range != null && result.contains(range)) continue;
+        if (include &&
+            range != null &&
+            result.length >= SplitTunnelRange.maximumCount) {
+          if (result.any((known) => known.contains(range))) continue;
+          result.removeWhere(range.contains);
         }
+        if (range == null || result.length >= SplitTunnelRange.maximumCount) {
+          if (include) return null;
+          continue;
+        }
+        result.add(range);
       }
       return List.unmodifiable(result);
     }
 
-    List<SplitTunnelDomain>? domains(Object? items) {
+    List<SplitTunnelDomain>? domains(Object? items, {bool include = false}) {
       if (items is! List) return null;
       final result = <SplitTunnelDomain>[];
       for (final item in items) {
-        if (item is! String) continue;
-        final domain = SplitTunnelDomain.tryParse(item);
-        if (domain != null &&
-            domain.name == item &&
-            !result.any((known) => known.covers(domain)) &&
-            result.length < SplitTunnelDomain.maximumCount) {
-          result
-            ..removeWhere(domain.covers)
-            ..add(domain);
+        final domain = item is String ? SplitTunnelDomain.tryParse(item) : null;
+        if (domain == null || domain.name != item) {
+          if (include) return null;
+          continue;
         }
+        if (result.any((known) => known.covers(domain))) continue;
+        result.removeWhere(domain.covers);
+        if (result.length >= SplitTunnelDomain.maximumCount) {
+          if (include) return null;
+          continue;
+        }
+        result.add(domain);
       }
       return List.unmodifiable(result);
     }
 
     final excluded = ranges(decoded['exclude']);
-    final included = ranges(decoded['include']);
+    final included = ranges(decoded['include'], include: true);
     if (excluded == null || included == null) return null;
-    final excludedNames = version == 2
+    List<SplitTunnelApp>? apps(Object? items) {
+      if (items is! List) return null;
+      final result = <SplitTunnelApp>[];
+      for (final item in items) {
+        if (item is! String) continue;
+        final app = SplitTunnelApp.tryParse(item);
+        if (app != null &&
+            !result.contains(app) &&
+            result.length < SplitTunnelApp.maximumCount) {
+          result.add(app);
+        }
+      }
+      return List.unmodifiable(result);
+    }
+
+    final excludedNames = version != 1
         ? domains(decoded['excludeDomains'])
         : const <SplitTunnelDomain>[];
-    final includedNames = version == 2
-        ? domains(decoded['includeDomains'])
+    final includedNames = version != 1
+        ? domains(decoded['includeDomains'], include: true)
         : const <SplitTunnelDomain>[];
-    if (excludedNames == null || includedNames == null) return null;
+    final excludedApps = version == 3
+        ? apps(decoded['excludeApps'])
+        : const <SplitTunnelApp>[];
+    if (excludedNames == null ||
+        includedNames == null ||
+        excludedApps == null) {
+      return null;
+    }
     return SplitTunnelSettings(
       enabled: enabled,
       mode: mode,
@@ -678,6 +728,7 @@ class SplitTunnelSettings {
       allowLocalNetwork: lan,
       excludedDomains: excludedNames,
       includedDomains: includedNames,
+      excludedApps: excludedApps,
     );
   }
 }
@@ -685,6 +736,90 @@ class SplitTunnelSettings {
 /// Stable code a native engine reports in its connect reply when included
 /// ranges of an address family the tunnel does not carry get no route (M9).
 const splitTunnelRangesUnroutedCode = 'split_tunnel_ranges_unrouted';
+
+/// Effective policy state, separate from the installed driver's availability.
+enum SplitAppsState {
+  applied,
+  partial,
+  unavailable,
+  unknown;
+
+  static SplitAppsState? fromReply(Map<Object?, Object?> reply) =>
+      switch (reply['splitTunnelAppsState']) {
+        'applied' => applied,
+        'partial' => partial,
+        'unavailable' => unavailable,
+        null => reply['splitTunnelAppsUnavailable'] == true ? unknown : null,
+        _ => unknown,
+      };
+}
+
+bool splitTunnelAppsUnavailableFromReply(Object? reply) {
+  if (reply is! Map) return false;
+  final state = SplitAppsState.fromReply(reply);
+  return state != null && state != SplitAppsState.applied;
+}
+
+/// Whether applications can be excluded on this computer, as the UI reads it
+/// (no privilege needed). The service decides again at every connection.
+enum SplitTunnelAppsStatus {
+  available,
+
+  /// The driver is missing from this installation.
+  notBundled,
+
+  /// The portable version never loads a kernel driver.
+  portable,
+
+  /// Another product has loaded the same driver: only one can use it.
+  conflict,
+
+  /// The driver could not be reset; Windows must restart first.
+  restartRequired,
+
+  /// Not reported (older service, other platform, failure).
+  unknown,
+}
+
+class SplitTunnelAppsAvailability {
+  const SplitTunnelAppsAvailability(this.status, [this.products = const []]);
+
+  static const unknown = SplitTunnelAppsAvailability(
+    SplitTunnelAppsStatus.unknown,
+  );
+
+  final SplitTunnelAppsStatus status;
+
+  /// For [SplitTunnelAppsStatus.conflict]: the products to uninstall, as
+  /// Windows names them (never translated). May be empty.
+  final List<String> products;
+
+  bool get available => status == SplitTunnelAppsStatus.available;
+
+  static SplitTunnelAppsAvailability fromReply(Object? reply) {
+    if (reply is! Map) return unknown;
+    final status = switch (reply['status']) {
+      'available' => SplitTunnelAppsStatus.available,
+      'not_bundled' => SplitTunnelAppsStatus.notBundled,
+      'portable' => SplitTunnelAppsStatus.portable,
+      'conflict' => SplitTunnelAppsStatus.conflict,
+      'restart_required' => SplitTunnelAppsStatus.restartRequired,
+      _ => SplitTunnelAppsStatus.unknown,
+    };
+    final products = reply['products'];
+    return SplitTunnelAppsAvailability(
+      status,
+      products is List
+          ? List.unmodifiable(
+              products
+                  .whereType<String>()
+                  .where((name) => name.isNotEmpty && name.length <= 256)
+                  .take(8),
+            )
+          : const [],
+    );
+  }
+}
 
 /// The unrouted ranges of a native connect reply, or an empty list. The
 /// native side keeps them blocked outside the tunnel: this is a notice, not

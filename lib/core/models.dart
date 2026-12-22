@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'amneziawg_models.dart';
+import 'split_tunnel.dart';
 
 export 'subscription_models.dart';
 
@@ -43,6 +44,7 @@ class NetworkProtectionStatus {
     required this.phase,
     this.ownedByAnotherUser = false,
     this.runtimeAbsent = false,
+    this.splitAppsState,
   });
 
   final bool active;
@@ -55,6 +57,7 @@ class NetworkProtectionStatus {
   /// reconnect a tunnel under it, and only an explicit Disconnect, which
   /// starts a runtime, releases it.
   final bool runtimeAbsent;
+  final SplitAppsState? splitAppsState;
   bool get blocksTraffic => active && killSwitch;
 
   factory NetworkProtectionStatus.fromMap(Map<Object?, Object?> value) {
@@ -78,6 +81,7 @@ class NetworkProtectionStatus {
       phase: phase,
       ownedByAnotherUser: ownedByAnotherUser,
       runtimeAbsent: runtimeAbsent,
+      splitAppsState: SplitAppsState.fromReply(value),
     );
   }
 }

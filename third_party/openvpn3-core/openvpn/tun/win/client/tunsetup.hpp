@@ -270,6 +270,8 @@ class Setup : public SetupBase
         if (remove_cmds)
         {
             if (remove_cmds->destruction_enabled()) {
+                if (Win::command_control && Win::command_control->tunnel_closing)
+                    Win::command_control->tunnel_closing();
                 auto failed = remove_cmds->execute_failures(os);
                 remove_cmds->enable_destroy(false);
                 if (!failed.empty() && Win::command_control) {
@@ -773,9 +775,11 @@ class Setup : public SetupBase
                 create.add(new WinCmd("netsh interface ipv6 set address " + tap_index_name + ' ' + local6->address + " store=active"));
             destroy.add(new WinCmd("netsh interface ipv6 delete address " + tap_index_name + ' ' + local6->address + " store=active"));
 
-            Win::AddOwnedRoutePair(create, destroy, local6->gateway, local6->prefix_length,
+            // The subnet of the validated address, not of the pushed gateway: the
+            // server could otherwise bring any range into the tunnel.
+            Win::AddOwnedRoutePair(create, destroy, local6->address, local6->prefix_length,
                 tap.index, ipv6_next_hop, (std::numeric_limits<ULONG>::max)(),
-                "netsh interface ipv6 add route " + local6->gateway + '/' + to_string(local6->prefix_length) + ' ' + tap_index_name + ' ' + ipv6_next_hop + " store=active");
+                "netsh interface ipv6 add route " + local6->address + '/' + to_string(local6->prefix_length) + ' ' + tap_index_name + ' ' + ipv6_next_hop + " store=active");
         }
 
         // Process Routes
@@ -1124,9 +1128,12 @@ class Setup : public SetupBase
             }
         }
 
+#ifndef FUZEVPN_ENABLE_OPENVPN3_CORE
+        // FuzeVPN never lets a server write the proxy of a Windows account.
         OPENVPN_LOG("proxy_auto_config_url " << pull.proxy_auto_config_url.url);
         if (pull.proxy_auto_config_url.defined())
             ProxySettings::add_actions<WinProxySettings>(pull, create, destroy);
+#endif
     }
 
     void adapter_config_l2(HANDLE th,

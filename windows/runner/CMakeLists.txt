@@ -34,6 +34,7 @@ add_executable(${BINARY_NAME} WIN32
   "privileged_broker.cpp"
   "privileged_runtime.cpp"
   "split_tunnel_domains.cpp"
+  "split_tunnel_driver.cpp"
   "wireguard_tunnel.cpp"
   "utils.cpp"
   "update_channel.cpp"
@@ -81,6 +82,7 @@ add_executable(${FUZEVPN_SERVICE_TARGET} WIN32
   "privileged_broker.cpp"
   "privileged_runtime.cpp"
   "split_tunnel_domains.cpp"
+  "split_tunnel_driver.cpp"
   "wireguard_tunnel.cpp"
   "Runner.rc"
   "service.exe.manifest")
@@ -237,6 +239,20 @@ target_compile_definitions(fuzevpn_service_handoff_probe PRIVATE
   "FUZEVPN_ALLOW_PORTABLE_DEV=$<BOOL:${FUZEVPN_ALLOW_PORTABLE_DEV}>")
 target_link_libraries(fuzevpn_service_handoff_probe PRIVATE
   advapi32 bcrypt crypt32 shell32 ole32 wintrust version)
+
+# Manual administrator probe of the split tunnel driver (phase 0 VM checks),
+# never part of CTest, INSTALL or a release. Built after the driver payload
+# section below has defined the image digest of split_tunnel_driver.cpp.
+add_executable(fuzevpn_split_tunnel_probe EXCLUDE_FROM_ALL
+  "../tests/split_tunnel_driver_probe.cpp" "split_tunnel_driver.cpp")
+apply_standard_settings(fuzevpn_split_tunnel_probe)
+target_compile_features(fuzevpn_split_tunnel_probe PRIVATE cxx_std_20)
+set_target_properties(fuzevpn_split_tunnel_probe PROPERTIES
+  OUTPUT_NAME "fuzevpn-split-tunnel-probe"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+target_compile_definitions(fuzevpn_split_tunnel_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_link_libraries(fuzevpn_split_tunnel_probe PRIVATE
+  advapi32 bcrypt fwpuclnt iphlpapi rpcrt4 ws2_32)
 
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
@@ -526,6 +542,75 @@ add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/tray_icon.ico"
     "$<TARGET_FILE_DIR:${BINARY_NAME}>/fuzevpn_tray.ico"
 )
+
+# Mullvad split tunnel driver (excluded applications), loaded by the service
+# from <application>/split-tunnel/<version>/ as its own kernel service
+# (split_tunnel_driver_package.h). The image is verified against the pinned
+# payload manifest before every load; its hash is compiled in.
+set(FUZEVPN_DEPENDENCY_PINS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/dependency-pins.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${FUZEVPN_DEPENDENCY_PINS_FILE}")
+file(READ "${FUZEVPN_DEPENDENCY_PINS_FILE}" FUZEVPN_DEPENDENCY_PINS)
+string(JSON FUZEVPN_SPLIT_TUNNEL_VERSION ERROR_VARIABLE FUZEVPN_SPLIT_TUNNEL_PIN_ERROR
+  GET "${FUZEVPN_DEPENDENCY_PINS}" mullvad_split_tunnel version)
+string(JSON FUZEVPN_SPLIT_TUNNEL_DIRECTORY ERROR_VARIABLE FUZEVPN_SPLIT_TUNNEL_DIRECTORY_ERROR
+  GET "${FUZEVPN_DEPENDENCY_PINS}" mullvad_split_tunnel directory)
+if(FUZEVPN_SPLIT_TUNNEL_PIN_ERROR OR FUZEVPN_SPLIT_TUNNEL_DIRECTORY_ERROR OR
+   NOT FUZEVPN_SPLIT_TUNNEL_DIRECTORY STREQUAL
+     "third_party/mullvad-split-tunnel/${FUZEVPN_SPLIT_TUNNEL_VERSION}")
+  message(FATAL_ERROR "tools/dependency-pins.json must pin mullvad_split_tunnel.")
+endif()
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/split_tunnel_driver_package.h" FUZEVPN_SPLIT_TUNNEL_PACKAGE_HEADER)
+if(NOT FUZEVPN_SPLIT_TUNNEL_PACKAGE_HEADER MATCHES
+    "kDriverVersion\\[\\] = L\"${FUZEVPN_SPLIT_TUNNEL_VERSION}\"")
+  message(FATAL_ERROR "split_tunnel_driver_package.h kDriverVersion must equal the "
+    "mullvad_split_tunnel pin (${FUZEVPN_SPLIT_TUNNEL_VERSION}).")
+endif()
+unset(FUZEVPN_SPLIT_TUNNEL_PACKAGE_HEADER)
+set(FUZEVPN_SPLIT_TUNNEL_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../${FUZEVPN_SPLIT_TUNNEL_DIRECTORY}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${FUZEVPN_SPLIT_TUNNEL_ROOT}/payload-sha256.json")
+file(READ "${FUZEVPN_SPLIT_TUNNEL_ROOT}/payload-sha256.json" FUZEVPN_SPLIT_TUNNEL_PAYLOAD)
+string(JSON FUZEVPN_SPLIT_TUNNEL_FILE_COUNT LENGTH "${FUZEVPN_SPLIT_TUNNEL_PAYLOAD}" Files)
+set(FUZEVPN_SPLIT_TUNNEL_DRIVER_SHA256 "")
+math(EXPR FUZEVPN_SPLIT_TUNNEL_LAST_FILE "${FUZEVPN_SPLIT_TUNNEL_FILE_COUNT} - 1")
+foreach(FUZEVPN_SPLIT_TUNNEL_INDEX RANGE ${FUZEVPN_SPLIT_TUNNEL_LAST_FILE})
+  string(JSON FUZEVPN_SPLIT_TUNNEL_FILE GET "${FUZEVPN_SPLIT_TUNNEL_PAYLOAD}"
+    Files ${FUZEVPN_SPLIT_TUNNEL_INDEX} Path)
+  if(FUZEVPN_SPLIT_TUNNEL_FILE STREQUAL "${FUZEVPN_DRIVER_ARCH}/mullvad-split-tunnel.sys")
+    string(JSON FUZEVPN_SPLIT_TUNNEL_DRIVER_SHA256 GET "${FUZEVPN_SPLIT_TUNNEL_PAYLOAD}"
+      Files ${FUZEVPN_SPLIT_TUNNEL_INDEX} Sha256)
+  endif()
+endforeach()
+unset(FUZEVPN_SPLIT_TUNNEL_PAYLOAD)
+set(FUZEVPN_SPLIT_TUNNEL_RUNTIME_DIR "${FUZEVPN_SPLIT_TUNNEL_ROOT}/${FUZEVPN_DRIVER_ARCH}")
+if(NOT FUZEVPN_SPLIT_TUNNEL_DRIVER_SHA256 MATCHES "^[0-9a-f]+$")
+  message(FATAL_ERROR "payload-sha256.json has no ${FUZEVPN_DRIVER_ARCH} split tunnel driver.")
+endif()
+string(LENGTH "${FUZEVPN_SPLIT_TUNNEL_DRIVER_SHA256}" FUZEVPN_SPLIT_TUNNEL_DIGEST_LENGTH)
+file(SHA256 "${FUZEVPN_SPLIT_TUNNEL_RUNTIME_DIR}/mullvad-split-tunnel.sys" FUZEVPN_SPLIT_TUNNEL_ACTUAL_SHA256)
+if(NOT FUZEVPN_SPLIT_TUNNEL_DIGEST_LENGTH EQUAL 64 OR
+   NOT FUZEVPN_SPLIT_TUNNEL_ACTUAL_SHA256 STREQUAL FUZEVPN_SPLIT_TUNNEL_DRIVER_SHA256)
+  message(FATAL_ERROR "The ${FUZEVPN_DRIVER_ARCH} split tunnel driver does not match payload-sha256.json.")
+endif()
+set_source_files_properties("split_tunnel_driver.cpp" PROPERTIES COMPILE_DEFINITIONS
+  "FUZEVPN_SPLIT_TUNNEL_DRIVER_SHA256=\"${FUZEVPN_SPLIT_TUNNEL_DRIVER_SHA256}\"")
+set(FUZEVPN_SPLIT_TUNNEL_BUNDLE_DIR
+  "$<TARGET_FILE_DIR:${BINARY_NAME}>/split-tunnel/${FUZEVPN_SPLIT_TUNNEL_VERSION}")
+add_custom_command(TARGET fuzevpn_split_tunnel_probe POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory
+    "$<TARGET_FILE_DIR:fuzevpn_split_tunnel_probe>/split-tunnel/${FUZEVPN_SPLIT_TUNNEL_VERSION}"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${FUZEVPN_SPLIT_TUNNEL_RUNTIME_DIR}/mullvad-split-tunnel.sys"
+    "$<TARGET_FILE_DIR:fuzevpn_split_tunnel_probe>/split-tunnel/${FUZEVPN_SPLIT_TUNNEL_VERSION}"
+  VERBATIM)
+add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${FUZEVPN_SPLIT_TUNNEL_BUNDLE_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${FUZEVPN_SPLIT_TUNNEL_RUNTIME_DIR}/mullvad-split-tunnel.sys"
+    "${FUZEVPN_SPLIT_TUNNEL_RUNTIME_DIR}/mullvad-split-tunnel.cat"
+    "${FUZEVPN_SPLIT_TUNNEL_RUNTIME_DIR}/mullvad-split-tunnel.inf"
+    "${FUZEVPN_SPLIT_TUNNEL_BUNDLE_DIR}"
+  VERBATIM)
 
 add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND}
@@ -896,6 +981,7 @@ set_tests_properties(tls_trust PROPERTIES TIMEOUT 30)
 add_executable(fuzevpn_network_filter_test EXCLUDE_FROM_ALL
   "../tests/network_filter_test.cpp")
 apply_standard_settings(fuzevpn_network_filter_test)
+target_compile_features(fuzevpn_network_filter_test PRIVATE cxx_std_20)
 target_compile_definitions(fuzevpn_network_filter_test PRIVATE NOMINMAX)
 target_include_directories(fuzevpn_network_filter_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -1099,6 +1185,20 @@ set_target_properties(fuzevpn_split_tunnel_policy_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(split_tunnel_policy fuzevpn_split_tunnel_policy_test)
 set_tests_properties(split_tunnel_policy PROPERTIES TIMEOUT 10)
+
+# Excluded applications without a driver: path validation, the driver's
+# binary protocol, conflict detection and the controller's sequencing.
+add_executable(fuzevpn_split_tunnel_driver_test EXCLUDE_FROM_ALL
+  "../tests/split_tunnel_driver_test.cpp")
+apply_standard_settings(fuzevpn_split_tunnel_driver_test)
+target_compile_features(fuzevpn_split_tunnel_driver_test PRIVATE cxx_std_17)
+target_compile_definitions(fuzevpn_split_tunnel_driver_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(fuzevpn_split_tunnel_driver_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fuzevpn_split_tunnel_driver_test PRIVATE advapi32)
+set_target_properties(fuzevpn_split_tunnel_driver_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(split_tunnel_driver fuzevpn_split_tunnel_driver_test)
+set_tests_properties(split_tunnel_driver PROPERTIES TIMEOUT 10)
 
 # Service request boundary: pipe listening (M5), logoff release (M6), server
 # authorization (M4) and connect cancellation. Private test pipes only.

@@ -87,6 +87,12 @@ offline for the selected Windows architecture and copies the matching signed
 `wintun.dll` and notices into the bundle. Run bootstrap again after these pins
 change.
 
+Dependabot checks `/windows/amneziawg` weekly. Review changes to Xray-core
+manually before merging. Reapply and review `xray-windows.patch` against
+the proposed version, verify the expected source hashes and licences,
+then run `tools/build-amneziawg.ps1 -Architecture x64 -Test` and its
+`arm64` counterpart. The ARM64 command only cross-compiles on x64.
+
 ## Flutter checks
 
 Use the pinned Flutter SDK on `PATH`. On a workstation, isolate the test profile

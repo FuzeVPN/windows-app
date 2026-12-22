@@ -3,6 +3,7 @@
 
 #include "network_protection.h"
 #include "split_tunnel_arguments.h"
+#include "split_tunnel_resolve.h"
 #include "network_protection_channel.h"
 #include "privileged_broker.h"
 #include "traffic_statistics.h"
@@ -50,7 +51,10 @@ bool ProtectionOptions(const flutter::EncodableMap& args,
   protection->web_rtc_protection =
       FlagOrDefault(args, "webRtcProtection", true);
   protection->ipv4_only = FlagOrDefault(args, "ipv4Only", false);
-  return fuzevpn::DecodeSplitTunnelArguments(args, &protection->split);
+  // Excluded applications are resolved here, in the service, outside every
+  // policy lock: the driver matches device paths.
+  return fuzevpn::DecodeSplitTunnelArguments(args, &protection->split) &&
+         fuzevpn::ResolveSplitTunnelApps(&protection->split);
 }
 bool StringList(const flutter::EncodableMap& args, const char* name,
                 std::vector<std::string>* values, bool required) {
@@ -179,14 +183,17 @@ void HandleOpenVpnPrivilegedCall(
       if (const auto* flag = FlagValue(*args, "ipv4Only")) ipv4_only = *flag;
     }
     bool cache_available = false;
-    const bool connected = OpenVpnCoreReconnect(&cache_available, ipv4_only);
+    std::vector<fuzevpn::IpPrefix> unrouted;
+    const bool connected = OpenVpnCoreReconnect(&cache_available, ipv4_only, &unrouted);
     if (cache_available && !connected) {
       const auto code = OpenVpnCoreFailureCode();
       if (code == "network_protection_failed")
         result->Error(code, "OpenVPN operation failed.", NetworkProtectionFailureDetails());
       else result->Error(code, "OpenVPN operation failed.");
+    } else if (connected) {
+      result->Success(fuzevpn::SplitTunnelConnectReply(unrouted, GetSplitTunnelAppsState(), true));
     } else {
-      result->Success(flutter::EncodableValue(connected));
+      result->Success(flutter::EncodableValue(false));
     }
 #else
     result->Success(flutter::EncodableValue(false));
@@ -254,12 +261,9 @@ void HandleOpenVpnPrivilegedCall(
         args && Activation(*args, &input) && OpenVpnCoreConnect(input);
     // M9: without IPv6 in the tunnel, included IPv6 ranges get no route; the
     // service policy blocks them off-tunnel. Reported, not a failure.
-    const std::vector<std::string> full = input.ipv6_enabled
-        ? std::vector<std::string>{"0.0.0.0/0", "::/0"}
-        : std::vector<std::string>{"0.0.0.0/0"};
-    const auto unrouted = connected
-        ? fuzevpn::SplitTunnelUnroutedPrefixes(full, input.protection.split)
-        : std::vector<fuzevpn::IpPrefix>{};
+    const auto unrouted = connected ? OpenVpnUnrouted(input) : std::vector<fuzevpn::IpPrefix>{};
+    const auto apps = connected && !input.protection.split.apps.empty()
+        ? GetSplitTunnelAppsState() : fuzevpn::SplitAppsState::none;
     WipeActivation(&input);
     if (!connected) {
       const std::string code = OpenVpnCoreFailureCode();
@@ -268,18 +272,7 @@ void HandleOpenVpnPrivilegedCall(
       else result->Error(code, "OpenVPN operation failed.");
       return;
     }
-    if (unrouted.empty()) {
-      result->Success();
-    } else {
-      flutter::EncodableList ranges;
-      for (const auto& prefix : unrouted)
-        ranges.emplace_back(fuzevpn::FormatIpPrefix(prefix));
-      result->Success(flutter::EncodableValue(flutter::EncodableMap{
-          {flutter::EncodableValue("code"),
-           flutter::EncodableValue(std::string(fuzevpn::kSplitTunnelUnroutedRangesCode))},
-          {flutter::EncodableValue("splitTunnelUnroutedRanges"),
-           flutter::EncodableValue(std::move(ranges))}}));
-    }
+    result->Success(fuzevpn::SplitTunnelConnectReply(unrouted, apps));
     return;
 #else
     result->Error("openvpn_signer_unavailable",

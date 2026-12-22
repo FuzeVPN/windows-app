@@ -37,6 +37,20 @@ updates:
       prefix: ci
       include: scope
 
+  - package-ecosystem: gomod
+    directory: /windows/amneziawg
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Europe/Paris
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+      include: scope
+
   - package-ecosystem: pub
     directory: /
     schedule:

@@ -86,6 +86,9 @@ struct CommandControl {
     std::atomic<DWORD> last_cleanup_code{ERROR_SUCCESS};
     std::atomic<unsigned> cleanup_failure_count{0};
     std::uint64_t connection_deadline = 0;
+    // Set before the worker starts. Called each time Core is about to remove
+    // the tunnel's addresses and routes, before any event reports it.
+    std::function<void()> tunnel_closing;
     // Populated only on the worker, then retried after that worker is joined.
     std::vector<std::function<bool()>> cleanup_actions;
 };

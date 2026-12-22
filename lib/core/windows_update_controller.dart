@@ -52,21 +52,48 @@ class WindowsUpdateController extends ChangeNotifier {
   bool get installationModeKnown => canUseInstaller || isPortable;
 
   /// Reads the installation mode when no update check has loaded it yet: the
-  /// Quit dialog needs it, because a portable copy stops the VPN before it
-  /// closes. A failure leaves it unknown.
+  /// Quit dialog and the end of the Windows session need it, because a
+  /// portable copy stops the VPN before it closes. A failure leaves it
+  /// unknown.
   Future<void> ensureInstallationMode() async {
-    if (_disposed || installationModeKnown || isBusy) return;
-    final generation = _generation;
+    if (_disposed || installationModeKnown) return;
+    // Past its own read, an update operation owns the environment, including
+    // its package choice.
+    if (isBusy && _environmentRead == null) return;
     try {
-      final value = await _bridge.getEnvironment();
-      // A newer check owns the environment, including its package choice.
-      if (!_current(generation) || installationModeKnown) return;
+      final value = await _readEnvironment();
+      if (_disposed || installationModeKnown) return;
       _setEnvironment(value);
       notifyListeners();
     } catch (_) {
-      // Still unknown: the Quit dialog then stops before closing.
+      // Still unknown: Quit and the session end then stop the VPN first.
     }
   }
+
+  Future<WindowsUpdateEnvironment>? _environmentRead;
+
+  /// The native read in flight is shared, never started twice.
+  Future<WindowsUpdateEnvironment> _readEnvironment() =>
+      _environmentRead ??= _bridge
+          .getEnvironment()
+          .then((value) {
+            _trace(
+              'environment_distribution',
+              code: WindowsUpdateTraceCodes.installationMode(
+                value.installationMode.name,
+              ),
+              stage: 'environment',
+            );
+            _trace(
+              'environment_architecture',
+              code: const {'x64', 'arm64'}.contains(value.arch)
+                  ? value.arch
+                  : 'unsupported',
+              stage: 'environment',
+            );
+            return value;
+          })
+          .whenComplete(() => _environmentRead = null);
 
   bool get canUseInstaller =>
       _environment?.installationMode == WindowsInstallationMode.installed;
@@ -281,21 +308,7 @@ class WindowsUpdateController extends ChangeNotifier {
     }
     await _tracePhase<void>('environment', 'environment', () async {
       try {
-        final value = await _bridge.getEnvironment();
-        _trace(
-          'environment_distribution',
-          code: WindowsUpdateTraceCodes.installationMode(
-            value.installationMode.name,
-          ),
-          stage: 'environment',
-        );
-        _trace(
-          'environment_architecture',
-          code: const {'x64', 'arm64'}.contains(value.arch)
-              ? value.arch
-              : 'unsupported',
-          stage: 'environment',
-        );
+        final value = await _readEnvironment();
         if (_current(generation)) _setEnvironment(value);
       } on FormatException {
         throw const WindowsUpdateFailure(

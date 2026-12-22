@@ -12,7 +12,8 @@ import 'app_theme.dart';
 import 'brand_config.dart';
 import 'core/location_directory.dart';
 import 'core/models.dart';
-import 'core/native_tunnel_errors.dart' show connectionCancelledBlockedMessage;
+import 'core/native_tunnel_errors.dart'
+    show connectionCancelledBlockedMessage, otherSessionMessage;
 import 'core/split_tunnel.dart';
 import 'core/traffic_statistics.dart';
 import 'core/window_bridge.dart' show RuntimeReleaseStatus;
@@ -1387,9 +1388,27 @@ class _ConnectionState {
 }
 
 _ConnectionState _connectionState(
-  VpnStatus value,
+  AppController controller,
   BuildContext context,
-) => switch (value) {
+) => switch (controller.vpnStatus) {
+  // This account's settings say nothing about another account's tunnel.
+  VpnStatus.connected when controller.runtimeOwnedByAnotherUser =>
+    _ConnectionState(
+      label: context.tr('VPN connecté'),
+      description: context.tr(otherSessionMessage),
+      icon: Icons.lock_outline,
+      color: AppTheme.successFor(context),
+    ),
+  // In inclusion mode, everything outside the list bypasses the VPN.
+  VpnStatus.connected when controller.splitTunnel.effectiveMode == 'include' =>
+    _ConnectionState(
+      label: context.tr('Protection partielle'),
+      description: context.tr(
+        'Seules les adresses de votre liste passent par le VPN.',
+      ),
+      icon: Icons.lock_outline,
+      color: AppTheme.successFor(context),
+    ),
   VpnStatus.connected => _ConnectionState(
     label: context.tr('Protégé'),
     description: context.tr('Votre connexion est protégée par FuzeVPN.'),
