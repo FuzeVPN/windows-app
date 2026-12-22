@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "সংযুক্ত অবস্থায় টানেলের বাইরের DNS সবসময় ব্লক থাকে। এই সেটিং OpenVPN সার্ভারগুলোকেও টানেলের বাইরের DNS ব্লক করতে বলে।",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "সংযুক্ত অবস্থায় টানেলের বাইরের সব UDP ও TCP ট্রাফিক ব্লক থাকে, WebRTC সহ, এই সেটিং চালু থাকুক বা না থাকুক।",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "সংযুক্ত অবস্থায় স্থানীয় নেটওয়ার্ক (প্রিন্টার, NAS, ভার্চুয়াল মেশিন) নাগালের বাইরে থাকে এবং নতুন ভার্চুয়াল মেশিন বা শেয়ার করা ডিভাইস ঠিকানা পায় না। এতে পৌঁছাতে “স্থানীয় নেটওয়ার্ক অ্যাক্সেস” সহ বর্জন মোডে স্প্লিট টানেলিং ব্যবহার করুন।",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "শুধু তালিকার ঠিকানাগুলো VPN-এর মধ্য দিয়ে যায়, এবং kill switch ছাড়াও কখনো এর বাইরে যায় না। বাকি সব আপনার সাধারণ সংযোগ ব্যবহার করে। অবস্থানটি IPv6 বহন না করলে তালিকার IPv6 পরিসরগুলো ব্লক থাকে।",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "শুধু তালিকার ঠিকানাগুলো VPN-এর মধ্য দিয়ে যায়। বাকি সব আপনার সাধারণ সংযোগ ব্যবহার করে। kill switch ছাড়া, সংযোগ বিচ্ছিন্ন হলে বা পুনঃসংযোগের সময় তালিকার ঠিকানাগুলো VPN-এর বাইরে যেতে পারে। অবস্থানটি IPv6 বহন না করলে তালিকার IPv6 পরিসরগুলো ব্লক থাকে।",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "এই সার্ভার IPv6 বহন করে না: VPN সংযুক্ত থাকা পর্যন্ত তালিকার IPv6 পরিসরগুলো ব্লক থাকে।",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN সংযোগ বিঘ্নিত হয়েছে। kill switch ছাড়া আপনার ট্রাফিক আর VPN দ্বারা সুরক্ষিত নয়।",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN সংযোগ বিঘ্নিত হয়েছে। kill switch ছাড়া ট্রাফিক কয়েক সেকেন্ড ব্লক থাকে, তারপর VPN সুরক্ষা ছাড়াই যায়।",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "অন্য একটি প্রোগ্রাম ইতিমধ্যে প্রয়োজনীয় ড্রাইভার ব্যবহার করছে। অ্যাপ বাদ দিতে সেটি আনইনস্টল করুন।",
   "Redémarrez Windows pour exclure à nouveau des applications.": "আবার অ্যাপ বাদ দিতে Windows পুনরায় চালু করুন।",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "উপাদান অনুপস্থিত: অ্যাপ বাদ দিতে FuzeVPN পুনরায় ইনস্টল করুন।",
-  "Impossible de confirmer toutes les exclusions d’applications.": "অ্যাপের সব ব্যতিক্রম নিশ্চিত করা যায়নি।"
+  "Impossible de confirmer toutes les exclusions d’applications.": "অ্যাপের সব ব্যতিক্রম নিশ্চিত করা যায়নি।",
+  "Protection partielle": "আংশিক সুরক্ষা",
+  "Seules les adresses de votre liste passent par le VPN.": "শুধু আপনার তালিকার ঠিকানাগুলো VPN-এর মধ্য দিয়ে যায়।",
+  "VPN : protection partielle": "VPN: আংশিক সুরক্ষা",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "kill switch এখনও সক্রিয় আছে। সংযোগ বিচ্ছিন্ন করলে ব্লক উঠে যায়।"
 }

@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "连接后，隧道外的 DNS 始终被阻止。此设置还会要求 OpenVPN 服务器阻止隧道外的 DNS。",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "连接后，无论此设置是否开启，隧道外的所有 UDP 和 TCP 流量（包括 WebRTC）都会被阻止。",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "连接后，本地网络（打印机、NAS、虚拟机）无法访问，新的虚拟机或共享设备也无法获得地址。如需访问，请在排除模式下使用拆分隧道并启用“本地网络访问”。",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "只有列表中的地址通过 VPN，且即使没有 Kill switch 也绝不会在 VPN 之外传输。其余流量使用您平常的连接。如果该位置不支持 IPv6，列表中的 IPv6 范围将保持被阻止。",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "只有列表中的地址通过 VPN。其余流量使用您平常的连接。没有 Kill switch 时，在断线或重新连接期间，列表中的地址可能会在 VPN 之外传输。如果该位置不支持 IPv6，列表中的 IPv6 范围将保持被阻止。",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "此服务器不支持 IPv6：VPN 连接期间，列表中的 IPv6 范围保持被阻止。",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN 连接已中断。没有 Kill switch，您的流量不再受 VPN 保护。",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN 连接已中断。没有 Kill switch，流量会被阻止几秒钟，然后在没有 VPN 保护的情况下传输。",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "另一款软件已在使用所需的驱动程序。请卸载该软件以排除应用。",
   "Redémarrez Windows pour exclure à nouveau des applications.": "请重启 Windows 以再次排除应用。",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "缺少组件：请重新安装 FuzeVPN 以排除应用。",
-  "Impossible de confirmer toutes les exclusions d’applications.": "未能确认所有应用排除设置。"
+  "Impossible de confirmer toutes les exclusions d’applications.": "未能确认所有应用排除设置。",
+  "Protection partielle": "部分受保护",
+  "Seules les adresses de votre liste passent par le VPN.": "只有您列表中的地址通过 VPN。",
+  "VPN : protection partielle": "VPN：部分受保护",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch 仍处于活动状态。断开连接会解除阻止。"
 }

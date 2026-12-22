@@ -71,6 +71,8 @@ La confirmation **Quitter FuzeVPN** n’est jamais désactivée.
   la fin de session (accusé attendu 3 s, nettoyage borné à 20 s). Rien n’est
   fait à `WM_QUERYENDSESSION` : si l’arrêt est annulé, le VPN et son kill
   switch restent en place. Une copie installée laisse le VPN à son service.
+  « Mode inconnu » veut dire « mode illisible » : sa lecture échoue ou reste
+  sans réponse pendant une seconde.
 
 ## Changement de compte et identité VPN
 
@@ -267,7 +269,9 @@ n’est pas le point d’entrée de récupération autonome.
 
 ## Kill switch désactivé
 
-Le kill switch ne décide que de ce qui se passe **sans tunnel**. Tant qu’un
+Le kill switch ne décide que de ce qui se passe **sans tunnel**, à une
+exception près : les adresses des domaines inclus ne sont bloquées hors du
+tunnel qu’avec le kill switch (voir « Domaines »). Pour le reste, tant qu’un
 tunnel est établi, la politique est la même avec ou sans kill switch :
 
 - IPv4, IPv6 et trafic transféré (voir plus bas) ne sortent que par
@@ -292,8 +296,10 @@ Sans kill switch et sans le mode **IPv4 uniquement** :
   filtre persistant, aucune intention lisible par l’interface. Elle disparaît
   avec **Déconnecter**, avec la tentative de connexion suivante du même
   protocole (qui remplace ce tunnel), ou avec le moteur (arrêt, plantage,
-  redémarrage de Windows). DNS, UDP et IPv6 ne restent donc jamais coupés
-  après un redémarrage ou un plantage ;
+  redémarrage de Windows). Aucun filtre ne coupe donc DNS, UDP ou IPv6
+  après un redémarrage ou un plantage. Après un plantage du moteur seul, la
+  règle NRPT d’OpenVPN peut encore empêcher la résolution des noms jusqu’au
+  démarrage suivant du moteur (voir « Routes et adaptateur OpenVPN ») ;
 - elle disparaît aussi avec le tunnel lui-même, sans **Déconnecter** : le
   moteur vérifie chaque seconde l’interface protégée et retire la politique
   dès que cette interface n’existe plus (service de tunnel WireGuard arrêté
@@ -576,9 +582,19 @@ réservées et route par défaut sont refusées.
   - WireGuard reçoit `AllowedIPs` = moitiés `/1` moins les plages exclues.
   - OpenVPN reçoit une route `net_gateway` par plage exclue, sur la passerelle
     physique relevée à la connexion. La reconnexion la met à jour.
+    OpenVPN ignore les routes poussées par le serveur, en exclusion comme en
+    inclusion : elles ramèneraient une plage exclue dans le VPN, ou y feraient
+    entrer une plage absente de la liste. La passerelle poussée reste acceptée.
+    Le sous-réseau de l’interface vient encore du serveur : il entoure toujours
+    l’adresse validée à l’activation, et la connexion est refusée si ce
+    sous-réseau atteint des adresses publiques. Des adresses privées autour de
+    l’adresse VPN peuvent donc encore entrer dans le VPN : en inclusion, hors de
+    la liste ; en exclusion, dans une plage exclue qui contient l’adresse VPN,
+    surtout en IPv6 (par exemple `fc00::/7`).
 - **Inclusion** : seules les plages listées passent par le VPN, moins
   l’adresse du serveur VPN. OpenVPN ignore alors un `redirect-gateway` poussé.
-  Les plages listées sont bloquées hors du tunnel avec ou sans kill switch :
+  Tant que le tunnel est établi, les plages listées sont bloquées hors du
+  tunnel avec ou sans kill switch :
   - si le serveur ne fournit pas d’IPv6, une plage IPv6 incluse n’a aucune
     route dans le tunnel : elle est injoignable, jamais envoyée en clair. Les
     deux moteurs joignent ces plages à leur réponse de connexion sous le code
@@ -589,6 +605,21 @@ réservées et route par défaut sont refusées.
     falsifié qui la fait pointer vers une adresse listée (TunnelCrack
     « ServerIP »), le trafic des applications vers cette adresse échoue au
     lieu de fuir.
+
+  Sans kill switch, une coupure ou une reconnexion retire cette politique :
+  les plages listées peuvent alors sortir hors du VPN jusqu’au retour du
+  tunnel. Avec **IPv4 uniquement**, elles restent bloquées après une coupure
+  et pendant les tentatives de reconnexion, tant que le moteur fonctionne. Si
+  une connexion échoue ou est annulée sans nouvelle tentative prévue,
+  l’interface retire aussi ce blocage. Les adresses des domaines listés n’ont
+  aucun filtre hors du tunnel sans kill switch, même tunnel établi (voir
+  « Domaines »).
+
+  Une fois connecté en inclusion, l’interface et l’infobulle de l’icône
+  affichent « Protection partielle » au lieu de « Protégé ». « Trafic bloqué »
+  ne change pas : l’interface ne sait pas si le blocage est partiel. Devant le
+  tunnel d’un autre compte Windows, elle affiche seulement « VPN connecté » :
+  elle n’en connaît pas les réglages.
 - **Réseau local** (exclusion seulement) : liste fixe de plages non routables
   (RFC 1918, link-local, ULA et multidiffusion locale), jamais « le
   sous-réseau annoncé ». Un réseau hostile ne peut donc pas élargir
@@ -655,6 +686,13 @@ Aucun pilote n’est nécessaire ; tout se fait dans le runtime privilégié
   avec un identifiant aléatoire. Seules les adresses (A, AAAA, indications
   des enregistrements HTTPS/SVCB) du nom demandé ou de sa chaîne CNAME sont
   retenues, 32 au plus par réponse et 1 024 par connexion.
+- Chaque socket vers un DNS du VPN est lié à l’interface du tunnel. Le kill
+  switch autorise en effet le DNS du moteur sur toutes les interfaces : sans ce
+  lien, une question posée après la perte du tunnel partirait en clair par la
+  carte physique. Un socket lié n’a plus de route ; l’application reçoit
+  SERVFAIL. Une réponse reçue après un détachement est rejetée. OpenVPN
+  détache aussi le résolveur dès que le tunnel se ferme, avant le délai de
+  reconnexion.
 - Avant de rendre la réponse, il installe pour chaque adresse :
   - **Exclusion** : un filtre WFP d’autorisation (poids 0xD) et une route
     d’hôte par la passerelle physique, ou en lien direct si l’adresse est sur
@@ -833,6 +871,14 @@ Limites :
   (les paquets DevTest passent par le broker de développement), ARM64.
 
 ### Routes et adaptateur OpenVPN
+
+La règle NRPT qu’OpenVPN crée pour le DNS du VPN est une clé volatile, comme
+celle des domaines : après une coupure de courant, Windows redémarre sans elle.
+Si seul le moteur plante, elle reste jusqu’au démarrage suivant du moteur, qui
+la supprime.
+
+Le client ignore un proxy poussé par le serveur (`dhcp-option PROXY_*`) et ne
+modifie jamais le proxy du compte Windows.
 
 Les routes qu’OpenVPN crée hors du tunnel (serveur, exclusions) et
 l’adaptateur DCO qu’il tient sont notés dans une clé volatile,

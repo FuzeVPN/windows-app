@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Kad esat savienots, DNS ārpus tuneļa vienmēr tiek bloķēts. Šis iestatījums arī lūdz OpenVPN serveriem bloķēt DNS ārpus tuneļa.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Kad esat savienots, visa UDP un TCP datplūsma ārpus tuneļa tiek bloķēta, ieskaitot WebRTC, neatkarīgi no tā, vai šis iestatījums ir ieslēgts.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Kad esat savienots, lokālais tīkls (printeri, NAS, virtuālās mašīnas) nav sasniedzams, un jaunas virtuālās mašīnas vai koplietotas ierīces nesaņem adresi. Lai to sasniegtu, izmantojiet dalīto tuneli izslēgšanas režīmā ar “Piekļuve lokālajam tīklam”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Caur VPN iet tikai sarakstā norādītās adreses un nekad ārpus tā, pat bez kill switch. Viss pārējais izmanto jūsu parasto savienojumu. Ja atrašanās vieta nepārraida IPv6, saraksta IPv6 diapazoni paliek bloķēti.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Caur VPN iet tikai sarakstā norādītās adreses. Viss pārējais izmanto jūsu parasto savienojumu. Ja kill switch nav ieslēgts, sarakstā norādītās adreses pārtraukuma vai atkārtotas savienošanas laikā var iet ārpus VPN. Ja atrašanās vieta nepārraida IPv6, saraksta IPv6 diapazoni paliek bloķēti.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Šis serveris nepārraida IPv6: kamēr VPN ir savienots, saraksta IPv6 diapazoni paliek bloķēti.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN savienojums tika pārtraukts. Bez kill switch jūsu datplūsmu vairs neaizsargā VPN.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN savienojums tika pārtraukts. Bez kill switch datplūsma dažas sekundes paliek bloķēta un pēc tam iet bez VPN aizsardzības.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Cita programma jau izmanto nepieciešamo draiveri. Lai izslēgtu lietotnes, atinstalējiet to.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Restartējiet Windows, lai atkal izslēgtu lietotnes.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Trūkst komponenta: lai izslēgtu lietotnes, atkārtoti instalējiet FuzeVPN.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Neizdevās apstiprināt visus lietotņu izņēmumus."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Neizdevās apstiprināt visus lietotņu izņēmumus.",
+  "Protection partielle": "Daļēji aizsargāts",
+  "Seules les adresses de votre liste passent par le VPN.": "Caur VPN iet tikai jūsu sarakstā norādītās adreses.",
+  "VPN : protection partielle": "VPN: daļēji aizsargāts",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch joprojām ir aktīvs. Lai noņemtu bloķēšanu, izvēlieties Atvienoties."
 }

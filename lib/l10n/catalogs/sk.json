@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Počas pripojenia je DNS mimo tunela vždy blokované. Toto nastavenie tiež žiada servery OpenVPN, aby blokovali DNS mimo tunela.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Počas pripojenia je všetka prevádzka UDP a TCP mimo tunela blokovaná vrátane WebRTC, či je toto nastavenie zapnuté, alebo nie.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Počas pripojenia je lokálna sieť (tlačiarne, NAS, virtuálne počítače) nedostupná a nové virtuálne počítače alebo zdieľané zariadenia nedostanú adresu. Na prístup použite rozdelené tunelovanie v režime vylúčenia s možnosťou „Prístup k lokálnej sieti“.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Cez VPN prechádzajú iba adresy zo zoznamu, a nikdy mimo neho, ani bez núdzového odpojenia. Všetko ostatné používa vaše bežné pripojenie. Ak umiestnenie neprenáša IPv6, rozsahy IPv6 zo zoznamu zostávajú blokované.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Cez VPN prechádzajú iba adresy zo zoznamu. Všetko ostatné používa vaše bežné pripojenie. Bez núdzového odpojenia môžu adresy zo zoznamu počas výpadku alebo opätovného pripájania prechádzať mimo VPN. Ak umiestnenie neprenáša IPv6, rozsahy IPv6 zo zoznamu zostávajú blokované.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Tento server neprenáša IPv6: rozsahy IPv6 zo zoznamu zostávajú blokované, kým je VPN pripojené.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Pripojenie VPN bolo prerušené. Bez núdzového odpojenia už vašu prevádzku VPN nechráni.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Pripojenie VPN bolo prerušené. Bez núdzového odpojenia zostane prevádzka niekoľko sekúnd blokovaná a potom prechádza bez ochrany VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Potrebný ovládač už používa iný program. Ak chcete vylučovať aplikácie, odinštalujte ho.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Ak chcete znova vylučovať aplikácie, reštartujte systém Windows.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Chýba súčasť: ak chcete vylučovať aplikácie, preinštalujte FuzeVPN.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Nepodarilo sa potvrdiť všetky výnimky pre aplikácie."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Nepodarilo sa potvrdiť všetky výnimky pre aplikácie.",
+  "Protection partielle": "Čiastočná ochrana",
+  "Seules les adresses de votre liste passent par le VPN.": "Cez VPN prechádzajú iba adresy z vášho zoznamu.",
+  "VPN : protection partielle": "VPN: čiastočná ochrana",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Núdzové odpojenie zostáva aktívne. Odpojením sa zruší blokovanie."
 }

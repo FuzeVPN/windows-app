@@ -55,8 +55,9 @@ struct Reg
          * @param key       the key handle which the subkey is relative to
          * @param subkey    the subkey to open for the object
          * @param create    whether the subkey will be created if it doesn't exist
+         * @param options   RegCreateKeyExW options of a created subkey
          */
-        Key(HKEY key, const std::wstring &subkey, bool create = false)
+        Key(HKEY key, const std::wstring &subkey, bool create = false, DWORD options = 0)
         {
             LSTATUS error;
             if (create)
@@ -65,7 +66,7 @@ struct Reg
                                           subkey.c_str(),
                                           0,
                                           nullptr,
-                                          0,
+                                          options,
                                           KEY_ALL_ACCESS,
                                           nullptr,
                                           &key_,

@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Semasa bersambung, DNS di luar terowong sentiasa disekat. Tetapan ini juga meminta pelayan OpenVPN menyekat DNS di luar terowong.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Semasa bersambung, semua trafik UDP dan TCP di luar terowong disekat, termasuk WebRTC, sama ada tetapan ini dihidupkan atau tidak.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Semasa bersambung, rangkaian tempatan (pencetak, NAS, mesin maya) tidak dapat dicapai, dan mesin maya baharu atau peranti kongsi tidak mendapat alamat. Untuk mencapainya, gunakan terowong terpisah dalam mod pengecualian dengan “Akses rangkaian tempatan”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Hanya alamat dalam senarai melalui VPN, dan tidak sekali-kali di luarnya, walaupun tanpa kill switch. Selebihnya menggunakan sambungan biasa anda. Jika lokasi tidak membawa IPv6, julat IPv6 dalam senarai kekal disekat.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Hanya alamat dalam senarai melalui VPN. Selebihnya menggunakan sambungan biasa anda. Tanpa kill switch, alamat dalam senarai mungkin keluar tanpa melalui VPN semasa sambungan terputus atau semasa menyambung semula. Jika lokasi tidak membawa IPv6, julat IPv6 dalam senarai kekal disekat.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Pelayan ini tidak membawa IPv6: julat IPv6 dalam senarai kekal disekat selagi VPN bersambung.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Sambungan VPN terputus. Tanpa kill switch, trafik anda tidak lagi dilindungi oleh VPN.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Sambungan VPN terputus. Tanpa kill switch, trafik kekal disekat selama beberapa saat, kemudian melalui tanpa perlindungan VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Program lain sudah menggunakan pemacu yang diperlukan. Nyahpasangnya untuk mengecualikan aplikasi.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Mulakan semula Windows untuk mengecualikan aplikasi sekali lagi.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Komponen tiada: pasang semula FuzeVPN untuk mengecualikan aplikasi.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Tidak semua pengecualian aplikasi dapat disahkan."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Tidak semua pengecualian aplikasi dapat disahkan.",
+  "Protection partielle": "Perlindungan separa",
+  "Seules les adresses de votre liste passent par le VPN.": "Hanya alamat dalam senarai anda melalui VPN.",
+  "VPN : protection partielle": "VPN: perlindungan separa",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch masih aktif. Pilih Putuskan sambungan untuk menarik balik sekatan."
 }

@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Qoşulu olduqda tuneldən kənar DNS həmişə bloklanır. Bu ayar OpenVPN serverlərindən də tuneldən kənar DNS-i bloklamağı xahiş edir.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Qoşulu olduqda tuneldən kənar bütün UDP və TCP trafiki, WebRTC daxil olmaqla, bu ayarın açıq və ya bağlı olmasından asılı olmayaraq bloklanır.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Qoşulu olduqda lokal şəbəkə (printerlər, NAS, virtual maşınlar) əlçatan olmur, yeni virtual maşınlar və ya paylaşılan cihazlar ünvan almır. Ona çatmaq üçün “Lokal şəbəkəyə giriş” ilə istisna rejimində bölünmüş tuneldən istifadə edin.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "VPN-dən yalnız siyahıdakı ünvanlar keçir və kill switch olmadan belə heç vaxt onun xaricinə çıxmır. Qalan hər şey adi bağlantınızdan istifadə edir. Məkan IPv6 daşımırsa, siyahıdakı IPv6 diapazonları bloklanmış qalır.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "VPN-dən yalnız siyahıdakı ünvanlar keçir. Qalan hər şey adi bağlantınızdan istifadə edir. Kill switch olmadan siyahıdakı ünvanlar qırılma və ya yenidən qoşulma zamanı VPN-dən kənara çıxa bilər. Məkan IPv6 daşımırsa, siyahıdakı IPv6 diapazonları bloklanmış qalır.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Bu server IPv6 daşımır: VPN qoşulu olduqca siyahıdakı IPv6 diapazonları bloklanmış qalır.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN bağlantısı kəsildi. Kill switch olmadan trafikiniz artıq VPN tərəfindən qorunmur.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN bağlantısı kəsildi. Kill switch olmadan trafik bir neçə saniyə bloklanmış qalır, sonra VPN qorunması olmadan keçir.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Lazımi sürücünü artıq başqa proqram istifadə edir. Tətbiqləri xaric etmək üçün onu silin.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Tətbiqləri yenidən xaric etmək üçün Windows-u yenidən başladın.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Komponent çatışmır: tətbiqləri xaric etmək üçün FuzeVPN-i yenidən quraşdırın.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Bütün tətbiq istisnalarını təsdiqləmək mümkün olmadı."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Bütün tətbiq istisnalarını təsdiqləmək mümkün olmadı.",
+  "Protection partielle": "Qismən qorunma",
+  "Seules les adresses de votre liste passent par le VPN.": "VPN-dən yalnız siyahınızdakı ünvanlar keçir.",
+  "VPN : protection partielle": "VPN: qismən qorunma",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch aktiv qalır. Bağlantını kəsmək bloklamanı aradan qaldırır."
 }

@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Nígbà tí o bá sopọ̀, a máa ń dí DNS tó wà lóde ọ̀nà abẹ́lẹ̀ lọ́wọ́ nígbà gbogbo. Ètò yìí tún ń bèèrè lọ́wọ́ àwọn olùpèsè OpenVPN láti dí DNS tó wà lóde ọ̀nà abẹ́lẹ̀ lọ́wọ́.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Nígbà tí o bá sopọ̀, a máa ń dí gbogbo ìrìnnà UDP àti TCP tó wà lóde ọ̀nà abẹ́lẹ̀ lọ́wọ́, títí kan WebRTC, bóyá ètò yìí wà ní títàn tàbí pípa.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Nígbà tí o bá sopọ̀, a kò lè dé nẹ́tíwọ́ọ̀kì abẹ́lé (àwọn atẹ̀wé, NAS, àwọn ẹ̀rọ àfojúrí), àwọn ẹ̀rọ àfojúrí tuntun tàbí àwọn ẹ̀rọ àjọlò kò sì ní rí àdírẹ́sì gbà. Láti dé ibẹ̀, lo ọ̀nà abẹ́lẹ̀ tí a pín ní ipò ìyọkúrò pẹ̀lú “Ìwọlé nẹ́tíwọ́ọ̀kì abẹ́lé”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Àwọn àdírẹ́sì inú àtòkọ nìkan ló ń gba VPN kọjá, wọn kì í sì í jáde sí òde rẹ̀ láé, kódà láìsí kill switch. Gbogbo ohun yòókù ń lo ìsopọ̀ rẹ tí o máa ń lò. Bí ibi náà kò bá gbé IPv6, àwọn ibiti IPv6 inú àtòkọ yóò wà ní dídí.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Àwọn àdírẹ́sì inú àtòkọ nìkan ló ń gba VPN kọjá. Gbogbo ohun yòókù ń lo ìsopọ̀ rẹ tí o máa ń lò. Láìsí kill switch, àwọn àdírẹ́sì inú àtòkọ lè jáde sí òde VPN nígbà tí VPN bá já tàbí nígbà tí ó bá ń tún sopọ̀. Bí ibi náà kò bá gbé IPv6, àwọn ibiti IPv6 inú àtòkọ yóò wà ní dídí.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Olùpèsè yìí kò gbé IPv6: àwọn ibiti IPv6 inú àtòkọ yóò wà ní dídí níwọ̀n ìgbà tí VPN bá ti sopọ̀.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Ìsopọ̀ VPN ti dáwọ́ dúró. Láìsí kill switch, VPN kò dáàbò bo ìrìnnà rẹ mọ́.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Ìsopọ̀ VPN ti dáwọ́ dúró. Láìsí kill switch, ìrìnnà yóò wà ní dídí fún ìṣẹ́jú-àáyá díẹ̀, lẹ́yìn náà yóò kọjá láìsí ààbò VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Ètò mìíràn ti ń lo awakọ̀ tí a nílò. Yọ ọ́ kúrò lórí kọ̀ǹpútà láti yọ àwọn áàpù kúrò nínú VPN.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Tún Windows bẹ̀rẹ̀ láti tún yọ àwọn áàpù kúrò nínú VPN.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Apá kan kò sí: tún fi FuzeVPN sórí kọ̀ǹpútà láti yọ àwọn áàpù kúrò nínú VPN.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "A kò lè fìdí gbogbo àwọn àyàfi ìṣàfilọ́lẹ̀ múlẹ̀."
+  "Impossible de confirmer toutes les exclusions d’applications.": "A kò lè fìdí gbogbo àwọn àyàfi ìṣàfilọ́lẹ̀ múlẹ̀.",
+  "Protection partielle": "Ó ní ààbò lápá kan",
+  "Seules les adresses de votre liste passent par le VPN.": "Àwọn àdírẹ́sì inú àtòkọ rẹ nìkan ló ń gba VPN kọjá.",
+  "VPN : protection partielle": "VPN: ó ní ààbò lápá kan",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch ṣì ń ṣiṣẹ́. Gígé ìsopọ̀ yóò yọ ìdínà náà kúrò."
 }

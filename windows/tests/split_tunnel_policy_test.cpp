@@ -212,6 +212,9 @@ void OpenVpnDirectives() {
   Check(profile.find("route 10.64.0.1 255.255.255.255\n") != std::string::npos &&
         routes == std::vector<std::string>({"10.64.0.1/32"}), "VPN DNS host routed into the tunnel");
   Check(profile.find("redirect-gateway") == std::string::npos, "exclusion keeps the caller's redirect-gateway");
+  const std::string route_filters = "pull-filter accept \"route-gateway\"\npull-filter accept \"route-metric\"\n"
+                                    "pull-filter ignore \"route\"\n";
+  Check(profile.find(route_filters) == 0, "exclusion refuses pushed routes, not the pushed gateway");
   routes.clear();
   profile = fuzevpn::OpenVpnSplitTunnelDirectives(exclude, dns, endpoint, true, &routes);
   Check(profile.find("route-ipv6 2001:db8::/32 net_gateway\n") != std::string::npos,
@@ -221,7 +224,8 @@ void OpenVpnDirectives() {
   fuzevpn::DecodeSplitTunnelPolicy("include", {"198.51.100.0/24", "2001:db8::/32"}, false, &include);
   routes.clear();
   profile = fuzevpn::OpenVpnSplitTunnelDirectives(include, dns, endpoint, true, &routes);
-  Check(profile.find("pull-filter ignore \"redirect-gateway\"\n") == 0, "inclusion refuses a pushed default route");
+  Check(profile.find("pull-filter ignore \"redirect-gateway\"\n" + route_filters) == 0,
+        "inclusion refuses a pushed default route and pushed routes, not the pushed gateway");
   Check(profile.find("net_gateway") == std::string::npos, "inclusion never adds bypass routes");
   Check(Contains(routes, "198.51.100.0/30") && !Contains(routes, "198.51.100.0/24") &&
         Contains(routes, "2001:db8::/32") && Contains(routes, "10.64.0.1/32"),

@@ -593,8 +593,16 @@ inline std::string OpenVpnSplitTunnelDirectives(const SplitTunnelPolicy& policy,
     profile += bypass ? " net_gateway\n" : "\n";
     if (!bypass && routes) routes->push_back(FormatIpPrefix(prefix));
   };
-  if (policy.mode == SplitTunnelMode::include) {
+  if (policy.mode == SplitTunnelMode::include)
     profile += "pull-filter ignore \"redirect-gateway\"\n";
+  // The local policy alone chooses the routes; the activation contract bounds
+  // the pushed interface subnet. The first matching filter wins, and each one
+  // matches a prefix: route-gateway, which the tunnel needs, is accepted
+  // before "route" is ignored.
+  if (policy.active())
+    profile += "pull-filter accept \"route-gateway\"\npull-filter accept \"route-metric\"\n"
+               "pull-filter ignore \"route\"\n";
+  if (policy.mode == SplitTunnelMode::include) {
     for (const auto& prefix : SubtractIpPrefixes(policy.prefixes, endpoint)) add(prefix, false);
   } else if (policy.mode == SplitTunnelMode::exclude) {
     for (const auto& prefix : SubtractIpPrefixes(policy.prefixes, vpn_dns)) add(prefix, true);

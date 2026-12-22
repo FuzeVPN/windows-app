@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Mgbe ejikọrọ gị, a na-egbochi DNS dị n'èzí ọwara mgbe niile. Ntọala a na-arịọkwa sava OpenVPN ka ha gbochie DNS dị n'èzí ọwara.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Mgbe ejikọrọ gị, a na-egbochi okporo ụzọ UDP na TCP niile dị n'èzí ọwara, gụnyere WebRTC, ma ntọala a gbanyere ma ọ bụ gbanyụọ.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Mgbe ejikọrọ gị, enweghị ike iru netwọkụ mpaghara (ndị na-ebi akwụkwọ, NAS, igwe mebere), igwe mebere ọhụrụ ma ọ bụ ngwaọrụ a na-ekerịta anaghị enweta adreesị. Iji ruo ya, jiri ọwara kewara ekewa n'ọnọdụ wezụga ya na “Nweta netwọkụ mpaghara”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Naanị adreesị ndị dị na ndepụta na-esi na VPN agafe, ha anaghịkwa apụ n'èzí ya, ọbụna na-enweghị kill switch. Ihe ndị ọzọ niile na-eji njikọ gị nkịtị. Ọ bụrụ na ebe ahụ anaghị ebu IPv6, oke IPv6 dị na ndepụta ga-anọgide na-egbochi.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Naanị adreesị ndị dị na ndepụta na-esi na VPN agafe. Ihe ndị ọzọ niile na-eji njikọ gị nkịtị. Na-enweghị kill switch, adreesị ndị dị na ndepụta nwere ike ịpụ n'èzí VPN mgbe njikọ gbusịrị ma ọ bụ mgbe a na-ejikọ ọzọ. Ọ bụrụ na ebe ahụ anaghị ebu IPv6, a ga-anọgide na-egbochi oke IPv6 dị na ndepụta.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Sava a anaghị ebu IPv6: oke IPv6 dị na ndepụta na-anọgide na-egbochi ka VPN jikọrọ.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Njikọ VPN kwụsịrị. Na-enweghị kill switch, VPN anaghịzi echekwa okporo ụzọ gị.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Njikọ VPN kwụsịrị. Na-enweghị kill switch, a na-egbochi okporo ụzọ sekọnd ole na ole, wee gafee na-enweghị nchekwa VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Mmemme ọzọ na-eji draịva achọrọ ugbu a. Wepụ ya na kọmputa iji wepụ ngwa na VPN.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Malitegharịa Windows iji wepụ ngwa na VPN ọzọ.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Akụkụ adịghị: wụnyegharịa FuzeVPN iji wepụ ngwa na VPN.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Enweghị ike ikwenye na mwepụ ngwa niile."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Enweghị ike ikwenye na mwepụ ngwa niile.",
+  "Protection partielle": "Echedoro otu akụkụ",
+  "Seules les adresses de votre liste passent par le VPN.": "Naanị adreesị ndị dị na ndepụta gị na-esi na VPN agafe.",
+  "VPN : protection partielle": "VPN: echedoro otu akụkụ",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch ka na-arụ ọrụ. Ịkwụsị njikọ na-ewepụ mgbochi ahụ."
 }

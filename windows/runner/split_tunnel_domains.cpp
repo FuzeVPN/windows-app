@@ -220,16 +220,26 @@ bool ReceiveAll(SOCKET socket, std::uint8_t* bytes, std::size_t size, std::uint6
   return true;
 }
 
-// One question to one VPN DNS server over a connected UDP socket: only
-// replies from that server, carrying the fresh random ID, are considered.
-bool ExchangeUdp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& query,
+// 0 once the tunnel's interface is gone.
+NET_IFINDEX TunnelInterface(std::uint64_t tunnel_luid) {
+  NET_LUID luid{};
+  luid.Value = tunnel_luid;
+  NET_IFINDEX index = 0;
+  return tunnel_luid != 0 && ConvertInterfaceLuidToIndex(&luid, &index) == NO_ERROR ? index : 0;
+}
+
+// One question to one VPN DNS server over a connected UDP socket held to the
+// tunnel: only replies from that server, carrying the fresh random ID, are
+// considered.
+bool ExchangeUdp(const SOCKADDR_INET& server, NET_IFINDEX tunnel, const std::vector<std::uint8_t>& query,
                  std::uint16_t id, std::uint64_t deadline, std::vector<std::uint8_t>* reply) {
   deadline = std::min<std::uint64_t>(deadline, GetTickCount64() + kUpstreamUdpTimeoutMs);
   SOCKET socket = OpenSplitTunnelSocket(server.si_family, SOCK_DGRAM, IPPROTO_UDP);
   if (socket == INVALID_SOCKET) return false;
   SocketCloser closer{socket};
   u_long nonblocking = 1;
-  if (ioctlsocket(socket, FIONBIO, &nonblocking) != 0 ||
+  if (!HoldSplitTunnelSocket(socket, server.si_family, tunnel) ||
+      ioctlsocket(socket, FIONBIO, &nonblocking) != 0 ||
       connect(socket, reinterpret_cast<const sockaddr*>(&server), SockaddrSize(server)) != 0 ||
       send(socket, reinterpret_cast<const char*>(query.data()), static_cast<int>(query.size()),
            0) != static_cast<int>(query.size())) return false;
@@ -250,14 +260,15 @@ bool ExchangeUdp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& q
 }
 
 // The same question over TCP, after a truncated UDP reply.
-bool ExchangeTcp(const SOCKADDR_INET& server, const std::vector<std::uint8_t>& query,
+bool ExchangeTcp(const SOCKADDR_INET& server, NET_IFINDEX tunnel, const std::vector<std::uint8_t>& query,
                  std::uint16_t id, std::uint64_t deadline, std::vector<std::uint8_t>* reply) {
   deadline = std::min<std::uint64_t>(deadline, GetTickCount64() + kUpstreamTcpTimeoutMs);
   SOCKET socket = OpenSplitTunnelSocket(server.si_family, SOCK_STREAM, IPPROTO_TCP);
   if (socket == INVALID_SOCKET) return false;
   SocketCloser closer{socket};
   u_long nonblocking = 1;
-  if (ioctlsocket(socket, FIONBIO, &nonblocking) != 0) return false;
+  if (!HoldSplitTunnelSocket(socket, server.si_family, tunnel) ||
+      ioctlsocket(socket, FIONBIO, &nonblocking) != 0) return false;
   if (connect(socket, reinterpret_cast<const sockaddr*>(&server), SockaddrSize(server)) != 0 &&
       WSAGetLastError() != WSAEWOULDBLOCK) return false;
   if (!WaitSocket(socket, POLLWRNORM, deadline)) return false;
@@ -513,6 +524,7 @@ class Router {
     std::vector<SOCKADDR_INET> servers;
     std::vector<IpPrefix> vpn_dns;
     std::vector<IpPrefix> endpoints;
+    std::uint64_t tunnel_luid = 0;
     bool tunnel_ipv6 = false;
     bool attached = false;
   };
@@ -527,6 +539,7 @@ class Router {
   void ServeTcpClient(SOCKET client);
   void ResyncLoop();
   void SendUdp(const std::vector<std::uint8_t>& reply, const SOCKADDR_INET& client);
+  bool Serves(std::uint64_t generation);
   std::vector<std::uint8_t> Resolve(const std::uint8_t* bytes, std::size_t size, bool tcp);
   bool Apply(std::uint64_t generation, const std::vector<IpPrefix>& addresses);
   bool EnsureRouteLocked(Learned* entry, const ForwardingTable& table);
@@ -816,6 +829,12 @@ void Router::ResyncLoop() {
   }
 }
 
+// The tunnel this question was accepted for is still attached.
+bool Router::Serves(std::uint64_t generation) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return generation == generation_ && state_.running && attached_;
+}
+
 std::vector<std::uint8_t> Router::Resolve(const std::uint8_t* bytes, std::size_t size, bool tcp) {
   split_dns::Query query;
   if (!split_dns::ParseQuery(bytes, size, &query)) return {};
@@ -828,6 +847,7 @@ std::vector<std::uint8_t> Router::Resolve(const std::uint8_t* bytes, std::size_t
     snapshot.servers = servers_;
     snapshot.vpn_dns = vpn_dns_;
     snapshot.endpoints = endpoints_;
+    snapshot.tunnel_luid = state_.session.tunnel_luid;
     snapshot.tunnel_ipv6 = state_.session.tunnel_ipv6;
     snapshot.attached = state_.running && attached_;
   }
@@ -852,11 +872,14 @@ std::vector<std::uint8_t> Router::Resolve(const std::uint8_t* bytes, std::size_t
   const bool answered = split_dns::ForwardQuestion(
       snapshot.servers, std::vector<std::uint8_t>(bytes, bytes + size), query.question,
       GetTickCount64() + kUpstreamTotalTimeoutMs, [] { return GetTickCount64(); }, RandomId,
-      [this](const SOCKADDR_INET& server, const std::vector<std::uint8_t>& forwarded,
-             std::uint16_t id, bool use_tcp, std::uint64_t deadline, std::vector<std::uint8_t>* out) {
-        return !stopping_ && (use_tcp ? ExchangeTcp : ExchangeUdp)(server, forwarded, id, deadline, out);
+      [&](const SOCKADDR_INET& server, const std::vector<std::uint8_t>& forwarded,
+          std::uint16_t id, bool use_tcp, std::uint64_t deadline, std::vector<std::uint8_t>* out) {
+        // Checked before every server: a question outlives a detach.
+        return !stopping_ && Serves(snapshot.generation) &&
+               (use_tcp ? ExchangeTcp : ExchangeUdp)(server, TunnelInterface(snapshot.tunnel_luid),
+                                                     forwarded, id, deadline, out);
       }, &reply, &answer);
-  if (!answered) return reply_with(split_dns::kRcodeServerFailure);
+  if (!answered || !Serves(snapshot.generation)) return reply_with(split_dns::kRcodeServerFailure);
 
   if (answer.rcode == split_dns::kRcodeNoError && !answer.addresses.empty()) {
     const bool service_hints = query.question.type == split_dns::kTypeHttps ||
@@ -1100,6 +1123,9 @@ void Router::Detach(NetworkProtectionOwner owner) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!state_.running || state_.session.owner != owner) return;
   attached_ = false;
+  // A question still waiting for its answer belongs to the lost tunnel, even
+  // if the next one is attached before it ends.
+  ++generation_;
   // Routes into a tunnel that is going away are useless, and on a reused
   // OpenVPN DCO adapter they would read as foreign configuration.
   if (state_.session.policy.mode == SplitTunnelMode::include)

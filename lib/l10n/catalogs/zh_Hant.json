@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "連線後，通道外的 DNS 一律遭到封鎖。此設定也會要求 OpenVPN 伺服器封鎖通道外的 DNS。",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "連線後，無論此設定是否開啟，通道外的所有 UDP 和 TCP 流量（包括 WebRTC）都會遭到封鎖。",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "連線後，區域網路（印表機、NAS、虛擬機器）無法存取，新的虛擬機器或共用裝置也無法取得位址。如需存取，請在排除模式下使用分割通道並啟用「區域網路存取」。",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "只有清單中的位址會透過 VPN，即使沒有終止開關也絕不會在 VPN 之外傳輸。其餘流量使用您平常的連線。如果該位置不支援 IPv6，清單中的 IPv6 範圍會維持封鎖。",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "只有清單中的位址會透過 VPN 傳送。其餘流量使用您平常的連線。沒有終止開關時，在斷線或重新連線期間，清單中的位址可能會在 VPN 之外傳輸。如果該位置不支援 IPv6，清單中的 IPv6 範圍會維持封鎖。",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "此伺服器不支援 IPv6：VPN 連線期間，清單中的 IPv6 範圍會維持封鎖。",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN 連線已中斷。沒有終止開關，您的流量不再受 VPN 保護。",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN 連線已中斷。沒有終止開關，流量會封鎖幾秒鐘，然後在沒有 VPN 保護的情況下傳輸。",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "另一個軟體已在使用所需的驅動程式。請解除安裝該軟體以排除應用程式。",
   "Redémarrez Windows pour exclure à nouveau des applications.": "請重新啟動 Windows 以再次排除應用程式。",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "缺少元件：請重新安裝 FuzeVPN 以排除應用程式。",
-  "Impossible de confirmer toutes les exclusions d’applications.": "無法確認所有應用程式的排除設定。"
+  "Impossible de confirmer toutes les exclusions d’applications.": "無法確認所有應用程式的排除設定。",
+  "Protection partielle": "部分受保護",
+  "Seules les adresses de votre liste passent par le VPN.": "只有您清單中的位址會透過 VPN 傳送。",
+  "VPN : protection partielle": "VPN：部分受保護",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "終止開關仍在運作。中斷連線會解除封鎖。"
 }

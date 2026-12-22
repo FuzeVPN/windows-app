@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "जोडलेले असताना टनेलबाहेरील DNS नेहमी अवरोधित असतो. ही सेटिंग OpenVPN सर्व्हरनाही टनेलबाहेरील DNS अवरोधित करण्यास सांगते.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "जोडलेले असताना, ही सेटिंग चालू असो वा बंद, WebRTC सह टनेलबाहेरील सर्व UDP आणि TCP रहदारी अवरोधित असते.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "जोडलेले असताना स्थानिक नेटवर्क (प्रिंटर, NAS, आभासी मशीन) पोहोचण्याजोगे नसते आणि नवीन आभासी मशीन किंवा सामायिक उपकरणांना पत्ता मिळत नाही. तिथे पोहोचण्यासाठी “स्थानिक नेटवर्क प्रवेश” सह वगळणी मोडमध्ये स्प्लिट टनेलिंग वापरा.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "फक्त यादीतील पत्ते VPN मधून जातात, आणि kill switch नसतानाही कधीही त्याबाहेर जात नाहीत. बाकी सर्व आपली नेहमीची जोडणी वापरते. स्थान IPv6 वाहून नेत नसल्यास, यादीतील IPv6 श्रेणी अवरोधित राहतात.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "फक्त यादीतील पत्ते VPN मधून जातात. बाकी सर्व आपली नेहमीची जोडणी वापरते. Kill switch नसल्यास, जोडणी खंडित झाल्यावर किंवा पुन्हा जोडणी होत असताना यादीतील पत्ते VPN च्या बाहेर जाऊ शकतात. स्थान IPv6 वाहून नेत नसल्यास, यादीतील IPv6 श्रेणी अवरोधित राहतात.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "हा सर्व्हर IPv6 वाहून नेत नाही: VPN जोडलेले असेपर्यंत यादीतील IPv6 श्रेणी अवरोधित राहतात.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN जोडणी खंडित झाली. kill switch नसल्याने आपली रहदारी आता VPN द्वारे संरक्षित नाही.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN जोडणी खंडित झाली. kill switch नसल्याने रहदारी काही सेकंद अवरोधित राहते, नंतर VPN संरक्षणाशिवाय जाते.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "दुसरा प्रोग्राम आधीच आवश्यक ड्रायव्हर वापरत आहे. ॲप्स वगळण्यासाठी तो अनइंस्टॉल करा.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "पुन्हा ॲप्स वगळण्यासाठी Windows रीस्टार्ट करा.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "घटक गहाळ आहे: ॲप्स वगळण्यासाठी FuzeVPN पुन्हा इंस्टॉल करा.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "अ‍ॅप्सचे सर्व अपवाद निश्चित करता आले नाहीत."
+  "Impossible de confirmer toutes les exclusions d’applications.": "अ‍ॅप्सचे सर्व अपवाद निश्चित करता आले नाहीत.",
+  "Protection partielle": "आंशिक संरक्षण",
+  "Seules les adresses de votre liste passent par le VPN.": "फक्त आपल्या यादीतील पत्ते VPN मधून जातात.",
+  "VPN : protection partielle": "VPN: आंशिक संरक्षण",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch अजूनही सक्रिय आहे. जोडणी तोडल्यावर अवरोध दूर होतो."
 }

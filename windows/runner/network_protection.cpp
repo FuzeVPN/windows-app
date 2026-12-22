@@ -913,9 +913,9 @@ bool AddSplitTunnelFilters(HANDLE engine, const GUID& sublayer,
                              L"FuzeVPN — tunnel fractionné, DNS dans le VPN")) return false;
     }
     if (include) {
-      // Listed ranges never leave outside the tunnel, kill switch or not:
-      // not while it is down, not when an engine has no route for their
-      // family (IPv6 range on an IPv4-only tunnel), and not for the VPN
+      // As long as this policy is in place, listed ranges never leave outside
+      // the tunnel: not while it is down, not when an engine has no route for
+      // their family (IPv6 range on an IPv4-only tunnel), and not for the VPN
       // endpoint carved out of the routes (TunnelCrack ServerIP), which only
       // the engine's own exception reaches.
       for (const auto& prefix : split.prefixes) {
@@ -1460,7 +1460,8 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
       return fail();
     }
     tunnel_host_app_id.reset(raw_tunnel_host_app_id);
-  } else if (owner == NetworkProtectionOwner::wire_guard && !options.amneziawg && !options.stealth) {
+  } else if (enable_transient && owner == NetworkProtectionOwner::wire_guard && !options.amneziawg &&
+             !options.stealth) {
     const std::wstring tunnel_host = fuzevpn_tunnel_host::ExecutableBeside(executable).wstring();
     FWP_BYTE_BLOB* raw_tunnel_host_app_id = nullptr;
     if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(tunnel_host.c_str(),

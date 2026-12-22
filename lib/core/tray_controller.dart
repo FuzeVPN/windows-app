@@ -9,7 +9,8 @@ import 'package:tray_manager/tray_manager.dart' as tray;
 import '../app_controller.dart';
 import '../l10n/app_localizations.dart';
 import 'models.dart';
-import 'native_tunnel_errors.dart' show connectionCancelledBlockedMessage;
+import 'native_tunnel_errors.dart'
+    show connectionCancelledBlockedMessage, otherSessionMessage;
 import 'vpn_notification_policy.dart';
 import 'window_bridge.dart';
 
@@ -183,7 +184,13 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
         _window.showNotification(
           title: strings.text('VPN connecté'),
           message: location == null
-              ? strings.text('Votre connexion VPN est maintenant protégée.')
+              ? strings.text(
+                  _controller.runtimeOwnedByAnotherUser
+                      ? otherSessionMessage
+                      : _controller.splitTunnel.effectiveMode == 'include'
+                      ? 'Seules les adresses de votre liste passent par le VPN.'
+                      : 'Votre connexion VPN est maintenant protégée.',
+                )
               : strings
                     .text('Connexion établie sur {location}.')
                     .replaceAll('{location}', location),
@@ -311,6 +318,11 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
               _controller.isStoppingVpn)
         ? strings.text('VPN : vérification en cours')
         : switch (_controller.vpnStatus) {
+            VpnStatus.connected when _controller.runtimeOwnedByAnotherUser =>
+              strings.text('VPN connecté'),
+            VpnStatus.connected
+                when _controller.splitTunnel.effectiveMode == 'include' =>
+              strings.text('VPN : protection partielle'),
             VpnStatus.connected => strings.text('VPN : protégé'),
             VpnStatus.preparing => strings.text('VPN : préparation'),
             VpnStatus.connecting => strings.text('VPN : connexion en cours'),

@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Prisijungus DNS už tunelio visada blokuojama. Šis nustatymas taip pat prašo OpenVPN serverių blokuoti DNS už tunelio.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Prisijungus visas UDP ir TCP srautas už tunelio blokuojamas, įskaitant WebRTC, nesvarbu, ar šis nustatymas įjungtas.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Prisijungus vietinis tinklas (spausdintuvai, NAS, virtualios mašinos) nepasiekiamas, o naujos virtualios mašinos ar bendrinami įrenginiai negauna adreso. Kad jį pasiektumėte, naudokite skaidytą tunelį išskyrimo režimu su „Prieiga prie vietinio tinklo“.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Per VPN eina tik sąraše esantys adresai ir niekada už jo ribų, net be apsaugos jungiklio. Visa kita naudoja įprastą jūsų ryšį. Jei vieta neperduoda IPv6, sąrašo IPv6 diapazonai lieka užblokuoti.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Per VPN eina tik sąraše esantys adresai. Visa kita naudoja įprastą jūsų ryšį. Be apsaugos jungiklio sąraše esantys adresai gali eiti ne per VPN, kai ryšys nutrūksta arba jungiamasi iš naujo. Jei vieta neperduoda IPv6, sąrašo IPv6 diapazonai lieka užblokuoti.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Šis serveris neperduoda IPv6: kol VPN prijungtas, sąrašo IPv6 diapazonai lieka užblokuoti.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN ryšys nutrūko. Be apsaugos jungiklio jūsų srauto VPN nebeapsaugo.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN ryšys nutrūko. Be apsaugos jungiklio srautas kelias sekundes lieka užblokuotas, o paskui eina be VPN apsaugos.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Reikiamą tvarkyklę jau naudoja kita programinė įranga. Pašalinkite ją, kad galėtumėte išimti programas iš VPN.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Paleiskite Windows iš naujo, kad vėl galėtumėte išimti programas iš VPN.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Trūksta komponento: iš naujo įdiekite FuzeVPN, kad galėtumėte išimti programas iš VPN.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Nepavyko patvirtinti visų programų išimčių."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Nepavyko patvirtinti visų programų išimčių.",
+  "Protection partielle": "Iš dalies apsaugota",
+  "Seules les adresses de votre liste passent par le VPN.": "Per VPN eina tik jūsų sąraše esantys adresai.",
+  "VPN : protection partielle": "VPN: iš dalies apsaugota",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Apsaugos jungiklis lieka aktyvus. Norėdami panaikinti blokavimą, pasirinkite Atsijungti."
 }

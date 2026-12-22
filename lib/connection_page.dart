@@ -51,7 +51,7 @@ class _ConnectionPage extends StatelessWidget {
             color: AppTheme.warningFor(context),
           )
         : _showsLiveConnectionState(controller)
-        ? _connectionState(controller.vpnStatus, context)
+        ? _connectionState(controller, context)
         : _ConnectionState(
             label: context.tr('Vérification de la protection…'),
             description: context.tr(

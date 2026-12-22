@@ -1116,7 +1116,7 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                   context.tr(
                     exclude
                         ? 'Tout passe par le VPN, sauf les adresses de la liste.'
-                        : 'Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.',
+                        : 'Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.',
                   ),
                   style: muted,
                 ),

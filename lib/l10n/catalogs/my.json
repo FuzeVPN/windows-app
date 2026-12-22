@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "ချိတ်ဆက်ထားစဉ် ဥမင်ပြင်ပ DNS ကို အမြဲပိတ်ထားသည်။ ဤဆက်တင်သည် OpenVPN ဆာဗာများကိုလည်း ဥမင်ပြင်ပ DNS ကို ပိတ်ရန် တောင်းဆိုသည်။",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "ချိတ်ဆက်ထားစဉ် ဤဆက်တင် ဖွင့်ထားသည်ဖြစ်စေ မဖွင့်ထားသည်ဖြစ်စေ WebRTC အပါအဝင် ဥမင်ပြင်ပ UDP နှင့် TCP အသွားအလာအားလုံးကို ပိတ်ထားသည်။",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "ချိတ်ဆက်ထားစဉ် စက်တွင်းကွန်ရက် (ပရင်တာ၊ NAS၊ ဗာချွယ်စက်များ) ကို မရောက်နိုင်ဘဲ ဗာချွယ်စက်အသစ်များ သို့မဟုတ် မျှဝေသုံးစက်များသည် လိပ်စာမရပါ။ ရောက်ရှိရန် “စက်တွင်းကွန်ရက် အသုံးပြုခွင့်” ဖြင့် ဖယ်ထုတ်မုဒ်ရှိ ခွဲဥမင်ကို သုံးပါ။",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "စာရင်းရှိ လိပ်စာများသာ VPN မှတစ်ဆင့် သွားပြီး kill switch မရှိလျှင်ပင် ၎င်း၏ပြင်ပသို့ ဘယ်တော့မှ မသွားပါ။ ကျန်အားလုံးသည် သင်၏ ပုံမှန်ချိတ်ဆက်မှုကို သုံးသည်။ တည်နေရာက IPv6 မသယ်ဆောင်လျှင် စာရင်းရှိ IPv6 အပိုင်းအခြားများ ပိတ်ထားဆဲဖြစ်သည်။",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "စာရင်းရှိ လိပ်စာများသာ VPN မှတစ်ဆင့် သွားသည်။ ကျန်အားလုံးသည် သင်၏ ပုံမှန်ချိတ်ဆက်မှုကို သုံးသည်။ kill switch မရှိလျှင် VPN ပြတ်တောက်နေစဉ် သို့မဟုတ် ပြန်ချိတ်ဆက်နေစဉ် စာရင်းရှိ လိပ်စာများသည် VPN ပြင်ပသို့ ထွက်သွားနိုင်သည်။ တည်နေရာက IPv6 မသယ်ဆောင်လျှင် စာရင်းရှိ IPv6 အပိုင်းအခြားများ ပိတ်ထားဆဲဖြစ်သည်။",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "ဤဆာဗာသည် IPv6 မသယ်ဆောင်ပါ- VPN ချိတ်ဆက်ထားသရွေ့ စာရင်းရှိ IPv6 အပိုင်းအခြားများ ပိတ်ထားဆဲဖြစ်သည်။",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN ချိတ်ဆက်မှု ပြတ်တောက်သွားသည်။ kill switch မရှိသဖြင့် သင့်အသွားအလာကို VPN က မကာကွယ်တော့ပါ။",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN ချိတ်ဆက်မှု ပြတ်တောက်သွားသည်။ kill switch မရှိသဖြင့် အသွားအလာကို စက္ကန့်အနည်းငယ် ပိတ်ထားပြီးနောက် VPN ကာကွယ်မှုမရှိဘဲ သွားသည်။",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "အခြားပရိုဂရမ်တစ်ခုက လိုအပ်သော driver ကို အသုံးပြုနေပြီ။ အက်ပ်များကို ချန်လှပ်ရန် ၎င်းကို ဖယ်ရှားပါ။",
   "Redémarrez Windows pour exclure à nouveau des applications.": "အက်ပ်များကို ထပ်မံချန်လှပ်ရန် Windows ကို ပြန်စပါ။",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "အစိတ်အပိုင်း ပျောက်နေသည်- အက်ပ်များကို ချန်လှပ်ရန် FuzeVPN ကို ပြန်ထည့်သွင်းပါ။",
-  "Impossible de confirmer toutes les exclusions d’applications.": "အက်ပ်ခြွင်းချက်အားလုံးကို အတည်မပြုနိုင်ပါ။"
+  "Impossible de confirmer toutes les exclusions d’applications.": "အက်ပ်ခြွင်းချက်အားလုံးကို အတည်မပြုနိုင်ပါ။",
+  "Protection partielle": "တစ်စိတ်တစ်ပိုင်း ကာကွယ်ထားသည်",
+  "Seules les adresses de votre liste passent par le VPN.": "သင့်စာရင်းရှိ လိပ်စာများသာ VPN မှတစ်ဆင့် သွားသည်။",
+  "VPN : protection partielle": "VPN: တစ်စိတ်တစ်ပိုင်း ကာကွယ်ထားသည်",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch ဆက်အသက်ဝင်နေသည်။ ချိတ်ဆက်မှုဖြတ်လျှင် ပိတ်ဆို့မှုကို ဖယ်ရှားမည်။"
 }

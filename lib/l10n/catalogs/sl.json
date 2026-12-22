@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Ko ste povezani, je DNS zunaj tunela vedno blokiran. Ta nastavitev od strežnikov OpenVPN zahteva tudi, da blokirajo DNS zunaj tunela.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Ko ste povezani, je ves promet UDP in TCP zunaj tunela blokiran, vključno z WebRTC, ne glede na to, ali je ta nastavitev vklopljena.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Ko ste povezani, lokalno omrežje (tiskalniki, NAS, navidezni računalniki) ni dosegljivo, novi navidezni računalniki ali skupne naprave pa ne dobijo naslova. Za dostop uporabite razdeljeni tunel v načinu izključitve z možnostjo »Dostop do lokalnega omrežja«.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Skozi VPN potekajo le naslovi s seznama in nikoli zunaj njega, tudi brez kill switcha. Vse drugo uporablja vašo običajno povezavo. Če lokacija ne prenaša IPv6, ostanejo obsegi IPv6 s seznama blokirani.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Skozi VPN potekajo le naslovi s seznama. Vse drugo uporablja vašo običajno povezavo. Brez kill switcha lahko naslovi s seznama med prekinitvijo ali ponovnim povezovanjem potekajo zunaj VPN. Če lokacija ne prenaša IPv6, ostanejo obsegi IPv6 s seznama blokirani.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Ta strežnik ne prenaša IPv6: obsegi IPv6 s seznama ostanejo blokirani, dokler je VPN povezan.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Povezava VPN je bila prekinjena. Brez kill switcha VPN ne ščiti več vašega prometa.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Povezava VPN je bila prekinjena. Brez kill switcha promet nekaj sekund ostane blokiran, nato pa poteka brez zaščite VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Potrebni gonilnik že uporablja drug program. Za izključevanje aplikacij ga odstranite.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Za ponovno izključevanje aplikacij znova zaženite Windows.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Manjka komponenta: za izključevanje aplikacij znova namestite FuzeVPN.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Vseh izjem za aplikacije ni bilo mogoče potrditi."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Vseh izjem za aplikacije ni bilo mogoče potrditi.",
+  "Protection partielle": "Delna zaščita",
+  "Seules les adresses de votre liste passent par le VPN.": "Skozi VPN potekajo le naslovi z vašega seznama.",
+  "VPN : protection partielle": "VPN: delna zaščita",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch ostaja aktiven. Prekinitev povezave odpravi blokado."
 }

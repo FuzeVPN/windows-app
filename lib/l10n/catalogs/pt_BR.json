@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Conectado, o DNS fora do túnel é sempre bloqueado. Esta configuração também pede aos servidores OpenVPN que bloqueiem o DNS fora do túnel.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Conectado, todo o tráfego UDP e TCP fora do túnel é bloqueado, incluindo WebRTC, com esta configuração ativada ou não.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Conectado, a rede local (impressoras, NAS, máquinas virtuais) fica inacessível e novas máquinas virtuais ou dispositivos compartilhados não obtêm endereço. Para acessá-la, use o túnel dividido no modo de exclusão com “Acesso à rede local”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Somente os endereços da lista passam pela VPN, e nunca fora dela, mesmo sem kill switch. O restante usa sua conexão habitual. Se o local não transportar IPv6, os intervalos IPv6 da lista permanecem bloqueados.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Somente os endereços da lista passam pela VPN. O restante usa sua conexão habitual. Sem kill switch, os endereços da lista podem passar por fora da VPN durante uma queda ou uma reconexão. Se o local não transportar IPv6, os intervalos IPv6 da lista permanecem bloqueados.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Este servidor não transporta IPv6: os intervalos IPv6 da lista permanecem bloqueados enquanto a VPN estiver conectada.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "A conexão VPN foi interrompida. Sem kill switch, seu tráfego não está mais protegido pela VPN.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "A conexão VPN foi interrompida. Sem kill switch, o tráfego fica bloqueado por alguns segundos e depois passa sem proteção VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Outro programa já está usando o controlador necessário. Desinstale-o para excluir aplicativos.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Reinicie o Windows para excluir aplicativos novamente.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Componente ausente: reinstale o FuzeVPN para excluir aplicativos.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Não foi possível confirmar todas as exclusões de aplicativos."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Não foi possível confirmar todas as exclusões de aplicativos.",
+  "Protection partielle": "Proteção parcial",
+  "Seules les adresses de votre liste passent par le VPN.": "Somente os endereços da sua lista passam pela VPN.",
+  "VPN : protection partielle": "VPN: proteção parcial",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "O kill switch continua ativo. Desconectar remove o bloqueio."
 }

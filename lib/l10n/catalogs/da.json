@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Mens du er forbundet, er DNS uden for tunnelen altid blokeret. Denne indstilling beder også OpenVPN-servere om at blokere DNS uden for tunnelen.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Mens du er forbundet, er al UDP- og TCP-trafik uden for tunnelen blokeret, WebRTC inkluderet, uanset om denne indstilling er slået til eller fra.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Mens du er forbundet, kan det lokale netværk (printere, NAS, virtuelle maskiner) ikke nås, og nye virtuelle maskiner eller delte enheder får ingen adresse. Brug opdelt tunnel i udeladelsestilstand med “Adgang til lokalt netværk” for at nå det.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Kun adresserne på listen går gennem VPN, og aldrig uden for det, heller ikke uden kill switch. Alt andet bruger din normale forbindelse. Hvis placeringen ikke overfører IPv6, forbliver listens IPv6-områder blokeret.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Kun adresserne på listen går gennem VPN. Alt andet bruger din normale forbindelse. Uden kill switch kan adresserne på listen gå uden om VPN under et afbrud, eller mens forbindelsen genoprettes. Hvis placeringen ikke overfører IPv6, forbliver listens IPv6-områder blokeret.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Denne server overfører ikke IPv6: listens IPv6-områder forbliver blokeret, så længe VPN er forbundet.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN-forbindelsen blev afbrudt. Uden kill switch er din trafik ikke længere beskyttet af VPN.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN-forbindelsen blev afbrudt. Uden kill switch forbliver trafikken blokeret i nogle sekunder og går derefter uden VPN-beskyttelse.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Et andet program bruger allerede den nødvendige driver. Afinstaller det for at udelukke apps.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Genstart Windows for at udelukke apps igen.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Manglende komponent: geninstaller FuzeVPN for at udelukke apps.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Ikke alle appundtagelser kunne bekræftes."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Ikke alle appundtagelser kunne bekræftes.",
+  "Protection partielle": "Delvist beskyttet",
+  "Seules les adresses de votre liste passent par le VPN.": "Kun adresserne på din liste går gennem VPN.",
+  "VPN : protection partielle": "VPN: delvist beskyttet",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch er stadig aktiv. Vælg Afbryd forbindelse for at ophæve blokeringen."
 }

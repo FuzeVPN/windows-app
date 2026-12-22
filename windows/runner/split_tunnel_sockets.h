@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 
 namespace fuzevpn {
@@ -23,6 +24,20 @@ namespace fuzevpn {
 inline SOCKET OpenSplitTunnelSocket(int family, int type, int protocol) {
   return WSASocketW(family, type, protocol, nullptr, 0,
                     WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+}
+
+// Holds an upstream socket to the tunnel's interface, before connect(). Once
+// that interface has no route to the VPN DNS server, Windows refuses the
+// socket instead of taking another interface's default route. The kill switch
+// cannot stop that question: the engine's own DNS is permitted on every
+// interface.
+inline bool HoldSplitTunnelSocket(SOCKET socket, int family, DWORD interface_index) {
+  if (interface_index == 0) return false;
+  // IPv4 takes the index in network byte order, IPv6 in host byte order.
+  const DWORD value = family == AF_INET ? htonl(interface_index) : interface_index;
+  return setsockopt(socket, family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6,
+                    family == AF_INET ? IP_UNICAST_IF : IPV6_UNICAST_IF,
+                    reinterpret_cast<const char*>(&value), sizeof(value)) == 0;
 }
 
 // Ends whatever another thread is doing on an accepted client, without

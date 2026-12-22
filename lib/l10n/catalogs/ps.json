@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "د اتصال پر مهال له تونل بهر DNS تل بند وي. دا تنظیم د OpenVPN سرورونو څخه هم غوښتنه کوي چې له تونل بهر DNS بند کړي.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "د اتصال پر مهال له تونل بهر ټول UDP او TCP ترافیک بند وي، WebRTC په ګډون، که دا تنظیم چالان وي که نه.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "د اتصال پر مهال محلي شبکې (چاپګرونه، NAS، مجازي ماشینونه) ته لاسرسی نه وي او نوي مجازي ماشینونه یا ګډې وسیلې پته نه ترلاسه کوي. لاسرسي لپاره د “محلي شبکې ته لاسرسی” سره د استثنا په حالت کې وېشلی تونل وکاروئ.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "یوازې د لېست پتې له VPN تېرېږي، او حتی پرته له kill switch هېڅکله له هغه بهر نه ځي. نور ټول ستاسو عادي اتصال کاروي. که ځای IPv6 نه لېږدوي، د لېست IPv6 لړۍ بندې پاتې کېږي.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "یوازې د لېست پتې له VPN تېرېږي. نور ټول ستاسو عادي اتصال کاروي. پرته له kill switch، د لېست پتې د پرېکون یا بیا اتصال پر مهال له VPN بهر تللی شي. که ځای IPv6 نه لېږدوي، د لېست IPv6 لړۍ بندې پاتې کېږي.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "دا سرور IPv6 نه لېږدوي: تر هغه چې VPN نښلول شوی وي، د لېست IPv6 لړۍ بندې پاتې کېږي.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "د VPN اتصال پرې شو. پرته له kill switch ستاسو ترافیک نور د VPN لخوا نه ساتل کېږي.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "د VPN اتصال پرې شو. پرته له kill switch ترافیک څو ثانیې بند پاتې کېږي، بیا پرته له VPN ساتنې تېرېږي.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "بل پروګرام له مخکې اړین ډرایور کاروي. د اپلیکېشنونو د مستثنا کولو لپاره هغه لرې کړئ.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "د اپلیکېشنونو د بیا مستثنا کولو لپاره Windows بیا پیل کړئ.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "یوه برخه نشته: د اپلیکېشنونو د مستثنا کولو لپاره FuzeVPN بیا نصب کړئ.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "د ټولو اپلېکېشنونو استثناوې تایید نه شوې."
+  "Impossible de confirmer toutes les exclusions d’applications.": "د ټولو اپلېکېشنونو استثناوې تایید نه شوې.",
+  "Protection partielle": "قسمي خوندیتوب",
+  "Seules les adresses de votre liste passent par le VPN.": "یوازې ستاسو د لېست پتې له VPN تېرېږي.",
+  "VPN : protection partielle": "VPN: قسمي خوندیتوب",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "kill switch لا هم فعال دی. د اتصال پرې کول بندیز لرې کوي."
 }

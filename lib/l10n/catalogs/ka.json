@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "დაკავშირებულ მდგომარეობაში გვირაბის გარეთ DNS ყოველთვის დაბლოკილია. ეს პარამეტრი OpenVPN სერვერებსაც სთხოვს, დაბლოკონ DNS გვირაბის გარეთ.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "დაკავშირებულ მდგომარეობაში გვირაბის გარეთ მთელი UDP და TCP ტრაფიკი დაბლოკილია, WebRTC-ის ჩათვლით, მიუხედავად იმისა, ეს პარამეტრი ჩართულია თუ არა.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "დაკავშირებულ მდგომარეობაში ლოკალური ქსელი (პრინტერები, NAS, ვირტუალური მანქანები) მიუწვდომელია, ახალი ვირტუალური მანქანები ან გაზიარებული მოწყობილობები კი მისამართს ვერ იღებენ. მასზე წვდომისთვის გამოიყენეთ გაყოფილი გვირაბი გამორიცხვის რეჟიმში „ლოკალურ ქსელზე წვდომით“.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "VPN-ით მხოლოდ სიის მისამართები გადის და არასოდეს მის გარეთ, kill switch-ის გარეშეც კი. დანარჩენი ყველაფერი თქვენს ჩვეულ კავშირს იყენებს. თუ მდებარეობა IPv6-ს არ ატარებს, სიის IPv6 დიაპაზონები დაბლოკილი რჩება.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "VPN-ით მხოლოდ სიის მისამართები გადის. დანარჩენი ყველაფერი თქვენს ჩვეულ კავშირს იყენებს. kill switch-ის გარეშე სიის მისამართები შეიძლება VPN-ის გარეთ გავიდეს კავშირის გაწყვეტის ან ხელახლა დაკავშირების დროს. თუ მდებარეობა IPv6-ს არ ატარებს, სიის IPv6 დიაპაზონები დაბლოკილი რჩება.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "ეს სერვერი IPv6-ს არ ატარებს: სანამ VPN დაკავშირებულია, სიის IPv6 დიაპაზონები დაბლოკილი რჩება.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN კავშირი გაწყდა. kill switch-ის გარეშე თქვენს ტრაფიკს VPN აღარ იცავს.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN კავშირი გაწყდა. kill switch-ის გარეშე ტრაფიკი რამდენიმე წამით დაბლოკილი რჩება, შემდეგ კი VPN დაცვის გარეშე გადის.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "საჭირო დრაივერს უკვე იყენებს სხვა პროგრამა. აპების გამოსარიცხად წაშალეთ ის.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "აპების ხელახლა გამოსარიცხად გადატვირთეთ Windows.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "აკლია კომპონენტი: აპების გამოსარიცხად ხელახლა დააინსტალირეთ FuzeVPN.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "ყველა აპის გამონაკლისის დადასტურება ვერ მოხერხდა."
+  "Impossible de confirmer toutes les exclusions d’applications.": "ყველა აპის გამონაკლისის დადასტურება ვერ მოხერხდა.",
+  "Protection partielle": "ნაწილობრივ დაცულია",
+  "Seules les adresses de votre liste passent par le VPN.": "VPN-ით მხოლოდ თქვენი სიის მისამართები გადის.",
+  "VPN : protection partielle": "VPN: ნაწილობრივ დაცულია",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch აქტიური რჩება. გათიშვა დაბლოკვას მოხსნის."
 }

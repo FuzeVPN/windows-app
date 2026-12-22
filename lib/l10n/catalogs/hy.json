@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Միացված վիճակում թունելից դուրս DNS-ը միշտ արգելափակված է։ Այս կարգավորումը OpenVPN սերվերներից նույնպես խնդրում է արգելափակել թունելից դուրս DNS-ը։",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Միացված վիճակում թունելից դուրս ողջ UDP և TCP երթևեկը արգելափակված է, ներառյալ WebRTC-ն, անկախ այն բանից՝ այս կարգավորումը միացված է, թե ոչ։",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Միացված վիճակում տեղային ցանցը (տպիչներ, NAS, վիրտուալ մեքենաներ) անհասանելի է, իսկ նոր վիրտուալ մեքենաները կամ ընդհանուր սարքերը հասցե չեն ստանում։ Դրան հասնելու համար օգտագործեք բաժանված թունելը բացառման ռեժիմում՝ «Հասանելիություն տեղային ցանցին» կարգավորմամբ։",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "VPN-ով անցնում են միայն ցանկի հասցեները և երբեք դրանից դուրս, նույնիսկ առանց kill switch-ի։ Մնացածն օգտագործում է ձեր սովորական միացումը։ Եթե վայրը IPv6 չի փոխանցում, ցանկի IPv6 տիրույթները մնում են արգելափակված։",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "VPN-ով անցնում են միայն ցանկի հասցեները։ Մնացածն օգտագործում է ձեր սովորական միացումը։ Առանց kill switch-ի՝ ցանկի հասցեները խզման կամ վերամիացման ընթացքում կարող են անցնել VPN-ից դուրս։ Եթե վայրը IPv6 չի փոխանցում, ցանկի IPv6 տիրույթները մնում են արգելափակված։",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Այս սերվերը IPv6 չի փոխանցում. քանի դեռ VPN-ը միացված է, ցանկի IPv6 տիրույթները մնում են արգելափակված։",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN միացումն ընդհատվեց։ Առանց kill switch-ի ձեր երթևեկն այլևս պաշտպանված չէ VPN-ով։",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN միացումն ընդհատվեց։ Առանց kill switch-ի երթևեկը մի քանի վայրկյան մնում է արգելափակված, ապա անցնում է առանց VPN պաշտպանության։",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Անհրաժեշտ դրայվերն արդեն օգտագործում է մեկ այլ ծրագիր։ Հավելվածներ բացառելու համար ապատեղադրեք այն։",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Վերագործարկեք Windows-ը՝ կրկին հավելվածներ բացառելու համար։",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Բաղադրիչը բացակայում է․ հավելվածներ բացառելու համար վերատեղադրեք FuzeVPN-ը։",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Չհաջողվեց հաստատել հավելվածների բոլոր բացառությունները։"
+  "Impossible de confirmer toutes les exclusions d’applications.": "Չհաջողվեց հաստատել հավելվածների բոլոր բացառությունները։",
+  "Protection partielle": "Մասնակի պաշտպանություն",
+  "Seules les adresses de votre liste passent par le VPN.": "VPN-ով անցնում են միայն ձեր ցանկի հասցեները։",
+  "VPN : protection partielle": "VPN՝ մասնակի պաշտպանություն",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch-ը մնում է ակտիվ։ Անջատումը վերացնում է արգելափակումը։"
 }

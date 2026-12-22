@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Қосылған кезде туннельден тыс DNS әрқашан бұғатталады. Бұл параметр OpenVPN серверлерінен де туннельден тыс DNS-ті бұғаттауды сұрайды.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Қосылған кезде туннельден тыс барлық UDP және TCP трафигі, соның ішінде WebRTC, бұл параметр қосулы не өшірулі болса да бұғатталады.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Қосылған кезде жергілікті желіге (принтерлер, NAS, виртуалды машиналар) қол жеткізу мүмкін емес, ал жаңа виртуалды машиналар немесе ортақ құрылғылар мекенжай алмайды. Оған қол жеткізу үшін «Жергілікті желіге қол жеткізу» параметрімен шығару режиміндегі бөлінген туннельді пайдаланыңыз.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "VPN арқылы тек тізімдегі мекенжайлар өтеді және kill switch болмаса да ешқашан одан тыс шықпайды. Қалғанының бәрі әдеттегі қосылымыңызды пайдаланады. Орын IPv6 тасымалдамаса, тізімдегі IPv6 ауқымдары бұғатталған күйде қалады.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "VPN арқылы тек тізімдегі мекенжайлар өтеді. Қалғанының бәрі әдеттегі қосылымыңызды пайдаланады. Kill switch болмаса, үзіліс немесе қайта қосылу кезінде тізімдегі мекенжайлар VPN-нен тыс шығуы мүмкін. Орын IPv6 тасымалдамаса, тізімдегі IPv6 ауқымдары бұғатталған күйде қалады.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Бұл сервер IPv6 тасымалдамайды: VPN қосулы тұрғанда тізімдегі IPv6 ауқымдары бұғатталған күйде қалады.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN қосылымы үзілді. Kill switch болмағандықтан, трафигіңізді VPN енді қорғамайды.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN қосылымы үзілді. Kill switch болмағандықтан, трафик бірнеше секунд бұғатталып тұрады, содан кейін VPN қорғанысынсыз өтеді.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Қажетті драйверді басқа бағдарлама пайдаланып жатыр. Қолданбаларды шығару үшін оны жойыңыз.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Қолданбаларды қайта шығару үшін Windows жүйесін қайта іске қосыңыз.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Құрамдас бөлік жоқ: қолданбаларды шығару үшін FuzeVPN қайта орнатыңыз.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Қолданбалардың барлық ерекшеліктерін растау мүмкін болмады."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Қолданбалардың барлық ерекшеліктерін растау мүмкін болмады.",
+  "Protection partielle": "Ішінара қорғаныс",
+  "Seules les adresses de votre liste passent par le VPN.": "VPN арқылы тек тізіміңіздегі мекенжайлар өтеді.",
+  "VPN : protection partielle": "VPN: ішінара қорғаныс",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch белсенді күйде қалады. Ажырату бұғаттауды алып тастайды."
 }

@@ -516,6 +516,9 @@ extension AccountSessionFlow on AppController {
       // nothing: the binding is kept, so this PC is never enrolled twice.
       await refreshDevices();
       if (!current()) return false;
+      // After the devices: a loaded catalogue may enroll this PC at once.
+      await _reloadMissingLocations(current);
+      if (!current()) return false;
       await _resumeStoredLocationMigration();
       if (!current()) return false;
       errorMessage = null;

@@ -15,6 +15,8 @@ namespace openvpn::Win {
 // PUSH_REPLY. A server cannot make a missing family disappear from validation.
 struct ActivationNetworkContract {
     bool enabled = false;
+    // Split tunneling: the pushed interface subnet is a route too.
+    bool local_routes_only = false;
     NetworkPostcondition expected;
     std::vector<unsigned> address_prefixes;
 };
@@ -87,7 +89,24 @@ inline bool SetActivationContractRoutes(const std::vector<std::string>& routes,
         next.push_back(address + "/" + std::to_string(prefix));
     }
     contract->expected.routes = std::move(next);
+    contract->local_routes_only = true;
     return true;
+}
+
+// Shortest pushed subnet around an allocated address that stays out of the
+// public ranges: a wider one would bring public addresses into the tunnel.
+inline unsigned PrivateSubnetPrefix(const std::string& address) {
+    IN6_ADDR parsed6{};
+    if (InetPtonA(AF_INET6, address.c_str(), &parsed6) == 1)
+        return (parsed6.u.Byte[0] & 0xfe) == 0xfc ? 1 : 64;  // fc00::/7 is far from 2000::/3
+    IN_ADDR parsed{};
+    if (InetPtonA(AF_INET, address.c_str(), &parsed) != 1) return 32;
+    const auto value = ntohl(parsed.s_addr);
+    if (value >> 24 == 10) return 8;
+    if (value >> 20 == 0xac1) return 12;   // 172.16.0.0/12
+    if (value >> 16 == 0xc0a8) return 16;  // 192.168.0.0/16
+    if (value >> 22 == 0x191) return 10;   // 100.64.0.0/10
+    return 24;
 }
 
 inline unsigned ActivationNetworkContractFailures(const ActivationNetworkContract& contract,
@@ -116,6 +135,8 @@ inline unsigned ActivationNetworkContractFailures(const ActivationNetworkContrac
         for (size_t index = 0; index < prefixes.size(); ++index) {
             const auto bits = canonical.addresses[index].find(':') == std::string::npos ? 32u : 128u;
             valid_prefixes &= prefixes[index] > 0 && prefixes[index] <= bits;
+            if (contract.local_routes_only)
+                valid_prefixes &= prefixes[index] >= PrivateSubnetPrefix(canonical.addresses[index]);
         }
     }
     if (contract.expected.addresses != canonical.addresses || !valid_prefixes)

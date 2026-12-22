@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Când sunteți conectat, DNS-ul din afara tunelului este mereu blocat. Această setare le cere și serverelor OpenVPN să blocheze DNS-ul din afara tunelului.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Când sunteți conectat, tot traficul UDP și TCP din afara tunelului este blocat, inclusiv WebRTC, indiferent dacă această setare este activată sau nu.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Când sunteți conectat, rețeaua locală (imprimante, NAS, mașini virtuale) nu poate fi accesată, iar mașinile virtuale noi sau dispozitivele partajate nu primesc adresă. Pentru a o accesa, folosiți tunelul divizat în modul de excludere cu „Acces la rețeaua locală”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Doar adresele din listă trec prin VPN și niciodată în afara lui, chiar și fără kill switch. Restul folosește conexiunea obișnuită. Dacă locația nu transportă IPv6, intervalele IPv6 din listă rămân blocate.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Doar adresele din listă trec prin VPN. Restul folosește conexiunea obișnuită. Fără kill switch, adresele din listă pot trece în afara VPN-ului în timpul unei întreruperi sau al unei reconectări. Dacă locația nu transportă IPv6, intervalele IPv6 din listă rămân blocate.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Acest server nu transportă IPv6: intervalele IPv6 din listă rămân blocate cât timp VPN-ul este conectat.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Conexiunea VPN s-a întrerupt. Fără kill switch, traficul dvs. nu mai este protejat de VPN.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Conexiunea VPN s-a întrerupt. Fără kill switch, traficul rămâne blocat câteva secunde, apoi trece fără protecție VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Un alt program folosește deja driverul necesar. Dezinstalați-l pentru a exclude aplicații.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Reporniți Windows pentru a exclude din nou aplicații.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Componentă lipsă: reinstalați FuzeVPN pentru a exclude aplicații.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Nu s-au putut confirma toate excluderile de aplicații."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Nu s-au putut confirma toate excluderile de aplicații.",
+  "Protection partielle": "Protecție parțială",
+  "Seules les adresses de votre liste passent par le VPN.": "Doar adresele din lista dvs. trec prin VPN.",
+  "VPN : protection partielle": "VPN: protecție parțială",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch-ul rămâne activ. Alegeți Deconectați pentru a ridica blocarea."
 }

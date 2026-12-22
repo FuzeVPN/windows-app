@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Yhteyden aikana tunnelin ulkopuolinen DNS on aina estetty. Tämä asetus pyytää myös OpenVPN-palvelimia estämään tunnelin ulkopuolisen DNS:n.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Yhteyden aikana kaikki tunnelin ulkopuolinen UDP- ja TCP-liikenne on estetty, WebRTC mukaan lukien, oli tämä asetus käytössä tai ei.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Yhteyden aikana lähiverkkoa (tulostimet, NAS, virtuaalikoneet) ei tavoiteta, eivätkä uudet virtuaalikoneet tai jaetut laitteet saa osoitetta. Tavoittaaksesi sen käytä jaettua tunnelointia poissulkutilassa asetuksella ”Pääsy lähiverkkoon”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Vain luettelon osoitteet kulkevat VPN:n kautta, eivätkä koskaan sen ulkopuolella, ei edes ilman kill switchiä. Kaikki muu käyttää tavallista yhteyttäsi. Jos sijainti ei välitä IPv6:ta, luettelon IPv6-alueet pysyvät estettyinä.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Vain luettelon osoitteet kulkevat VPN:n kautta. Kaikki muu käyttää tavallista yhteyttäsi. Ilman kill switchiä luettelon osoitteet voivat kulkea VPN:n ulkopuolella katkoksen tai uudelleenyhdistämisen aikana. Jos sijainti ei välitä IPv6:ta, luettelon IPv6-alueet pysyvät estettyinä.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Tämä palvelin ei välitä IPv6:ta: luettelon IPv6-alueet pysyvät estettyinä niin kauan kuin VPN on yhdistetty.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN-yhteys katkesi. Ilman kill switchiä VPN ei enää suojaa liikennettäsi.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN-yhteys katkesi. Ilman kill switchiä liikenne pysyy estettynä muutaman sekunnin ja kulkee sitten ilman VPN-suojausta.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Toinen ohjelma käyttää jo tarvittavaa ohjainta. Poista sen asennus, jotta voit sulkea sovelluksia pois.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Käynnistä Windows uudelleen, jotta voit taas sulkea sovelluksia pois.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Osa puuttuu: asenna FuzeVPN uudelleen, jotta voit sulkea sovelluksia pois.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Kaikkia sovelluspoikkeuksia ei voitu vahvistaa."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Kaikkia sovelluspoikkeuksia ei voitu vahvistaa.",
+  "Protection partielle": "Osittain suojattu",
+  "Seules les adresses de votre liste passent par le VPN.": "Vain luettelosi osoitteet kulkevat VPN:n kautta.",
+  "VPN : protection partielle": "VPN: osittain suojattu",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch on edelleen käytössä. Poista esto valitsemalla Katkaise yhteys."
 }

@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "සම්බන්ධ වී ඇති විට උමගෙන් පිටත DNS සැමවිටම අවහිර වේ. මෙම සැකසීම OpenVPN සේවාදායකවලින්ද උමගෙන් පිටත DNS අවහිර කරන ලෙස ඉල්ලයි.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "සම්බන්ධ වී ඇති විට, මෙම සැකසීම ක්‍රියාත්මක වුවත් නැතත්, WebRTC ඇතුළුව උමගෙන් පිටත සියලුම UDP සහ TCP තදබදය අවහිර වේ.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "සම්බන්ධ වී ඇති විට ස්ථානීය ජාලයට (මුද්‍රණ යන්ත්‍ර, NAS, අතථ්‍ය යන්ත්‍ර) ළඟා විය නොහැකි අතර නව අතථ්‍ය යන්ත්‍ර හෝ බෙදාගත් උපාංග ලිපිනයක් නොලබයි. එයට ළඟා වීමට “ස්ථානීය ජාල ප්‍රවේශය” සමඟ බැහැර කිරීමේ ප්‍රකාරයේ බෙදූ උමග භාවිතා කරන්න.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "ලැයිස්තුවේ ලිපින පමණක් VPN හරහා යන අතර, kill switch නොමැතිව වුවද කිසිදා ඉන් පිටත නොයයි. අනෙක් සියල්ල ඔබේ සාමාන්‍ය සම්බන්ධතාවය භාවිතා කරයි. ස්ථානය IPv6 රැගෙන නොයන්නේ නම්, ලැයිස්තුවේ IPv6 පරාස අවහිරව පවතී.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "ලැයිස්තුවේ ලිපින පමණක් VPN හරහා යයි. අනෙක් සියල්ල ඔබේ සාමාන්‍ය සම්බන්ධතාවය භාවිතා කරයි. Kill switch නොමැතිව, විසන්ධි වීමකදී හෝ නැවත සම්බන්ධ වන අතරතුර ලැයිස්තුවේ ලිපින VPN වෙතින් පිටතට යා හැක. ස්ථානය IPv6 රැගෙන නොයන්නේ නම්, ලැයිස්තුවේ IPv6 පරාස අවහිරව පවතී.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "මෙම සේවාදායකය IPv6 රැගෙන නොයයි: VPN සම්බන්ධව ඇති තාක් ලැයිස්තුවේ IPv6 පරාස අවහිරව පවතී.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN සම්බන්ධතාවය බාධා විය. kill switch නොමැතිව ඔබේ තදබදය තවදුරටත් VPN මගින් ආරක්ෂා නොවේ.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN සම්බන්ධතාවය බාධා විය. kill switch නොමැතිව තදබදය තත්පර කිහිපයක් අවහිරව සිට, පසුව VPN ආරක්ෂාවෙන් තොරව යයි.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "වෙනත් වැඩසටහනක් දැනටමත් අවශ්‍ය ධාවකය භාවිත කරයි. යෙදුම් බැහැර කිරීමට එය අස්ථාපනය කරන්න.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "නැවත යෙදුම් බැහැර කිරීමට Windows නැවත ආරම්භ කරන්න.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "සංරචකයක් නොමැත: යෙදුම් බැහැර කිරීමට FuzeVPN නැවත ස්ථාපනය කරන්න.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "සියලුම යෙදුම් බැහැර කිරීම් තහවුරු කළ නොහැකි විය."
+  "Impossible de confirmer toutes les exclusions d’applications.": "සියලුම යෙදුම් බැහැර කිරීම් තහවුරු කළ නොහැකි විය.",
+  "Protection partielle": "අර්ධ ආරක්ෂාව",
+  "Seules les adresses de votre liste passent par le VPN.": "ඔබේ ලැයිස්තුවේ ලිපින පමණක් VPN හරහා යයි.",
+  "VPN : protection partielle": "VPN: අර්ධ ආරක්ෂාව",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch තවමත් සක්‍රීයයි. විසන්ධි කිරීමෙන් අවහිරය ඉවත් වේ."
 }

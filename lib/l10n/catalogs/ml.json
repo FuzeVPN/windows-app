@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "കണക്റ്റ് ചെയ്തിരിക്കുമ്പോൾ ടണലിന് പുറത്തുള്ള DNS എപ്പോഴും തടയും. ടണലിന് പുറത്തുള്ള DNS തടയാൻ ഈ ക്രമീകരണം OpenVPN സെർവറുകളോടും ആവശ്യപ്പെടുന്നു.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "കണക്റ്റ് ചെയ്തിരിക്കുമ്പോൾ, ഈ ക്രമീകരണം ഓണായാലും ഓഫായാലും, WebRTC ഉൾപ്പെടെ ടണലിന് പുറത്തുള്ള എല്ലാ UDP, TCP ട്രാഫിക്കും തടയും.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "കണക്റ്റ് ചെയ്തിരിക്കുമ്പോൾ ലോക്കൽ നെറ്റ്‌വർക്കിൽ (പ്രിന്ററുകൾ, NAS, വെർച്വൽ മെഷീനുകൾ) എത്താനാവില്ല, പുതിയ വെർച്വൽ മെഷീനുകൾക്കോ പങ്കിട്ട ഉപകരണങ്ങൾക്കോ വിലാസം ലഭിക്കില്ല. അതിൽ എത്താൻ “ലോക്കൽ നെറ്റ്‌വർക്ക് ആക്സസ്” സഹിതം ഒഴിവാക്കൽ മോഡിൽ സ്പ്ലിറ്റ് ടണലിംഗ് ഉപയോഗിക്കുക.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "പട്ടികയിലെ വിലാസങ്ങൾ മാത്രം VPN വഴി പോകും, കിൽ സ്വിച്ച് ഇല്ലെങ്കിലും ഒരിക്കലും അതിന് പുറത്ത് പോകില്ല. ബാക്കിയെല്ലാം നിങ്ങളുടെ സാധാരണ കണക്ഷൻ ഉപയോഗിക്കും. ലൊക്കേഷൻ IPv6 വഹിക്കുന്നില്ലെങ്കിൽ, പട്ടികയിലെ IPv6 ശ്രേണികൾ തടഞ്ഞുതന്നെ നിൽക്കും.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "പട്ടികയിലെ വിലാസങ്ങൾ മാത്രം VPN വഴി പോകും. ബാക്കിയെല്ലാം നിങ്ങളുടെ സാധാരണ കണക്ഷൻ ഉപയോഗിക്കും. കിൽ സ്വിച്ച് ഇല്ലെങ്കിൽ, കണക്ഷൻ മുറിയുമ്പോഴോ വീണ്ടും കണക്റ്റ് ചെയ്യുമ്പോഴോ പട്ടികയിലെ വിലാസങ്ങൾ VPN-ന് പുറത്ത് പോയേക്കാം. ലൊക്കേഷൻ IPv6 വഹിക്കുന്നില്ലെങ്കിൽ, പട്ടികയിലെ IPv6 ശ്രേണികൾ തടഞ്ഞുതന്നെ നിൽക്കും.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "ഈ സെർവർ IPv6 വഹിക്കുന്നില്ല: VPN കണക്റ്റ് ചെയ്തിരിക്കുന്നിടത്തോളം പട്ടികയിലെ IPv6 ശ്രേണികൾ തടഞ്ഞുതന്നെ നിൽക്കും.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN കണക്ഷൻ തടസ്സപ്പെട്ടു. കിൽ സ്വിച്ച് ഇല്ലാത്തതിനാൽ നിങ്ങളുടെ ട്രാഫിക് ഇനി VPN സംരക്ഷിക്കുന്നില്ല.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN കണക്ഷൻ തടസ്സപ്പെട്ടു. കിൽ സ്വിച്ച് ഇല്ലാത്തതിനാൽ ട്രാഫിക് കുറച്ച് സെക്കൻഡ് തടഞ്ഞുനിൽക്കും, തുടർന്ന് VPN സംരക്ഷണമില്ലാതെ പോകും.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "മറ്റൊരു പ്രോഗ്രാം ഇതിനകം ആവശ്യമായ ഡ്രൈവർ ഉപയോഗിക്കുന്നു. ആപ്പുകൾ ഒഴിവാക്കാൻ അത് അൺഇൻസ്റ്റാൾ ചെയ്യുക.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "വീണ്ടും ആപ്പുകൾ ഒഴിവാക്കാൻ Windows പുനരാരംഭിക്കുക.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "ഘടകം കാണുന്നില്ല: ആപ്പുകൾ ഒഴിവാക്കാൻ FuzeVPN വീണ്ടും ഇൻസ്റ്റാൾ ചെയ്യുക.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "എല്ലാ ആപ്പ് ഒഴിവാക്കലുകളും സ്ഥിരീകരിക്കാനായില്ല."
+  "Impossible de confirmer toutes les exclusions d’applications.": "എല്ലാ ആപ്പ് ഒഴിവാക്കലുകളും സ്ഥിരീകരിക്കാനായില്ല.",
+  "Protection partielle": "ഭാഗിക പരിരക്ഷ",
+  "Seules les adresses de votre liste passent par le VPN.": "നിങ്ങളുടെ പട്ടികയിലെ വിലാസങ്ങൾ മാത്രം VPN വഴി പോകും.",
+  "VPN : protection partielle": "VPN: ഭാഗിക പരിരക്ഷ",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "കിൽ സ്വിച്ച് ഇപ്പോഴും സജീവമാണ്. വിച്ഛേദിക്കുമ്പോൾ തടയൽ നീങ്ങും."
 }

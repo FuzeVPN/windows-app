@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "При подключении DNS вне туннеля всегда заблокирован. Этот параметр также просит серверы OpenVPN блокировать DNS вне туннеля.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "При подключении весь трафик UDP и TCP вне туннеля заблокирован, включая WebRTC, независимо от этого параметра.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "При подключении локальная сеть (принтеры, NAS, виртуальные машины) недоступна, а новые виртуальные машины и устройства общего доступа не получают адрес. Чтобы получить к ней доступ, используйте раздельное туннелирование в режиме исключения с параметром «Доступ к локальной сети».",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Через VPN идут только адреса из списка, и никогда вне его, даже без аварийного выключателя. Всё остальное использует ваше обычное подключение. Если расположение не передаёт IPv6, диапазоны IPv6 из списка остаются заблокированными.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Через VPN идут только адреса из списка. Всё остальное использует ваше обычное подключение. Без аварийного выключателя адреса из списка могут идти вне VPN при обрыве или переподключении. Если расположение не передаёт IPv6, диапазоны IPv6 из списка остаются заблокированными.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Этот сервер не передаёт IPv6: диапазоны IPv6 из списка остаются заблокированными, пока VPN подключён.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Подключение VPN прервалось. Без аварийного выключателя ваш трафик больше не защищён VPN.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Подключение VPN прервалось. Без аварийного выключателя трафик остаётся заблокированным несколько секунд, затем идёт без защиты VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Другая программа уже использует необходимый драйвер. Удалите её, чтобы исключать приложения.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Перезапустите Windows, чтобы снова исключать приложения.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Отсутствует компонент: переустановите FuzeVPN, чтобы исключать приложения.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Не удалось подтвердить все исключения для приложений."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Не удалось подтвердить все исключения для приложений.",
+  "Protection partielle": "Частичная защита",
+  "Seules les adresses de votre liste passent par le VPN.": "Через VPN идут только адреса из вашего списка.",
+  "VPN : protection partielle": "VPN: частичная защита",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Аварийный выключатель остаётся активным. Отключение снимает блокировку."
 }

@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "जडान हुँदा टनेलबाहिरको DNS सधैँ रोकिन्छ। यो सेटिङले OpenVPN सर्भरहरूलाई पनि टनेलबाहिरको DNS रोक्न अनुरोध गर्छ।",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "जडान हुँदा टनेलबाहिरको सबै UDP र TCP ट्राफिक रोकिन्छ, WebRTC सहित, यो सेटिङ खुला होस् वा बन्द।",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "जडान हुँदा स्थानीय नेटवर्क (प्रिन्टर, NAS, भर्चुअल मेसिन) पहुँचयोग्य हुँदैन र नयाँ भर्चुअल मेसिन वा साझा यन्त्रहरूले ठेगाना पाउँदैनन्। त्यहाँ पुग्न “स्थानीय नेटवर्क पहुँच” सहित बहिष्करण मोडमा स्प्लिट टनेलिङ प्रयोग गर्नुहोस्।",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "सूचीका ठेगानाहरू मात्र VPN बाट जान्छन्, र kill switch बिना पनि कहिल्यै बाहिर जाँदैनन्। बाँकी सबैले तपाईंको सामान्य जडान प्रयोग गर्छन्। स्थानले IPv6 बोक्दैन भने सूचीका IPv6 दायराहरू रोकिएकै रहन्छन्।",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "सूचीका ठेगानाहरू मात्र VPN बाट जान्छन्। बाँकी सबैले तपाईंको सामान्य जडान प्रयोग गर्छन्। kill switch बिना, जडान टुट्दा वा पुनः जडान हुँदा सूचीका ठेगानाहरू VPN बाहिर जान सक्छन्। स्थानले IPv6 बोक्दैन भने सूचीका IPv6 दायराहरू रोकिएकै रहन्छन्।",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "यो सर्भरले IPv6 बोक्दैन: VPN जडान रहुन्जेल सूचीका IPv6 दायराहरू रोकिएकै रहन्छन्।",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "VPN जडान अवरुद्ध भयो। kill switch बिना तपाईंको ट्राफिक अब VPN ले सुरक्षित गर्दैन।",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "VPN जडान अवरुद्ध भयो। kill switch बिना ट्राफिक केही सेकेन्ड रोकिन्छ, त्यसपछि VPN सुरक्षाबिना जान्छ।",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "अर्को प्रोग्रामले आवश्यक ड्राइभर पहिले नै प्रयोग गरिरहेको छ। एपहरू बाहिर राख्न त्यसलाई हटाउनुहोस्।",
   "Redémarrez Windows pour exclure à nouveau des applications.": "फेरि एपहरू बाहिर राख्न Windows पुनः सुरु गर्नुहोस्।",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "कम्पोनेन्ट छैन: एपहरू बाहिर राख्न FuzeVPN पुनः स्थापना गर्नुहोस्।",
-  "Impossible de confirmer toutes les exclusions d’applications.": "सबै एपका अपवादहरू पुष्टि गर्न सकिएन।"
+  "Impossible de confirmer toutes les exclusions d’applications.": "सबै एपका अपवादहरू पुष्टि गर्न सकिएन।",
+  "Protection partielle": "आंशिक सुरक्षा",
+  "Seules les adresses de votre liste passent par le VPN.": "तपाईंको सूचीका ठेगानाहरू मात्र VPN बाट जान्छन्।",
+  "VPN : protection partielle": "VPN: आंशिक सुरक्षा",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "kill switch अझै सक्रिय छ। विच्छेद गर्दा रोक हट्छ।"
 }

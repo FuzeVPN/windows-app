@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Production WFP construction, intercepted entirely in memory. No engine,
-// filter, interface or network connection is created on the test machine.
+// filter or interface is created on the test machine. Only the domain resolver
+// scenario opens sockets: UDP, on 127.0.0.1.
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -129,6 +130,8 @@ bool refuse_boot_forwarding = false;
 DWORD host_enumeration_status = NO_ERROR;
 const wchar_t* ics_scope = nullptr;  // registry ScopeAddress, absent when null
 std::set<void*> mib_tables;
+// Installed images missing from the FuzeVPN folder.
+std::set<std::wstring> absent_executables;
 void Check(bool condition, const char* message) {
   if (!condition) { std::cerr << message << '\n'; std::exit(EXIT_FAILURE); }
 }
@@ -393,6 +396,8 @@ DWORD WINAPI FakeFwpmFilterDeleteById0(HANDLE engine, UINT64 id) {
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmGetAppIdFromFileName0(PCWSTR path, FWP_BYTE_BLOB** out) {
+  if (capture::absent_executables.count(std::filesystem::path(path).filename().wstring()))
+    return ERROR_FILE_NOT_FOUND;  // as Windows for a missing file
   const auto bytes = (wcslen(path) + 1) * sizeof(wchar_t);
   auto* blob = new FWP_BYTE_BLOB{};
   blob->size = static_cast<UINT32>(bytes);
@@ -2532,6 +2537,390 @@ void PendingOwnership() {
 }
 }  // namespace capture
 
+// ---- Domain resolver ------------------------------------------------------
+// The production resolver over the captured filters: its registry, route and
+// service calls are doubled below, its loopback listeners are never opened.
+#include <mstcpip.h>
+#include <bcrypt.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <optional>
+#include <shared_mutex>
+#include <thread>
+#include "../runner/openvpn_dco_reclaim.h"
+#include "../runner/split_tunnel_dns.h"
+#include "../runner/split_tunnel_domain_state.h"
+#include "../runner/split_tunnel_domains.h"
+#include "../runner/split_tunnel_sockets.h"
+#pragma comment(lib, "bcrypt.lib")
+
+// The only symbol of privileged_broker.h the resolver uses; that header needs
+// Flutter, which this target does not have.
+#define RUNNER_PRIVILEGED_BROKER_H_
+inline std::string FormatNativeDiagnosticTimestamp(const SYSTEMTIME&) { return "test"; }
+bool WriteUserDiagnostic(const std::string&, const std::string&, bool) { return true; }
+
+namespace resolver {
+// Routes and NRPT rules exactly as split_tunnel_domains.cpp asks for them.
+std::vector<MIB_IPFORWARD_ROW2> routes;
+std::map<std::wstring, std::wstring> nrpt_rules;  // rule name -> DNS server
+std::map<HKEY, std::wstring> open_keys;           // empty: the policy table
+ULONG_PTR next_key = 0x1000;
+
+bool SameHostRoute(const MIB_IPFORWARD_ROW2& left, const MIB_IPFORWARD_ROW2& right) {
+  return left.InterfaceLuid.Value == right.InterfaceLuid.Value &&
+         left.DestinationPrefix.PrefixLength == right.DestinationPrefix.PrefixLength &&
+         left.DestinationPrefix.Prefix.si_family == right.DestinationPrefix.Prefix.si_family &&
+         std::memcmp(&left.DestinationPrefix.Prefix.Ipv4.sin_addr,
+                     &right.DestinationPrefix.Prefix.Ipv4.sin_addr, 4) == 0;
+}
+bool HasHostRoute(const char* address, UINT64 luid) {
+  const auto prefix = fuzevpn::MakeIpPrefix(address);
+  return std::any_of(routes.begin(), routes.end(), [&](const MIB_IPFORWARD_ROW2& row) {
+    return row.InterfaceLuid.Value == luid && row.DestinationPrefix.PrefixLength == 32 &&
+           std::memcmp(&row.DestinationPrefix.Prefix.Ipv4.sin_addr, prefix.bytes.data(), 4) == 0;
+  });
+}
+NETIO_STATUS WINAPI GetTable(ADDRESS_FAMILY, PMIB_IPFORWARD_TABLE2* table) {
+  *table = AllocateMibTable<MIB_IPFORWARD_TABLE2, MIB_IPFORWARD_ROW2>(static_cast<ULONG>(routes.size() + 1));
+  auto& gateway = (*table)->Table[0];
+  gateway.InterfaceLuid.Value = capture::kPhysical;
+  gateway.DestinationPrefix.Prefix.si_family = AF_INET;
+  gateway.NextHop.Ipv4.sin_family = AF_INET;
+  gateway.NextHop.Ipv4.sin_addr.s_addr = htonl(0xC0A80101);  // 192.168.1.1
+  std::copy(routes.begin(), routes.end(), (*table)->Table + 1);
+  return NO_ERROR;
+}
+NETIO_STATUS WINAPI GetInterface(PMIB_IPINTERFACE_ROW row) {
+  row->Connected = TRUE;
+  row->Metric = 10;
+  return NO_ERROR;
+}
+NETIO_STATUS WINAPI GetRoute(PMIB_IPFORWARD_ROW2 row) {
+  for (const auto& known : routes)
+    if (SameHostRoute(known, *row)) { *row = known; return NO_ERROR; }
+  return ERROR_NOT_FOUND;
+}
+NETIO_STATUS WINAPI CreateRoute(const MIB_IPFORWARD_ROW2* row) {
+  auto copy = *row;
+  if (GetRoute(&copy) == NO_ERROR) return ERROR_OBJECT_ALREADY_EXISTS;
+  routes.push_back(*row);
+  return NO_ERROR;
+}
+NETIO_STATUS WINAPI DeleteRoute(const MIB_IPFORWARD_ROW2* row) {
+  for (auto it = routes.begin(); it != routes.end(); ++it)
+    if (SameHostRoute(*it, *row)) { routes.erase(it); return NO_ERROR; }
+  return ERROR_NOT_FOUND;
+}
+LSTATUS OpenKey(const std::wstring& rule, HKEY* key) {
+  *key = reinterpret_cast<HKEY>(++next_key);
+  open_keys[*key] = rule;
+  return ERROR_SUCCESS;
+}
+// Only the DNS client's own policy table exists, as without Group Policy.
+bool IsLocalPolicyTable(HKEY root, LPCWSTR path) {
+  return root == HKEY_LOCAL_MACHINE && std::wstring(path).find(L"Dnscache") != std::wstring::npos;
+}
+LSTATUS WINAPI RegOpen(HKEY root, LPCWSTR path, DWORD, REGSAM, PHKEY key) {
+  return IsLocalPolicyTable(root, path) ? OpenKey(L"", key) : ERROR_FILE_NOT_FOUND;
+}
+LSTATUS WINAPI RegCreate(HKEY parent, LPCWSTR name, DWORD, LPWSTR, DWORD, REGSAM,
+                         const LPSECURITY_ATTRIBUTES, PHKEY key, LPDWORD) {
+  if (IsLocalPolicyTable(parent, name)) return OpenKey(L"", key);
+  capture::Check(open_keys.count(parent) == 1, "a rule is created in the policy table");
+  nrpt_rules[name];
+  return OpenKey(name, key);
+}
+LSTATUS WINAPI RegSet(HKEY key, LPCWSTR value, DWORD, DWORD, const BYTE* data, DWORD) {
+  if (std::wstring(value) == L"GenericDNSServers")
+    nrpt_rules.at(open_keys.at(key)) = reinterpret_cast<const wchar_t*>(data);
+  return ERROR_SUCCESS;
+}
+LSTATUS WINAPI RegEnum(HKEY, DWORD index, LPWSTR name, LPDWORD length, LPDWORD, LPWSTR, LPDWORD, PFILETIME) {
+  if (index >= nrpt_rules.size()) return ERROR_NO_MORE_ITEMS;
+  const auto& rule = std::next(nrpt_rules.begin(), index)->first;
+  wcscpy_s(name, *length, rule.c_str());
+  *length = static_cast<DWORD>(rule.size());
+  return ERROR_SUCCESS;
+}
+LSTATUS WINAPI RegDelete(HKEY, LPCWSTR name) {
+  return nrpt_rules.erase(name) ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+LSTATUS WINAPI RegClose(HKEY key) { open_keys.erase(key); return ERROR_SUCCESS; }
+SC_HANDLE WINAPI OpenManager(LPCWSTR, LPCWSTR, DWORD) { return reinterpret_cast<SC_HANDLE>(ULONG_PTR(1)); }
+SC_HANDLE WINAPI OpenDnsClient(SC_HANDLE, LPCWSTR, DWORD) { return reinterpret_cast<SC_HANDLE>(ULONG_PTR(2)); }
+BOOL WINAPI Control(SC_HANDLE, DWORD, LPSERVICE_STATUS) { return TRUE; }
+BOOL WINAPI CloseService(SC_HANDLE) { return TRUE; }
+HMODULE WINAPI NoLibrary(LPCWSTR, HANDLE, DWORD) { return nullptr; }
+
+// The upstream sockets are real; only the destination of connect() is
+// replaced, by a UDP server of this test on 127.0.0.1 that stands for whoever
+// answers. Off, every opening fails.
+struct Upstream {
+  bool enabled = false;
+  SOCKET server = INVALID_SOCKET;
+  sockaddr_in address{};
+  // What the resolver did since the last question.
+  int sent = 0, tcp_connects = 0;
+  bool held = true;  // every connected socket was held to the tunnel
+  std::string destination;
+  // What the server answers, and what happens before it does.
+  std::string answer = "198.51.100.20";
+  bool truncated = false;
+  std::function<void()> before_answer;
+};
+Upstream upstream;
+
+// The loopback index stands for the tunnel's: setsockopt() refuses an index
+// that no interface has.
+constexpr NET_IFINDEX kTunnelIndex = 1;
+NETIO_STATUS WINAPI LuidToIndex(const NET_LUID* luid, PNET_IFINDEX index) {
+  const auto link = capture::links.find(luid->Value);
+  if (luid->Value != capture::kTunnel ||
+      (link != capture::links.end() && link->second == capture::Link::removed)) return ERROR_FILE_NOT_FOUND;
+  *index = kTunnelIndex;
+  return NO_ERROR;
+}
+SOCKET OpenSocket(int family, int type, int protocol) {
+  return upstream.enabled ? fuzevpn::OpenSplitTunnelSocket(family, type, protocol) : INVALID_SOCKET;
+}
+int WSAAPI Connect(SOCKET socket, const sockaddr* address, int) {
+  const auto* target = reinterpret_cast<const sockaddr_in*>(address);
+  char text[INET_ADDRSTRLEN]{};
+  DWORD held = 0;
+  int type = 0, size = sizeof(held);
+  capture::Check(target->sin_family == AF_INET && InetNtopA(AF_INET, &target->sin_addr, text, sizeof(text)) &&
+                 getsockopt(socket, IPPROTO_IP, IP_UNICAST_IF, reinterpret_cast<char*>(&held), &size) == 0,
+                 "resolver fixture: unexpected VPN DNS server");
+  size = sizeof(type);
+  getsockopt(socket, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &size);
+  // As Windows does: a held socket never leaves its interface, which has no
+  // route once its link is down. Any other one takes the default route.
+  const auto link = capture::links.find(capture::kTunnel);
+  if (held != 0 && link != capture::links.end() && link->second != capture::Link::up) {
+    WSASetLastError(WSAENETUNREACH);
+    return SOCKET_ERROR;
+  }
+  upstream.held = upstream.held && held != 0;
+  upstream.destination = std::string(text) + ":" + std::to_string(ntohs(target->sin_port));
+  if (type == SOCK_STREAM) {  // counted, never opened
+    ++upstream.tcp_connects;
+    WSASetLastError(WSAECONNREFUSED);
+    return SOCKET_ERROR;
+  }
+  // The held socket still reaches the test's server: the index is loopback's.
+  return connect(socket, reinterpret_cast<const sockaddr*>(&upstream.address), sizeof(upstream.address));
+}
+int WSAAPI Send(SOCKET socket, const char* bytes, int size, int flags) {
+  if (send(socket, bytes, size, flags) != size) return SOCKET_ERROR;
+  ++upstream.sent;
+  std::vector<std::uint8_t> reply(512);
+  sockaddr_in client{};
+  int client_size = sizeof(client);
+  capture::Check(recvfrom(upstream.server, reinterpret_cast<char*>(reply.data()), static_cast<int>(reply.size()), 0,
+                          reinterpret_cast<sockaddr*>(&client), &client_size) == size,
+                 "resolver fixture: the question crosses the loopback");
+  reply.resize(static_cast<std::size_t>(size));
+  // One A record for the name of the question, or an empty truncated answer.
+  reply[2] = upstream.truncated ? 0x83 : 0x81;
+  reply[3] = 0x80;
+  if (!upstream.truncated) {
+    reply[7] = 1;
+    reply.insert(reply.end(), {0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4});
+    const auto address = fuzevpn::MakeIpPrefix(upstream.answer);
+    reply.insert(reply.end(), address.bytes.begin(), address.bytes.begin() + 4);
+  }
+  if (upstream.before_answer) upstream.before_answer();
+  capture::Check(sendto(upstream.server, reinterpret_cast<const char*>(reply.data()), static_cast<int>(reply.size()), 0,
+                        reinterpret_cast<const sockaddr*>(&client), client_size) == static_cast<int>(reply.size()),
+                 "resolver fixture: the answer crosses the loopback");
+  return size;
+}
+}  // namespace resolver
+
+#undef GetIpForwardTable2
+#define GetIpForwardTable2 resolver::GetTable
+#undef ConvertInterfaceLuidToIndex
+#define ConvertInterfaceLuidToIndex resolver::LuidToIndex
+#define GetIpInterfaceEntry resolver::GetInterface
+#define GetIpForwardEntry2 resolver::GetRoute
+#define CreateIpForwardEntry2 resolver::CreateRoute
+#define DeleteIpForwardEntry2 resolver::DeleteRoute
+#define RegOpenKeyExW resolver::RegOpen
+#define RegCreateKeyExW resolver::RegCreate
+#define RegSetValueExW resolver::RegSet
+#define RegEnumKeyExW resolver::RegEnum
+#define RegDeleteTreeW resolver::RegDelete
+#define RegCloseKey resolver::RegClose
+#define OpenSCManagerW resolver::OpenManager
+#define OpenServiceW resolver::OpenDnsClient
+#define ControlService resolver::Control
+#define CloseServiceHandle resolver::CloseService
+#define LoadLibraryExW resolver::NoLibrary
+#define OpenSplitTunnelSocket ::resolver::OpenSocket
+#define connect ::resolver::Connect
+#define send ::resolver::Send
+#pragma include_alias(<openvpn/win/fuze_network_journal.hpp>, <../tests/network_journal_stub.h>)
+#define private public
+#include "../runner/split_tunnel_domains.cpp"
+#undef private
+#undef connect
+#undef send
+
+namespace capture {
+// The production router without its loopback listeners: marking the session as
+// already running makes Attach skip StartListeners (sockets), nothing else.
+fuzevpn::Router& AttachRouter(const fuzevpn::SplitTunnelDomainSession& session) {
+  auto& router = fuzevpn::TheRouter();
+  if (!router.state_.running) {
+    router.rule_name_ = L"FuzeVPNSplitDomainV1-1-1";
+    router.state_.session = session;
+    router.state_.running = true;
+    router.stopping_ = false;  // StartListeners clears what the last stop set
+  }
+  Check(fuzevpn::AttachSplitTunnelDomains(session) && router.attached_,
+        "the domain resolver attaches to the promoted tunnel");
+  return router;
+}
+
+NetworkProtectionOptions DomainOptions(bool kill_switch, const char* mode) {
+  auto options = SplitOptions(kill_switch, mode, {"203.0.113.0/24"}, false);
+  options.split.domains = {"example.test"};
+  return options;
+}
+
+void ResetTransports() { pending_transport = attempt_transport = established_transport = {}; }
+
+// A missing WireGuard host (quarantine, damaged disk) never keeps the service
+// from restoring a retained kill switch, nor Disconnect from removing it.
+void MissingTunnelHost() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const std::string user = "S-1-5-21-123-456-789-1001";
+  const auto ordinary = To("198.51.100.1", 443);
+  const NetworkProtectionOptions guarded;
+  std::string restored;
+  ResetTransports();
+  links.clear();
+  Check(SetNetworkProtectionUser(user) && PrepareNetworkProtection(owner, guarded) &&
+        PromoteNetworkProtection(owner, kTunnel, guarded), "missing host: WireGuard kill switch");
+  absent_executables = {L"fuzevpn-tunnel.exe"};
+  Check(PrepareNetworkProtectionForInternalStop(), "missing host: a service stop keeps the block");
+  SimulateCrash();
+  Check(!Permitted(ordinary), "missing host: the block survives the service");
+  Check(RestoreNetworkProtection(&restored) && restored == user && !Permitted(ordinary),
+        "missing host: the service restores the retained kill switch");
+  Check(!PrepareNetworkProtection(owner, guarded) && !Permitted(ordinary),
+        "missing host: a new connection is still refused, and stays blocked");
+  Check(DisableNetworkProtection(owner) && active_filters.empty() && Permitted(ordinary),
+        "missing host: Disconnect removes the block");
+  absent_executables.clear();
+  ResetTransports();
+}
+
+// The engine may send DNS over any interface, so the kill switch does not stop
+// its resolver: once the tunnel is gone, the resolver must send nothing.
+void ResolverAfterTunnelLoss() {
+  using resolver::upstream;
+  std::vector<std::uint8_t> query{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+  for (const char* label : {"example", "test"}) {
+    query.push_back(static_cast<std::uint8_t>(std::strlen(label)));
+    query.insert(query.end(), label, label + std::strlen(label));
+  }
+  query.insert(query.end(), {0, 0, 1, 0, 1});
+  WSADATA data{};
+  Check(WSAStartup(MAKEWORD(2, 2), &data) == 0, "resolver fixture: Winsock");
+  upstream.server = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  upstream.address.sin_family = AF_INET;
+  upstream.address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  int size = sizeof(upstream.address);
+  const DWORD timeout = 2000;
+  Check(upstream.server != INVALID_SOCKET &&
+        bind(upstream.server, reinterpret_cast<const sockaddr*>(&upstream.address), size) == 0 &&
+        getsockname(upstream.server, reinterpret_cast<sockaddr*>(&upstream.address), &size) == 0 &&
+        setsockopt(upstream.server, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout),
+                   sizeof(timeout)) == 0, "resolver fixture: loopback DNS server");
+  upstream.enabled = true;
+  const auto off_tunnel = [](Flow flow) { flow.luid = kPhysical; return flow; };
+  for (const auto owner : {NetworkProtectionOwner::wire_guard, NetworkProtectionOwner::open_vpn}) {
+    for (const char* mode : {"include", "exclude"}) {
+      const bool wireguard = owner == NetworkProtectionOwner::wire_guard;
+      const bool exclude = std::string(mode) == "exclude";
+      const std::string name = std::string("lost tunnel, ") + (wireguard ? "WireGuard, " : "OpenVPN, ") + mode + ": ";
+      const auto check = [&](bool condition, const char* message) { Check(condition, (name + message).c_str()); };
+      ResetTransports();
+      links.clear();
+      const auto options = DomainOptions(true, mode);
+      fuzevpn::SplitTunnelDomainSession session;
+      session.owner = owner;
+      session.policy = options.split;
+      session.vpn_dns = {"10.64.0.1", "10.64.0.2"};
+      session.endpoints = {"198.51.100.7"};
+      session.tunnel_luid = kTunnel;
+      check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+            PromoteNetworkProtection(owner, kTunnel, options), "connection with the kill switch");
+      auto& router = AttachRouter(session);
+      const auto ask = [&](const char* answer, bool truncated = false) {
+        upstream.sent = upstream.tcp_connects = 0;
+        upstream.held = true;
+        upstream.answer = answer;
+        upstream.truncated = truncated;
+        const auto reply = router.Resolve(query.data(), query.size(), false);
+        check(reply.size() >= 12, "the resolver always answers the application");
+        return reply[3] & 0xf;
+      };
+      const auto learned = [&](const char* address) {
+        return router.state_.learned.count(fuzevpn::FormatIpPrefix(fuzevpn::MakeIpPrefix(address))) != 0 ||
+               resolver::HasHostRoute(address, kPhysical) || resolver::HasHostRoute(address, kTunnel) ||
+               (exclude && Permitted(off_tunnel(To(address, 443))));
+      };
+      check(ask("198.51.100.20") == 0 && upstream.sent == 1 && upstream.held &&
+            upstream.destination == "10.64.0.1:53" && learned("198.51.100.20"),
+            "with the tunnel up, a listed name is asked through it");
+      ask("198.51.100.20", true);
+      check(upstream.tcp_connects == 2 && upstream.held, "a truncated answer is asked again through the tunnel");
+
+      // The tunnel goes away and another one is attached while a question
+      // waits: its answer is dropped and the next server is not asked.
+      upstream.before_answer = [&] {
+        fuzevpn::DetachSplitTunnelDomains(owner);
+        AttachRouter(session);
+      };
+      check(ask("198.51.100.30") == 2 && upstream.sent == 1 && !learned("198.51.100.30"),
+            "an answer of the previous tunnel is not used");
+      check(ask("198.51.100.30", true) == 2 && upstream.sent == 1 && upstream.tcp_connects == 0,
+            "nor is its question asked again");
+      upstream.before_answer = nullptr;
+      check(ask("198.51.100.20") == 0, "the next question uses the new tunnel");
+
+      // WireGuard: the tunnel service stopped and its adapter is gone.
+      // OpenVPN: the adapter stays, without address or route.
+      links[kTunnel] = wireguard ? Link::removed : Link::down;
+      for (int tick = 0; tick < 4; ++tick) TunnelWatchTick();
+      check(GetNetworkProtectionStatus(owner).kill_switch && router.attached_ &&
+            Permitted(off_tunnel(From(kEngine, To("10.64.0.1", 53, IPPROTO_UDP)))) &&
+            Permitted(off_tunnel(From(kEngine, To("10.64.0.1", 53, IPPROTO_TCP)))) &&
+            !Permitted(off_tunnel(To("10.64.0.1", 53, IPPROTO_UDP))),
+            "nothing but the resolver itself stops its question");
+      check(ask("198.51.100.66") == 2 && upstream.sent == 0 && upstream.tcp_connects == 0,
+            "a listed name never leaves through the physical interface");
+      check(!learned("198.51.100.66"), "no address is learned outside the tunnel");
+
+      links.clear();
+      fuzevpn::DetachSplitTunnelDomains(owner);
+      check(ask("198.51.100.66") == 2 && upstream.sent == 0, "a detached resolver sends nothing");
+      check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::routes.empty() && resolver::nrpt_rules.empty() &&
+            DisableNetworkProtection(owner) && active_filters.empty(), "Disconnect cleans up");
+    }
+  }
+  upstream.enabled = false;
+  closesocket(upstream.server);
+  WSACleanup();
+  links.clear();
+  ResetTransports();
+}
+}  // namespace capture
+
 int wmain(int argc, wchar_t** argv) {
   using namespace capture;
   Check(argc == 2, "expected path to openvpn_core_module.cpp");
@@ -2975,8 +3364,10 @@ int wmain(int argc, wchar_t** argv) {
   EngineTransport(argv[1]);
   AmneziaWgTransport();
   StealthTransport();
+  MissingTunnelHost();
+  ResolverAfterTunnelLoss();
   // Last: leaves the process-wide driver controller unable to engage again.
   SplitTunnelApps();
-  std::cout << "Production network filter construction tests passed (no packets or WFP changes)\n";
+  std::cout << "Production network filter construction tests passed (loopback only, no WFP changes)\n";
   return EXIT_SUCCESS;
 }

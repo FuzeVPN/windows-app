@@ -1192,6 +1192,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _initialize() async {
+    // Asked before any VPN command: Windows may end the session during
+    // startup. Not awaited: a lost reply never holds startup.
+    unawaited(updates.ensureInstallationMode());
     await _preferences.load();
     _startupAutoConnectRequested = autoConnectOnLaunch;
     _traceControllerPhase('startup', 'native_preferences', 'begin');
@@ -1820,6 +1823,17 @@ class AppController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  /// Loads the catalogue an earlier failure left missing, once [allowed]
+  /// after the saved location is read. A request slower than this wait still
+  /// fills the list when it ends.
+  Future<void> _reloadMissingLocations(bool Function() allowed) async {
+    if (apiReachable && locations.isNotEmpty) return;
+    final saved = await _safe(_store.selectedLocation());
+    if (!allowed()) return;
+    await refreshLocations(saved)
+        .timeout(const Duration(seconds: 10), onTimeout: () {});
   }
 
   DeviceEnrollmentIssue? _locationCapacityIssue(ApiException error) => switch ((
@@ -3314,9 +3328,32 @@ class AppController extends ChangeNotifier {
       // session is confirmed (see [_resumeDeferredStartupAutoConnect]).
       _deferredStartupAutoConnect = true;
     }
+    final catalogueRequests = _locationsRefreshEpoch;
     // After an explicit stop the saved session is still validated, but the
     // launch connection it could start is not.
     await _recoverSavedSession(allowAutoConnect: !_userStoppedVpn);
+    // A recovered session has just requested the catalogue itself. Nothing
+    // is sent into a retained or unknown protection.
+    if (event == WindowsConnectivityEvent.networkAvailable &&
+        catalogueRequests == _locationsRefreshEpoch) {
+      unawaited(
+        _reloadMissingLocations(
+          () =>
+              !_disposed &&
+              isInitialized &&
+              !isLoadingLocations &&
+              !_session.recoveryInProgress &&
+              !_session.signInInProgress &&
+              !_session.isSigningOut &&
+              !isConnectionBusy &&
+              !_runtimeVerificationPending &&
+              !_disconnectUnconfirmed &&
+              (!requiresExplicitDisconnect ||
+                  vpnStatus == VpnStatus.connected) &&
+              !runtimeOwnedByAnotherUser,
+        ),
+      );
+    }
     if (!isConnectionBusy &&
         isInitialized &&
         profile != null &&
@@ -4088,6 +4125,21 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    Location? compatibleLocation() => preferredLocation(
+      protocolPreference == VpnProtocolPreference.stealth
+          ? _stealthLocations
+          : locations,
+    );
+    // An offline resume always has its location selected: it never waits.
+    if (selectedLocation == null &&
+        !_locationSelectionUnavailable &&
+        compatibleLocation() == null) {
+      await _reloadMissingLocations(
+        () => _acceptConnectionOperation(operationId),
+      );
+      if (!_acceptConnectionOperation(operationId)) return;
+      _connectionTargetLocation = selectedLocation;
+    }
     if (selectedLocation != null &&
         preferredLocation([selectedLocation!]) == null) {
       _transitionConnection(operationId, VpnStatus.error);
@@ -4104,15 +4156,13 @@ class AppController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      final fallback = preferredLocation(
-        protocolPreference == VpnProtocolPreference.stealth
-            ? _stealthLocations
-            : locations,
-      );
+      final fallback = compatibleLocation();
       if (fallback == null) {
         _transitionConnection(operationId, VpnStatus.error);
         errorMessage =
-            'Aucun emplacement compatible n’est disponible pour ce protocole.';
+            locations.isEmpty && (isLoadingLocations || !apiReachable)
+            ? 'La liste des emplacements ne peut pas être chargée pour le moment.'
+            : 'Aucun emplacement compatible n’est disponible pour ce protocole.';
         notifyListeners();
         return;
       }

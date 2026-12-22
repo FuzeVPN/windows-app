@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Khi đã kết nối, DNS ngoài đường hầm luôn bị chặn. Cài đặt này cũng yêu cầu các máy chủ OpenVPN chặn DNS ngoài đường hầm.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Khi đã kết nối, mọi lưu lượng UDP và TCP ngoài đường hầm đều bị chặn, kể cả WebRTC, dù cài đặt này bật hay tắt.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Khi đã kết nối, mạng cục bộ (máy in, NAS, máy ảo) không thể truy cập và các máy ảo mới hoặc thiết bị dùng chung không nhận được địa chỉ. Để truy cập, hãy dùng đường hầm phân tách ở chế độ loại trừ với “Truy cập mạng cục bộ”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Chỉ các địa chỉ trong danh sách đi qua VPN, và không bao giờ đi ra ngoài VPN, kể cả khi không có kill switch. Phần còn lại dùng kết nối thông thường của bạn. Nếu vị trí không truyền IPv6, các dải IPv6 trong danh sách vẫn bị chặn.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Chỉ các địa chỉ trong danh sách đi qua VPN. Phần còn lại dùng kết nối thông thường của bạn. Không có kill switch, các địa chỉ trong danh sách có thể đi ra ngoài VPN khi mất kết nối hoặc trong lúc kết nối lại. Nếu vị trí không truyền IPv6, các dải IPv6 trong danh sách vẫn bị chặn.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Máy chủ này không truyền IPv6: các dải IPv6 trong danh sách vẫn bị chặn khi VPN đang kết nối.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Kết nối VPN đã bị gián đoạn. Không có kill switch, lưu lượng của bạn không còn được VPN bảo vệ.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Kết nối VPN đã bị gián đoạn. Không có kill switch, lưu lượng bị chặn trong vài giây rồi đi mà không có bảo vệ VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Một chương trình khác đang dùng trình điều khiển cần thiết. Hãy gỡ cài đặt chương trình đó để loại trừ ứng dụng.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Hãy khởi động lại Windows để loại trừ ứng dụng trở lại.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Thiếu thành phần: hãy cài đặt lại FuzeVPN để loại trừ ứng dụng.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Không thể xác nhận tất cả các trường hợp loại trừ ứng dụng."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Không thể xác nhận tất cả các trường hợp loại trừ ứng dụng.",
+  "Protection partielle": "Được bảo vệ một phần",
+  "Seules les adresses de votre liste passent par le VPN.": "Chỉ các địa chỉ trong danh sách của bạn đi qua VPN.",
+  "VPN : protection partielle": "VPN: được bảo vệ một phần",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch vẫn đang hoạt động. Ngắt kết nối sẽ gỡ bỏ việc chặn."
 }

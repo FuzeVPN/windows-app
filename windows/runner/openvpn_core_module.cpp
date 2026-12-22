@@ -571,7 +571,13 @@ class AdapterEvents final : public openvpn::ClientAPI::MyClientEvents {
 class Client final : public openvpn::ClientAPI::OpenVPNClient,
                      public EngineInterfaceReceiver {
  public:
-  explicit Client(const NetworkProtectionOptions& protection) : protection_(protection) {}
+  explicit Client(const NetworkProtectionOptions& protection) : protection_(protection) {
+    // Core announces RECONNECTING only after its restart delay, and never
+    // after a fatal error. The resolver leaves with the tunnel's addresses.
+    commands->tunnel_closing = [] {
+      fuzevpn::DetachSplitTunnelDomains(NetworkProtectionOwner::open_vpn);
+    };
+  }
   // Set before the worker starts; completed with the adapter on CONNECTED.
   void SetSplitDomains(fuzevpn::SplitTunnelDomainSession session) {
     split_domains_ = std::move(session);
@@ -1000,6 +1006,9 @@ void CoreConnectAttempt::BuildProfile() {
   }
   if (a.protection.dns_protection)
     profile += "block-outside-dns\n";
+  // The server never chooses the proxy of the Windows account, which excluded
+  // applications follow too and which can outlive the tunnel.
+  profile += "pull-filter ignore \"dhcp-option PROXY_\"\n";
   if (!a.ipv6_enabled) {
     // block-ipv6 blackholes global and ULA IPv6 through the loopback
     // interface, which would also swallow IPv6 exclusions and local ULA.

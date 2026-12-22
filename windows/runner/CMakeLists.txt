@@ -981,6 +981,7 @@ set_tests_properties(tls_trust PROPERTIES TIMEOUT 30)
 add_executable(fuzevpn_network_filter_test EXCLUDE_FROM_ALL
   "../tests/network_filter_test.cpp")
 apply_standard_settings(fuzevpn_network_filter_test)
+target_compile_features(fuzevpn_network_filter_test PRIVATE cxx_std_20)
 target_compile_definitions(fuzevpn_network_filter_test PRIVATE NOMINMAX)
 target_include_directories(fuzevpn_network_filter_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}")

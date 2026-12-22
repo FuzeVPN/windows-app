@@ -908,7 +908,7 @@
   "Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.": "Ukiwa umeunganishwa, DNS nje ya handaki huzuiwa kila wakati. Mpangilio huu pia huziomba seva za OpenVPN zizuie DNS nje ya handaki.",
   "Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.": "Ukiwa umeunganishwa, trafiki yote ya UDP na TCP nje ya handaki huzuiwa, pamoja na WebRTC, iwe mpangilio huu umewashwa au la.",
   "Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».": "Ukiwa umeunganishwa, mtandao wa ndani (printa, NAS, mashine pepe) haufikiki, na mashine pepe mpya au vifaa vinavyoshirikiwa havipati anwani. Ili kuufikia, tumia handaki lililogawanywa katika hali ya kutenga pamoja na “Ufikiaji wa mtandao wa ndani”.",
-  "Seules les adresses de la liste passent par le VPN, et jamais en dehors, même sans kill switch. Le reste utilise votre connexion habituelle. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Anwani zilizo kwenye orodha pekee ndizo hupitia VPN, na kamwe hazipiti nje yake, hata bila kill switch. Vingine vyote hutumia muunganisho wako wa kawaida. Ikiwa eneo halibebi IPv6, masafa ya IPv6 kwenye orodha hubaki yamezuiwa.",
+  "Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.": "Anwani zilizo kwenye orodha pekee ndizo hupitia VPN. Vingine vyote hutumia muunganisho wako wa kawaida. Bila kill switch, anwani zilizo kwenye orodha zinaweza kutoka nje ya VPN wakati VPN imekatika au inapounganisha upya. Ikiwa eneo halibebi IPv6, masafa ya IPv6 kwenye orodha hubaki yamezuiwa.",
   "Ce serveur ne transporte pas l’IPv6 : les plages IPv6 de la liste restent bloquées tant que le VPN est connecté.": "Seva hii haibebi IPv6: masafa ya IPv6 kwenye orodha hubaki yamezuiwa wakati VPN imeunganishwa.",
   "La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.": "Muunganisho wa VPN umekatika. Bila kill switch, trafiki yako hailindwi tena na VPN.",
   "La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.": "Muunganisho wa VPN umekatika. Bila kill switch, trafiki hubaki imezuiwa kwa sekunde chache, kisha hupita bila ulinzi wa VPN.",
@@ -964,5 +964,9 @@
   "Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.": "Programu nyingine tayari inatumia kiendeshi kinachohitajika. Iondoe kwenye kompyuta ili kuondoa programu kwenye VPN.",
   "Redémarrez Windows pour exclure à nouveau des applications.": "Anzisha upya Windows ili kuondoa tena programu kwenye VPN.",
   "Composant manquant : réinstallez FuzeVPN pour exclure des applications.": "Kijenzi kinakosekana: sakinisha upya FuzeVPN ili kuondoa programu kwenye VPN.",
-  "Impossible de confirmer toutes les exclusions d’applications.": "Haikuwezekana kuthibitisha vighairi vyote vya programu."
+  "Impossible de confirmer toutes les exclusions d’applications.": "Haikuwezekana kuthibitisha vighairi vyote vya programu.",
+  "Protection partielle": "Imelindwa kwa sehemu",
+  "Seules les adresses de votre liste passent par le VPN.": "Anwani zilizo kwenye orodha yako pekee ndizo hupitia VPN.",
+  "VPN : protection partielle": "VPN: imelindwa kwa sehemu",
+  "Le kill switch reste actif. Déconnecter lève le blocage.": "Kill switch inaendelea kufanya kazi. Kukata muunganisho huondoa kizuizi."
 }
