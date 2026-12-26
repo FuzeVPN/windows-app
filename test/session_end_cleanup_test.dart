@@ -8,6 +8,7 @@ import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
+import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/main.dart';
 
 import 'support/audit_fixtures.dart' as fixtures;
@@ -19,6 +20,18 @@ class _Window extends fixtures.ProbeWindow {
       calls.add('begin');
   @override
   Future<void> endSessionEndCleanup() async => calls.add('end');
+
+  /// Whether Windows still ends the session.
+  bool ending = false;
+  @override
+  bool get isSessionEnding => ending;
+
+  final notifications = <(String, String)>[];
+  @override
+  Future<void> showNotification({
+    required String title,
+    required String message,
+  }) async => notifications.add((title, message));
 }
 
 class _Api extends fixtures.ProbeApi {
@@ -287,6 +300,110 @@ void main() {
       expect(window.calls, ['begin', 'end']);
     },
   );
+
+  group('AUDIT8516-313 a shutdown cancelled after the VPN was stopped', () {
+    const unprotected = ('VPN déconnecté', 'VPN : non protégé');
+    var waited = Completer<void>();
+
+    setUp(() {
+      waited = Completer<void>();
+      controller.language = AppLanguage.french;
+    });
+
+    /// Ends the session: the VPN is stopped and Windows is told so.
+    Future<void> endSession() async {
+      await cleanUpForSessionEnd(
+        controller,
+        window: window,
+        nextSurvivalCheck: () => (waited = Completer<void>()).future,
+      );
+      if (!wireGuard.disconnectReply.isCompleted) {
+        wireGuard.disconnectReply.complete();
+      }
+      await pumpEventQueue();
+      expect(window.calls, ['begin', 'end']);
+      expect(controller.vpnStatus, VpnStatus.disconnected);
+      expect(window.notifications, isEmpty);
+    }
+
+    /// The process is still there a few seconds later.
+    Future<void> survive() async {
+      if (!waited.isCompleted) waited.complete();
+      await pumpEventQueue();
+    }
+
+    test('says once that the VPN is off, and does not reconnect', () async {
+      await endSession();
+      await survive();
+      expect(window.notifications, [unprotected]);
+      await survive();
+      expect(window.notifications, [unprotected]);
+      expect(controller.vpnStatus, VpnStatus.disconnected);
+      expect((wireGuard.connectCalls, wireGuard.reconnectCalls), (0, 0));
+    });
+
+    test('says nothing as long as Windows ends the session', () async {
+      window.ending = true;
+      await endSession();
+      await survive();
+      await survive();
+      expect(window.notifications, isEmpty);
+      window.ending = false;
+      await survive();
+      expect(window.notifications, [unprotected]);
+    });
+
+    test('says nothing once the VPN was turned on again', () async {
+      window.ending = true;
+      await endSession();
+      controller
+        ..vpnStatus = VpnStatus.connected
+        ..notifyListeners();
+      window.ending = false;
+      await survive();
+      expect(window.notifications, isEmpty);
+    });
+
+    test('leaves out a VPN turned on, then off again', () async {
+      window.ending = true;
+      await endSession();
+      controller
+        ..vpnStatus = VpnStatus.connected
+        ..notifyListeners()
+        ..vpnStatus = VpnStatus.disconnected
+        ..notifyListeners();
+      window.ending = false;
+      await survive();
+      expect(window.notifications, isEmpty);
+    });
+
+    test('says nothing with the notifications turned off', () async {
+      controller.windowsNotificationsEnabled = false;
+      await endSession();
+      await survive();
+      expect(window.notifications, isEmpty);
+    });
+
+    test('says nothing of a stop the user had asked for', () async {
+      final pending = controller.disconnectVpn();
+      await wireGuard.disconnectStarted.future;
+      await endSession();
+      await pending;
+      await survive();
+      expect(window.notifications, isEmpty);
+    });
+  });
+
+  test('the running Windows session is not ending', () {
+    expect(const WindowBridge().isSessionEnding, isFalse);
+  });
+
+  test('AUDIT8516-521 Windows says how slow a double click may be', () {
+    expect(
+      const WindowBridge().doubleClickTime.inMilliseconds,
+      inInclusiveRange(1, 5000),
+    );
+  });
 
   test('the session deadline also bounds the wait for revocation', () async {
     final removal = controller.revokeDevice(fixtures.device);

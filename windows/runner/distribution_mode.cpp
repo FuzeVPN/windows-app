@@ -97,6 +97,10 @@ Mode CurrentMode() {
       DWORD characters = static_cast<DWORD>(value.size());
       const auto state = MsiGetComponentPathExW(client.product.c_str(), kServiceComponent, nullptr,
           MSIINSTALLCONTEXT_MACHINE, value.data(), &characters);
+      static_assert(kServiceFileMissing == ERROR_FILE_NOT_FOUND);
+      // Windows Installer answers "absent" for a registered component whose
+      // key file, here the service, no longer exists.
+      if (state == INSTALLSTATE_ABSENT) return unavailable(kServiceFileMissing);
       if (state != INSTALLSTATE_LOCAL || characters == 0 || characters >= value.size() ||
           value[characters] != L'\0' ||
           std::wstring_view(value.data(), characters).find(L'\0') != std::wstring_view::npos)

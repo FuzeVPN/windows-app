@@ -180,6 +180,87 @@ void main() {
       expect(order, ['handler', 'answered']);
     });
 
+    test('AUDIT8516-317 only the main loop destroys the window', () {
+      // A menu and the file picker run their own message loop inside a call
+      // of the Flutter engine: destroying the window from one of their
+      // messages frees the engine under that call.
+      final window = File('windows/runner/flutter_window.cpp')
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
+      final body = RegExp(
+        r'void FlutterWindow::DestroyIfRequested\(\) \{(.*?)\n\}',
+        dotAll: true,
+      ).firstMatch(window)?.group(1);
+      expect(body, contains('DestroyWindow('));
+      expect('DestroyWindow('.allMatches(window), hasLength(1));
+      final main = File('windows/runner/main.cpp')
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
+      expect(
+        main,
+        contains(
+          '::DispatchMessage(&msg);\n    window.DestroyIfRequested();\n  }',
+        ),
+      );
+    });
+
+    test('AUDIT8516-316 a window that cannot open says so', () {
+      // A missing data folder or a quarantined file stops the Flutter engine:
+      // a double-click then did nothing at all, without a word.
+      final main = File('windows/runner/main.cpp')
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
+      final failure = RegExp(
+        r'if \(!window\.Create\(.*?\) \{\n(.*?)\n  \}\n',
+        dotAll: true,
+      ).firstMatch(main)?.group(1);
+      expect(failure, isNotNull);
+      expect(failure, contains('catalog.window_failure'));
+      // Silent when Windows starts FuzeVPN, or when an installer waits for it
+      // to close.
+      expect(failure, contains('!minimized && !window.exit_requested()'));
+      // Another double-click must neither find the empty window nor wait for
+      // this one while the message is open.
+      final message = failure!.indexOf('ShowNativeError(');
+      expect(
+        failure.indexOf('window.Destroy();'),
+        inExclusiveRange(-1, message),
+      );
+      expect(
+        failure.indexOf('CloseHandle(instance_mutex);'),
+        inExclusiveRange(-1, message),
+      );
+      expect(failure.trimRight(), endsWith('return EXIT_FAILURE;'));
+    });
+
+    test('AUDIT8516-328 a PC with modern standby announces its wake-up', () {
+      final window = File('windows/runner/flutter_window.cpp')
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
+      // Without this registration, Windows wakes the suspended applications
+      // without a word. A PC with a classic sleep keeps its broadcast.
+      expect(
+        window,
+        contains('standby_notification_ = RegisterStandbyNotification('),
+      );
+      expect(window, contains('return modern_standby ? RegisterSuspendResume'));
+      expect(window, contains('UnregisterSuspendResumeNotification('));
+      // The screen that turns off is enough to begin it: never treated as a
+      // sleep, which restarts the tunnel. After a classic sleep, the return of
+      // a person has its own event too (AUDIT151-72).
+      expect(
+        window,
+        contains(
+          'if (standby_notification_ != nullptr) {\n'
+          '          NotifyDart("standbyEnded");\n'
+          '        } else if (wparam == PBT_APMRESUMESUSPEND) {\n'
+          '          NotifyDart("userResumed");\n'
+          '        } else {\n'
+          '          NotifyDart("systemResumed");',
+        ),
+      );
+    });
+
     test('the cleanup starts only once the session really ends', () {
       // WM_QUERYENDSESSION may still be followed by a cancelled shutdown:
       // a portable copy must not stop its VPN, and lift its kill switch, for
@@ -198,6 +279,15 @@ void main() {
       expect(query, contains('return TRUE;'));
       expect(query, isNot(contains('BeginSessionEnd')));
       expect(query, isNot(contains('sessionEnding')));
+      // AUDIT8516-313 An installer that asks FuzeVPN to close does not end the
+      // session: it is refused, so that the VPN and its protections stay.
+      expect(
+        query.indexOf('return FALSE;'),
+        inExclusiveRange(
+          query.indexOf('IsInstallerCloseRequest('),
+          query.indexOf('return TRUE;'),
+        ),
+      );
       final end = caseBody('WM_ENDSESSION');
       final cancelled = end.indexOf('wparam == FALSE');
       final begin = end.indexOf('BeginSessionEnd()');

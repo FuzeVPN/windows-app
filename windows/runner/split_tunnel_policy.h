@@ -193,6 +193,25 @@ inline bool ParseIpPrefix(std::string_view text, IpPrefix* prefix) {
   return true;
 }
 
+// Whether the interface address "a.b.c.d/n" may be configured with an active
+// policy. Windows routes the whole subnet of that address into the tunnel, in
+// both modes: it must not reach public addresses. Same bounds as those of the
+// OpenVPN engine (activation_network_contract.hpp).
+inline bool IsSplitTunnelInterfaceAddress(std::string_view cidr) {
+  const auto slash = cidr.find('/');
+  std::array<std::uint8_t, 16> bytes{};
+  unsigned length = 0;
+  if (slash == std::string_view::npos ||
+      !split_tunnel_detail::ParseIpv4(cidr.substr(0, slash), &bytes) ||
+      !split_tunnel_detail::ParseDecimal(cidr.substr(slash + 1), 32, &length))
+    return false;
+  if (bytes[0] == 10) return length >= 8;
+  if (bytes[0] == 172 && (bytes[1] & 0xf0) == 16) return length >= 12;
+  if (bytes[0] == 192 && bytes[1] == 168) return length >= 16;
+  if (bytes[0] == 100 && (bytes[1] & 0xc0) == 64) return length >= 10;
+  return length >= 24;
+}
+
 inline std::string FormatIpAddress(const IpPrefix& prefix) {
   std::string result;
   if (!prefix.ipv6) {
@@ -445,6 +464,13 @@ inline bool SameSplitTunnelPolicy(const SplitTunnelPolicy& left,
   return true;
 }
 
+// The local ranges an exclusion keeps blocked: all of them while local network
+// access is off, except those the user excluded explicitly.
+inline std::vector<IpPrefix> BlockedLocalNetworkPrefixes(const SplitTunnelPolicy& policy) {
+  if (policy.mode != SplitTunnelMode::exclude || policy.allow_lan) return {};
+  return SubtractIpPrefixes(LocalNetworkPrefixes(), policy.prefixes);
+}
+
 // Validates the UI's request at the privileged boundary. An inert request
 // (no range or domain, or local network outside exclusion mode) normalizes
 // to off.
@@ -508,10 +534,13 @@ inline std::vector<IpPrefix> SplitTunnelHostPrefixes(const std::vector<std::stri
 
 // Stable code an engine reports, with the ranges of SplitTunnelUnroutedPrefixes,
 // when an inclusion lists a range of an address family the tunnel does not
-// carry (typically IPv6 on an IPv4-only location). Such a range gets no route
-// and the service policy blocks it outside the tunnel whatever the kill
-// switch (network_protection.cpp): it is unreachable, never sent in clear.
+// carry: IPv6, on an IPv4-only location or, with OpenVPN, in IPv4-only mode or
+// when Windows gives its adapter none. Such a range gets no route and the
+// service policy blocks it outside the tunnel whatever the kill switch
+// (network_protection.cpp): it is unreachable, never sent in clear.
 inline constexpr char kSplitTunnelUnroutedRangesCode[] = "split_tunnel_ranges_unrouted";
+// Where a connect reply and a protection status list them.
+inline constexpr char kSplitTunnelUnroutedRangesKey[] = "splitTunnelUnroutedRanges";
 
 // Included ranges whose family `full_tunnel` has no route for. Empty outside
 // inclusion mode: exclusions only ever widen what stays outside the tunnel.
@@ -529,10 +558,10 @@ inline std::vector<IpPrefix> SplitTunnelUnroutedPrefixes(const std::vector<std::
   return result;
 }
 
-// Tunnel routes for an active policy, starting from the engine's full-tunnel
-// routes (never a /0: that would arm wireguard-windows' own block-all, which
-// a lower-priority provider cannot exempt). VPN DNS servers always stay in
-// the tunnel; the VPN endpoint never enters it.
+// Tunnel routes for a policy, starting from the engine's full-tunnel routes
+// (never a /0 while it is active: that would arm wireguard-windows' own
+// block-all, which a lower-priority provider cannot exempt). VPN DNS servers
+// always stay in the tunnel; the VPN endpoint never enters it.
 // In inclusion mode the endpoint is carved out of the listed ranges to avoid
 // a routing loop. When it was resolved by unauthenticated local DNS, an
 // attacker could aim it at a listed address (TunnelCrack ServerIP). The
@@ -593,14 +622,14 @@ inline std::string OpenVpnSplitTunnelDirectives(const SplitTunnelPolicy& policy,
     profile += bypass ? " net_gateway\n" : "\n";
     if (!bypass && routes) routes->push_back(FormatIpPrefix(prefix));
   };
-  if (policy.mode == SplitTunnelMode::include)
-    profile += "pull-filter ignore \"redirect-gateway\"\n";
   // The local policy alone chooses the routes; the activation contract bounds
-  // the pushed interface subnet. The first matching filter wins, and each one
-  // matches a prefix: route-gateway, which the tunnel needs, is accepted
-  // before "route" is ignored.
+  // the pushed interface subnet. Both redirections also carry block-local, which
+  // stops the exceptions of the policy from a sublayer of its own. The first
+  // matching filter wins, and each one matches a prefix: route-gateway, which
+  // the tunnel needs, is accepted before "route" is ignored.
   if (policy.active())
-    profile += "pull-filter accept \"route-gateway\"\npull-filter accept \"route-metric\"\n"
+    profile += "pull-filter ignore \"redirect-gateway\"\npull-filter ignore \"redirect-private\"\n"
+               "pull-filter accept \"route-gateway\"\npull-filter accept \"route-metric\"\n"
                "pull-filter ignore \"route\"\n";
   if (policy.mode == SplitTunnelMode::include) {
     for (const auto& prefix : SubtractIpPrefixes(policy.prefixes, endpoint)) add(prefix, false);

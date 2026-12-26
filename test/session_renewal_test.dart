@@ -99,9 +99,18 @@ class _Api extends ApiClient with _ScriptedSessionRoutes {}
 
 class _ControllerApi extends f.ProbeApi with _ScriptedSessionRoutes {
   final meTokens = <String>[];
+  ApiException? meFailure;
   @override
   Future<UserProfile> me(String token) async {
     meTokens.add(token);
+    if (meFailure case final failure?) {
+      // What the client does with a refused access before reporting it.
+      if (failure.isUnauthorized &&
+          await retryTokenAfterUnauthorized!(token) != null) {
+        return f.account;
+      }
+      throw failure;
+    }
     return f.account;
   }
 
@@ -113,8 +122,11 @@ class _ControllerApi extends f.ProbeApi with _ScriptedSessionRoutes {
 }
 
 class _WireGuard extends f.ProbeWireGuard {
+  String? identityFailure;
   @override
-  Future<void> prepareIdentityForAccount(String accountId) async {}
+  Future<void> prepareIdentityForAccount(String accountId) async {
+    if (identityFailure case final code?) throw PlatformException(code: code);
+  }
 }
 
 // The fixture's preferences with the real session storage code.
@@ -194,6 +206,9 @@ void main() {
   late DateTime now;
   late List<Duration> waits;
   late _Api api;
+  String? unreadable;
+  late String unreadableCode;
+  String? undeletable;
 
   SessionRenewal renewal({ApiClient? using}) => SessionRenewal(
     api: using ?? api,
@@ -218,6 +233,8 @@ void main() {
 
   setUp(() {
     disk = {};
+    unreadable = undeletable = null;
+    unreadableCode = 'storage_decryption_failed';
     now = DateTime.utc(2026, 11, 17, 12);
     waits = [];
     api = _Api()..disk = disk;
@@ -226,10 +243,24 @@ void main() {
           final key = (call.arguments as Map)['key'] as String;
           switch (call.method) {
             case 'read':
+              if (key == unreadable) {
+                throw PlatformException(code: unreadableCode);
+              }
               return disk[key];
             case 'write':
               disk[key] = (call.arguments as Map)['value'] as String;
+              // A damaged record is replaced whole.
+              if (key == unreadable &&
+                  const {
+                    'storage_corrupt',
+                    'storage_decryption_failed',
+                  }.contains(unreadableCode)) {
+                unreadable = null;
+              }
             case 'delete':
+              if (key == undeletable) {
+                throw PlatformException(code: 'storage_access_denied');
+              }
               disk.remove(key);
           }
           return null;
@@ -280,6 +311,105 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  // Versions up to 1.0.17 only know the classic token and the device: they
+  // change these two records and leave the renewable session behind.
+  group('AUDIT8516-175 after a run of version 1.0.17', () {
+    const deviceKey = 'current_device_id';
+
+    // The session as this version leaves it, then a new process.
+    Future<void> convert() async {
+      disk['access_token'] = _classic;
+      disk[deviceKey] = 'device-1';
+      api.answers.add(
+        _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      expect(await renewal().current(_classic, upgrade: true), _access1);
+      expect(await SecureStore().token(), _access1);
+    }
+
+    test('an account signed in there is the one that opens', () async {
+      await convert();
+      disk['access_token'] = _token('n');
+      final store = SecureStore();
+      expect(await store.token(), _token('n'));
+      expect(await store.renewableSession(), isNull);
+      expect(disk.containsKey(_record), isFalse);
+      expect(disk['access_token'], _token('n'));
+    });
+
+    test('an account signed out there stays signed out', () async {
+      await convert();
+      disk
+        ..remove('access_token')
+        ..remove(deviceKey);
+      expect(await SecureStore().token(), isNull);
+      expect(disk, isEmpty);
+    });
+
+    test('a token refused there at startup ends nothing', () async {
+      // The conversion retired that token on the server, which refuses it:
+      // that version then removes it alone, without any request from the
+      // person.
+      await convert();
+      disk.remove('access_token');
+      expect(await SecureStore().token(), _access1);
+      // Neither does the removal of this device later on.
+      disk.remove(deviceKey);
+      expect(await SecureStore().token(), _access1);
+      // An account signed in there afterwards is still noticed.
+      disk['access_token'] = _token('n');
+      expect(await SecureStore().token(), _token('n'));
+      expect(disk.containsKey(_record), isFalse);
+    });
+
+    test('a record written before this check is kept, then followed', () async {
+      disk['access_token'] = _classic;
+      storeRenewable(
+        _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      expect(await SecureStore().token(), _access1);
+      expect(stored()!.tokens!.refreshToken, _refresh1);
+      disk['access_token'] = _token('n');
+      expect(await SecureStore().token(), _token('n'));
+    });
+
+    test('a session renewed or in use is not taken for another', () async {
+      await convert();
+      now = now.add(const Duration(hours: 1));
+      api.answers.add(
+        _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+      );
+      final sessions = renewal();
+      expect(await sessions.accessToken(), _access2);
+      disk.remove(deviceKey);
+      expect(await sessions.accessToken(), _access2);
+      expect(await SecureStore().token(), _access2);
+      expect(stored()!.tokens!.refreshToken, _refresh2);
+    });
+
+    for (final failing in ['access_token', deviceKey]) {
+      test('an unreadable $failing never ends the session', () async {
+        await convert();
+        if (failing == deviceKey) disk.remove('access_token');
+        final before = disk[_record];
+        unreadable = failing;
+        expect(await SecureStore().token(), _access1);
+        expect(disk[_record], before);
+      });
+    }
+
+    test('a session left there is never opened while it cannot be '
+        'erased', () async {
+      await convert();
+      disk['access_token'] = _token('n');
+      undeletable = _record;
+      final store = SecureStore();
+      await expectLater(store.token(), throwsA(isA<PlatformException>()));
+      undeletable = null;
+      expect(await store.token(), _token('n'));
     });
   });
 
@@ -397,6 +527,77 @@ void main() {
         expect(api.sent, hasLength(1));
       },
     );
+
+    group('AUDIT151-47 after a session converted elsewhere', () {
+      final next = _token('n');
+
+      Future<SessionRenewal> refusedOnce(ApiException answer) async {
+        disk['access_token'] = _classic;
+        api.answers.add(answer);
+        final sessions = renewal();
+        expect(await sessions.current(_classic, upgrade: true), _classic);
+        expect(await sessions.retryToken(_classic), isNull);
+        return sessions;
+      }
+
+      // The session is over, then someone signs in again.
+      Future<SessionRenewal> signedInAgain(ApiException answer) async {
+        final sessions = await refusedOnce(answer);
+        await sessions.clear();
+        await sessions.save(next);
+        await pumpEventQueue();
+        expect(await SecureStore().token(), next);
+        expect(api.sent, hasLength(1));
+        return sessions;
+      }
+
+      for (final (name, answer) in [
+        ('a conflict', _answer(409, 'session_upgrade_conflict')),
+        ('an unknown route', _answer(404, 'not_found')),
+      ]) {
+        test('the next one is converted after $name', () async {
+          final sessions = await signedInAgain(answer);
+          api.answers.add(
+            _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+          );
+          expect(await sessions.current(next, upgrade: true), _access2);
+          expect(api.sent.map((request) => request.token), [_classic, next]);
+        });
+
+        test('the next one is ended on the server after $name', () async {
+          final sessions = await signedInAgain(answer);
+          api.answers.add(const SocketException('Synthetic offline'));
+          await sessions.signOut();
+          expect(await SecureStore().token(), isNull);
+          final pending = await const SessionRevocationStore().read();
+          expect(pending.map((item) => item.token), [next]);
+        });
+      }
+
+      test('its own sign-out leaves nothing to end', () async {
+        final conflict = _answer(409, 'session_upgrade_conflict');
+        final sessions = await refusedOnce(conflict);
+        api.answers.add(conflict);
+        await sessions.signOut();
+        expect(api.logouts, isEmpty);
+        expect(disk, isEmpty);
+      });
+
+      test('a sign-in that does not go through is ended too', () async {
+        final sessions = await refusedOnce(
+          _answer(409, 'session_upgrade_conflict'),
+        );
+        api.answers.add(
+          _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+        );
+        await sessions.abandon(next);
+        expect(api.sent.last.token, next);
+        expect(api.logouts, [_refresh2]);
+        // The session in use is left alone, and not converted again.
+        expect(await sessions.current(_classic, upgrade: true), _classic);
+        expect(api.sent, hasLength(2));
+      });
+    });
   });
 
   group('refresh', () {
@@ -492,6 +693,68 @@ void main() {
         expect(api.sent.last.requestId, api.sent.first.requestId);
       },
     );
+
+    group('AUDIT8516-600 the network is back, or the person connects:', () {
+      final done = _pair(
+        _access2,
+        _refresh2,
+        DateTime.utc(2026, 11, 17, 14),
+      );
+      const offline = SocketException('Simulated offline');
+
+      test('a renewal that failed is sent again at once', () async {
+        storeRenewable(_pair(_access1, _refresh1, now));
+        api.answers.addAll([offline, offline, offline]);
+        final sessions = renewal();
+        expect(await sessions.accessToken(), _access1);
+        // The pause of background work.
+        expect(await sessions.accessToken(), _access1);
+        expect(api.sent, hasLength(3));
+        api.answers.add(done);
+        sessions.retryNow();
+        expect(await sessions.accessToken(), _access2);
+      });
+
+      test('also when it began before', () async {
+        storeRenewable(_pair(_access1, _refresh1, now));
+        final last = Completer<Object>();
+        api.answers.addAll([offline, offline, last.future]);
+        final sessions = renewal();
+        final token = sessions.accessToken();
+        await pumpEventQueue();
+        sessions.retryNow();
+        last.complete(offline);
+        expect(await token, _access1);
+        api.answers.add(done);
+        expect(await sessions.accessToken(), _access2);
+      });
+
+      test('the wait that the API asked for stays', () async {
+        for (final (code, waits) in [
+          ('server_error', true),
+          // The page of a filter.
+          ('api_error', false),
+        ]) {
+          api = _Api()..disk = disk;
+          storeRenewable(_pair(_access1, _refresh1, now));
+          final last = Completer<Object>();
+          api.answers.add(last.future);
+          final sessions = renewal();
+          final token = sessions.accessToken();
+          await pumpEventQueue();
+          sessions.retryNow();
+          last.complete(_answer(503, code, retryAfter: 40));
+          expect(await token, _access1);
+          if (!waits) api.answers.add(done);
+          sessions.retryNow();
+          expect(await sessions.accessToken(), waits ? _access1 : _access2);
+          if (!waits) continue;
+          now = now.add(const Duration(seconds: 40));
+          api.answers.add(done);
+          expect(await sessions.accessToken(), _access2);
+        }
+      });
+    });
 
     test('a restored access already expired is renewed at once', () async {
       final restoredExpiry = now.subtract(const Duration(minutes: 1));
@@ -611,6 +874,126 @@ void main() {
   });
 
   group('clock and storage', () {
+    test('AUDIT8516-163 a clock set back does not hold the renewal', () async {
+      final right = now;
+      now = right.add(const Duration(hours: 3));
+      storeRenewable(_pair(_access1, _refresh1, right));
+      api.answers.addAll([
+        for (var attempt = 0; attempt < 3; attempt++)
+          const SocketException('Synthetic offline'),
+      ]);
+      final sessions = renewal();
+      expect(await sessions.accessToken(), _access1);
+      expect(api.sent, hasLength(3));
+      // The wait still holds while the clock runs normally.
+      await expectLater(
+        sessions.retryToken(_access1),
+        throwsA(isA<SocketException>()),
+      );
+      expect(api.sent, hasLength(3));
+
+      // Windows corrects its clock, and the network is back: the wait is
+      // what was left of it, no more.
+      now = right;
+      await expectLater(
+        sessions.retryToken(_access1),
+        throwsA(isA<SocketException>()),
+      );
+      expect(api.sent, hasLength(3));
+      now = right.add(const Duration(seconds: 10));
+      api.answers.add(
+        _pair(_access2, _refresh2, right.add(const Duration(hours: 1))),
+      );
+      expect(await sessions.retryToken(_access1), _access2);
+      expect(api.sent, hasLength(4));
+      expect(api.sent.last.requestId, api.sent.first.requestId);
+    });
+
+    test('AUDIT8516-163 nor the sign-outs still to confirm', () async {
+      final right = now;
+      now = right.add(const Duration(hours: 3));
+      storeRenewable(
+        _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      api.logoutFailure = const SocketException('Synthetic offline');
+      final sessions = renewal();
+      await sessions.signOut();
+      await sessions.replayRevocations();
+      expect(api.logouts, [_refresh1]);
+
+      now = right;
+      api.logoutFailure = null;
+      await sessions.replayRevocations();
+      expect(api.logouts, [_refresh1]);
+      now = right.add(SessionRenewal.revocationRetryPause);
+      await sessions.replayRevocations();
+      expect(api.logouts, [_refresh1, _refresh1]);
+      expect(disk, isEmpty);
+    });
+
+    test('AUDIT8516-501 with a clock ahead, requests sent together share one '
+        'token', () async {
+      final expiry = now.subtract(const Duration(hours: 1));
+      storeRenewable(_pair(_access1, _refresh1, expiry));
+      api.answers.addAll([
+        _pair(_access2, _refresh2, expiry),
+        _pair(_access3, _refresh3, expiry),
+      ]);
+      final sessions = renewal();
+      // Each renewal retires the token of the requests still in flight.
+      expect(await sessions.accessToken(), _access2);
+      expect(await sessions.accessToken(), _access2);
+      // One sent before is only now answered 401: its single retry carries a
+      // token that nothing replaces meanwhile.
+      expect(await sessions.retryToken(_access1), _access2);
+      expect(await sessions.accessToken(), _access2);
+      expect(api.sent, hasLength(1));
+      // The server refuses it, whatever its age: it is renewed.
+      expect(await sessions.retryToken(_access2), _access3);
+      expect(api.sent, hasLength(2));
+    });
+
+    group('AUDIT151-45 with a clock ahead, a token replaced', () {
+      for (final rotations in [1, 2, 8]) {
+        test('$rotations times still gives the current one', () async {
+          // The server issues one-hour tokens and this clock runs two hours
+          // ahead: every call five minutes after the last renews the access.
+          final expiry = now.subtract(const Duration(hours: 1));
+          storeRenewable(_pair(_access1, _refresh1, expiry));
+          api.answers.addAll([
+            for (var index = 1; index <= rotations; index++)
+              _pair(_token('$index'), _refreshToken(1 + index), expiry),
+          ]);
+          final sessions = renewal();
+          for (var call = 0; call < rotations; call++) {
+            now = now.add(SessionRenewal.renewalMargin);
+            await sessions.accessToken();
+          }
+          expect(api.sent, hasLength(rotations));
+          // A request sent before all of them is only now answered 401.
+          expect(await sessions.retryToken(_access1), _token('$rotations'));
+          expect(await SecureStore().token(), _token('$rotations'));
+        });
+      }
+
+      test('belongs to that session only', () async {
+        final expiry = now.subtract(const Duration(hours: 1));
+        storeRenewable(_pair(_access1, _refresh1, expiry));
+        api.answers.addAll([
+          _pair(_access2, _refresh2, expiry),
+          _pair(_access3, _refresh3, expiry),
+        ]);
+        final sessions = renewal();
+        await sessions.accessToken();
+        now = now.add(SessionRenewal.renewalMargin);
+        await sessions.accessToken();
+        await sessions.save(_token('n'));
+        for (final former in [_access1, _access2, _access3]) {
+          expect(await sessions.retryToken(former), isNull);
+        }
+      });
+    });
+
     test('a fresh renewal is never followed by another, even when the clock '
         'runs ahead', () async {
       storeRenewable(_pair(_access1, _refresh1, now));
@@ -668,13 +1051,12 @@ void main() {
         final queued = sessions.retryToken(_access1);
         await tester.pump();
         var ended = false;
-        final leaving = sessions
-            .signOut(elapsed: const Duration(seconds: 8))
-            .then((_) {
-              ended = true;
-            });
-        await tester.pump(const Duration(seconds: 1));
+        final leaving = sessions.signOut().then((_) {
+          ended = true;
+        });
+        await tester.pump(const Duration(seconds: 9));
         expect(ended, isFalse);
+        expect(await SecureStore().token(), isNull);
         await tester.pump(const Duration(seconds: 1));
         expect(ended, isTrue);
         expect(await SecureStore().token(), isNull);
@@ -722,6 +1104,49 @@ void main() {
       },
     );
 
+    test('AUDIT8516-509 the session leaves this PC before the VPN stops and '
+        'the server answers', () async {
+      storeRenewable(
+        _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      final stopped = Completer<void>();
+      final leaving = renewal().signOut(stopped: stopped.future);
+      await pumpEventQueue();
+      expect(disk.keys, [SessionRevocationStore.key]);
+      expect(api.logouts, isEmpty);
+      stopped.complete();
+      await leaving;
+      expect(api.logouts, [_refresh1]);
+      expect(disk, isEmpty);
+    });
+
+    test('AUDIT8516-509 a sign-out ends its own session, not the one a former '
+        'renewal gave', () async {
+      storeRenewable(_pair(_access1, _refresh1, now));
+      api.answers.add(
+        _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+      );
+      final sessions = renewal();
+      expect(await sessions.accessToken(), _access2);
+      await sessions.clear();
+      storeRenewable(
+        _pair(_classic, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      await sessions.signOut();
+      expect(api.logouts, [_refresh1]);
+      expect(disk, isEmpty);
+    });
+
+    test('AUDIT8516-509 a session Windows cannot erase is ended on the server, '
+        'and the failure told', () async {
+      storeRenewable(
+        _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      undeletable = _record;
+      await expectLater(renewal().signOut(), throwsA(isA<PlatformException>()));
+      expect(api.logouts, [_refresh1]);
+    });
+
     test('a failed revocation is replayed by a later run', () async {
       storeRenewable(
         _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
@@ -736,6 +1161,101 @@ void main() {
       expect(disk, isEmpty);
     });
 
+    group('AUDIT8516-520 a sign-in', () {
+      final next = _token('n');
+
+      // What the filter of a network left in place, refused by nobody.
+      for (final (name, leave, bearers) in <(
+        String,
+        void Function(),
+        List<String>,
+      )>[
+        (
+          'a renewable session',
+          () => storeRenewable(
+            _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+          ),
+          [_refresh1],
+        ),
+        (
+          'a session being renewed',
+          () => storeRenewable(
+            _pair(_access1, _refresh1, now),
+            pending: PendingSessionRequest(
+              upgrade: false,
+              token: _refresh1,
+              requestId: 'q' * 43,
+            ),
+          ),
+          [_refresh2],
+        ),
+        ('a classic session', () => disk['access_token'] = _classic, [
+          _refresh2,
+        ]),
+      ]) {
+        test('ends $name that it replaces', () async {
+          leave();
+          final sessions = renewal();
+          // The startup of the window has just sent what was waiting.
+          await sessions.replayRevocations();
+          api.answers.add(
+            _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+          );
+          await sessions.save(next);
+          expect(disk['access_token'], next);
+          expect(disk.containsKey(_record), isFalse);
+          await pumpEventQueue();
+          expect(api.logouts, bearers);
+          expect(disk.keys, ['access_token']);
+        });
+      }
+
+      test('keeps the request until the server answers it', () async {
+        storeRenewable(
+          _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+        );
+        api.logoutFailure = const SocketException('unreachable');
+        await renewal().save(next);
+        await pumpEventQueue();
+        expect(disk[SessionRevocationStore.key], contains(_refresh1));
+        api.logoutFailure = null;
+        await renewal().replayRevocations();
+        expect(api.logouts, [_refresh1, _refresh1]);
+        expect(disk.keys, ['access_token']);
+      });
+
+      test('does not end the session it gives', () async {
+        disk['access_token'] = next;
+        await renewal().save(next);
+        await pumpEventQueue();
+        expect(api.sent, isEmpty);
+        expect(disk, {'access_token': next});
+      });
+
+      test('that cannot be stored ends nothing', () async {
+        storeRenewable(
+          _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+        );
+        undeletable = _record;
+        await expectLater(
+          renewal().save(next),
+          throwsA(isA<PlatformException>()),
+        );
+        await pumpEventQueue();
+        expect(await SecureStore().token(), _access1);
+        expect(api.logouts, isEmpty);
+        expect(disk.keys, [_record]);
+      });
+
+      test('replaces a session that cannot be read', () async {
+        disk[_record] = '{"version":1,"access_token":"$_access1"}';
+        await renewal().save(next);
+        await pumpEventQueue();
+        expect(api.logouts, isEmpty);
+        expect(disk, {'access_token': next});
+      });
+    });
+
     test('a definitive refusal is not retried', () async {
       storeRenewable(
         _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
@@ -745,6 +1265,73 @@ void main() {
       expect(api.logouts, [_refresh1]);
       expect(disk, isEmpty);
     });
+
+    // What a filter, a firewall or a proxy sends in place of the API.
+    for (final (name, answer) in [
+      for (final status in [302, 401, 403, 404, 407, 451])
+        ('$status without a code of the API', _answer(status, 'api_error')),
+      ('401 with another code', _answer(401, 'login_required')),
+      (
+        'its own page as a success',
+        const ApiException(
+          statusCode: 502,
+          errorCode: 'invalid_api_response',
+          observedHttpStatus: 200,
+        ),
+      ),
+    ]) {
+      Future<void> passes(SessionRenewal sessions) async {
+        await sessions.signOut();
+        expect(await SecureStore().token(), isNull);
+        expect(disk.keys, [SessionRevocationStore.key]);
+        // The filter is gone, and the pause over.
+        api.logoutFailure = null;
+        now = now.add(SessionRenewal.revocationRetryPause);
+      }
+
+      test('AUDIT8516-516 $name does not end a sign-out', () async {
+        storeRenewable(
+          _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+        );
+        api.logoutFailure = answer;
+        final sessions = renewal();
+        await passes(sessions);
+        await sessions.replayRevocations();
+        expect(api.logouts, [_refresh1, _refresh1]);
+        expect(disk, isEmpty);
+      });
+
+      for (final classic in [true, false]) {
+        test('AUDIT8516-516 $name does not end one that '
+            '${classic ? 'converts' : 'renews'} the session first', () async {
+          if (classic) {
+            disk['access_token'] = _classic;
+          } else {
+            storeRenewable(
+              _pair(_access1, _refresh1, now),
+              pending: PendingSessionRequest(
+                upgrade: false,
+                token: _refresh1,
+                requestId: 'q' * 43,
+              ),
+            );
+          }
+          api
+            ..answers.add(answer)
+            ..logoutFailure = answer;
+          await passes(renewal());
+          // The next run sends the same request again.
+          api.answers.add(
+            _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+          );
+          await renewal().replayRevocations();
+          expect(api.sent, hasLength(2));
+          expect(api.sent.last.requestId, api.sent.first.requestId);
+          expect(api.logouts, [_refresh2]);
+          expect(disk, isEmpty);
+        });
+      }
+    }
 
     test('a classic session is converted, then ended on the server', () async {
       disk['access_token'] = _classic;
@@ -887,6 +1474,68 @@ void main() {
       },
     );
 
+    group('AUDIT151-49 sign-outs still to confirm that', () {
+      const key = SessionRevocationStore.key;
+
+      // Another sign-out waits in a record which cannot be read just then.
+      Future<SessionRenewal> signedOutMeanwhile(String code) async {
+        await const SessionRevocationStore().write([
+          PendingRevocation.refresh(_refresh1),
+        ]);
+        storeRenewable(
+          _pair(_access2, _refresh2, now.add(const Duration(hours: 1))),
+        );
+        api.logoutFailure = const SocketException('Synthetic offline');
+        unreadable = key;
+        unreadableCode = code;
+        final sessions = renewal();
+        await sessions.signOut();
+        expect(await SecureStore().token(), isNull);
+        expect(api.logouts, [_refresh2]);
+        return sessions;
+      }
+
+      Future<List<String>> kept() async => [
+        for (final entry in await const SessionRevocationStore().read())
+          entry.token,
+      ];
+
+      for (final code in ['storage_access_denied', 'storage_io_error']) {
+        test('cannot be read for a moment are kept ($code)', () async {
+          final sessions = await signedOutMeanwhile(code);
+          unreadable = null;
+          expect(await kept(), [_refresh1]);
+          // Readable again: both are stored together, then sent.
+          await sessions.replayRevocations(force: true);
+          expect(await kept(), [_refresh1, _refresh2]);
+          expect(api.logouts, [_refresh2, _refresh1, _refresh2]);
+          api.logoutFailure = null;
+          await renewal().replayRevocations();
+          expect(api.logouts.skip(3), [_refresh1, _refresh2]);
+          expect(disk, isEmpty);
+        });
+      }
+
+      for (final code in ['storage_corrupt', 'storage_decryption_failed']) {
+        test('can never be read again give way ($code)', () async {
+          await signedOutMeanwhile(code);
+          unreadable = null;
+          expect(await kept(), [_refresh2]);
+        });
+      }
+
+      test('are confirmed while unreadable are not kept in memory', () async {
+        final sessions = await signedOutMeanwhile('storage_access_denied');
+        api.logoutFailure = null;
+        await sessions.replayRevocations(force: true);
+        expect(api.logouts, [_refresh2, _refresh2]);
+        unreadable = null;
+        await sessions.replayRevocations(force: true);
+        expect(api.logouts.skip(2), [_refresh1]);
+        expect(disk, isEmpty);
+      });
+    });
+
     test('the queue is not held past the retry budget', () async {
       storeRenewable(_pair(_access1, _refresh1, now));
       // Waiting 11 s inline would hold every queued caller past the
@@ -1019,15 +1668,124 @@ void main() {
     },
   );
 
+  for (final status in [200, 302, 401, 403, 404]) {
+    test('AUDIT8516-516 the page of a filter, sent with $status, does not end '
+        'a sign-out', () async {
+      final overrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = overrides);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final client = ApiClient(
+        baseUri: Uri.parse('http://127.0.0.1:${server.port}'),
+      );
+      addTearDown(() async {
+        client.close();
+        await server.close(force: true);
+      });
+      var filtered = true;
+      final ended = <String?>[];
+      server.listen((request) async {
+        await request.drain<void>();
+        final response = request.response;
+        if (filtered) {
+          response
+            ..statusCode = status
+            ..headers.contentType = ContentType.html
+            ..write('<!doctype html><title>Blocked</title>');
+        } else {
+          ended.add(request.headers.value(HttpHeaders.authorizationHeader));
+          response.statusCode = 204;
+        }
+        await response.close();
+      });
+      storeRenewable(
+        _pair(_access1, _refresh1, now.add(const Duration(hours: 1))),
+      );
+      await renewal(using: client).signOut();
+      expect(await SecureStore().token(), isNull);
+      filtered = false;
+      await renewal(using: client).replayRevocations();
+      expect(ended, ['Bearer $_refresh1']);
+      expect(disk, isEmpty);
+    });
+
+    for (final leaves in [false, true]) {
+      test('AUDIT8516-523 nor, met at startup, one asked for '
+          '${leaves ? 'behind' : 'after'} that filter, sent with $status',
+          () async {
+        final overrides = HttpOverrides.current;
+        HttpOverrides.global = null;
+        addTearDown(() => HttpOverrides.global = overrides);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final client = ApiClient(
+          baseUri: Uri.parse('http://127.0.0.1:${server.port}'),
+        );
+        addTearDown(() async {
+          client.close();
+          await server.close(force: true);
+        });
+        var filtered = true;
+        final answered = <String?>[];
+        server.listen((request) async {
+          await request.drain<void>();
+          final response = request.response;
+          if (filtered) {
+            response
+              ..statusCode = status
+              ..headers.contentType = ContentType.html
+              ..write('<!doctype html><title>Blocked</title>');
+          } else {
+            answered.add(
+              '${request.uri.path} '
+              '${request.headers.value(HttpHeaders.authorizationHeader)}',
+            );
+            if (request.uri.path == '/v1/auth/session/upgrade') {
+              response.write(
+                jsonEncode(
+                  _pair(
+                    _access1,
+                    _refresh1,
+                    now.add(const Duration(hours: 1)),
+                  ).toJson(),
+                ),
+              );
+            } else {
+              response.statusCode = 204;
+            }
+          }
+          await response.close();
+        });
+        // Not converted yet, as a former version left it.
+        disk['access_token'] = _classic;
+        final sessions = renewal(using: client);
+        expect(await sessions.current(_classic, upgrade: true), _classic);
+        if (!leaves) filtered = false;
+        await sessions.signOut();
+        expect(await SecureStore().token(), isNull);
+        if (leaves) {
+          expect(disk.keys, [SessionRevocationStore.key]);
+          filtered = false;
+          await renewal(using: client).replayRevocations();
+        }
+        expect(answered, [
+          '/v1/auth/session/upgrade Bearer $_classic',
+          '/v1/auth/logout Bearer $_refresh1',
+        ]);
+        expect(disk, isEmpty);
+      });
+    }
+  }
+
   group('controller', () {
     late _ControllerApi controllerApi;
     late _ControllerStore store;
+    late _WireGuard wireguard;
 
     AppController make() {
       final app = AppController(
         api: controllerApi,
         store: store,
-        wireguard: _WireGuard(),
+        wireguard: wireguard,
         openVpn: f.ProbeOpenVpn(),
         window: f.ProbeWindow(),
         updates: _NoUpdates(),
@@ -1040,6 +1798,114 @@ void main() {
     setUp(() {
       controllerApi = _ControllerApi()..disk = disk;
       store = _ControllerStore();
+      wireguard = _WireGuard();
+    });
+
+    test('AUDIT8516-161 a store that cannot be written is not taken for an '
+        'unavailable service', () async {
+      storeRenewable(_pair(_access1, _refresh1, now));
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'read') {
+              return disk[(call.arguments as Map)['key']];
+            }
+            throw PlatformException(code: 'storage_error');
+          });
+      // The expired access cannot be renewed: the server refuses it.
+      controllerApi.meFailure = _answer(401, 'unauthorized');
+      final app = make();
+      await app.initialize();
+      expect(controllerApi.sent, isEmpty);
+      expect(app.savedSessionVerificationPending, isTrue);
+      expect(
+        app.savedSessionVerificationErrorMessage,
+        'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.',
+      );
+      expect(stored()!.tokens!.accessToken, _access1);
+    });
+
+    test('AUDIT8516-164 a renewal refused without ending the session leaves a '
+        'way to sign in', () async {
+      storeRenewable(_pair(_access1, _refresh1, now));
+      controllerApi
+        ..meFailure = _answer(401, 'unauthorized')
+        ..answers.add(_answer(403, 'account_suspended', retryAfter: 120));
+      final app = make();
+      await app.initialize();
+      expect(app.savedSessionVerificationPending, isTrue);
+      expect(app.savedSessionOffersSignIn, isFalse);
+      for (var retry = 0; retry < 3; retry++) {
+        await app.retrySavedSessionVerification();
+      }
+      expect(app.savedSessionVerificationPending, isTrue);
+      expect(app.savedSessionOffersSignIn, isTrue);
+      expect(controllerApi.sent, hasLength(1));
+      // Nothing is given up: the same request can still be sent again.
+      expect(stored()!.pending!.token, _refresh1);
+    });
+
+    group('AUDIT8516-162 a sign-in that does not go through', () {
+      final opened = _pair(_access1, _refresh1, DateTime.utc(2099));
+
+      Future<bool> signIn(AppController app) =>
+          app.signIn(email: 'synthetic@example.invalid', password: 'x');
+
+      test('ends the session the server opened', () async {
+        controllerApi
+          ..meFailure = _answer(503, 'server_error')
+          ..answers.add(opened);
+        final app = make()..isInitialized = true;
+        expect(await signIn(app), isFalse);
+        expect(app.errorMessage, isNotNull);
+        await pumpEventQueue();
+        expect(controllerApi.sent.single.token, _classic);
+        expect(controllerApi.sent.single.upgrade, isTrue);
+        expect(controllerApi.logouts, [_refresh1]);
+        expect(disk, isEmpty);
+      });
+
+      test('keeps that request until the server answers it', () async {
+        controllerApi
+          ..meFailure = _answer(503, 'server_error')
+          ..answers.add(const SocketException('Synthetic offline'));
+        final app = make()..isInitialized = true;
+        expect(await signIn(app), isFalse);
+        await pumpEventQueue();
+        expect(disk.keys, [SessionRevocationStore.key]);
+        final requestId = controllerApi.sent.single.requestId;
+        // The next launch sends the same request again.
+        controllerApi.answers.add(opened);
+        await renewal(using: controllerApi).replayRevocations();
+        expect(controllerApi.sent.last.requestId, requestId);
+        expect(controllerApi.logouts, [_refresh1]);
+        expect(disk, isEmpty);
+      });
+
+      test('never ends a session that is in use', () async {
+        controllerApi.answers.add(opened);
+        final app = make()..isInitialized = true;
+        expect(await signIn(app), isTrue);
+        await pumpEventQueue();
+        expect(controllerApi.sent, hasLength(1));
+        expect(controllerApi.logouts, isEmpty);
+        expect(stored()!.tokens!.accessToken, _access1);
+      });
+
+      test('waits for the choice of a new identity', () async {
+        wireguard.identityFailure = 'key_unavailable';
+        final app = make()..isInitialized = true;
+        expect(await signIn(app), isFalse);
+        expect(app.canSignInWithNewIdentity, isTrue);
+        await pumpEventQueue();
+        expect(controllerApi.sent, isEmpty);
+
+        controllerApi.answers.add(opened);
+        app.abandonSignInWithNewIdentity();
+        expect(app.canSignInWithNewIdentity, isFalse);
+        await pumpEventQueue();
+        expect(controllerApi.sent.single.token, _classic);
+        expect(controllerApi.logouts, [_refresh1]);
+      });
     });
 
     test(

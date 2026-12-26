@@ -2,9 +2,14 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'announced.dart';
 import 'app_theme.dart';
 import 'brand_config.dart';
+import 'core/native_tunnel_errors.dart';
+import 'core/windows_tls_trust.dart';
 import 'core/windows_update_controller.dart';
+import 'failure_notice.dart';
+import 'focus_outline.dart';
 import 'l10n/app_localizations.dart';
 
 /// The same controls remain available from Settings and the sign-in dialog.
@@ -13,13 +18,19 @@ class WindowsUpdatePanel extends StatelessWidget {
     super.key,
     required this.controller,
     required this.onInstall,
-    this.canInstall = true,
+    this.networkBlocker,
+    this.installationBlocker,
     this.installationError,
   });
 
   final WindowsUpdateController controller;
   final Future<void> Function() onInstall;
-  final bool canInstall;
+
+  /// Why nothing can be downloaded now, null when it can.
+  final String? networkBlocker;
+
+  /// Why the prepared update cannot be installed now, null when it can.
+  final String? installationBlocker;
   final String? installationError;
 
   @override
@@ -29,6 +40,8 @@ class WindowsUpdatePanel extends StatelessWidget {
       final state = controller.status;
       final release = controller.release;
       final manualInstallation = controller.requiresManualInstallation;
+      final serviceFileMissing =
+          controller.environment?.serviceFileMissing ?? false;
       final failure = installationError == null ? controller.error : null;
       final error =
           installationError ??
@@ -39,7 +52,24 @@ class WindowsUpdatePanel extends StatelessWidget {
               // The signature may be valid: Windows could not reach the
               // revocation service (offline, captive portal).
               ? 'L’état de révocation du certificat de la mise à jour n’a pas pu être vérifié (hors ligne ?). Réessayez une fois connecté.'
+              : failure.code == 'update_environment_unavailable' &&
+                    serviceFileMissing
+              ? installedFileMissingMessage
+              : isCertificateDateReason(failure.tlsReason)
+              ? windowsDateMessage
+              : networkBlocker != null &&
+                    _connectivityFailures.contains(failure.code)
+              ? networkBlocker
               : _updateError(failure.code, stage: failure.stage));
+      final statusText = context.tr(
+        manualInstallation
+            ? 'Une nouvelle version est disponible.'
+            : _statusText(state, portable: controller.isPortable),
+      );
+      final downloadOffered =
+          controller.canAutomaticallyUpdate &&
+          (state == WindowsUpdateStatus.available ||
+              (state == WindowsUpdateStatus.error && release != null));
       return Card(
         clipBehavior: Clip.antiAlias,
         child: Padding(
@@ -65,9 +95,11 @@ class WindowsUpdatePanel extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          context.tr('Mises à jour'),
-                          style: Theme.of(context).textTheme.titleLarge,
+                        FocusTitle(
+                          child: Text(
+                            context.tr('Mises à jour'),
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
                         ),
                         if (controller.environment case final environment?) ...[
                           const SizedBox(height: 6),
@@ -120,16 +152,13 @@ class WindowsUpdatePanel extends StatelessWidget {
                   Expanded(
                     child: Semantics(
                       liveRegion: true,
-                      child: Text(
-                        context.tr(
-                          manualInstallation
-                              ? 'Une nouvelle version est disponible.'
-                              : _statusText(
-                                  state,
-                                  portable: controller.isPortable,
-                                ),
+                      child: Announced(
+                        message: statusText,
+                        onAppear: false,
+                        child: Text(
+                          statusText,
+                          style: Theme.of(context).textTheme.titleSmall,
                         ),
-                        style: Theme.of(context).textTheme.titleSmall,
                       ),
                     ),
                   ),
@@ -139,7 +168,11 @@ class WindowsUpdatePanel extends StatelessWidget {
                   WindowsInstallationMode.unavailable) ...[
                 const SizedBox(height: 8),
                 Text(
-                  context.tr(_distributionUnavailableMessage),
+                  context.tr(
+                    serviceFileMissing
+                        ? installedFileMissingMessage
+                        : _distributionUnavailableMessage,
+                  ),
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -147,11 +180,7 @@ class WindowsUpdatePanel extends StatelessWidget {
               ],
               if (manualInstallation) ...[
                 const SizedBox(height: 12),
-                Text(
-                  context.tr(
-                    'Cette mise à jour nécessite une installation manuelle depuis le site FuzeVPN.',
-                  ),
-                ),
+                Text(context.tr(_installerManualMessage)),
               ],
               if (controller.isBusy) ...[
                 const SizedBox(height: 12),
@@ -211,7 +240,7 @@ class WindowsUpdatePanel extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        AnnouncedText(
                           context.tr(error),
                           style: TextStyle(
                             color: Theme.of(context).colorScheme.error,
@@ -238,17 +267,19 @@ class WindowsUpdatePanel extends StatelessWidget {
                   spacing: 12,
                   runSpacing: 10,
                   children: [
-                    OutlinedButton.icon(
-                      onPressed:
-                          controller.isBusy ||
-                              state == WindowsUpdateStatus.launched
-                          ? null
-                          : controller.checkForUpdates,
-                      icon: const Icon(Icons.refresh),
-                      label: Text(context.tr('Rechercher une mise à jour')),
+                    SteadyFocus(
+                      builder: (node) => OutlinedButton.icon(
+                        focusNode: node,
+                        onPressed:
+                            controller.isBusy ||
+                                state == WindowsUpdateStatus.launched
+                            ? null
+                            : controller.checkForUpdates,
+                        icon: const Icon(Icons.refresh),
+                        label: Text(context.tr('Rechercher une mise à jour')),
+                      ),
                     ),
-                    if (manualInstallation ||
-                        failure?.code == 'update_portable_manual')
+                    if (controller.automaticUpdateRefused || serviceFileMissing)
                       OutlinedButton.icon(
                         onPressed: controller.isBusy
                             ? null
@@ -256,19 +287,18 @@ class WindowsUpdatePanel extends StatelessWidget {
                         icon: const Icon(Icons.open_in_new),
                         label: Text(context.tr('Ouvrir le site FuzeVPN')),
                       ),
-                    if (controller.canAutomaticallyUpdate &&
-                        (state == WindowsUpdateStatus.available ||
-                            (state == WindowsUpdateStatus.error &&
-                                release != null)))
+                    if (downloadOffered)
                       FilledButton.icon(
-                        onPressed: controller.prepareUpdate,
+                        onPressed: networkBlocker == null
+                            ? controller.prepareUpdate
+                            : null,
                         icon: const Icon(Icons.download_outlined),
                         label: Text(context.tr('Télécharger la mise à jour')),
                       ),
                     if (controller.canAutomaticallyUpdate &&
                         state == WindowsUpdateStatus.ready)
                       FilledButton.icon(
-                        onPressed: canInstall
+                        onPressed: installationBlocker == null
                             ? () => _confirmInstall(context)
                             : null,
                         icon: const Icon(Icons.system_update_alt),
@@ -277,15 +307,16 @@ class WindowsUpdatePanel extends StatelessWidget {
                   ],
                 ),
               ],
-              if (controller.canUpdate &&
-                  state == WindowsUpdateStatus.ready &&
-                  !canInstall) ...[
+              if (networkBlocker case final blocker?
+                  when downloadOffered && blocker != error) ...[
                 const SizedBox(height: 8),
-                Text(
-                  context.tr(
-                    'Terminez l’opération VPN en cours avant de mettre à jour.',
-                  ),
-                ),
+                Semantics(liveRegion: true, child: Text(context.tr(blocker))),
+              ],
+              if (installationBlocker case final blocker?
+                  when controller.canUpdate &&
+                      state == WindowsUpdateStatus.ready) ...[
+                const SizedBox(height: 8),
+                Semantics(liveRegion: true, child: Text(context.tr(blocker))),
               ],
             ],
           ),
@@ -297,7 +328,7 @@ class WindowsUpdatePanel extends StatelessWidget {
   Future<void> _confirmInstall(BuildContext context) async {
     if (!controller.canAutomaticallyUpdate) return;
     final accepted = await showDialog<bool>(
-      context: context,
+      context: windowContext(context),
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
         icon: const Icon(Icons.system_update_alt),
@@ -335,7 +366,8 @@ class WindowsUpdatePanel extends StatelessWidget {
         ],
       ),
     );
-    if (accepted == true && context.mounted) await onInstall();
+    // Another page may have been opened meanwhile from the notification area.
+    if (accepted == true) await onInstall();
   }
 
   Future<void> _openOfficialWebsite(BuildContext context) async {
@@ -349,11 +381,7 @@ class WindowsUpdatePanel extends StatelessWidget {
       // Browser failures remain inside the visible action's feedback.
     }
     if (!opened && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.tr('Le navigateur n’a pas pu être ouvert.')),
-        ),
-      );
+      showFailureNotice(context, 'Le navigateur n’a pas pu être ouvert.');
     }
   }
 }
@@ -374,6 +402,8 @@ IconData _statusIcon(WindowsUpdateStatus state) => switch (state) {
 
 const _portableUpdateMessage =
     'Version portable : pour mettre à jour, fermez FuzeVPN et remplacez son dossier par celui de la nouvelle archive portable.';
+const _installerManualMessage =
+    'Cette mise à jour nécessite une installation manuelle depuis le site FuzeVPN.';
 const _distributionUnavailableMessage =
     'Le type d’installation ne peut pas être vérifié. Le téléchargement et l’installation des mises à jour sont désactivés.';
 
@@ -401,18 +431,35 @@ String _statusText(WindowsUpdateStatus state, {bool portable = false}) =>
 /// failure model keeps.
 const _certificateRevocationFailure = 0x800B010E;
 
+/// Failures that a blocked network explains.
+const _connectivityFailures = {
+  'update_download_network_error',
+  'update_download_timeout',
+  'update_network_failed',
+  'update_network_timeout',
+  'api_bootstrap_unavailable',
+  'api_resolution_unavailable',
+};
+
 String _updateError(String code, {String? stage}) => switch (code) {
   'update_unsupported' =>
     'Cette mise à jour n’est pas compatible avec cet ordinateur.',
   'update_portable_manual' when stage == 'portable_target' =>
     'Ce disque ne prend pas en charge la mise à jour automatique. Fermez FuzeVPN et extrayez la nouvelle archive portable dans un autre dossier.',
   'update_portable_manual' => _portableUpdateMessage,
+  'update_installer_manual' => _installerManualMessage,
   'update_environment_unavailable' => _distributionUnavailableMessage,
   'maintenance_in_progress' =>
     'Une installation est déjà en cours. Réessayez une fois terminée.',
   'update_installation_unprotected' =>
     'Installez FuzeVPN avec l’installateur officiel signé pour activer les mises à jour.',
+  // The previous portable helper is still running, or its file still held.
+  'update_busy' when stage == 'portable_helper_copy' =>
+    'Une installation est déjà en cours. Réessayez une fois terminée.',
   'update_busy' => 'Terminez l’opération VPN en cours avant de mettre à jour.',
+  // The other stages only failed to reach the update service.
+  'runtime_status_unavailable' when stage == 'install_update' =>
+    'L’état du VPN ne peut pas être confirmé pour le moment. Réessayez dans quelques instants.',
   'update_vpn_cleanup_failed' =>
     'L’arrêt du VPN n’a pas pu être confirmé. La mise à jour est interrompue.',
   'update_changed' =>

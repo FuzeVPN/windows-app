@@ -104,7 +104,7 @@ void main() {
     final wireguard = FakeWireGuardBridge();
     final controller = controllerFor(api, FakeSecureStore(), wireguard);
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(
       controller.deviceEnrollmentIssue?.kind,
@@ -128,7 +128,7 @@ void main() {
         FakeSecureStore(),
         FakeWireGuardBridge(),
       );
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       await controller.resendVerificationEmail();
       expect(api.resendCalls, 1);
@@ -190,6 +190,111 @@ void main() {
     },
   );
 
+  test('AUDIT8516-154 un renvoi d’e-mail refusé faute de session demande de '
+      'se reconnecter', () async {
+    final api = FakeApiClient()
+      ..registerResults = const [
+        ApiException(statusCode: 403, errorCode: 'email_verification_required'),
+      ];
+    final store = FakeSecureStore();
+    final controller = controllerFor(api, store, FakeWireGuardBridge());
+    addTearDown(controller.dispose);
+    await controller.quickConnect();
+
+    // An answer the server did not send proves nothing about the session.
+    api.resendFailure = const ApiException(
+      statusCode: 401,
+      errorCode: 'unauthorized',
+      localErrorCode: 'session_storage_failed',
+    );
+    await controller.resendVerificationEmail();
+    expect(controller.profile, isNotNull);
+    expect(
+      controller.verificationEmailNotice,
+      'L’e-mail n’a pas pu être envoyé. Réessayez plus tard.',
+    );
+
+    api.resendFailure = const ApiException(
+      statusCode: 401,
+      observedHttpStatus: 401,
+      errorCode: 'unauthorized',
+    );
+    await controller.resendVerificationEmail();
+    expect(controller.profile, isNull);
+    expect(store.storedToken, isNull);
+    expect(controller.isResendingVerificationEmail, isFalse);
+    expect(controller.verificationEmailNotice, isNull);
+    expect(
+      controller.deviceEnrollmentIssue?.kind,
+      DeviceEnrollmentIssueKind.sessionExpired,
+    );
+    expect(controller.takeSignInPrompt(), isTrue);
+  });
+
+  group('AUDIT8516-179 une session illisible n’est pas une session absente', () {
+    const unreadable =
+        'Votre session enregistrée ne peut pas être lue. Réessayez la vérification.';
+    late FakeApiClient api;
+    late FakeSecureStore store;
+    late AppController controller;
+
+    setUp(() {
+      api = FakeApiClient();
+      store = FakeSecureStore();
+      controller = controllerFor(api, store, FakeWireGuardBridge());
+      addTearDown(controller.dispose);
+      store.onTokenRead = () => throw PlatformException(code: 'storage_error');
+    });
+
+    test('à la connexion', () async {
+      await controller.quickConnect();
+      expect(controller.errorMessage, unreadable);
+      expect(controller.vpnStatus, VpnStatus.error);
+      expect(api.registerCalls, 0);
+
+      store
+        ..onTokenRead = null
+        ..storedToken = null;
+      await controller.quickConnect();
+      expect(
+        controller.errorMessage,
+        'Connectez-vous à votre compte avant de vous connecter.',
+      );
+    });
+
+    test('au renouvellement de l’identité', () async {
+      await controller.retryAfterIdentityReset();
+      expect(controller.errorMessage, unreadable);
+    });
+
+    test('au renouvellement OpenVPN', () async {
+      controller.currentDeviceId = 'device-1';
+      await controller.renewOpenVpnProfile();
+      expect(controller.errorMessage, unreadable);
+    });
+
+    test('au renvoi de l’e-mail', () async {
+      await controller.resendVerificationEmail();
+      expect(controller.verificationEmailNotice, unreadable);
+      expect(api.resendCalls, 0);
+    });
+
+    test('au retrait d’un appareil', () async {
+      const other = VpnDevice(
+        deviceId: 'device-2',
+        name: 'Other',
+        location: location,
+        createdAt: null,
+      );
+      expect(
+        await controller.revokeDevice(other),
+        DeviceRevocationResult.failed,
+      );
+      expect(controller.deviceErrorMessage, unreadable);
+      expect(api.revokeDeviceCalls, 0);
+    });
+  });
+
   test('une clé WireGuard locale illisible propose une nouvelle identité '
       'qui remplace cet appareil', () async {
     final api = FakeApiClient()
@@ -198,7 +303,7 @@ void main() {
       ..connectFailure = PlatformException(code: 'key_unavailable');
     final controller = controllerFor(api, FakeSecureStore(), wireguard);
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(controller.vpnStatus, isNot(VpnStatus.connected));
     expect(
@@ -233,7 +338,7 @@ void main() {
       final wireguard = FakeWireGuardBridge()
         ..connectFailure = PlatformException(code: 'key_unavailable');
       final controller = controllerFor(api, FakeSecureStore(), wireguard);
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       await controller.retryAfterIdentityReset(replaceCurrentDevice: true);
 
@@ -253,7 +358,7 @@ void main() {
       final wireguard = FakeWireGuardBridge()
         ..connectFailure = PlatformException(code: 'key_unavailable');
       final controller = controllerFor(api, FakeSecureStore(), wireguard);
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       await controller.retryAfterIdentityReset();
 
@@ -291,7 +396,7 @@ void main() {
       FakeWireGuardBridge(),
     );
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(
       controller.deviceEnrollmentIssue?.kind,
@@ -301,7 +406,6 @@ void main() {
       controller.deviceEnrollmentIssue?.title,
       'Retirez un appareil existant',
     );
-    expect(controller.penultimateDevice?.deviceId, 'device-older');
   });
 
   test('recrée automatiquement une identité WireGuard révoquée', () async {
@@ -316,7 +420,7 @@ void main() {
     final wireguard = FakeWireGuardBridge();
     final controller = controllerFor(api, FakeSecureStore(), wireguard);
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(wireguard.recreateCalls, 1);
     expect(wireguard.resetCalls, 0);
@@ -339,7 +443,7 @@ void main() {
           ..killSwitchEnabled = false;
     addTearDown(controller.dispose);
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(wireguard.recreateCalls, 1);
     expect(wireguard.connectCalls, 0);
@@ -359,7 +463,7 @@ void main() {
       _DeviceNameWindow(),
     );
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(api.registeredNames, ['FuzeVPN 1.2.3 -- Windows 11']);
   });
@@ -371,7 +475,7 @@ void main() {
           ..locations = const [dualStackLocation]
           ..selectedLocation = dualStackLocation;
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(api.registeredIpFamilies, [dualStackIpFamilies]);
     expect(controller.vpnStatus, VpnStatus.connected);
@@ -385,7 +489,7 @@ void main() {
           ..selectedLocation = dualStackLocation
           ..currentDeviceId = 'device-existing';
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(api.registeredIpFamilies, [null]);
     expect(controller.vpnStatus, VpnStatus.connected);
@@ -404,7 +508,7 @@ void main() {
             ..locations = const [dualStackLocation]
             ..selectedLocation = dualStackLocation;
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(api.registeredIpFamilies, [dualStackIpFamilies, null]);
       expect(controller.vpnStatus, VpnStatus.connected);
@@ -428,7 +532,7 @@ void main() {
           ..vpnProtocol = VpnProtocol.openVpn
           ..openVpnRuntimeAvailable = true;
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(api.registeredIpFamilies, [dualStackIpFamilies]);
     expect(api.openVpnIpFamilies, [dualStackIpFamilies]);
@@ -455,7 +559,7 @@ void main() {
           ..vpnProtocol = VpnProtocol.openVpn
           ..openVpnRuntimeAvailable = true;
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(api.openVpnIpFamilies, [dualStackIpFamilies, null]);
     expect(controller.vpnStatus, VpnStatus.connected);
@@ -488,7 +592,7 @@ void main() {
     final controller = controllerFor(api, FakeSecureStore(), wireguard)
       ..currentDeviceId = 'device-removed';
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(wireguard.recreateCalls, 1);
     expect(api.registerCalls, 2);
@@ -514,7 +618,7 @@ void main() {
             ..vpnProtocol = VpnProtocol.openVpn
             ..openVpnRuntimeAvailable = true;
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(controller.currentDeviceId, 'device-new');
       expect(api.registerCalls, 1);
@@ -522,6 +626,109 @@ void main() {
       expect(controller.vpnStatus, VpnStatus.connected);
       expect(controller.deviceEnrollmentIssue, isNull);
       expect(controller.errorMessage, isNull);
+    },
+  );
+
+  for (final killSwitch in [true, false]) {
+    test(
+      'AUDIT8516-143 « Créer une nouvelle identité » aboutit sous OpenVPN (kill switch : $killSwitch)',
+      () async {
+        const revoked = ApiException(
+          statusCode: 409,
+          errorCode: 'device_identity_revoked',
+          observedHttpStatus: 409,
+        );
+        final api = FakeApiClient()
+          ..registerResults = [fakeConfiguration]
+          ..openVpnResults = [revoked, fakeOpenVpnActivation]
+          ..deviceList = const DeviceList(
+            limit: 2,
+            devices: [
+              VpnDevice(
+                deviceId: 'device-existing',
+                name: 'Cet ordinateur',
+                location: location,
+                createdAt: null,
+              ),
+            ],
+          );
+        final wireguard = FakeWireGuardBridge()
+          ..recreateFailure = PlatformException(code: 'storage_failure');
+        final openVpn = FakeOpenVpnBridge();
+        final controller =
+            controllerFor(api, FakeSecureStore(), wireguard, openVpn)
+              ..currentDeviceId = 'device-existing'
+              ..protocolPreference = VpnProtocolPreference.openVpn
+              ..vpnProtocol = VpnProtocol.openVpn
+              ..openVpnRuntimeAvailable = true
+              ..killSwitchEnabled = killSwitch;
+        addTearDown(controller.dispose);
+
+        await controller.quickConnect();
+        expect(wireguard.recreateCalls, 1);
+        expect(
+          controller.deviceEnrollmentIssue?.kind,
+          DeviceEnrollmentIssueKind.deviceIdentityRevoked,
+        );
+        final blocked = killSwitch ? VpnStatus.blocked : VpnStatus.error;
+        expect(controller.vpnStatus, blocked);
+
+        // Still refused by Windows: the state keeps telling the truth.
+        await controller.retryAfterIdentityReset();
+        expect(wireguard.recreateCalls, 2);
+        expect(controller.vpnStatus, blocked);
+        expect(openVpn.protectionActive, killSwitch);
+        expect(controller.isConnectionBusy, isFalse);
+
+        wireguard.recreateFailure = null;
+        await controller.retryAfterIdentityReset();
+        expect(wireguard.recreateCalls, 3);
+        expect(openVpn.deleteProfileCalls, 1);
+        // The new key enrolls a new device, and OpenVPN gets a new CSR.
+        expect(api.registerCalls, 1);
+        expect(controller.currentDeviceId, 'device-new');
+        expect(api.receivedCsrs, ['csr-1', 'csr-2']);
+        expect(openVpn.importCalls, 1);
+        expect(controller.activeProtocol, VpnProtocol.openVpn);
+        expect(controller.vpnStatus, VpnStatus.connected);
+        expect(controller.deviceEnrollmentIssue, isNull);
+        expect(controller.errorMessage, isNull);
+      },
+    );
+  }
+
+  test(
+    'AUDIT8516-143 a key refused again after the reset ends the OpenVPN attempt',
+    () async {
+      const revoked = ApiException(
+        statusCode: 409,
+        errorCode: 'device_identity_revoked',
+        observedHttpStatus: 409,
+      );
+      final api = FakeApiClient()
+        ..registerResults = const [revoked, revoked];
+      final wireguard = FakeWireGuardBridge()
+        ..recreateFailure = PlatformException(code: 'storage_failure');
+      final openVpn = FakeOpenVpnBridge();
+      final controller =
+          controllerFor(api, FakeSecureStore(), wireguard, openVpn)
+            ..protocolPreference = VpnProtocolPreference.openVpn
+            ..vpnProtocol = VpnProtocol.openVpn
+            ..openVpnRuntimeAvailable = true;
+      addTearDown(controller.dispose);
+      await controller.quickConnect();
+      wireguard.recreateFailure = null;
+
+      await controller.retryAfterIdentityReset();
+
+      expect(wireguard.recreateCalls, 2);
+      expect(api.registerCalls, 2);
+      expect(
+        controller.deviceEnrollmentIssue?.message,
+        'La nouvelle identité VPN n’a pas pu être inscrite. Réessayez plus tard.',
+      );
+      expect(controller.vpnStatus, VpnStatus.blocked);
+      expect(openVpn.importCalls, 0);
     },
   );
 
@@ -561,7 +768,7 @@ void main() {
             ..vpnProtocol = VpnProtocol.openVpn
             ..openVpnRuntimeAvailable = true;
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(
         controller.deviceEnrollmentIssue?.kind,
@@ -596,7 +803,7 @@ void main() {
             ..protocolPreference = VpnProtocolPreference.openVpn
             ..openVpnRuntimeAvailable = true;
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(controller.errorMessage, isNull);
       expect(controller.vpnStatus, VpnStatus.connected);
@@ -624,7 +831,7 @@ void main() {
     expect(wireguard.resetCalls, 1);
     expect(wireguard.identityAvailable, isFalse);
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(wireguard.identityCreations, 1);
     expect(api.registerCalls, 1);
@@ -642,7 +849,7 @@ void main() {
       final wireguard = FakeWireGuardBridge();
       final controller = controllerFor(api, FakeSecureStore(), wireguard);
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(
         controller.deviceEnrollmentIssue?.kind,
@@ -673,7 +880,7 @@ void main() {
         openVpn,
       )..currentDeviceId = 'device-existing';
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(api.revokeOpenVpnProfileCalls, 1);
       expect(openVpn.deleteProfileCalls, 1);
@@ -694,7 +901,7 @@ void main() {
       final store = FakeSecureStore();
       final controller = controllerFor(api, store, FakeWireGuardBridge());
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(controller.profile, isNull);
       expect(store.clearTokenCalls, 1);
@@ -736,7 +943,7 @@ void main() {
           ..vpnProtocol = VpnProtocol.openVpn
           ..openVpnRuntimeAvailable = true;
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(api.createOpenVpnCalls, 2);
     // The bridge returns a new CSR per call: one read per attempt, reused.
@@ -816,7 +1023,7 @@ void main() {
           wireguard: wireguard,
         )..killSwitchEnabled = killSwitch;
 
-        await controller.toggleConnection();
+        await controller.quickConnect();
 
         expect(api.createOpenVpnCalls, 6);
         expect(openVpn.csrCalls, 1);
@@ -878,7 +1085,7 @@ void main() {
         openVpn,
         wireguard: wireguard,
       );
-      await controller.toggleConnection();
+      await controller.quickConnect();
       expect(api.createOpenVpnCalls, 6);
       switch (guard) {
         case 'connected':
@@ -903,7 +1110,7 @@ void main() {
           wireguard
             ..statusUnavailable = true
             ..failDisconnect = true;
-          await controller.toggleConnection();
+          await controller.disconnectVpn();
           expect(controller.vpnStatus, VpnStatus.error);
           expect(controller.activeProtocol, isNull);
           expect(controller.requiresExplicitDisconnect, isTrue);
@@ -946,7 +1153,7 @@ void main() {
       final store = FakeSecureStore();
       final controller = openVpnControllerFor(api, openVpn, store: store);
       addTearDown(controller.dispose);
-      await controller.toggleConnection();
+      await controller.quickConnect();
       expect(controller.vpnStatus, VpnStatus.blocked);
 
       // A server migration becomes active after the retry was accepted. Its
@@ -984,7 +1191,7 @@ void main() {
         ];
       final openVpn = FakeOpenVpnBridge();
       final controller = openVpnControllerFor(api, openVpn);
-      await controller.toggleConnection();
+      await controller.quickConnect();
       expect(controller.vpnStatus, VpnStatus.blocked);
       expect(controller.canRetryConnection, isTrue);
 
@@ -1049,7 +1256,7 @@ void main() {
       );
       final start = markTrace();
 
-      final connecting = controller.toggleConnection();
+      final connecting = controller.quickConnect();
       await pumpSeconds(tester, 10);
       await connecting;
 
@@ -1089,7 +1296,7 @@ void main() {
       );
       final start = markTrace();
 
-      final connecting = controller.toggleConnection();
+      final connecting = controller.quickConnect();
       await pumpSeconds(tester, 15);
       await connecting;
 
@@ -1133,7 +1340,7 @@ void main() {
       final controller = openVpnControllerFor(api, openVpn);
       final start = markTrace();
 
-      final connecting = controller.toggleConnection();
+      final connecting = controller.quickConnect();
       await pumpSeconds(tester, 15);
       await connecting;
 
@@ -1174,7 +1381,7 @@ void main() {
       );
       final start = markTrace();
 
-      final connecting = controller.toggleConnection();
+      final connecting = controller.quickConnect();
       await tester.pump();
       expect(api.createOpenVpnCalls, 1);
       await tester.pump(const Duration(seconds: 6));
@@ -1215,7 +1422,7 @@ void main() {
           now: () => tester.binding.clock.now(),
         )..killSwitchEnabled = killSwitch;
 
-        final connecting = controller.toggleConnection();
+        final connecting = controller.quickConnect();
         await tester.pump();
         expect(api.createOpenVpnCalls, 1);
         expect(controller.vpnStatus, VpnStatus.preparing);
@@ -1254,7 +1461,7 @@ void main() {
       );
       final start = markTrace();
 
-      final connecting = controller.toggleConnection();
+      final connecting = controller.quickConnect();
       await tester.pump();
       expect(api.createOpenVpnCalls, 1);
       final signingOut = controller.signOut();
@@ -1321,7 +1528,7 @@ void main() {
             ..killSwitchEnabled = false;
       final start = markTrace();
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(api.revokeOpenVpnProfileCalls, 1);
       expect(api.registerCalls, 2);
@@ -1385,7 +1592,7 @@ void main() {
       expect(trace, isNot(contains('private')));
 
       store.saveCurrentDeviceIdFailure = null;
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(api.registerCalls, 3);
       expect(wireguard.connectCalls, 1);
@@ -1422,7 +1629,7 @@ void main() {
           ..isLoadingLocations = false
           ..killSwitchEnabled = false;
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     final incident = diagnostics.errors.single;
     expect(incident.code, 'storage_error');
@@ -1444,7 +1651,7 @@ void main() {
     final controller = controllerFor(api, store, wireguard, openVpn)
       ..killSwitchEnabled = true;
 
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(wireguard.connectCalls, 0);
     expect(openVpn.importCalls, 0);
@@ -1519,7 +1726,7 @@ void main() {
             ..killSwitchEnabled = false;
       final start = markTrace();
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(api.registerCalls, 1);
       expect(api.createOpenVpnCalls, 0);
@@ -1576,7 +1783,7 @@ void main() {
         ),
       ],
     );
-    await controller.toggleConnection();
+    await controller.quickConnect();
     expect(controller.errorMessage, protectedStorageMessage);
     expect(api.createOpenVpnCalls, 0);
 
@@ -1596,7 +1803,7 @@ void main() {
         emailVerified: true,
       )
       ..currentDeviceId = 'device-new';
-    await controller.toggleConnection();
+    await controller.quickConnect();
 
     expect(store.savedDeviceIds, isEmpty);
     expect(api.registerCalls, 1);
@@ -1834,6 +2041,8 @@ class FakeSecureStore extends SecureStore {
 
   @override
   Future<void> clearCurrentDeviceId() async {}
+  @override
+  Future<void> clearStealthCache() async {}
 
   @override
   Future<void> clearLocationMigration() async {}

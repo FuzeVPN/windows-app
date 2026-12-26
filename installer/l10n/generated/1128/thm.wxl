@@ -2,7 +2,7 @@
 <WixLocalization Culture="ha-Latn-NG" Language="1128" xmlns="http://wixtoolset.org/schemas/v4/wxl">
   <String Id="Caption" Value="Ana shigar da [WixBundleName]" />
   <String Id="CheckingForUpdatesLabel" Value="Ana neman sabuntawa" />
-  <String Id="ConfirmCancelMessage" Value="Kuna son sokewa?" />
+  <String Id="ConfirmCancelMessage" Value="Kana so ka soke?" />
   <String Id="DesktopShortcut" Value="Ƙirƙiri gajeriyar hanya a tebur" />
   <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Sigar da ta gabata" />
   <String Id="FailureCacheHeader" Value="An kasa shiryawa" />
@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Fayilolin da ake amfani da su" />
   <String Id="HelpCloseButton" Value="Rufe" />
   <String Id="HelpHeader" Value="Taimako" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: shigarwa, gyarawa, cirewa. /quiet: yanayin shiru. /norestart: kar a sake kunnawa. DesktopShortcut=1: gajeriyar hanya a tebur. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: babban fayil na farko. Sabuntawa na riƙe babban fayil ɗin da aka shigar." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: shigarwa, gyarawa, cirewa. /quiet: yanayin shiru. /norestart: kar a sake kunnawa. DesktopShortcut=1: gajeriyar hanya a tebur. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: babban fayil na farko, wanda mai gudanarwa kaɗai zai iya canzawa. Sabuntawa na riƙe babban fayil ɗin da aka shigar." />
   <String Id="InstallAcceptCheckbox" Value="Na &amp;yarda da sharuɗɗan lasisi" />
   <String Id="InstallCancelButton" Value="Soke" />
   <String Id="InstallHeader" Value="Barka da zuwa" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Sigar [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Soke" />
   <String Id="ModifyHeader" Value="Kulawa" />
+  <String Id="ModifyKeepsDataText" Value="Cire shigarwar FuzeVPN yana barin zamanka, saitunanka da kundin bayananka a asusunka na Windows. Don cire wannan kwamfutar daga asusunka na FuzeVPN ma, fara buɗe manhajar ka zaɓi “Fita kuma ka manta da wannan na&apos;urar”." />
   <String Id="ModifyRepairButton" Value="Gyara" />
   <String Id="ModifyUninstallButton" Value="Cire shigarwa" />
   <String Id="OptionsBrowseButton" Value="Bincika" />
@@ -50,7 +51,7 @@
   <String Id="OptionsPerMachineScopeText" Value="Duk masu amfani" />
   <String Id="OptionsPerUserScopeText" Value="Mai amfani na yanzu" />
   <String Id="OverallProgressPackageText" Value="Ana shiryawa…" />
-  <String Id="PreserveInstallFolder" Value="Ana riƙe babban fayil ɗin da yake akwai yayin sabuntawa. Don matsar da manhajar yadda kuke so, yi amfani da ma&apos;ajiyar da ake iya ɗauka." />
+  <String Id="PreserveInstallFolder" Value="Ana riƙe babban fayil ɗin da yake akwai yayin sabuntawa. Don matsar da manhajar yadda kake so, yi amfani da ma&apos;ajiyar da ake iya ɗauka." />
   <String Id="ProgressCancelButton" Value="Soke" />
   <String Id="ProgressHeader" Value="Ana shigarwa" />
   <String Id="ProgressLabel" Value="Ci gaba" />

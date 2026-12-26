@@ -197,6 +197,12 @@ class Process final {
     return Write(prefix) && Write(configuration);
   }
 
+  // The Stealth relay forwards the datagrams of one local sender, the
+  // WireGuard driver, and ignores those of any other program.
+  bool AdmitSource(std::uint16_t port) {
+    return Write("SOURCE " + std::to_string(port) + "\n");
+  }
+
   bool Running() const {
     return process_.Get() && WaitForSingleObject(process_.Get(), 0) == WAIT_TIMEOUT;
   }
@@ -209,8 +215,10 @@ class Process final {
   StopResult StopOrAbandon() {
     input_write_.Reset();
     if (Running() && WaitForSingleObject(process_.Get(), 3000) == WAIT_TIMEOUT) {
-      // A second kill of a process already being terminated is refused.
-      if (TerminateProcess(process_.Get(), ERROR_TIMEOUT)) killed_ = true;
+      // This handle has every right: Windows only denies the kill of a process
+      // that is already ending, by itself or since an earlier kill.
+      if (TerminateProcess(process_.Get(), ERROR_TIMEOUT) || GetLastError() == ERROR_ACCESS_DENIED)
+        killed_ = true;
       WaitForSingleObject(process_.Get(), 3000);
     }
     if (Running()) return killed_ ? StopResult::lingering : StopResult::failed;
@@ -221,10 +229,10 @@ class Process final {
 
   bool Stop() { return StopOrAbandon() == StopResult::stopped; }
 
-  // Collects an engine killed earlier once Windows has released it, without
-  // waiting for it.
-  bool Reap() {
-    if (Running()) return false;
+  // Collects an engine killed earlier once Windows has released it, after
+  // `wait_ms` at most.
+  bool Reap(DWORD wait_ms = 0) {
+    if (process_.Get() && WaitForSingleObject(process_.Get(), wait_ms) == WAIT_TIMEOUT) return false;
     if (reader_.joinable()) reader_.join();
     process_.Reset();
     return true;

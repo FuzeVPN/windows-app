@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Filer i bruk" />
   <String Id="HelpCloseButton" Value="Lukk" />
   <String Id="HelpHeader" Value="Hjelp" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: installer, reparer, avinstaller. /quiet: stillemodus. /norestart: ikke start på nytt. DesktopShortcut=1: snarvei på skrivebordet. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: opprinnelig mappe. Oppdateringer beholder den installerte mappen." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: installer, reparer, avinstaller. /quiet: stillemodus. /norestart: ikke start på nytt. DesktopShortcut=1: snarvei på skrivebordet. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: opprinnelig mappe, som bare en administrator kan endre. Oppdateringer beholder den installerte mappen." />
   <String Id="InstallAcceptCheckbox" Value="Jeg godtar lisensvilkårene" />
   <String Id="InstallCancelButton" Value="Avbryt" />
   <String Id="InstallHeader" Value="Velkommen" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versjon [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Avbryt" />
   <String Id="ModifyHeader" Value="Vedlikehold" />
+  <String Id="ModifyKeepsDataText" Value="Når du avinstallerer FuzeVPN, blir økten, innstillingene og loggene dine liggende i Windows-kontoen din. Hvis du også vil fjerne denne PC-en fra FuzeVPN-kontoen din, åpner du først programmet og velger «Logg ut og glem denne enheten»." />
   <String Id="ModifyRepairButton" Value="Reparer" />
   <String Id="ModifyUninstallButton" Value="Avinstaller" />
   <String Id="OptionsBrowseButton" Value="Bla gjennom" />

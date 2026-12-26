@@ -39,6 +39,30 @@ void main() {
     api.close();
   });
 
+  test('AUDIT8516-546 a request is not sent once its time is up', () async {
+    final client = _DelayedOpeningClient();
+    final request = _LastMomentRequest(const Duration(milliseconds: 60));
+    client.opening.complete(request);
+    final api = ApiClient(
+      client: client,
+      baseUri: Uri.parse('http://127.0.0.1'),
+      requestTimeout: const Duration(milliseconds: 50),
+    );
+    await expectLater(
+      api.logout('session'),
+      throwsA(
+        isA<ApiException>().having(
+          (error) => error.errorCode,
+          'code',
+          'request_timeout',
+        ),
+      ),
+    );
+    expect(request.aborted, isTrue);
+    expect(request.sent, isFalse);
+    api.close();
+  });
+
   test('HTTP headers and body share one total deadline', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -293,6 +317,27 @@ class _DelayedOpeningClient implements HttpClient {
   void close({bool force = false}) {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Its preparation takes the time that is left.
+class _LastMomentRequest extends _LateRequest {
+  _LastMomentRequest(this.preparation);
+  final Duration preparation;
+  bool sent = false;
+  @override
+  final HttpHeaders headers = _Headers();
+  @override
+  set followRedirects(bool value) => sleep(preparation);
+  @override
+  Future<HttpClientResponse> close() {
+    sent = true;
+    return Completer<HttpClientResponse>().future;
+  }
+}
+
+class _Headers implements HttpHeaders {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 class _LateRequest implements HttpClientRequest {

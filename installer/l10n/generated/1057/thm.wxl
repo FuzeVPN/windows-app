@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Berkas sedang digunakan" />
   <String Id="HelpCloseButton" Value="Tutup" />
   <String Id="HelpHeader" Value="Bantuan" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: menginstal, memperbaiki, mencopot instalasi. /quiet: mode senyap. /norestart: jangan memulai ulang. DesktopShortcut=1: pintasan desktop. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: folder awal. Pembaruan mempertahankan folder yang terinstal." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: menginstal, memperbaiki, mencopot instalasi. /quiet: mode senyap. /norestart: jangan memulai ulang. DesktopShortcut=1: pintasan desktop. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: folder awal, yang hanya dapat diubah oleh administrator. Pembaruan mempertahankan folder yang terinstal." />
   <String Id="InstallAcceptCheckbox" Value="Saya menyetujui syarat dan ketentuan lisensi" />
   <String Id="InstallCancelButton" Value="Batal" />
   <String Id="InstallHeader" Value="Selamat datang" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versi [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Batal" />
   <String Id="ModifyHeader" Value="Pemeliharaan" />
+  <String Id="ModifyKeepsDataText" Value="Mencopot instalasi FuzeVPN membiarkan sesi, pengaturan, dan log Anda tetap ada di akun Windows Anda. Untuk juga menghapus PC ini dari akun FuzeVPN Anda, buka aplikasi terlebih dahulu dan pilih “Keluar dan lupakan perangkat ini”." />
   <String Id="ModifyRepairButton" Value="Perbaiki" />
   <String Id="ModifyUninstallButton" Value="Copot instalasi" />
   <String Id="OptionsBrowseButton" Value="Telusuri" />

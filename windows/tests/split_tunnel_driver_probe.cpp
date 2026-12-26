@@ -25,10 +25,17 @@
 #include <string>
 #include <vector>
 
+#include "../runner/protected_store.h"
 #include "../runner/split_tunnel_apps.h"
 #include "../runner/split_tunnel_driver.h"
 #include "../runner/split_tunnel_driver_package.h"
 #include "../runner/split_tunnel_resolve.h"
+
+// The probe acts for the administrator who starts it.
+bool DuplicateProtectedStoreUser(void** token) {
+  *token = nullptr;
+  return true;
+}
 
 namespace {
 namespace package = fuzevpn::split_tunnel_package;

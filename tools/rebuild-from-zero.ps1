@@ -42,7 +42,7 @@ try {
     $env:TMP = $env:TEMP
     [void][IO.Directory]::CreateDirectory($env:TEMP)
     try { Invoke-FuzeChecked $flutter @('test','--no-pub') }
-    finally { foreach ($name in @('LOCALAPPDATA','TEMP','TMP')) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') } }
+    finally { Restore-FuzeEnvironment $saved -Names @('LOCALAPPDATA','TEMP','TMP') }
   }
   # Flutter plugin and AOT staging directories are shared. Build serially.
   foreach ($arch in $architectures) {
@@ -62,6 +62,6 @@ try {
   Write-Host 'Builds completed without signing, launching an application, installing a service or activating a VPN.'
   if ($DevTest) { Write-Warning 'Development test builds use explicit portable test policy. Never publish them as FuzeVPN releases.' }
 } finally {
-  foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
+  Restore-FuzeEnvironment $saved
   Pop-Location
 }

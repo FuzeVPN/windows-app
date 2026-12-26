@@ -247,6 +247,44 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('AUDIT151-69 ne lit pas les compteurs quand la fenêtre est '
+      'masquée, puis les relit dès son retour', (tester) async {
+    final controller = TestController()
+      ..locations = locations
+      ..selectedLocation = locations.first
+      ..isLoadingLocations = false
+      ..vpnStatus = VpnStatus.connected
+      ..connectedAt = DateTime.now().subtract(const Duration(seconds: 8))
+      ..traffic = const TrafficStatistics(received: 2048, sent: 1024);
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    await pumpApp(tester, controller);
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.trafficReads, 1);
+
+    // Another window in front leaves this one visible.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 2));
+    expect(controller.trafficReads, 2);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(seconds: 10));
+    expect(controller.trafficReads, 2);
+
+    controller.traffic = const TrafficStatistics(received: 4096, sent: 1024);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    await tester.pump();
+    expect(controller.trafficReads, 3);
+    expect(find.text('Reçu : 4,0 Ko'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.trafficReads, 4);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('affiche le volume d’un tunnel trouvé déjà actif au démarrage', (
     tester,
   ) async {
@@ -282,7 +320,7 @@ void main() {
       ..deviceEnrollmentIssue = const DeviceEnrollmentIssue(
         kind: DeviceEnrollmentIssueKind.deviceLimit,
         title: 'Retirez un appareil existant',
-        message: 'Retirez un appareil existant avant de vous reconnecter.',
+        message: 'Retirez un appareil existant avant de relancer la connexion VPN.',
       );
     await pumpApp(tester, controller);
 
@@ -603,6 +641,8 @@ void main() {
     await tester.ensureVisible(retry);
     await tester.tap(retry);
     await tester.pumpAndSettle();
+    // Nothing asked for a change here: the retry reads the value again.
+    expect(controller.dnsFilterRetries, 1);
     expect(controller.dnsFilterReads, 2);
   });
 
@@ -678,6 +718,19 @@ void main() {
       ),
       findsOneWidget,
     );
+    // AUDIT8516-262: a domain alone does not open the local network.
+    final localDomainNote = find.text(
+      'Si un domaine de la liste mène à un appareil de votre réseau local, activez « Accès au réseau local » pour le joindre.',
+    );
+    final lanAccess = find.byKey(const ValueKey('split-tunnel-lan'));
+    expect(localDomainNote, findsOneWidget);
+    for (final allowed in [true, false]) {
+      await tester.ensureVisible(lanAccess);
+      await tester.tap(lanAccess);
+      await tester.pumpAndSettle();
+      expect(controller.splitTunnel.allowLocalNetwork, allowed);
+      expect(localDomainNote, allowed ? findsNothing : findsOneWidget);
+    }
     final removeDomain = find.descendant(
       of: domainTile,
       matching: find.byTooltip('Retirer'),
@@ -965,15 +1018,6 @@ class TestController extends AppController {
   }
 
   @override
-  Future<void> setVpnProtocol(VpnProtocol value) async {
-    vpnProtocol = value;
-    protocolPreference = value == VpnProtocol.openVpn
-        ? VpnProtocolPreference.openVpn
-        : VpnProtocolPreference.wireGuard;
-    notifyListeners();
-  }
-
-  @override
   Future<void> setProtocolPreference(VpnProtocolPreference value) async {
     protocolPreference = value;
     vpnProtocol = value == VpnProtocolPreference.openVpn
@@ -1023,7 +1067,14 @@ class TestController extends AppController {
   }
 
   int dnsFilterReads = 0;
+  int dnsFilterRetries = 0;
   final adBlockingWrites = <bool>[];
+
+  @override
+  Future<void> retryDnsFilter() {
+    dnsFilterRetries++;
+    return super.retryDnsFilter();
+  }
 
   @override
   Future<void> refreshDnsFilter() async {

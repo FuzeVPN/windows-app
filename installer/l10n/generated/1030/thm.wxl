@@ -27,12 +27,12 @@
   <String Id="FilesInUseTitle" Value="Filer i brug" />
   <String Id="HelpCloseButton" Value="Luk" />
   <String Id="HelpHeader" Value="Hjælp" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: installér, reparér, afinstallér. /quiet: lydløs tilstand. /norestart: genstart ikke. DesktopShortcut=1: genvej på skrivebordet. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: oprindelig mappe. Opdateringer bevarer den installerede mappe." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: installér, reparér, afinstallér. /quiet: lydløs tilstand. /norestart: genstart ikke. DesktopShortcut=1: genvej på skrivebordet. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: oprindelig mappe, som kun en administrator kan ændre. Opdateringer bevarer den installerede mappe." />
   <String Id="InstallAcceptCheckbox" Value="Jeg accepterer licensvilkårene" />
   <String Id="InstallCancelButton" Value="Annuller" />
   <String Id="InstallHeader" Value="Velkommen" />
   <String Id="InstallInstallButton" Value="Installér" />
-  <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;license terms&lt;/a&gt;." />
+  <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;licensvilkår&lt;/a&gt;." />
   <String Id="InstallMessage" Value="Installer FuzeVPN på denne computer." />
   <String Id="InstallMessageOptions" Value="Installer FuzeVPN på denne computer." />
   <String Id="InstallOptionsButton" Value="Indstillinger" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Version [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Annuller" />
   <String Id="ModifyHeader" Value="Vedligeholdelse" />
+  <String Id="ModifyKeepsDataText" Value="Når du afinstallerer FuzeVPN, bliver din session, dine indstillinger og dine logfiler liggende i din Windows-konto. Hvis du også vil fjerne denne pc fra din FuzeVPN-konto, skal du først åbne programmet og vælge “Log af, og glem denne enhed”." />
   <String Id="ModifyRepairButton" Value="Reparér" />
   <String Id="ModifyUninstallButton" Value="Afinstallér" />
   <String Id="OptionsBrowseButton" Value="Gennemse" />

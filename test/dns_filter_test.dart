@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
@@ -21,6 +22,11 @@ class _Api extends fixtures.ProbeApi {
   final replies = <Future<DnsFilterSettings>>[];
   Object? nextError;
 
+  // What the server holds, and the failure of the next change's answer once
+  // the server applied it.
+  DnsFilterSettings stored = _off;
+  Object? lostAnswer;
+
   Future<DnsFilterSettings> _next(DnsFilterSettings fallback) {
     final error = nextError;
     nextError = null;
@@ -31,7 +37,7 @@ class _Api extends fixtures.ProbeApi {
   @override
   Future<DnsFilterSettings> dnsFilter(String token) {
     reads.add(token);
-    return _next(_off);
+    return _next(stored);
   }
 
   @override
@@ -40,7 +46,14 @@ class _Api extends fixtures.ProbeApi {
     required bool enabled,
   }) {
     writes.add(enabled);
-    return _next(DnsFilterSettings(adBlocking: enabled, available: true));
+    final changed = DnsFilterSettings(adBlocking: enabled, available: true);
+    if (lostAnswer case final error?) {
+      lostAnswer = null;
+      stored = changed;
+      return Future.error(error);
+    }
+    if (nextError == null) stored = changed;
+    return _next(changed);
   }
 }
 
@@ -182,6 +195,103 @@ void main() {
         'Le réglage du bloqueur de pub ne peut pas être chargé pour le moment. Réessayez.',
       );
       await app.refreshDnsFilter();
+      expect(app.dnsFilterErrorMessage, isNull);
+    });
+
+    const notChanged = 'Le bloqueur de pub n’a pas pu être modifié. Réessayez.';
+    const notLoaded =
+        'Le réglage du bloqueur de pub ne peut pas être chargé pour le moment. Réessayez.';
+    for (final (name, failure) in const <(String, Object)>[
+      ('connexion coupée', HttpException('closed')),
+      (
+        'délai dépassé',
+        ApiException(statusCode: 408, errorCode: 'request_timeout'),
+      ),
+      ('réponse illisible', FormatException('invalid')),
+    ]) {
+      test('AUDIT8516-242 réponse perdue ($name) : le choix appliqué par le '
+          'serveur est relu', () async {
+        final api = _Api();
+        final app = _controller(api);
+        addTearDown(app.dispose);
+        await app.refreshDnsFilter();
+        api.lostAnswer = failure;
+
+        await app.setAdBlocking(true);
+
+        expect(api.writes, [true]);
+        expect(api.reads, hasLength(2));
+        expect(app.dnsFilter, _on);
+        expect(app.adBlockingShown, isTrue);
+        expect(app.dnsFilterErrorMessage, isNull);
+        expect(app.isSavingDnsFilter, isFalse);
+      });
+    }
+
+    test('AUDIT8516-242 réponse perdue et relecture impossible : rien n’est '
+        'affirmé et Réessayer renvoie le choix', () async {
+      final api = _Api();
+      final app = _controller(api);
+      addTearDown(app.dispose);
+      await app.refreshDnsFilter();
+      api
+        ..lostAnswer = const HttpException('closed')
+        ..nextError = const SocketException('offline');
+
+      await app.setAdBlocking(true);
+
+      expect(app.dnsFilterErrorMessage, notLoaded);
+      expect(app.isSavingDnsFilter, isFalse);
+
+      await app.retryDnsFilter();
+      expect(api.writes, [true, true]);
+      expect(app.dnsFilter, _on);
+      expect(app.dnsFilterErrorMessage, isNull);
+    });
+
+    test('AUDIT8516-242 Réessayer refait la modification refusée', () async {
+      final api = _Api();
+      final app = _controller(api);
+      addTearDown(app.dispose);
+      await app.refreshDnsFilter();
+      api.nextError = const ApiException(
+        statusCode: 429,
+        errorCode: 'rate_limited',
+      );
+      await app.setAdBlocking(true);
+      expect(app.dnsFilterErrorMessage, notChanged);
+      expect(app.adBlockingShown, isFalse);
+      // The server refused: nothing to read again.
+      expect(api.reads, hasLength(1));
+
+      await app.retryDnsFilter();
+
+      expect(api.writes, [true, true]);
+      expect(api.reads, hasLength(1));
+      expect(app.dnsFilter, _on);
+      expect(app.dnsFilterErrorMessage, isNull);
+    });
+
+    test('AUDIT8516-242 Réessayer relit seulement après une lecture', () async {
+      final api = _Api();
+      final app = _controller(api);
+      addTearDown(app.dispose);
+      await app.refreshDnsFilter();
+      api.nextError = const ApiException(
+        statusCode: 429,
+        errorCode: 'rate_limited',
+      );
+      await app.setAdBlocking(true);
+      // The panel is opened again: the abandoned change is forgotten.
+      api.nextError = const SocketException('offline');
+      await app.refreshDnsFilter();
+      expect(app.dnsFilterErrorMessage, notLoaded);
+
+      await app.retryDnsFilter();
+
+      expect(api.writes, [true]);
+      expect(api.reads, hasLength(3));
+      expect(app.dnsFilter, _off);
       expect(app.dnsFilterErrorMessage, isNull);
     });
 

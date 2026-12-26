@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/l10n/generated_catalogs.dart';
+import 'package:fuzevpn_windows/l10n/text_folding.dart';
 
 void main() {
   test(
@@ -22,7 +23,6 @@ void main() {
       )) {
         final code = language.storageValue;
         final catalog = translationCatalogs[code]!;
-        expect(AppStrings.hasCompleteCatalog(language), isTrue, reason: code);
         expect(catalog.keys.toSet(), sourceCatalog.keys.toSet(), reason: code);
         expect(
           catalog,
@@ -185,7 +185,7 @@ void main() {
         AppStrings.resolveLocale(const Locale('zh', 'HK')),
         const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
       );
-      expect(AppStrings.resolveLocale(null), const Locale('fr'));
+      expect(AppStrings.resolveLocale(null), const Locale('en'));
     },
   );
 
@@ -228,6 +228,7 @@ void main() {
   );
 
   test('country names are translated and searchable across every catalog', () {
+    final english = AppStrings.forLanguage(AppLanguage.english);
     for (final country in sourceCatalog.keys.where(
       (key) => key.startsWith('@country:'),
     )) {
@@ -239,7 +240,12 @@ void main() {
         final translated =
             translationCatalogs[language.storageValue]![country]!;
         expect(strings.countryName(' ${code.toLowerCase()} '), translated);
-        expect(strings.countryMatches(code, translated), isTrue);
+        expect(strings.countryRank(code, foldText(translated)), 0);
+        expect(
+          english.countryRank(code, foldText(translated)),
+          isNotNull,
+          reason: '$code ${language.name}',
+        );
       }
     }
     expect(AppStrings.forLanguage(AppLanguage.english).countryName('zz'), 'ZZ');

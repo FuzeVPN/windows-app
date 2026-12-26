@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
 import 'models.dart';
@@ -107,10 +108,30 @@ class SecureStore {
   // secret, and the native store only accepts its fixed key list.
   static const _openVpnRenewalDevice = 'openvpn_renewal_device';
   static const _openVpnRenewalCsr = 'openvpn_renewal_csr_sha256';
-  static const _openVpnEntries = [_openVpnRenewalDevice, _openVpnRenewalCsr];
+  // So does the time of the last WireGuard tunnel, which must be known after
+  // a restart to notice a clock set back.
+  static const _tunnelClock = 'tunnel_clock';
+  static const _amneziaWgTunnelClock = 'amneziawg_tunnel_clock';
+  // And the account this PC's device belongs to.
+  static const _boundDevice = 'bound_device';
+  static const _boundDeviceAccount = 'bound_device_account';
+  static const _deviceAccountEntries = [_boundDevice, _boundDeviceAccount];
+  static const _sharedEntries = [
+    _openVpnRenewalDevice,
+    _openVpnRenewalCsr,
+    _tunnelClock,
+    _amneziaWgTunnelClock,
+    ..._deviceAccountEntries,
+  ];
   static const _channel = MethodChannel('com.fuzevpn/windows_secure_store');
   // Serializes the record's read-modify-write updates.
   Future<void> _migrationStateUpdates = Future.value();
+  // Serializes what changes the renewable session, its check included.
+  Future<void>? _sessionUpdates;
+  bool _sessionChecked = false;
+  // What the launch may still wait for held records, all of them together:
+  // it reads about twenty. Null once it is over.
+  Duration? _launchWait = const Duration(seconds: 1);
 
   /// The renewable session's access token when one is stored, else the
   /// classic session token.
@@ -118,27 +139,92 @@ class SecureStore {
       (await renewableSession())?.accessToken ?? await _read(_token);
 
   /// Stores a classic session, which replaces any renewable one.
-  Future<void> saveToken(String value) async {
+  Future<void> saveToken(String value) => _updateSession(() async {
     await _delete(_renewableSession);
     await _write(_token, value);
-  }
+  });
 
-  Future<void> clearToken() async {
+  Future<void> clearToken() => _updateSession(() async {
     await _delete(_renewableSession);
     await _delete(_token);
-  }
+  });
 
   Future<RenewableSession?> renewableSession() async {
+    // Versions up to 1.0.17 share this store without knowing this record: an
+    // account signed out of or replaced there would open again here. They
+    // never run at the same time (single instance), so once is enough.
+    if (!_sessionChecked) {
+      await _updateSession(() async {
+        if (!_sessionChecked) {
+          _sessionChecked = await _endSessionLeftElsewhere();
+        }
+      });
+    }
     final value = await _read(_renewableSession);
     return value == null ? null : RenewableSession.decode(value);
   }
 
   /// One atomic replacement of the record (see secure_store_channel.cpp).
   Future<void> saveRenewableSession(RenewableSession value) =>
-      _write(_renewableSession, value.encode());
+      _updateSession(() async {
+        String? mark;
+        try {
+          mark = _classicMark(await _read(_token));
+        } catch (_) {
+          // The session matters more than what is noted beside it.
+        }
+        await _write(_renewableSession, value.encode(classicMark: mark));
+      });
+
+  static String _classicMark(String? token) =>
+      token == null ? '' : sha256.convert(utf8.encode(token)).toString();
+
+  Future<void> _updateSession(Future<void> Function() update) {
+    final running = _sessionUpdates;
+    final result = running == null ? update() : running.then((_) => update());
+    late final Future<void> settled;
+    settled = result.catchError((Object _) {}).whenComplete(() {
+      if (identical(_sessionUpdates, settled)) _sessionUpdates = null;
+    });
+    _sessionUpdates = settled;
+    return result;
+  }
+
+  /// False when a record it needs cannot be read: the session is then kept.
+  Future<bool> _endSessionLeftElsewhere() async {
+    final value = await _read(_renewableSession);
+    if (value == null) return true;
+    final session = RenewableSession.decode(value);
+    final noted = session.classicMark;
+    final String mark;
+    final bool left;
+    try {
+      final classic = await _read(_token);
+      mark = _classicMark(classic);
+      if (mark == noted) return true;
+      // A conversion retires the classic token. Refused by the server at
+      // startup, those versions remove it alone, which nobody asked for; a
+      // sign-out also removes this PC's device.
+      left =
+          noted != null && (classic != null || await currentDeviceId() == null);
+    } catch (_) {
+      return false;
+    }
+    if (left) {
+      await _delete(_renewableSession);
+      return true;
+    }
+    try {
+      await _write(_renewableSession, session.encode(classicMark: mark));
+    } catch (_) {
+      // Noted with the next renewal.
+    }
+    return true;
+  }
 
   /// Returns to the classic session, whose token stays stored.
-  Future<void> clearRenewableSession() => _delete(_renewableSession);
+  Future<void> clearRenewableSession() =>
+      _updateSession(() => _delete(_renewableSession));
   Future<String?> selectedLocation() => _read(_selectedLocation);
   Future<void> saveSelectedLocation(String value) =>
       _write(_selectedLocation, value);
@@ -153,14 +239,8 @@ class SecureStore {
   Future<String?> appLanguage() => _read(_appLanguage);
   Future<void> saveAppLanguage(String value) => _write(_appLanguage, value);
   Future<String?> killSwitch() => _read(_killSwitch);
-  Future<void> saveKillSwitch(bool value) =>
-      _write(_killSwitch, value ? 'true' : 'false');
   Future<String?> dnsProtection() => _read(_dnsProtection);
-  Future<void> saveDnsProtection(bool value) =>
-      _write(_dnsProtection, value ? 'true' : 'false');
   Future<String?> automaticReconnect() => _read(_automaticReconnect);
-  Future<void> saveAutomaticReconnect(bool value) =>
-      _write(_automaticReconnect, value ? 'true' : 'false');
   Future<String?> autoConnectOnLaunch() => _read(_autoConnectOnLaunch);
   Future<void> saveAutoConnectOnLaunch(bool value) =>
       _write(_autoConnectOnLaunch, value ? 'true' : 'false');
@@ -255,7 +335,42 @@ class SecureStore {
   Future<String?> currentDeviceId() => _read(_currentDeviceId);
   Future<void> saveCurrentDeviceId(String value) =>
       _write(_currentDeviceId, value);
-  Future<void> clearCurrentDeviceId() => _delete(_currentDeviceId);
+  Future<void> clearCurrentDeviceId() async {
+    await _delete(_currentDeviceId);
+    try {
+      await _updateMigrationState((state) async {
+        final known = _deviceAccountEntries.any(state.containsKey);
+        _deviceAccountEntries.forEach(state.remove);
+        return known;
+      }, keepUnreadable: true);
+    } catch (_) {
+      // The account record names its device: without it, it says nothing.
+    }
+  }
+
+  /// The account [deviceId] was enrolled for on this PC, null when unknown.
+  /// A record left by an earlier device says nothing about this one.
+  Future<String?> deviceAccount(String deviceId) async {
+    final value = await _sharedRecord();
+    final userId = value?[_boundDeviceAccount];
+    return value?[_boundDevice] == deviceId &&
+            userId is String &&
+            userId.isNotEmpty
+        ? userId
+        : null;
+  }
+
+  Future<void> saveDeviceAccount(String deviceId, String userId) =>
+      _updateMigrationState((state) async {
+        if (state[_boundDevice] == deviceId &&
+            state[_boundDeviceAccount] == userId) {
+          return false;
+        }
+        await _commitLegacyMigration(state);
+        state[_boundDevice] = deviceId;
+        state[_boundDeviceAccount] = userId;
+        return true;
+      }, keepUnreadable: true);
 
   /// The account that removed this PC from its devices and has not asked
   /// for a connection since.
@@ -367,7 +482,7 @@ class SecureStore {
   /// The device whose OpenVPN renewal was requested but whose renewed
   /// certificate has not connected yet. Only identifiers are stored.
   Future<String?> openVpnRenewalDeviceId() async {
-    final value = await _openVpnRecord();
+    final value = await _sharedRecord();
     final deviceId = value?[_openVpnRenewalDevice];
     return deviceId is String && deviceId.isNotEmpty ? deviceId : null;
   }
@@ -375,7 +490,7 @@ class SecureStore {
   /// The SHA-256 of the pending CSR that renewal was requested for, when the
   /// marker recorded it.
   Future<String?> openVpnRenewalCsrSha256() async {
-    final value = await _openVpnRecord();
+    final value = await _sharedRecord();
     final fingerprint = value?[_openVpnRenewalCsr];
     return value?[_openVpnRenewalDevice] is String && _isSha256(fingerprint)
         ? fingerprint as String
@@ -407,7 +522,30 @@ class SecureStore {
         return device != null || fingerprint != null;
       }, keepUnreadable: true);
 
-  Future<Map<String, dynamic>?> _openVpnRecord() async {
+  /// The clock of this PC when a tunnel of its WireGuard key was last up.
+  Future<DateTime?> tunnelClock() => _clock(_tunnelClock);
+  Future<void> saveTunnelClock(DateTime value) =>
+      _saveClock(_tunnelClock, value);
+
+  /// The same for its AmneziaWG key; null once that key is replaced.
+  Future<DateTime?> amneziaWgTunnelClock() => _clock(_amneziaWgTunnelClock);
+  Future<void> saveAmneziaWgTunnelClock(DateTime? value) =>
+      _saveClock(_amneziaWgTunnelClock, value);
+
+  Future<DateTime?> _clock(String key) async {
+    final value = (await _sharedRecord())?[key];
+    return value is String ? DateTime.tryParse(value) : null;
+  }
+
+  Future<void> _saveClock(String key, DateTime? value) =>
+      _updateMigrationState((state) async {
+        if (value == null && !state.containsKey(key)) return false;
+        await _commitLegacyMigration(state);
+        state[key] = value?.toUtc().toIso8601String();
+        return true;
+      }, keepUnreadable: true);
+
+  Future<Map<String, dynamic>?> _sharedRecord() async {
     final state = await _read(_migrationState);
     if (state == null) return null;
     final value = jsonDecode(state);
@@ -460,7 +598,7 @@ class SecureStore {
         jsonEncode({
           'version': 1,
           'migration': state['migration'],
-          for (final key in _openVpnEntries)
+          for (final key in _sharedEntries)
             if (state[key] case final String value) key: value,
         }),
       );
@@ -495,7 +633,43 @@ class SecureStore {
           .toSet()
           .toList(growable: false) ??
       const [];
-  Future<String?> _read(String key) =>
+
+  /// Whether a record that could not be read may be read later: its file is
+  /// held or refused. A damaged or undecryptable one never comes back.
+  static bool mayBeReadLater(Object error) =>
+      error is PlatformException &&
+      error.code.startsWith('storage_') &&
+      error.code != 'storage_corrupt' &&
+      error.code != 'storage_decryption_failed';
+
+  /// The launch read what it needs: its limit no longer applies.
+  void endLaunch() => _launchWait = null;
+
+  /// An antivirus or a backup can hold the file for a moment: wait for it as
+  /// long as the native writes do.
+  Future<String?> _read(String key) async {
+    for (final delay in const [20, 40, 80, 160]) {
+      final wait = Duration(milliseconds: delay);
+      final clock = Stopwatch()..start();
+      try {
+        return await _readOnce(key);
+      } catch (error) {
+        if (!mayBeReadLater(error) || !_mayWait(clock.elapsed + wait)) rethrow;
+      }
+      await Future<void>.delayed(wait);
+    }
+    return _readOnce(key);
+  }
+
+  bool _mayWait(Duration time) {
+    final left = _launchWait;
+    if (left == null) return true;
+    if (left < time) return false;
+    _launchWait = left - time;
+    return true;
+  }
+
+  Future<String?> _readOnce(String key) =>
       _channel.invokeMethod<String>('read', {'key': key});
   Future<void> _write(String key, String value) =>
       _channel.invokeMethod<void>('write', {'key': key, 'value': value});

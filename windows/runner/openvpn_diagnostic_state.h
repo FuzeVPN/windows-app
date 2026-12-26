@@ -20,6 +20,7 @@ struct OpenVpnDiagnosticSnapshot {
   const char* last_event = "none";
   const char* first_error = "none";
   const char* last_error = "none";
+  bool ServerAnswered() const { return stage >= 3; }
 };
 
 // openvpn_client_certificate_rejected is a PlatformException code for Dart
@@ -30,8 +31,17 @@ inline std::string_view OpenVpnDiagnosticCode(std::string_view code) {
   return code == "openvpn_client_certificate_rejected" ? std::string_view("certificate_invalid") : code;
 }
 
+// The local trace names why the split tunnel's resolver did not start. The
+// failure retained for support snapshots has no such code.
+inline std::string_view OpenVpnSnapshotCode(std::string_view code) {
+  if (code == "split_tunnel_dns_port_in_use" || code == "split_tunnel_dns_client_stopped" ||
+      code == "split_tunnel_domains_failed")
+    return "network_protection_failed";
+  return OpenVpnDiagnosticCode(code);
+}
+
 inline const char* SafeOpenVpnFailure(std::string_view value) {
-  value = OpenVpnDiagnosticCode(value);
+  value = OpenVpnSnapshotCode(value);
   for (const char* known : {
       "none",
       "openvpn_connection_failed", "openvpn_transport_started", "openvpn_adapter_opened",

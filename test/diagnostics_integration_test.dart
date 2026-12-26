@@ -11,6 +11,8 @@ import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/diagnostics_controller.dart';
 import 'package:fuzevpn_windows/core/diagnostics_models.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
@@ -25,6 +27,8 @@ class _Snapshot extends DiagnosticsBridge {
   int supportCalls = 0;
   bool otherUser = false;
   bool cleanup = false;
+  // An answer the snapshot contract refuses.
+  bool invalid = false;
   @override
   Future<Map<String, Object?>> collectLocalDiagnostics() async => {
     'service': {
@@ -56,6 +60,7 @@ class _Snapshot extends DiagnosticsBridge {
         {'id': 'routing', 'result': 'passed', 'age_ms': 12},
         {'id': 'dns', 'result': 'unknown'},
         {'id': 'cleanup', 'result': cleanup ? 'failed' : 'skipped'},
+        if (invalid) {'id': 'not_a_check', 'result': 'passed'},
       ],
     };
   }
@@ -70,7 +75,7 @@ class _DisconnectedSnapshot extends _Snapshot {
     return {
       'runtime': {
         'presence': 'present',
-        'owned_by_another_user': false,
+        'owned_by_another_user': otherUser,
         'cleanup_eligible': false,
       },
       'checks': [
@@ -130,6 +135,7 @@ class _UpdateDiagnosticsFixture extends WindowsUpdateController {
 class _CleanupWireGuard extends fixtures.ProbeWireGuard {
   bool cleanupFails = false;
   bool verificationFails = false;
+  bool presenceFails = false;
   void Function()? afterDisconnect;
   @override
   Future<void> prepareIdentityForAccount(String accountId) async {}
@@ -144,10 +150,28 @@ class _CleanupWireGuard extends fixtures.ProbeWireGuard {
   }
 
   @override
+  Future<bool> isNetworkProtectionActive() async {
+    if (presenceFails) throw PlatformException(code: 'broker_unavailable');
+    return super.isNetworkProtectionActive();
+  }
+
+  @override
   Future<NetworkProtectionStatus> networkProtectionStatus() async {
     if (verificationFails) throw PlatformException(code: 'broker_unavailable');
     return super.networkProtectionStatus();
   }
+}
+
+class _FailingReconnectWireGuard extends fixtures.ProbeWireGuard {
+  @override
+  Future<bool> reconnect() async {
+    reconnectCalls++;
+    throw PlatformException(code: 'tunnel_handshake_timeout');
+  }
+
+  @override
+  Future<void> connect(DeviceConfiguration configuration) async =>
+      throw PlatformException(code: 'tunnel_handshake_timeout');
 }
 
 class _BusyAfterRepairController extends AppController {
@@ -286,6 +310,34 @@ void main() {
     );
   });
 
+  test('AUDIT8516-187 a signed-out report is not promised for delivery', () async {
+    final app = AppController(
+      api: _SwitchAccountApi(),
+      store: _SwitchAccountStore(),
+      window: fixtures.ProbeWindow(),
+      wireguard: _CleanupWireGuard(),
+      openVpn: fixtures.ProbeOpenVpn(),
+      updates: _NoUpdateChecks(),
+      diagnosticsBridge: _Snapshot(),
+    );
+    addTearDown(app.dispose);
+    await app.runCompleteDiagnostic();
+    expect(app.preparedDiagnosticReport, isNotNull);
+    expect(
+      app.diagnosticMessage,
+      'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier. Pour en envoyer un, connectez-vous à votre compte, puis relancez le diagnostic.',
+    );
+    expect(
+      await app.signIn(email: 'second@example.invalid', password: 'synthetic'),
+      isTrue,
+    );
+    // Signing in clears that report: only a new run can be sent, as announced.
+    expect(app.preparedDiagnosticReport, isNull);
+    expect(app.canSendCompleteDiagnostic, isFalse);
+    await app.runCompleteDiagnostic();
+    expect(app.canSendCompleteDiagnostic, isTrue);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -377,6 +429,73 @@ void main() {
     ]);
     expect(diagnostic.terminalErrors[1].httpStatus, 503);
     expect(diagnosticCodes.length, 206);
+  });
+
+  testWidgets('AUDIT151-87 les réessais lents ne répètent pas le rapport de '
+      'la même coupure', (tester) async {
+    final diagnostic = _RecordingDiagnostics();
+    final wg = _FailingReconnectWireGuard()
+      ..connected = true
+      ..protectionActive = true;
+    final app = AppController(
+      api: fixtures.ProbeApi(),
+      store: fixtures.ProbeStore(),
+      window: fixtures.ProbeWindow(),
+      wireguard: wg,
+      openVpn: fixtures.ProbeOpenVpn(),
+      updates: _NoUpdateChecks(),
+      diagnostics: diagnostic,
+    );
+    await app.initialize();
+    wg.connected = false;
+    for (var second = 0; second < 1200; second++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(wg.reconnectCalls, greaterThan(10));
+    // Each attempt ends with the connection it asked a configuration for.
+    expect(diagnostic.terminalErrors.map((error) => error.code), [
+      'tunnel_handshake_timeout',
+    ]);
+    app.dispose();
+  });
+
+  testWidgets('AUDIT8516-113 l’échec d’une connexion demandée est signalé même '
+      'si la reprise automatique continue', (tester) async {
+    final diagnostic = _RecordingDiagnostics();
+    final wg = _FailingReconnectWireGuard()..connected = true;
+    final app = AppController(
+      api: fixtures.ProbeApi(),
+      store: fixtures.ProbeStore(),
+      window: fixtures.ProbeWindow(),
+      wireguard: wg,
+      openVpn: fixtures.ProbeOpenVpn(),
+      updates: _NoUpdateChecks(),
+      diagnostics: diagnostic,
+    );
+    await app.initialize();
+    wg.connected = false;
+    await app.checkTunnelHealthNow();
+    await app.checkTunnelHealthNow();
+    await tester.pump(const Duration(seconds: 4));
+    // It goes on with a connection that asks for a configuration.
+    for (var tick = 0; tick < 20 && app.isConnectionBusy; tick++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(wg.reconnectCalls, 1);
+    // An attempt of the cycle is not reported while others follow it.
+    expect(diagnostic.terminalErrors, isEmpty);
+    expect(app.canRetryConnection, isTrue);
+    unawaited(app.retryConnection());
+    // Less than the pause before the next automatic attempt.
+    for (var tick = 0; tick < 20 && app.isConnectionBusy; tick++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(app.isConnectionBusy, isFalse);
+    expect(app.vpnStatus, VpnStatus.blocked);
+    expect(diagnostic.terminalErrors, hasLength(1));
+    await tester.pump(const Duration(seconds: 4));
+    expect(diagnostic.terminalErrors, hasLength(1));
+    app.dispose();
   });
 
   test(
@@ -573,6 +692,159 @@ void main() {
     expect(app.diagnosticRepairRunning, isFalse);
   });
 
+  for (final (state, status, ownNote) in [
+    ('blocked', VpnStatus.blocked, 'Trafic bloqué par le kill switch'),
+    (
+      'partial',
+      VpnStatus.error,
+      'Le tunnel VPN est interrompu, mais le trafic réseau reste bloqué jusqu’à votre déconnexion.',
+    ),
+    (
+      'without its details',
+      VpnStatus.error,
+      'L’état complet de la protection réseau ne peut pas être confirmé. Déconnectez-vous avant de réessayer.',
+    ),
+    (
+      'unconfirmed',
+      VpnStatus.error,
+      'L’état de la protection réseau ne peut pas être confirmé. Déconnectez-vous avant de réessayer.',
+    ),
+  ]) {
+    for (final otherUser in [false, true]) {
+      test('AUDIT8516-196 only a protection read as blocking is said to block '
+          '($state${otherUser ? ', another user' : ''})', () async {
+        // This account cannot disconnect the VPN of another one.
+        final note = otherUser && state != 'blocked'
+            ? otherSessionMessage
+            : ownNote;
+        final wg = _CleanupWireGuard()
+          ..ownedByAnotherUser = otherUser
+          ..connected = true
+          ..protectionActive = true
+          ..cleanupFails = true
+          ..reportDisconnected = true
+          ..appliedKillSwitch = state == 'blocked'
+          ..verificationFails = state == 'without its details'
+          ..presenceFails = state == 'unconfirmed';
+        final app =
+            AppController(
+                api: fixtures.ProbeApi(),
+                store: fixtures.ProbeStore(),
+                window: fixtures.ProbeWindow(),
+                wireguard: wg,
+                openVpn: fixtures.ProbeOpenVpn()
+                  ..ownedByAnotherUser = otherUser,
+                diagnosticsBridge: _DisconnectedSnapshot()
+                  ..otherUser = otherUser,
+              )
+              ..activeProtocol = VpnProtocol.wireGuard
+              ..vpnStatus = VpnStatus.connected;
+        addTearDown(app.dispose);
+        expect(app.killSwitchEnabled, isTrue);
+        await app.disconnectVpn();
+        expect(app.vpnStatus, status);
+        expect(app.requiresExplicitDisconnect, isTrue);
+        expect(app.runtimeOwnedByAnotherUser, otherUser);
+        if (otherUser) expect(app.errorMessage, otherSessionMessage);
+        await app.runUserDiagnostic();
+        final checks = {
+          for (final check in app.diagnosticChecks) check.id: check,
+        };
+        for (final id in ['kill_switch', 'connectivity']) {
+          expect(checks[id]!.result, 'skipped', reason: id);
+          expect(checks[id]!.note, note, reason: id);
+        }
+        // AUDIT8516-511: what is outside the list is not blocked.
+        app.splitTunnel = SplitTunnelSettings.disabled.copyWith(
+          enabled: true,
+          mode: SplitTunnelMode.include,
+          includedRanges: [SplitTunnelRange.tryParse('192.0.2.0/24')!],
+        );
+        final partial = otherUser
+            ? note
+            : switch (state) {
+                'blocked' =>
+                  'Le kill switch reste actif. Déconnecter lève le blocage.',
+                'partial' => 'Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.',
+                _ => note,
+              };
+        for (final check in app.diagnosticChecks) {
+          if (const {'kill_switch', 'connectivity'}.contains(check.id)) {
+            expect(check.note, partial, reason: check.id);
+          }
+        }
+      });
+    }
+  }
+
+  testWidgets(
+    'AUDIT8516-190 a slow native collection keeps what the service answered',
+    (tester) async {
+      const channel = MethodChannel('com.fuzevpn/windows_diagnostics');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      // The service answers every poll; only its passive reads are not done.
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method != 'collectSnapshot'
+            ? throw PlatformException(code: 'broker_unavailable')
+            : {
+                'runtime': {
+                  'presence': 'present',
+                  'owned_by_another_user': false,
+                  'cleanup_eligible': false,
+                  'collection_pending': true,
+                },
+                'snapshot': {'owned_by_another_user': false},
+                'checks': [
+                  {'id': 'service_availability', 'result': 'passed'},
+                  {'id': 'kill_switch', 'result': 'unknown'},
+                  {'id': 'tunnel_connection', 'result': 'unknown'},
+                ],
+              },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final app = AppController(
+        api: fixtures.ProbeApi(),
+        store: fixtures.ProbeStore(),
+        window: fixtures.ProbeWindow(),
+        wireguard: fixtures.ProbeWireGuard(),
+        openVpn: fixtures.ProbeOpenVpn(),
+      );
+      addTearDown(app.dispose);
+      final position = DiagnosticLog.recentLines.length;
+      var done = false;
+      final run = app.runUserDiagnostic().whenComplete(() => done = true);
+      for (var step = 0; step < 200 && !done; step++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(done, isTrue);
+      await run;
+      final checks = {
+        for (final check in app.diagnosticChecks) check.id: check,
+      };
+      expect(checks['service_availability']!.result, 'passed');
+      expect(checks['service_availability']!.code, isNull);
+      // What was not read says so, on screen and in the report.
+      for (final id in ['kill_switch', 'tunnel_connection']) {
+        expect(checks[id]!.result, 'unknown', reason: id);
+        expect(checks[id]!.code, 'request_timeout', reason: id);
+      }
+      expect(
+        app.preparedDiagnosticReport!.json['checks'],
+        containsAll([
+          {'id': 'service_availability', 'result': 'passed'},
+          {'id': 'kill_switch', 'result': 'unknown', 'code': 'request_timeout'},
+        ]),
+      );
+      expect(
+        DiagnosticLog.recentLines
+            .skip(position)
+            .where((line) => line.contains('stage=native_snapshot')),
+        [contains('code=request_timeout')],
+      );
+    },
+  );
+
   for (final verificationFails in [false, true]) {
     test(
       'cleanup repair verifies protection release ($verificationFails)',
@@ -725,6 +997,49 @@ void main() {
     },
   );
 
+  for (final interrupted in [false, true]) {
+    test(
+      'AUDIT8516-197 a repair whose checks did not run again is not called '
+      'finished (${interrupted ? 'new connection' : 'refused answer'})',
+      () async {
+        final bridge = _Snapshot()..cleanup = true;
+        final wg = _CleanupWireGuard()
+          ..connected = true
+          ..protectionActive = true;
+        final app =
+            AppController(
+                api: fixtures.ProbeApi(),
+                store: fixtures.ProbeStore(),
+                window: fixtures.ProbeWindow(),
+                wireguard: wg,
+                openVpn: fixtures.ProbeOpenVpn(),
+                diagnosticsBridge: bridge,
+              )
+              ..profile = fixtures.account
+              ..activeProtocol = VpnProtocol.wireGuard;
+        addTearDown(app.dispose);
+        await app.runUserDiagnostic();
+        expect(app.canRepairDiagnosticCleanup, isTrue);
+        final gate = Completer<void>();
+        wg.afterDisconnect = () =>
+            interrupted ? bridge.gate = gate : bridge.invalid = true;
+        final repair = app.repairDiagnosticCleanup();
+        while (bridge.calls < 2) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        final connection = interrupted ? app.quickConnect() : null;
+        gate.complete();
+        await repair;
+        expect(app.diagnosticChecks, isEmpty);
+        expect(
+          app.diagnosticMessage,
+          'Le diagnostic est incomplet. Réessayez.',
+        );
+        await connection;
+      },
+    );
+  }
+
   for (final terminalFailure in [false, true]) {
     test(
       'disconnect reports only unrecovered failure ($terminalFailure)',
@@ -748,7 +1063,7 @@ void main() {
               ..activeProtocol = VpnProtocol.wireGuard
               ..vpnStatus = VpnStatus.connected;
         addTearDown(app.dispose);
-        await app.toggleConnection();
+        await app.disconnectVpn();
         expect(diagnostic.terminalErrors.length, terminalFailure ? 1 : 0);
         if (terminalFailure) {
           expect(diagnostic.terminalErrors.single.operation, 'disconnect');
@@ -782,7 +1097,7 @@ void main() {
       while (bridge.calls == 0) {
         await Future<void>.delayed(Duration.zero);
       }
-      await app.toggleConnection().timeout(const Duration(seconds: 2));
+      await app.disconnectVpn().timeout(const Duration(seconds: 2));
       expect(app.vpnStatus, VpnStatus.disconnected);
       expect(bridge.gate!.isCompleted, isFalse);
       bridge.gate!.complete();
@@ -795,14 +1110,13 @@ void main() {
     const messages = [
       'Diagnostic',
       'Diagnostic complet',
-      'Diagnostic complet collecté. Connectez-vous à votre compte pour l’envoyer.',
+      'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier. Pour en envoyer un, connectez-vous à votre compte, puis relancez le diagnostic.',
       'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier ou l’envoyer à l’assistance.',
       'Le bouton Diagnostic collecte les vérifications, l’état du service, les compteurs de trafic et les journaux techniques sur cet appareil. Ils ne sont transmis à l’assistance FuzeVPN que lorsque vous appuyez sur « Envoyer ». Les secrets et l’historique de navigation sont exclus. Conservation sur le serveur : 30 jours.',
       'Copier',
       'Envoyer',
       'Diagnostic local copié.',
       'Le diagnostic local n’a pas pu être copié. Réessayez.',
-      'En cas d’échec d’envoi, le rapport reste chiffré en attente pendant 24 heures au maximum. Vous pouvez annuler les tentatives restantes.',
       'Cette action réessaie l’arrêt du VPN et son nettoyage. Si elle réussit, le tunnel et ses protections sont retirés. Votre connexion Internet habituelle peut reprendre.',
     ];
     expect(translationCatalogs, hasLength(70));

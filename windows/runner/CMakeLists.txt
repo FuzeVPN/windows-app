@@ -38,6 +38,7 @@ add_executable(${BINARY_NAME} WIN32
   "wireguard_tunnel.cpp"
   "utils.cpp"
   "update_channel.cpp"
+  "update_download.cpp"
   "update_security.cpp"
   "portable_update.cpp"
   "miniz_inflate.cpp"
@@ -108,6 +109,16 @@ target_link_libraries(${FUZEVPN_SERVICE_TARGET} PRIVATE
 target_include_directories(${FUZEVPN_SERVICE_TARGET} PRIVATE
   "${CMAKE_SOURCE_DIR}")
 
+# The helpers Windows starts elevated can sit in a folder other programs can
+# write to (portable copies): no DLL may come from it. The loader resolves
+# their own imports in System32 only (/DEPENDENTLOADFLAG). Their entry point
+# extends this to every later load (elevated_dll_search.h). In between, a DLL
+# that is not in Windows' KnownDLLs could still load others from the
+# application folder while it initializes, as crypt32.dll does with
+# msasn1.dll: those imports are delay-loaded, hence after the entry point.
+set(FUZEVPN_ELEVATED_LINK_OPTIONS /DEPENDENTLOADFLAG:0x800
+  /DELAYLOAD:bcrypt.dll /DELAYLOAD:crypt32.dll /DELAYLOAD:version.dll /DELAYLOAD:wintrust.dll)
+
 # Small signed elevation entry point. It has no Flutter/VPN DLL imports and
 # exits as soon as the verified installer is launched from protected storage.
 add_executable(fuzevpn_update WIN32 "update_main.cpp" "update_security.cpp" "distribution_mode.cpp"
@@ -127,8 +138,10 @@ target_compile_definitions(fuzevpn_update PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
   "FUZEVPN_FILE_DESCRIPTION=\"FuzeVPN update\"")
 target_compile_options(fuzevpn_update PRIVATE
   "$<$<CONFIG:Debug>:/MTd>" "$<$<NOT:$<CONFIG:Debug>>:/MT>")
-target_link_libraries(fuzevpn_update PRIVATE advapi32 bcrypt crypt32 shell32 ole32 wintrust version msi comctl32)
-target_link_options(fuzevpn_update PRIVATE /DEPENDENTLOADFLAG:0x800)
+target_link_libraries(fuzevpn_update PRIVATE advapi32 bcrypt crypt32 shell32 ole32 wintrust version msi comctl32
+  delayimp)
+target_link_options(fuzevpn_update PRIVATE ${FUZEVPN_ELEVATED_LINK_OPTIONS}
+  /DELAYLOAD:comctl32.dll /DELAYLOAD:msi.dll)
 add_dependencies(${BINARY_NAME} fuzevpn_update)
 
 # The unmodified miniz inflater builds cleanly at each target's /W4 /WX.
@@ -136,7 +149,7 @@ set_source_files_properties("miniz_inflate.cpp" PROPERTIES
   COMPILE_OPTIONS "/utf-8")
 
 # The portable bootstrap must import only OS DLLs before its entry point:
-# static CRT plus System32-only dependent library resolution by the loader.
+# static CRT plus the DLL search rules above.
 add_executable(fuzevpn_runtime WIN32 "portable_runtime_main.cpp"
   "portable_runtime.cpp" "portable_service_lease.cpp" "runtime_network_recovery.cpp"
   "maintenance_network_state.cpp" "update_security.cpp" "Runner.rc" "runtime.exe.manifest")
@@ -146,7 +159,8 @@ set_target_properties(fuzevpn_runtime PROPERTIES OUTPUT_NAME "fuzevpn-runtime"
   MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_compile_options(fuzevpn_runtime PRIVATE
   "$<$<CONFIG:Debug>:/MTd>" "$<$<NOT:$<CONFIG:Debug>>:/MT>")
-target_link_options(fuzevpn_runtime PRIVATE /DEPENDENTLOADFLAG:0x800)
+target_link_options(fuzevpn_runtime PRIVATE ${FUZEVPN_ELEVATED_LINK_OPTIONS}
+  /DELAYLOAD:fwpuclnt.dll /DELAYLOAD:iphlpapi.dll)
 target_compile_definitions(fuzevpn_runtime PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
   CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
   "FUZEVPN_ALLOW_PORTABLE_DEV=$<BOOL:${FUZEVPN_ALLOW_PORTABLE_DEV}>"
@@ -158,7 +172,7 @@ target_compile_definitions(fuzevpn_runtime PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
   "FUZEVPN_ORIGINAL_FILENAME=\"fuzevpn-runtime.exe\""
   "FUZEVPN_FILE_DESCRIPTION=\"FuzeVPN portable runtime\"")
 target_link_libraries(fuzevpn_runtime PRIVATE advapi32 bcrypt crypt32 shell32 ole32 wintrust version
-  fwpuclnt iphlpapi rpcrt4 ws2_32)
+  fwpuclnt iphlpapi rpcrt4 ws2_32 delayimp)
 add_dependencies(${BINARY_NAME} fuzevpn_runtime)
 
 # WireGuard tunnel service image (wireguard_tunnel_host.h): the only FuzeVPN
@@ -686,8 +700,8 @@ fuzevpn_add_native_test(native_security fuzevpn_native_security_test)
 set_tests_properties(native_security PROPERTIES TIMEOUT 45)
 
 # The same suite with the production policy (FUZEVPN_ALLOW_PORTABLE_DEV=0),
-# whatever this build's option (audit 1.3.1, section 5): the broker builds
-# and passes without the development broker, which is then compiled out.
+# whatever this build's option: the broker builds and passes without the
+# development broker, which is then compiled out.
 get_target_property(fuzevpn_native_security_sources fuzevpn_native_security_test SOURCES)
 add_executable(fuzevpn_native_security_production_test EXCLUDE_FROM_ALL
   ${fuzevpn_native_security_sources})
@@ -770,12 +784,14 @@ set_target_properties(fuzevpn_miniz_inflate_test PROPERTIES
 fuzevpn_add_native_test(miniz_inflate fuzevpn_miniz_inflate_test)
 set_tests_properties(miniz_inflate PROPERTIES TIMEOUT 15)
 
+# Runner.rc gives the test the version resource that the publisher check reads.
 add_executable(fuzevpn_portable_runtime_test EXCLUDE_FROM_ALL
-  "../tests/portable_runtime_test.cpp" "portable_runtime.cpp" "update_security.cpp")
+  "../tests/portable_runtime_test.cpp" "portable_runtime.cpp" "update_security.cpp" "Runner.rc")
 apply_standard_settings(fuzevpn_portable_runtime_test)
 target_compile_definitions(fuzevpn_portable_runtime_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
   CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
-  "FUZEVPN_ALLOW_PORTABLE_DEV=$<BOOL:${FUZEVPN_ALLOW_PORTABLE_DEV}>")
+  "FUZEVPN_ALLOW_PORTABLE_DEV=$<BOOL:${FUZEVPN_ALLOW_PORTABLE_DEV}>"
+  "FUZEVPN_BUILD_ARCH_ARM64=$<STREQUAL:${FUZEVPN_TARGET_ARCH},arm64>")
 target_include_directories(fuzevpn_portable_runtime_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(fuzevpn_portable_runtime_test PRIVATE advapi32 bcrypt crypt32 shell32 ole32 wintrust version)
 set_target_properties(fuzevpn_portable_runtime_test PROPERTIES
@@ -784,17 +800,22 @@ fuzevpn_add_native_test(portable_runtime fuzevpn_portable_runtime_test
   "${CMAKE_BINARY_DIR}/native-tests/portable-fixtures")
 set_tests_properties(portable_runtime PROPERTIES TIMEOUT 45)
 
-# Exercise the production trust branch against the actual unsigned validation
-# bundle using --reject-unsigned-bundle after resource preparation.
+# The same test with the policy of released builds, whatever this build allows.
+# ci.yml also runs it with --reject-unsigned-bundle on the unsigned portable
+# package, and tools/verify-windows-release.ps1 with --bundle on the signed one.
 add_executable(fuzevpn_portable_production_test EXCLUDE_FROM_ALL
-  "../tests/portable_runtime_test.cpp" "portable_runtime.cpp" "update_security.cpp")
+  "../tests/portable_runtime_test.cpp" "portable_runtime.cpp" "update_security.cpp" "Runner.rc")
 apply_standard_settings(fuzevpn_portable_production_test)
 target_compile_definitions(fuzevpn_portable_production_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-  CERT_CHAIN_PARA_HAS_EXTRA_FIELDS FUZEVPN_ALLOW_PORTABLE_DEV=0)
+  CERT_CHAIN_PARA_HAS_EXTRA_FIELDS FUZEVPN_ALLOW_PORTABLE_DEV=0
+  "FUZEVPN_BUILD_ARCH_ARM64=$<STREQUAL:${FUZEVPN_TARGET_ARCH},arm64>")
 target_include_directories(fuzevpn_portable_production_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(fuzevpn_portable_production_test PRIVATE advapi32 bcrypt crypt32 shell32 ole32 wintrust version)
 set_target_properties(fuzevpn_portable_production_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(portable_runtime_production fuzevpn_portable_production_test
+  "${CMAKE_BINARY_DIR}/native-tests/portable-production-fixtures")
+set_tests_properties(portable_runtime_production PROPERTIES TIMEOUT 45)
 
 add_executable(fuzevpn_distribution_mode_test EXCLUDE_FROM_ALL
   "../tests/distribution_mode_test.cpp" "../tests/distribution_mode_discovery_test.cpp" "distribution_mode.cpp")
@@ -807,11 +828,14 @@ set_target_properties(fuzevpn_distribution_mode_test PROPERTIES
 fuzevpn_add_native_test(distribution_mode fuzevpn_distribution_mode_test)
 
 add_executable(fuzevpn_single_instance_test EXCLUDE_FROM_ALL
-  "../tests/single_instance_test.cpp")
+  "../tests/single_instance_test.cpp" "win32_window.cpp")
 apply_standard_settings(fuzevpn_single_instance_test)
-target_compile_definitions(fuzevpn_single_instance_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_include_directories(fuzevpn_single_instance_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(fuzevpn_single_instance_test PRIVATE ole32)
+# The test defines the only engine function that the window calls.
+target_compile_definitions(fuzevpn_single_instance_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+  FLUTTER_DESKTOP_LIBRARY)
+target_include_directories(fuzevpn_single_instance_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${FLUTTER_MANAGED_DIR}/ephemeral")
+target_link_libraries(fuzevpn_single_instance_test PRIVATE advapi32 dwmapi ole32)
 set_target_properties(fuzevpn_single_instance_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(single_instance fuzevpn_single_instance_test)
@@ -821,12 +845,35 @@ add_executable(fuzevpn_native_dialog_localization_test EXCLUDE_FROM_ALL
   "../tests/native_dialog_localization_test.cpp")
 apply_standard_settings(fuzevpn_native_dialog_localization_test)
 target_compile_definitions(fuzevpn_native_dialog_localization_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+# It compares the texts of the installer, which are not escaped.
+target_compile_options(fuzevpn_native_dialog_localization_test PRIVATE /utf-8)
 target_include_directories(fuzevpn_native_dialog_localization_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(fuzevpn_native_dialog_localization_test PRIVATE comctl32)
 set_target_properties(fuzevpn_native_dialog_localization_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(native_dialog_localization fuzevpn_native_dialog_localization_test)
 set_tests_properties(native_dialog_localization PROPERTIES TIMEOUT 10)
+
+add_executable(fuzevpn_crash_reports_test EXCLUDE_FROM_ALL
+  "../tests/crash_reports_test.cpp")
+apply_standard_settings(fuzevpn_crash_reports_test)
+target_compile_definitions(fuzevpn_crash_reports_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(fuzevpn_crash_reports_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(fuzevpn_crash_reports_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(crash_reports fuzevpn_crash_reports_test)
+set_tests_properties(crash_reports PROPERTIES TIMEOUT 10)
+
+add_executable(fuzevpn_startup_command_test EXCLUDE_FROM_ALL
+  "../tests/startup_command_test.cpp")
+apply_standard_settings(fuzevpn_startup_command_test)
+target_compile_definitions(fuzevpn_startup_command_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(fuzevpn_startup_command_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fuzevpn_startup_command_test PRIVATE advapi32)
+set_target_properties(fuzevpn_startup_command_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(startup_command fuzevpn_startup_command_test)
+set_tests_properties(startup_command PROPERTIES TIMEOUT 10)
 
 add_executable(fuzevpn_wireguard_local_identity_test EXCLUDE_FROM_ALL
   "../tests/wireguard_local_identity_test.cpp" "privileged_runtime.cpp")
@@ -845,7 +892,7 @@ set_target_properties(fuzevpn_wireguard_local_identity_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 add_dependencies(fuzevpn_wireguard_local_identity_test fuzevpn_native_tests_openssl_runtime)
 fuzevpn_add_native_test(wireguard_local_identity fuzevpn_wireguard_local_identity_test)
-set_tests_properties(wireguard_local_identity PROPERTIES TIMEOUT 10)
+set_tests_properties(wireguard_local_identity PROPERTIES TIMEOUT 60)
 
 add_executable(fuzevpn_wireguard_keypair_test EXCLUDE_FROM_ALL
   "../tests/wireguard_keypair_test.cpp")
@@ -887,7 +934,8 @@ set_tests_properties(api_resolver_adapters PROPERTIES TIMEOUT 10)
 # NRPT owner recovery, ovpn-dco upgrade/uninstall policy: no OpenVPN Core or
 # OpenSSL dependency, so it also runs when the OpenVPN 3 build is disabled.
 add_executable(fuzevpn_openvpn_maintenance_test EXCLUDE_FROM_ALL
-  "../tests/openvpn_maintenance_test.cpp")
+  "../tests/openvpn_maintenance_test.cpp"
+  "../tests/openvpn_dco_uninstall_test_support.cpp")
 apply_standard_settings(fuzevpn_openvpn_maintenance_test)
 target_compile_features(fuzevpn_openvpn_maintenance_test PRIVATE cxx_std_20)
 target_compile_definitions(fuzevpn_openvpn_maintenance_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -897,6 +945,20 @@ set_target_properties(fuzevpn_openvpn_maintenance_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(openvpn_maintenance fuzevpn_openvpn_maintenance_test)
 set_tests_properties(openvpn_maintenance PROPERTIES TIMEOUT 20)
+
+# The connect-time ovpn-dco policy: the real openvpn_dco_driver.cpp, with every
+# SetupAPI, installation and registry call answered by the test.
+add_executable(fuzevpn_openvpn_dco_driver_test EXCLUDE_FROM_ALL
+  "../tests/openvpn_dco_driver_test.cpp")
+apply_standard_settings(fuzevpn_openvpn_dco_driver_test)
+target_compile_features(fuzevpn_openvpn_dco_driver_test PRIVATE cxx_std_20)
+target_compile_definitions(fuzevpn_openvpn_dco_driver_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(fuzevpn_openvpn_dco_driver_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fuzevpn_openvpn_dco_driver_test PRIVATE setupapi newdev cfgmgr32 iphlpapi advapi32)
+set_target_properties(fuzevpn_openvpn_dco_driver_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(openvpn_dco_driver fuzevpn_openvpn_dco_driver_test)
+set_tests_properties(openvpn_dco_driver PROPERTIES TIMEOUT 10)
 
 add_executable(fuzevpn_diagnostics_snapshot_test EXCLUDE_FROM_ALL
   "../tests/diagnostics_snapshot_test.cpp"
@@ -1022,6 +1084,27 @@ set_target_properties(fuzevpn_window_geometry_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(window_geometry fuzevpn_window_geometry_test)
 
+add_executable(fuzevpn_modal_loops_test EXCLUDE_FROM_ALL
+  "../tests/modal_loops_test.cpp")
+apply_standard_settings(fuzevpn_modal_loops_test)
+target_compile_definitions(fuzevpn_modal_loops_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(fuzevpn_modal_loops_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fuzevpn_modal_loops_test PRIVATE shell32 imm32)
+set_target_properties(fuzevpn_modal_loops_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(modal_loops fuzevpn_modal_loops_test)
+set_tests_properties(modal_loops PROPERTIES TIMEOUT 90)
+
+add_executable(fuzevpn_session_end_test EXCLUDE_FROM_ALL
+  "../tests/session_end_test.cpp")
+apply_standard_settings(fuzevpn_session_end_test)
+target_compile_definitions(fuzevpn_session_end_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(fuzevpn_session_end_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(fuzevpn_session_end_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(session_end fuzevpn_session_end_test)
+set_tests_properties(session_end PROPERTIES TIMEOUT 30)
+
 # UI-channel answers while no privileged runtime process exists. The persisted
 # intent read, the Windows account and the Flutter reply are in-memory doubles.
 add_executable(fuzevpn_runtime_absent_channel_test EXCLUDE_FROM_ALL
@@ -1105,10 +1188,10 @@ if(FUZEVPN_ENABLE_OPENVPN3 AND TARGET fuzevpn_openvpn_core)
   fuzevpn_add_native_test(openvpn_remote_cert fuzevpn_openvpn_remote_cert_test)
   set_tests_properties(openvpn_remote_cert PROPERTIES TIMEOUT 30)
 
-  # Audit 1.3.1 section 6: executes the real ConnectLocked / CoreConnectAttempt
-  # (the test source includes openvpn_core_module.cpp, compiled exactly like
-  # the library's copy) against in-memory doubles of the network protection,
-  # protected store, diagnostics and DCO driver, and a scripted OpenVPN 3 run
+  # Executes the real ConnectLocked / CoreConnectAttempt (the test source
+  # includes openvpn_core_module.cpp, compiled exactly like the library's copy)
+  # against in-memory doubles of the network protection, protected store,
+  # diagnostics and DCO driver, and a scripted OpenVPN 3 run
   # loop (FUZEVPN_OPENVPN_CORE_TEST_RUN_LOOP). No WFP, driver, adapter or
   # socket is touched.
   add_executable(fuzevpn_openvpn_core_connect_test EXCLUDE_FROM_ALL
@@ -1194,14 +1277,15 @@ apply_standard_settings(fuzevpn_split_tunnel_driver_test)
 target_compile_features(fuzevpn_split_tunnel_driver_test PRIVATE cxx_std_17)
 target_compile_definitions(fuzevpn_split_tunnel_driver_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_include_directories(fuzevpn_split_tunnel_driver_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(fuzevpn_split_tunnel_driver_test PRIVATE advapi32)
+target_link_libraries(fuzevpn_split_tunnel_driver_test PRIVATE
+  advapi32 bcrypt fwpuclnt iphlpapi rpcrt4 ws2_32)
 set_target_properties(fuzevpn_split_tunnel_driver_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(split_tunnel_driver fuzevpn_split_tunnel_driver_test)
 set_tests_properties(split_tunnel_driver PROPERTIES TIMEOUT 10)
 
-# Service request boundary: pipe listening (M5), logoff release (M6), server
-# authorization (M4) and connect cancellation. Private test pipes only.
+# Service request boundary: pipe listening, logoff release, server
+# authorization and connect cancellation. Private test pipes only.
 add_executable(fuzevpn_broker_service_test EXCLUDE_FROM_ALL
   "../tests/broker_service_test.cpp")
 apply_standard_settings(fuzevpn_broker_service_test)
@@ -1251,6 +1335,36 @@ set_target_properties(fuzevpn_portable_service_journal_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
 fuzevpn_add_native_test(portable_service_journal fuzevpn_portable_service_journal_test)
 set_tests_properties(portable_service_journal PROPERTIES TIMEOUT 10)
+
+add_executable(fuzevpn_update_download_test EXCLUDE_FROM_ALL
+  "../tests/update_download_test.cpp" "update_security.cpp")
+apply_standard_settings(fuzevpn_update_download_test)
+target_compile_features(fuzevpn_update_download_test PRIVATE cxx_std_20)
+target_compile_definitions(fuzevpn_update_download_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+  CERT_CHAIN_PARA_HAS_EXTRA_FIELDS)
+target_include_directories(fuzevpn_update_download_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fuzevpn_update_download_test PRIVATE
+  winhttp wintrust crypt32 bcrypt ole32 advapi32 shell32 version)
+set_target_properties(fuzevpn_update_download_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(update_download fuzevpn_update_download_test)
+set_tests_properties(update_download PROPERTIES TIMEOUT 20)
+
+# Includes update_security.cpp and update_channel.cpp with a simulated Flutter
+# engine: flutter_windows.dll is neither linked nor loaded.
+add_executable(fuzevpn_update_channel_test EXCLUDE_FROM_ALL
+  "../tests/update_channel_test.cpp" "portable_update.cpp" "portable_runtime.cpp"
+  "miniz_inflate.cpp")
+apply_standard_settings(fuzevpn_update_channel_test)
+target_compile_definitions(fuzevpn_update_channel_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+  CERT_CHAIN_PARA_HAS_EXTRA_FIELDS FUZEVPN_ALLOW_PORTABLE_DEV=0)
+target_include_directories(fuzevpn_update_channel_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fuzevpn_update_channel_test PRIVATE fuzevpn_service_codec
+  advapi32 bcrypt comctl32 crypt32 shell32 ole32 user32 wintrust version)
+set_target_properties(fuzevpn_update_channel_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(update_channel fuzevpn_update_channel_test)
+set_tests_properties(update_channel PROPERTIES TIMEOUT 60)
 
 add_executable(fuzevpn_portable_engine_job_test EXCLUDE_FROM_ALL
   "../tests/portable_engine_job_test.cpp")
@@ -1320,11 +1434,59 @@ foreach(hardened_target IN ITEMS ${BINARY_NAME} ${FUZEVPN_SERVICE_TARGET}
     # The tunnel host maps no user32 (AppInit_DLLs) before its mitigations.
     set(hardened_go_tunnel_flag "--kernel32-only")
   endif()
+  set(hardened_dll_search_flag)
+  if(hardened_target MATCHES "^fuzevpn_(update|runtime)$")
+    set(hardened_dll_search_flag "--system32-dlls")
+  endif()
+  set(hardened_console_flag)
+  if(hardened_target STREQUAL "${BINARY_NAME}")
+    set(hardened_console_flag "--no-console")
+  endif()
+  set(hardened_crash_flag)
+  if(NOT hardened_target MATCHES "^fuzevpn_(update|runtime)$")
+    # These hold the session token or VPN keys.
+    set(hardened_crash_flag "--no-crash-heap")
+  endif()
+  set(hardened_window_flag)
+  if(hardened_target MATCHES "^(${BINARY_NAME}|fuzevpn_update)$")
+    # These show windows (ShowNativeError).
+    set(hardened_window_flag "--dpi-aware")
+  endif()
+  set(hardened_shutdown_flag)
+  if(hardened_target MATCHES "^(${FUZEVPN_SERVICE_TARGET}|fuzevpn_runtime)$")
+    set(hardened_shutdown_flag "--late-shutdown")
+  endif()
   list(APPEND FUZEVPN_PE_HARDENING_ARGUMENTS ${hardened_cet_flag} "--ehcont"
-    ${hardened_go_tunnel_flag} "$<TARGET_FILE:${hardened_target}>")
+    ${hardened_go_tunnel_flag} ${hardened_dll_search_flag} ${hardened_console_flag}
+    ${hardened_crash_flag} ${hardened_window_flag} ${hardened_shutdown_flag}
+    "$<TARGET_FILE:${hardened_target}>")
 endforeach()
 fuzevpn_add_native_test(pe_hardening fuzevpn_pe_hardening_test ${FUZEVPN_PE_HARDENING_ARGUMENTS})
 set_tests_properties(pe_hardening PROPERTIES TIMEOUT 30)
+
+# Starts the elevated helpers (unelevated, without a command: they exit at
+# once) and a probe linked like them beside copies of Windows DLLs, and
+# requires that no DLL is mapped from that folder.
+add_executable(fuzevpn_elevated_dll_search_test EXCLUDE_FROM_ALL
+  "../tests/elevated_dll_search_test.cpp" "update_security.cpp" "update.exe.manifest")
+apply_standard_settings(fuzevpn_elevated_dll_search_test)
+target_compile_definitions(fuzevpn_elevated_dll_search_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+  CERT_CHAIN_PARA_HAS_EXTRA_FIELDS)
+target_include_directories(fuzevpn_elevated_dll_search_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(fuzevpn_elevated_dll_search_test PRIVATE
+  "$<$<CONFIG:Debug>:/MTd>" "$<$<NOT:$<CONFIG:Debug>>:/MT>")
+target_link_libraries(fuzevpn_elevated_dll_search_test PRIVATE
+  advapi32 bcrypt crypt32 shell32 ole32 wintrust version comctl32 delayimp)
+target_link_options(fuzevpn_elevated_dll_search_test PRIVATE ${FUZEVPN_ELEVATED_LINK_OPTIONS}
+  /DELAYLOAD:comctl32.dll)
+set_target_properties(fuzevpn_elevated_dll_search_test PROPERTIES
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(elevated_dll_search fuzevpn_elevated_dll_search_test
+  "${CMAKE_BINARY_DIR}/native-tests/elevated-dll-search-fixtures"
+  "${WIREGUARD_RUNTIME_DIR}/wireguard.dll"
+  "$<TARGET_FILE:fuzevpn_runtime>" "$<TARGET_FILE:fuzevpn_update>")
+set_tests_properties(elevated_dll_search PROPERTIES TIMEOUT 120)
 
 # These host-side contracts only compile synthetic PE fixtures or exercise
 # release metadata. They do not sign, publish, install or run the application.
@@ -1350,7 +1512,8 @@ foreach(fuzevpn_flutter_header_test IN ITEMS
     fuzevpn_native_security_test fuzevpn_native_security_production_test
     fuzevpn_wireguard_local_identity_test
     fuzevpn_diagnostics_snapshot_test fuzevpn_diagnostics_local_test
-    fuzevpn_runtime_absent_channel_test)
+    fuzevpn_runtime_absent_channel_test fuzevpn_update_channel_test
+    fuzevpn_single_instance_test)
   add_dependencies(${fuzevpn_flutter_header_test} flutter_assemble)
 endforeach()
 

@@ -65,7 +65,7 @@ Future<_MenuController> _afterOpenVpnDisconnect(
   addTearDown(controller.dispose);
   await tester.pumpWidget(FuzeVpnApp(controller: controller));
   await tester.pumpAndSettle();
-  await controller.toggleConnection();
+  await controller.disconnectVpn();
   await tester.pumpAndSettle();
   expect(controller.vpnStatus, VpnStatus.disconnected);
   expect(controller.openVpn.disconnectCalls, 1);

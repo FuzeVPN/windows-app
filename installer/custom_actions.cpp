@@ -12,16 +12,24 @@
 #include <vector>
 #include <cwchar>
 #include "l10n/generated/installer_catalogs.h"
+#include "installed_version.h"
 #include "installer_version.h"
 #include "transaction_data.h"
 #include "language_selection.h"
 #include "platform_detection.h"
+#include "broker_security.h"
 #include "maintenance_state.h"
 #include "startup_command.h"
 #include "driver_restart.h"
 #include "installation_security.h"
+#include "orphaned_dns_rules.h"
 #include "desktop_preference.h"
+#include "install_folder.h"
+#include "maintenance_failure.h"
+#include "tunnel_service.h"
+#include "ui_exit_request.h"
 #include "protected_data_directories.h"
+#include "amneziawg_firewall.h"
 #include "openvpn_dco_package.h"
 #include "split_tunnel_driver_package.h"
 
@@ -55,7 +63,7 @@ const localization::Catalog& SelectedCatalog(MSIHANDLE install) {
   }
   // Named locales need no synthetic or shared LOCALE_CUSTOM_UNSPECIFIED ID.
   return fuzevpn::installer::ResolveSuppliedLanguage(Property(install, L"FUZEVPN_LANGUAGE"),
-                                                     GetUserDefaultUILanguage());
+                                                     fuzevpn::l10n::NativeSystemLocaleNames());
 }
 const wchar_t* T(MSIHANDLE install, Message message) {
   return localization::Text(SelectedCatalog(install), message);
@@ -183,20 +191,8 @@ bool ValidInstallDirectory(std::wstring supplied) {
 bool VersionAllowed(const std::wstring& directory, const std::wstring& incoming) {
   fuzevpn::installer::Version target;
   if (!fuzevpn::installer::ParseVersion(incoming, &target)) return false;
-  const auto executable = Normalize(directory) + L"\\fuzevpn_windows.exe";
-  if (GetFileAttributesW(executable.c_str()) == INVALID_FILE_ATTRIBUTES)
-    return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
-  DWORD ignored = 0;
-  const DWORD bytes = GetFileVersionInfoSizeW(executable.c_str(), &ignored);
-  if (!bytes || bytes > 1024 * 1024) return false;
-  std::vector<BYTE> data(bytes);
-  if (!GetFileVersionInfoW(executable.c_str(), 0, bytes, data.data())) return false;
-  VS_FIXEDFILEINFO* info = nullptr; UINT length = 0;
-  if (!VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&info), &length) ||
-      !info || length < sizeof(*info) || info->dwSignature != 0xFEEF04BD) return false;
-  const fuzevpn::installer::Version installed{HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS),
-      HIWORD(info->dwFileVersionLS), LOWORD(info->dwFileVersionLS)};
-  return fuzevpn::installer::UpgradeAllowed(installed, target);
+  return fuzevpn::installer::VersionAllowed(Normalize(directory) + L"\\fuzevpn_windows.exe", target,
+                                            MsiEnumRelatedProductsW, MsiGetProductInfoExW);
 }
 bool ApplicationProcessesExited(const std::wstring& directory) {
   const auto root = Normalize(directory);
@@ -236,27 +232,15 @@ bool WaitForApplicationExit(const std::wstring& directory) {
   } while (GetTickCount64() < deadline);
   return false;
 }
-// Create the per-attempt signal before publishing the GUID in the gate. An
-// application started in another session can wait on it but cannot reset it.
-// The last handle closes even if the installer process is interrupted.
-class UiExitRequest {
- public:
-  explicit UiExitRequest(const std::wstring& transaction) {
-    const auto name = fuzevpn_maintenance::ExitEvent(transaction);
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100000;;;BU)",
-        SDDL_REVISION_1, &descriptor, nullptr)) return;
-    SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
-    event_ = CreateEventW(&security, TRUE, TRUE, name.c_str());
-    LocalFree(descriptor);
-  }
-  ~UiExitRequest() { if (event_) CloseHandle(event_); }
-  UiExitRequest(const UiExitRequest&) = delete;
-  UiExitRequest& operator=(const UiExitRequest&) = delete;
- private:
-  HANDLE event_ = nullptr;
-};
+// Windows gives the name it shows for this service, in its own language.
+std::wstring FilteringServiceName() {
+  wchar_t name[256]{};
+  DWORD size = static_cast<DWORD>(std::size(name));
+  const SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  const bool found = manager && GetServiceDisplayNameW(manager, L"BFE", name, &size);
+  if (manager) CloseServiceHandle(manager);
+  return found ? std::wstring(name) + L" (BFE)" : L"Base Filtering Engine (BFE)";
+}
 struct Transaction { std::wstring token, directory, version; bool restart = false; };
 bool ReadTransaction(MSIHANDLE install, Transaction* transaction) {
   auto data = Property(install, L"CustomActionData");
@@ -298,7 +282,12 @@ extern "C" __declspec(dllexport) UINT __stdcall InitializeLocalization(MSIHANDLE
 extern "C" __declspec(dllexport) UINT __stdcall InitializeDesktopShortcut(MSIHANDLE install) {
   try {
     const auto preference = fuzevpn::installer::ResolveDesktopPreference(
-        Property(install, L"DESKTOP_SHORTCUT"), MsiEnumRelatedProductsW, MsiQueryComponentStateW);
+        Property(install, L"DESKTOP_SHORTCUT"), MsiEnumRelatedProductsW, MsiQueryComponentStateW, [] {
+          DWORD error = ERROR_SUCCESS;
+          const auto desktop = fuzevpn::installer::data::KnownFolder(FOLDERID_PublicDesktop, &error);
+          return !desktop.empty() &&
+              fuzevpn::installer::ShortcutRemoved(desktop / fuzevpn::installer::kDesktopShortcutFile);
+        });
     if (preference.error != ERROR_SUCCESS) {
       MSIHANDLE record = MsiCreateRecord(1);
       if (record) {
@@ -310,6 +299,15 @@ extern "C" __declspec(dllexport) UINT __stdcall InitializeDesktopShortcut(MSIHAN
       }
     }
     return preference.value ? MsiSetPropertyW(install, L"DESKTOP_SHORTCUT", preference.value) : ERROR_SUCCESS;
+  } catch (...) { return ERROR_INSTALL_FAILURE; }
+}
+
+// Immediate, before costing, on a first installation only.
+extern "C" __declspec(dllexport) UINT __stdcall SelectInstallFolder(MSIHANDLE install) {
+  try {
+    const auto requested = Property(install, L"INSTALLFOLDER");
+    const auto folder = fuzevpn::installer::FirstInstallFolder(requested);
+    return folder == requested ? ERROR_SUCCESS : MsiSetPropertyW(install, L"INSTALLFOLDER", folder.c_str());
   } catch (...) { return ERROR_INSTALL_FAILURE; }
 }
 
@@ -363,8 +361,10 @@ extern "C" __declspec(dllexport) UINT __stdcall BeginMaintenance(MSIHANDLE insta
         (transaction.restart && !VersionAllowed(transaction.directory, transaction.version)))
       return Fail(install, T(install, Message::Native9));
     DWORD error = ERROR_SUCCESS;
-    const UiExitRequest request(transaction.token);
-    if (!fuzevpn_maintenance::BeginInstallerMaintenance(transaction.token, transaction.directory, &error)) {
+    fuzevpn::installer::UiExitRequest request(transaction.token);
+    std::wstring refused;
+    if (!fuzevpn_maintenance::BeginInstallerMaintenance(transaction.token, transaction.directory, &error,
+                                                        !transaction.restart, &refused)) {
       MSIHANDLE diagnostic = MsiCreateRecord(0);
       if (diagnostic) {
         const std::wstring text = L"FuzeVPN maintenance: stage=" +
@@ -374,10 +374,21 @@ extern "C" __declspec(dllexport) UINT __stdcall BeginMaintenance(MSIHANDLE insta
         MsiProcessMessage(install, INSTALLMESSAGE_INFO, diagnostic);
         MsiCloseHandle(diagnostic);
       }
-      return FailCode(install, T(install, Message::Native10), error);
+      if (!refused.empty()) Info(install, L"maintenance: not protected: " + refused);
+      // Another folder can be chosen for a first installation. An existing one
+      // has to be corrected, so its message names the object.
+      const bool installed = !transaction.restart ||
+          GetFileAttributesW((transaction.directory + L"\\fuzevpn-service.exe").c_str()) != INVALID_FILE_ATTRIBUTES;
+      const auto failure = fuzevpn::installer::DescribeMaintenanceFailure(
+          fuzevpn_maintenance::LastInstallerMaintenanceStage(), error, installed && !refused.empty());
+      std::wstring text = T(install, failure.message);
+      Replace(&text, L"{service}", FilteringServiceName());
+      Replace(&text, L"{path}", refused);
+      return failure.show_code ? FailCode(install, text.c_str(), error) : Fail(install, text.c_str());
     }
     if (!WaitForApplicationExit(transaction.directory))
       return Fail(install, T(install, Message::Native11));
+    request.KeepUntilProcessExit();
     return ERROR_SUCCESS;
   } catch (...) { return Fail(install, T(install, Message::Native12)); }
 }
@@ -458,9 +469,9 @@ bool RunningOnWindows11OrNewer() {
 }
 }  // namespace
 
-// Deferred (SYSTEM), every install, repair and upgrade (audit M3): once the
-// new files are in place, moves any ovpn-dco adapter still bound to an older
-// same-ABI package (for instance the vulnerable 2.8.7 left by FuzeVPN
+// Deferred (SYSTEM), every install, repair and upgrade: once the new files
+// are in place, moves any ovpn-dco adapter still bound to an older same-ABI
+// package (for instance the vulnerable 2.8.7 left by FuzeVPN
 // 1.0.6-1.0.8) to the bundled package, without waiting for the service to
 // start or for an OpenVPN connection. Same shared routine and policy as the
 // service start (windows/runner/openvpn_dco_package.h): never creates an
@@ -497,11 +508,15 @@ extern "C" __declspec(dllexport) UINT __stdcall UpgradeDcoDriver(MSIHANDLE insta
 // Commit (SYSTEM), explicit full uninstall only (never the removal of an
 // older product during an upgrade). Rollback cannot restore these, so it runs
 // after the uninstallation succeeded and never fails it:
-// - ovpn-dco adapters FuzeVPN registered (and unmarked legacy ones when no
-//   other OpenVPN product is installed) and unused ovpn-dco driver packages,
-//   through the shared routine of windows/runner/openvpn_dco_package.h;
+// - the ovpn-dco adapters FuzeVPN marked and the driver packages they used,
+//   once no adapter uses them, through the shared routine of
+//   windows/runner/openvpn_dco_package.h;
 // - FuzeVPN's split tunnel driver service (FuzeVPNSplitTunnel), reset and
 //   unloaded first (windows/runner/split_tunnel_driver_package.h);
+// - the Windows Firewall rule of the AmneziaWG engine (amneziawg_firewall.h)
+//   and the DNS rules (orphaned_dns_rules.h) of an engine that ended abruptly;
+// - the stopped WireGuardTunnel$FuzeVPN service, when its image is in a folder
+//   removed here (tunnel_service.h);
 // - the protected machine data roots and the portable-engine cache, only when
 //   they are trusted FuzeVPN directories that nothing holds open. Untrusted
 //   objects at those names and user folders (portable copies and the
@@ -515,7 +530,7 @@ extern "C" __declspec(dllexport) UINT __stdcall RemoveMachineData(MSIHANDLE inst
       bool restart = false;
       const bool dco_removed = fuzevpn::dco::RemoveForUninstall(&dco_error, &restart);
       // The error text is logged even on success: openvpn_dco_kept_for_other_product
-      // means adapters or packages were deliberately kept for another OpenVPN product.
+      // means adapters or packages were deliberately kept for another product.
       Info(install, std::wstring(L"ovpn-dco cleanup: ") + (dco_removed ? L"complete" : L"incomplete") +
           (dco_error.empty() ? std::wstring() : L" (" + dco_error + L")") +
           (restart ? L"; Windows restart required to finish" : L""));
@@ -538,6 +553,34 @@ extern "C" __declspec(dllexport) UINT __stdcall RemoveMachineData(MSIHANDLE inst
         Info(install, L"split tunnel driver cleanup: the pending restart could not be recorded");
     } catch (...) {
       Info(install, L"split tunnel driver cleanup interrupted");
+    }
+    try {
+      fuzevpn_ipc::ExclusiveRuntimeLock runtime;
+      if (!runtime.AcquireMachineRuntime()) {
+        Info(install, L"firewall rule, DNS rule and tunnel service cleanup: skipped, FuzeVPN is running (win32=" +
+            std::to_wstring(GetLastError()) + L")");
+      } else {
+        Info(install, std::wstring(L"firewall rule cleanup: ") +
+            (fuzevpn_awg::RemoveInboundBlockRule() ? L"complete" : L"incomplete"));
+        Info(install, std::wstring(L"DNS rule cleanup: ") +
+            (fuzevpn_dns_rules::RemoveOrphaned() ? L"complete" : L"incomplete"));
+        Transaction transaction;
+        DWORD error = ERROR_SUCCESS;
+        std::vector<std::filesystem::path> folders;
+        if (ReadTransaction(install, &transaction)) folders.push_back(transaction.directory);
+        const auto programs = data::KnownFolder(FOLDERID_ProgramFiles, &error);
+        if (!programs.empty()) folders.push_back(programs / data::kPortableRuntimeCache);
+        using fuzevpn::installer::TunnelServiceRemoval;
+        const auto removal = fuzevpn::installer::RemoveTunnelService(folders, &error);
+        Info(install, std::wstring(L"tunnel service cleanup: ") +
+            (removal == TunnelServiceRemoval::absent ? L"absent"
+                : removal == TunnelServiceRemoval::removed ? L"removed"
+                : removal == TunnelServiceRemoval::kept ? L"kept (running, or another product's)"
+                : L"failed") +
+            (error == ERROR_SUCCESS ? std::wstring() : L" (win32=" + std::to_wstring(error) + L")"));
+      }
+    } catch (...) {
+      Info(install, L"tunnel service cleanup interrupted");
     }
     data::ScopedBackupPrivileges privileges;
     struct Root { REFKNOWNFOLDERID folder; const wchar_t* name; };

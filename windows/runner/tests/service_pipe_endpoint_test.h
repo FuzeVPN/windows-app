@@ -206,6 +206,16 @@ inline bool TestServicePipeEndpoint() {
   stale.process_id = 99;
   FixtureApi::stored = stale;
   {
+    Record published;
+    passed &= Check(Store::ReadPublished(&published, &error) && published.process_id == 99 &&
+        !Store::Read(4242, &published, &error) && error == ERROR_FILE_NOT_FOUND,
+        "the record names its engine, which never stands for another process");
+    FixtureApi::descriptors[2] = L"O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KA;;;BU)";
+    passed &= Check(!Store::ReadPublished(&published, &error) && error == ERROR_ACCESS_DENIED,
+        "a record that any account could write names nobody");
+    FixtureApi::descriptors[2] = FixtureApi::descriptors[1];
+  }
+  {
     Server server;
     passed &= Check(server.Create(1024 * 1024, nullptr) && FixtureApi::stored &&
         FixtureApi::stored->process_id == 4242 && FixtureApi::deletes == 0 &&

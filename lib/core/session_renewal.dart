@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'api_client.dart';
 import 'models.dart';
 import 'secure_store.dart';
+import 'timed_pause.dart';
 
 enum _Answer { renewed, refused, upgradeConflict, upgradeUnknown, unavailable }
 
@@ -144,10 +145,12 @@ class SessionRenewal {
     required this._api,
     required this._store,
     DateTime Function()? now,
+    ElapsedTime? elapsed,
     Future<void> Function(Duration delay)? wait,
     Random? random,
     this._revocations = const SessionRevocationStore(),
   }) : _now = now ?? DateTime.now,
+       _elapsed = elapsed ?? (now == null ? elapsedTime() : elapsedTimeOf(now)),
        _wait = wait ?? Future<void>.delayed,
        _random = random ?? Random.secure();
 
@@ -164,17 +167,20 @@ class SessionRenewal {
   // this budget. With the client's own request timeout, one operation then
   // holds the queue for about 30 s at most, never minutes.
   static const _retryBudget = Duration(seconds: 10);
-  // How long a sign-out waits for the server's confirmation before the
-  // local session ends anyway; the revocation is then sent again later.
+  // How long a sign-out waits for the server's confirmation; the revocation
+  // is then sent again later.
   static const signOutRevocationWait = Duration(seconds: 10);
   // Unconfirmed revocations are sent again at most this often, from the
   // next sign-in or authenticated call.
   static const revocationRetryPause = Duration(minutes: 5);
   static const _maxPendingRevocations = 8;
+  // Far more than the calls that can wait for their answer at once.
+  static const _maxRetiredTokens = 16;
 
   final ApiClient _api;
   final SecureStore _store;
   final DateTime Function() _now;
+  final ElapsedTime _elapsed;
   final Future<void> Function(Duration) _wait;
   final Random _random;
   final SessionRevocationStore _revocations;
@@ -183,25 +189,41 @@ class SessionRenewal {
   Future<void> _revocationQueue = Future.value();
   Future<void> _revocationSends = Future.value();
   void Function()? _releaseRotationWait;
+  // The request sent last, and its answer: null when it failed.
+  (String requestId, Future<SessionTokens?> answer)? _rotation;
   int _pendingSignOuts = 0;
-  DateTime? _nextRevocationAttempt;
+  TimedPause? _revocationPause;
   // Entries the native store refused to keep: still sent again in this run.
+  // They wait here as well while its record cannot be read: writing it then
+  // would erase the ones it holds.
   final _unstoredRevocations = <PendingRevocation>[];
+  bool _revocationsReadable = true;
 
   Future<void> _queue = Future.value();
   int _running = 0;
   Future<_Outcome>? _settling;
   // Changes when the stored session is replaced or ended: retries stop.
   int _generation = 0;
-  // The upgrade route is unknown or the session was converted elsewhere:
-  // the classic session stays as it is in this run.
+  // The upgrade route is unknown: classic sessions stay as they are until
+  // the next sign-in.
   bool _upgradeClosed = false;
   // A presented token the server refused in this run.
   String? _refused;
-  // The access token the last rotation replaced. Requests still carrying it
-  // are answered 401 and are retried once with the new one.
-  String? _retired;
-  DateTime? _retryAt;
+  // The access tokens the last rotations replaced, oldest first. Requests
+  // still carrying one are answered 401 and are retried once with the new one.
+  // A clock running ahead can replace several while a request is in flight.
+  final _retired = <String>{};
+  // The access just obtained is used until then, even when a clock running
+  // ahead already calls it due: each renewal retires the token of the requests
+  // in flight, and a request is retried only once. One that did expire is
+  // renewed when the server answers 401.
+  TimedPause? _fresh;
+  TimedPause? _retry;
+  // The API asked for that pause: only its end allows another request.
+  bool _retryAsked = false;
+  // Counts the calls of [retryNow]: one made while a request is under way,
+  // which may have left without a network, allows the next one as well.
+  int _retriesNow = 0;
   Object? _failure;
 
   /// The API gives every access token as 43 base64url characters (32 bytes)
@@ -238,7 +260,9 @@ class SessionRenewal {
   /// Null leaves the 401 to the caller's usual handling.
   Future<String?> retryToken(String rejected) async {
     if (!isApiToken(rejected)) return null;
-    if (rejected != _retired && rejected != await _store.token()) return null;
+    if (!_retired.contains(rejected) && rejected != await _store.token()) {
+      return null;
+    }
     // The server refused this access: it is renewed without waiting for the
     // local clock, which may run behind the server's, to call it due.
     final outcome = await _serial(
@@ -251,69 +275,107 @@ class SessionRenewal {
     return token != null && token != rejected ? token : null;
   }
 
-  /// Stores a new classic session (sign-in).
-  Future<void> save(String token) =>
-      _replace(() => _store.saveToken(token)).whenComplete(
-        // The network answered a sign-in: a previous sign-out that the
-        // server never confirmed is sent again, in the background.
-        () => unawaited(replayRevocations()),
-      );
+  /// Stores a new classic session (sign-in). One it replaces is ended on the
+  /// server, like that of a sign-out: only an answer that was not the API's
+  /// may have refused it to this PC.
+  Future<void> save(String token) {
+    var replaced = false;
+    return _replace(() async {
+      PendingRevocation? former;
+      try {
+        former = await _revocationForStoredSession();
+      } catch (_) {
+        // Unreadable: nothing is left to end it with.
+      }
+      _upgradeClosed = false;
+      await _store.saveToken(token);
+      if (former == null || former.token == token) return;
+      await _enqueueRevocation(former);
+      replaced = true;
+    }).whenComplete(
+      // The network answered a sign-in: a previous sign-out that the
+      // server never confirmed is sent again, in the background.
+      () => unawaited(replayRevocations(force: replaced)),
+    );
+  }
 
   /// Removes the stored session (expired or refused).
   Future<void> clear() => _replace(_store.clearToken);
 
-  /// Ends the session on the server, then removes the stored session
-  /// whatever the answer. A renewable session is ended with its refresh
-  /// token; a classic one is converted and the resulting session ended
-  /// (see [PendingRevocation.classic]). The revocation is stored before it
-  /// is sent; one the server has not confirmed within
-  /// [signOutRevocationWait] (unreachable, timeout, 429, 5xx) stays stored
-  /// and is sent again by a later sign-in or authenticated call, or by
-  /// [replayRevocations] at startup.
-  Future<void> signOut({Duration elapsed = Duration.zero}) {
-    // Include time already spent stopping the VPN or queued behind a
-    // renewal. Durable local writes are never interrupted by this deadline.
+  /// Removes the stored session, then ends it on the server once the VPN
+  /// has [stopped]. The removal waits for nothing else: a window closed
+  /// meanwhile would open the account again. A renewable session is ended
+  /// with its refresh token; a classic one is converted and the resulting
+  /// session ended (see [PendingRevocation.classic]). The revocation is
+  /// stored before the session is removed; one the server has not confirmed
+  /// within [signOutRevocationWait] (unreachable, timeout, 429, 5xx, answered
+  /// by something else than the API) stays stored and is sent again by a later
+  /// sign-in or authenticated call, or by [replayRevocations] at startup.
+  Future<void> signOut({Future<void>? stopped}) {
     _pendingSignOuts++;
     final deadline = Completer<void>();
-    void expireWait() {
-      deadline.complete();
-      _releaseRotationWait?.call();
+    final timer = Timer(signOutRevocationWait, deadline.complete);
+    // The request ID of a renewal under way is already durable: its answer
+    // can no longer restore the session, only tell which one to end.
+    final rotation = _rotation;
+    _releaseRotationWait?.call();
+
+    Future<void> confirm(PendingRevocation revocation) async {
+      await stopped;
+      final renewed = rotation != null && rotation.$1 == revocation.requestId
+          ? await rotation.$2
+          : null;
+      if (deadline.isCompleted) return;
+      if (renewed != null) {
+        await _enqueueRevocation(
+          PendingRevocation.refresh(renewed.refreshToken),
+          instead: revocation,
+        );
+      }
+      _revocationPause = TimedPause(revocationRetryPause, _elapsed);
+      await _sendRevocations();
     }
 
-    Timer? timer;
-    if (elapsed < signOutRevocationWait) {
-      timer = Timer(signOutRevocationWait - elapsed, expireWait);
-    } else {
-      expireWait();
-    }
     return _replace(() async {
+      PendingRevocation? revocation;
       try {
-        final revocation = await _revocationForStoredSession();
-        if (revocation != null) {
-          await _enqueueRevocation(revocation);
-          if (!deadline.isCompleted) {
-            _nextRevocationAttempt = _now().add(revocationRetryPause);
-            await Future.any([_sendRevocations(), deadline.future]);
-          }
-        }
+        revocation = await _revocationForStoredSession();
+        if (revocation != null) await _enqueueRevocation(revocation);
       } catch (_) {
-        // The local session ends now whatever happened on the server.
+        // The local session ends now whatever happens on the server.
       }
-      await _store.clearToken();
+      try {
+        await _store.clearToken();
+      } finally {
+        if (revocation != null) {
+          await Future.any([
+            confirm(revocation).catchError((Object _) {}),
+            deadline.future,
+          ]);
+        }
+      }
     }).whenComplete(() {
-      timer?.cancel();
+      timer.cancel();
       _pendingSignOuts--;
     });
+  }
+
+  /// Ends a session the server opened for a sign-in that did not go through:
+  /// nothing else keeps [token]. Stored before it is sent, like a sign-out
+  /// (see [_revocationForStoredSession] for what the API cannot end).
+  Future<void> abandon(String token) async {
+    if (!isApiToken(token) || _upgradeClosed) return;
+    await _enqueueRevocation(PendingRevocation.classic(token, _requestId()));
+    await replayRevocations(force: true);
   }
 
   /// Sends again the sign-outs the server has not confirmed. At most once
   /// per [revocationRetryPause] unless [force]; never throws.
   Future<void> replayRevocations({bool force = false}) {
-    final next = _nextRevocationAttempt;
-    if (!force && next != null && _now().isBefore(next)) {
+    if (!force && (_revocationPause?.isActive ?? false)) {
       return Future<void>.value();
     }
-    _nextRevocationAttempt = _now().add(revocationRetryPause);
+    _revocationPause = TimedPause(revocationRetryPause, _elapsed);
     return _sendRevocations().catchError((Object _) {});
   }
 
@@ -353,8 +415,14 @@ class SessionRenewal {
     var stored = const <PendingRevocation>[];
     try {
       stored = await _revocations.read();
-    } catch (_) {
-      // Unreadable or unsupported: only this run's entries remain.
+      _revocationsReadable = true;
+    } catch (error) {
+      // Only this run's entries remain. A damaged record, or one Windows can
+      // no longer decrypt, gives way to them; any other may be read later.
+      _revocationsReadable =
+          error is PlatformException &&
+          (error.code == 'storage_corrupt' ||
+              error.code == 'storage_decryption_failed');
     }
     final entries = <PendingRevocation>[];
     for (final entry in [...stored, ..._unstoredRevocations]) {
@@ -369,30 +437,41 @@ class SessionRenewal {
     final kept = entries.length > _maxPendingRevocations
         ? entries.sublist(entries.length - _maxPendingRevocations)
         : entries;
-    try {
-      await _revocations.write(kept);
-      _unstoredRevocations.clear();
-    } catch (_) {
-      // Kept in memory instead: sent again in this run only.
-      _unstoredRevocations
-        ..clear()
-        ..addAll(kept);
+    if (_revocationsReadable) {
+      try {
+        await _revocations.write(kept);
+        _unstoredRevocations.clear();
+        return;
+      } catch (_) {
+        // Kept in memory instead: sent again in this run only.
+      }
     }
+    _unstoredRevocations
+      ..clear()
+      ..addAll(kept);
   }
 
   // Stored before it is first sent: a lost answer is recovered by sending
   // the same request again.
-  Future<void> _enqueueRevocation(PendingRevocation entry) =>
-      _serialRevocations(() async {
-        final entries = await _readRevocations()
-          ..removeWhere((known) => known.token == entry.token)
-          ..add(entry);
-        await _writeRevocations(entries);
-      });
+  Future<void> _enqueueRevocation(
+    PendingRevocation entry, {
+    PendingRevocation? instead,
+  }) => _serialRevocations(() async {
+    final entries = await _readRevocations()
+      ..removeWhere(
+        (known) => known.token == entry.token || known.token == instead?.token,
+      )
+      ..add(entry);
+    await _writeRevocations(entries);
+  });
 
   Future<void> _sendRevocations() {
     final sending = _revocationSends.then((_) async {
-      final entries = await _serialRevocations(_readRevocations);
+      final entries = await _serialRevocations(() async {
+        final entries = await _readRevocations();
+        if (_unstoredRevocations.isNotEmpty) await _writeRevocations(entries);
+        return entries;
+      });
       for (final entry in entries) {
         final next = await _revoke(entry);
         // Other sign-outs can be stored during the network call. Apply
@@ -431,18 +510,17 @@ class SessionRenewal {
           requestId: entry.requestId!,
         )).refreshToken;
       } on ApiException catch (error) {
-        final status = error.observedHttpStatus;
-        if (status == HttpStatus.notFound) {
+        if (!_isRefusal(error)) return entry;
+        if (error.observedHttpStatus == HttpStatus.notFound) {
           // The server has no conversion route: no request of its contract
           // can end the classic token, and its logout route expects a
           // refresh token, never a classic one. Nothing is left to send.
           _upgradeClosed = true;
-          return null;
         }
         // 401: the token no longer opens a session. 409
         // session_upgrade_conflict: it was converted elsewhere and is
         // retired. Other refusals do not change on a new attempt.
-        return _isTemporary(error) ? entry : null;
+        return null;
       } catch (_) {
         return entry;
       }
@@ -454,10 +532,10 @@ class SessionRenewal {
           requestId: entry.requestId!,
         )).refreshToken;
       } on ApiException catch (error) {
+        if (!_isRefusal(error)) return entry;
         // 401: the presented token no longer opens a session, so a rotation
         // it committed would have been answered; nothing is left to end.
         if (error.observedHttpStatus == HttpStatus.unauthorized) return null;
-        if (_isTemporary(error)) return entry;
         // Refused for another reason: the renewal was never committed and
         // the token it presents is still the current one.
       } catch (_) {
@@ -470,15 +548,15 @@ class SessionRenewal {
       return null;
     } on ApiException catch (error) {
       // 401: the session is already ended or unknown.
-      return _isTemporary(error) ? ended : null;
+      return _isRefusal(error) ? null : ended;
     } catch (_) {
       return ended;
     }
   }
 
-  // The request may succeed later: the server or the network failed, or
-  // the server asked to come back.
-  static bool _isTemporary(ApiException error) {
+  /// The request may succeed later: the server or the network failed, or
+  /// the server asked to come back.
+  static bool isTemporary(ApiException error) {
     final status = error.observedHttpStatus;
     if (status == null) return true;
     if (status == HttpStatus.conflict) {
@@ -489,6 +567,21 @@ class SessionRenewal {
         status >= 500;
   }
 
+  /// The API itself refuses for good.
+  static bool _isRefusal(ApiException error) =>
+      !error.isForeign &&
+      !isTemporary(error) &&
+      (error.observedHttpStatus != HttpStatus.unauthorized ||
+          error.isUnauthorized);
+
+  /// The network is back, or the person asks for a connection: a renewal that
+  /// just failed is sent again by its next use, without the usual pause. The
+  /// API may have asked for one: it is respected.
+  void retryNow() {
+    _retriesNow++;
+    if (!_retryAsked) _retry = null;
+  }
+
   /// Stops retrying (the controller is disposed).
   void close() => _generation++;
 
@@ -496,8 +589,9 @@ class SessionRenewal {
     _generation++;
     return _serial(() {
       _refused = null;
-      _retired = null;
-      _retryAt = null;
+      _retired.clear();
+      _fresh = null;
+      _retry = null;
       _failure = null;
       return change();
     });
@@ -547,11 +641,14 @@ class SessionRenewal {
     ) {
       final tokens = session?.tokens;
       var pending = session?.pending;
+      // One found in storage may bring back an access of long ago.
+      final replayed = pending != null;
       if (pending == null) {
         if (tokens != null) {
           final refused = rotation == 0 && tokens.accessToken == expired;
-          if ((!_due(tokens.expiresAt) && !refused) ||
-              tokens.refreshToken == _refused) {
+          final fresh = _fresh?.isActive ?? false;
+          final due = !fresh && _due(tokens.expiresAt);
+          if ((!due && !refused) || tokens.refreshToken == _refused) {
             break;
           }
           pending = PendingSessionRequest(
@@ -589,7 +686,8 @@ class SessionRenewal {
       }
       final (answer, renewed) = await _send(pending, generation);
       if (answer == _Answer.renewed) {
-        _retired = session!.accessToken;
+        _retire(session!.accessToken);
+        _fresh = replayed ? null : TimedPause(renewalMargin, _elapsed);
         session = RenewableSession(tokens: renewed);
         // One replacement stores the pair and drops the answered request.
         await _store.saveRenewableSession(session);
@@ -606,7 +704,8 @@ class SessionRenewal {
           _refused = pending.token;
           break;
         } else {
-          _upgradeClosed = true;
+          // Only this session was converted elsewhere, not the next one.
+          _refused = pending.token;
           await _store.clearRenewableSession();
           session = null;
         }
@@ -624,9 +723,8 @@ class SessionRenewal {
     return (token: session?.accessToken ?? classic, failure: failure);
   }
 
-  // Only network waits are interruptible. The rotation's request ID is
-  // already durable. On timeout sign-out retains that pending request for
-  // later replay, and a late answer cannot restore the cleared session.
+  // Only network waits are interruptible, by a sign-out: a late answer cannot
+  // restore the session it removes.
   Future<T?> _waitForRotation<T>(Future<T> operation) async {
     final interrupted = Completer<T?>();
     _releaseRotationWait = () {
@@ -643,22 +741,28 @@ class SessionRenewal {
     PendingSessionRequest pending,
     int generation,
   ) async {
-    if (_retryAt case final retryAt? when _now().isBefore(retryAt)) {
-      return (_Answer.unavailable, null);
-    }
-    final started = _now();
+    if (_retry?.isActive ?? false) return (_Answer.unavailable, null);
+    final started = _elapsed();
+    final retriesNow = _retriesNow;
     for (var attempt = 0; generation == _generation; attempt++) {
       Duration? retryAfter;
+      _retryAsked = false;
       try {
-        final tokens = await _waitForRotation(
-          _api.rotateSession(
-            upgrade: pending.upgrade,
-            token: pending.token,
-            requestId: pending.requestId,
+        final request = _api.rotateSession(
+          upgrade: pending.upgrade,
+          token: pending.token,
+          requestId: pending.requestId,
+        );
+        _rotation = (
+          pending.requestId,
+          request.then<SessionTokens?>(
+            (tokens) => tokens,
+            onError: (Object _) => null,
           ),
         );
+        final tokens = await _waitForRotation(request);
         if (tokens == null) return (_Answer.unavailable, null);
-        _retryAt = null;
+        _retry = null;
         _failure = null;
         return (_Answer.renewed, tokens);
       } on ApiException catch (error) {
@@ -666,7 +770,9 @@ class SessionRenewal {
         if (error.isUnauthorized && status == HttpStatus.unauthorized) {
           return (_Answer.refused, null);
         }
-        if (pending.upgrade && status == HttpStatus.notFound) {
+        if (pending.upgrade &&
+            status == HttpStatus.notFound &&
+            _isRefusal(error)) {
           return (_Answer.upgradeUnknown, null);
         }
         if (pending.upgrade &&
@@ -679,6 +785,7 @@ class SessionRenewal {
         _failure = error;
         if (error.retryAfterSeconds case final seconds?) {
           retryAfter = Duration(seconds: seconds);
+          _retryAsked = !error.isForeign;
         }
       } catch (error) {
         // A lost answer or an unreachable server.
@@ -689,16 +796,23 @@ class SessionRenewal {
           (attempt < _retryDelays.length ? _retryDelays[attempt] : _retryPause);
       // Callers queue behind this operation: past the budget (a slow
       // attempt, a long Retry-After), the request waits for a later use.
-      final spent = _now().difference(started);
+      final spent = _elapsed() - started;
       if (attempt == _retryDelays.length ||
           delay > _longestWait ||
           spent + delay > _retryBudget) {
-        _retryAt = _now().add(delay);
+        _retry = _retryAsked || retriesNow == _retriesNow
+            ? TimedPause(delay, _elapsed)
+            : null;
         break;
       }
       if (generation == _generation) await _waitForRotation(_wait(delay));
     }
     return (_Answer.unavailable, null);
+  }
+
+  void _retire(String token) {
+    _retired.add(token);
+    if (_retired.length > _maxRetiredTokens) _retired.remove(_retired.first);
   }
 
   bool _due(DateTime expiresAt) =>

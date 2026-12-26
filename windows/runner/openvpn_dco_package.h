@@ -27,8 +27,8 @@
 
 namespace fuzevpn::dco {
 
-// Marks the root-enumerated adapters FuzeVPN itself registers, so that the
-// uninstaller never removes an adapter another OpenVPN product created.
+// Marks the root-enumerated adapters FuzeVPN itself registers: the uninstaller
+// removes only these, never an adapter another product created.
 // Custom device property: {6f1c3a52-9d2e-4b7a-8e41-2c5f93a710d4}, pid 2.
 inline constexpr DEVPROPKEY kFuzeVpnOwnerKey{
     {0x6f1c3a52, 0x9d2e, 0x4b7a, {0x8e, 0x41, 0x2c, 0x5f, 0x93, 0xa7, 0x10, 0xd4}}, 2};
@@ -116,6 +116,25 @@ inline UpgradePlan PlanUpgrade(const std::vector<DeviceObservation>& devices,
   return plan;
 }
 
+// The driver version for a new adapter of our own, next to these devices: the
+// bundled one when installing for the hardware id as a whole is safe. Otherwise
+// the newer one that every other adapter is bound to, for the new device alone:
+// Windows loads a single ovpn-dco.sys, which then stays as it is. 0 when no
+// adapter can be added without touching the driver of another product.
+inline std::uint64_t OwnAdapterVersion(const std::vector<DeviceObservation>& devices,
+                                       std::uint64_t bundled) {
+  const auto plan = PlanUpgrade(devices, bundled);
+  if (plan.bulk_safe) return bundled;
+  if (!plan.bundle_usable || plan.unidentified != 0) return 0;
+  std::uint64_t shared = 0;
+  for (const auto& device : devices) {
+    if (!device.version_known) continue;
+    if (shared != 0 && device.version != shared) return 0;
+    shared = device.version;
+  }
+  return shared > bundled && DriverMajor(shared) == DriverMajor(bundled) ? shared : 0;
+}
+
 // Driver-store cleanup. Only a package with a known vulnerability (below
 // kMinimumSafeOpenVpnDriverVersion) and the given major ABI is deleted, and
 // only while another same-ABI package at or above that minimum stays staged:
@@ -139,15 +158,27 @@ inline std::vector<bool> SelectVulnerablePackagesToDelete(
   return remove;
 }
 
-// Uninstall: without another OpenVPN product every ovpn-dco package no device
-// uses is deleted. With one (or when that cannot be determined), the packages
-// it may rely on to create adapters are kept; only the vulnerable same-ABI
-// ones are deleted, under the rule above.
+// Uninstall: the packages FuzeVPN's removed adapters were bound to are deleted.
+// Any other one came from another product, which may create its adapter only
+// while it connects, and so did one newer than ours (OwnAdapterVersion). With another OpenVPN product (or when that cannot be
+// determined), FuzeVPN's own are kept as well: it may rely on them. Of the kept
+// packages, only the vulnerable same-ABI ones go, under the rule above.
 inline std::vector<bool> SelectPackagesToDeleteAtUninstall(
-    const std::vector<std::uint64_t>& packages, bool other_product) {
-  if (!other_product) return std::vector<bool>(packages.size(), true);
-  return SelectVulnerablePackagesToDelete(packages,
-                                          DriverMajor(kMinimumSafeOpenVpnDriverVersion));
+    std::vector<std::uint64_t> packages, const std::vector<bool>& used_by_fuzevpn,
+    bool other_product) {
+  std::vector<bool> remove(packages.size(), false);
+  if (!other_product) {
+    for (size_t index = 0; index < packages.size(); ++index) {
+      if (!used_by_fuzevpn[index] || packages[index] > kBundledOpenVpnDriverVersion) continue;
+      remove[index] = true;
+      packages[index] = 0;  // no longer a safe replacement
+    }
+  }
+  const auto vulnerable = SelectVulnerablePackagesToDelete(
+      packages, DriverMajor(kMinimumSafeOpenVpnDriverVersion));
+  for (size_t index = 0; index < packages.size(); ++index)
+    if (vulnerable[index]) remove[index] = true;
+  return remove;
 }
 
 inline bool IsOtherOpenVpnProductName(std::wstring_view name) {
@@ -155,13 +186,6 @@ inline bool IsOtherOpenVpnProductName(std::wstring_view name) {
   for (auto& c : lower) if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + (L'a' - L'A'));
   return lower.find(L"openvpn") != std::wstring::npos &&
          lower.find(L"fuzevpn") == std::wstring::npos;
-}
-
-// Adapters FuzeVPN marked are always removed at uninstall. Unmarked ones
-// (created by FuzeVPN 1.3.1 or older, or by another product) are removed only
-// when no other OpenVPN product is registered on the machine.
-inline bool ShouldRemoveAtUninstall(bool fuzevpn_owned, bool other_product) {
-  return fuzevpn_owned || !other_product;
 }
 
 // ---- SetupAPI / registry access ----
@@ -174,6 +198,17 @@ inline bool BoundDriverVersion(HDEVINFO devices, SP_DEVINFO_DATA* device, std::u
   const auto status = RegGetValueW(key, nullptr, L"DriverVersion", RRF_RT_REG_SZ, nullptr, text, &bytes);
   RegCloseKey(key);
   return status == ERROR_SUCCESS && ParseOpenVpnDriverVersion(text, version);
+}
+
+// Published name (oemNN.inf) of the package the device is bound to, or empty.
+inline std::wstring BoundPackageName(HDEVINFO devices, SP_DEVINFO_DATA* device) {
+  const HKEY key = SetupDiOpenDevRegKey(devices, device, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
+  if (key == INVALID_HANDLE_VALUE) return {};
+  wchar_t text[MAX_PATH]{};
+  DWORD bytes = sizeof(text);
+  const auto status = RegGetValueW(key, nullptr, L"InfPath", RRF_RT_REG_SZ, nullptr, text, &bytes);
+  RegCloseKey(key);
+  return status == ERROR_SUCCESS ? std::wstring(text) : std::wstring();
 }
 
 inline bool IsFuzeVpnOwned(HDEVINFO devices, SP_DEVINFO_DATA* device) {
@@ -347,7 +382,7 @@ inline DWORD DeleteDriverStorePackage(const std::wstring& published_name) {
   return SetupUninstallOEMInfW(published_name.c_str(), 0, nullptr) ? ERROR_SUCCESS : GetLastError();
 }
 
-// ---- Upgrade of outdated bindings to the bundled package (audit M3) ----
+// ---- Upgrade of outdated bindings to the bundled package ----
 // Used at service start (openvpn_dco_driver.cpp) and usable from an MSI
 // deferred custom action. Callers of UpgradeOutdatedDevices also link
 // newdev.lib.
@@ -409,17 +444,21 @@ inline DWORD StageBundledPackage(const std::wstring& inf, std::wstring* publishe
   return published->empty() ? ERROR_FILE_NOT_FOUND : ERROR_SUCCESS;
 }
 
-// Installs exactly the bundled driver node (matched by its DriverVer) from
-// the staged package on one device. Only devices DeviceNeedsUpgrade selects
-// reach this, so it never downgrades and never crosses a major ABI.
-inline DWORD InstallBundledOnDevice(HDEVINFO devices, SP_DEVINFO_DATA* device,
-                                    const std::wstring& published, std::uint64_t bundled,
+// Installs exactly one driver node (matched by its DriverVer) on one device,
+// from the published package, or from any staged one when `published` is empty.
+// Only devices DeviceNeedsUpgrade selects and a new adapter of our own
+// (OwnAdapterVersion) reach this, so it never downgrades and never crosses a
+// major ABI.
+inline DWORD InstallVersionOnDevice(HDEVINFO devices, SP_DEVINFO_DATA* device,
+                                    const std::wstring& published, std::uint64_t version,
                                     bool* reboot) {
   SP_DEVINSTALL_PARAMS_W params{};
   params.cbSize = sizeof(params);
   if (!SetupDiGetDeviceInstallParamsW(devices, device, &params)) return GetLastError();
-  if (wcscpy_s(params.DriverPath, published.c_str()) != 0) return ERROR_FILENAME_EXCED_RANGE;
-  params.Flags |= DI_ENUMSINGLEINF;
+  if (!published.empty()) {
+    if (wcscpy_s(params.DriverPath, published.c_str()) != 0) return ERROR_FILENAME_EXCED_RANGE;
+    params.Flags |= DI_ENUMSINGLEINF;
+  }
   params.FlagsEx &= ~static_cast<DWORD>(DI_FLAGSEX_ALLOWEXCLUDEDDRVS);
   if (!SetupDiSetDeviceInstallParamsW(devices, device, &params)) return GetLastError();
   if (!SetupDiBuildDriverInfoList(devices, device, SPDIT_COMPATDRIVER)) return GetLastError();
@@ -428,7 +467,7 @@ inline DWORD InstallBundledOnDevice(HDEVINFO devices, SP_DEVINFO_DATA* device,
   bool selected = false;
   for (DWORD index = 0; index < 64; ++index) {
     if (!SetupDiEnumDriverInfoW(devices, device, SPDIT_COMPATDRIVER, index, &driver)) break;
-    if (driver.DriverVersion == bundled) {
+    if (driver.DriverVersion == version) {
       selected = true;
       break;
     }
@@ -454,7 +493,7 @@ inline DWORD UpgradeDevicesIndividually(const std::wstring& inf, std::uint64_t b
   DWORD failure = ERROR_SUCCESS, enumeration = ERROR_SUCCESS;
   const bool complete = ForEachDevice(true, [&](HDEVINFO devices, SP_DEVINFO_DATA* device) {
     if (!DeviceNeedsUpgrade(ObserveDevice(devices, device), bundled)) return;
-    const DWORD status = InstallBundledOnDevice(devices, device, published, bundled, reboot);
+    const DWORD status = InstallVersionOnDevice(devices, device, published, bundled, reboot);
     if (status != ERROR_SUCCESS && failure == ERROR_SUCCESS) failure = status;
   }, &enumeration);
   if (failure == ERROR_SUCCESS && !complete) failure = enumeration;
@@ -596,7 +635,8 @@ inline bool ScanUninstallEntries(REGSAM view, bool* found) {
 }  // namespace detail
 
 // True when another OpenVPN product appears to be installed, or when that
-// cannot be determined (the uninstaller then keeps unmarked adapters).
+// cannot be determined. The name does not reveal every product that uses
+// ovpn-dco: an adapter FuzeVPN did not mark counts as one too.
 inline bool OtherOpenVpnProductRegistered() {
   for (const REGSAM view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY}) {
     if (detail::KeyExists(HKEY_LOCAL_MACHINE, L"SOFTWARE\\OpenVPN", view) ||
@@ -608,11 +648,10 @@ inline bool OtherOpenVpnProductRegistered() {
   return false;
 }
 
-// Uninstall cleanup: removes the ovpn-dco adapters FuzeVPN registered (and
-// unmarked legacy adapters when no other OpenVPN product is installed), then
-// deletes the ovpn-dco driver-store packages no device is bound to any more
-// (see SelectPackagesToDeleteAtUninstall: with another OpenVPN product
-// registered, only vulnerable packages that have a safe replacement go).
+// Uninstall cleanup: removes the ovpn-dco adapters FuzeVPN marked, then deletes
+// the driver-store packages they were bound to once no device uses them (see
+// SelectPackagesToDeleteAtUninstall). An unmarked adapter is kept: it belongs
+// to another product, or to FuzeVPN 1.3.1 or older, which nothing tells apart.
 // Requires an elevated or SYSTEM caller. Returns true when everything it
 // decided to remove was removed; *restart_required reports a pending reboot.
 // On success *error may still name what was deliberately kept:
@@ -623,11 +662,13 @@ inline bool RemoveForUninstall(std::wstring* error, bool* restart_required) {
   const bool other_product = OtherOpenVpnProductRegistered();
   bool success = true, kept_device = false, reboot = false;
   DWORD first_failure = ERROR_SUCCESS, enumeration_failure = ERROR_SUCCESS;
+  std::vector<std::wstring> used;
   const bool enumerated = ForEachDevice(false, [&](HDEVINFO devices, SP_DEVINFO_DATA* device) {
-    if (!ShouldRemoveAtUninstall(IsFuzeVpnOwned(devices, device), other_product)) {
+    if (!IsFuzeVpnOwned(devices, device)) {
       kept_device = true;
       return;
     }
+    auto package = BoundPackageName(devices, device);
     SP_REMOVEDEVICE_PARAMS remove{};
     remove.ClassInstallHeader.cbSize = sizeof(SP_CLASSINSTALL_HEADER);
     remove.ClassInstallHeader.InstallFunction = DIF_REMOVE;
@@ -639,6 +680,7 @@ inline bool RemoveForUninstall(std::wstring* error, bool* restart_required) {
       kept_device = true;
       return;
     }
+    if (!package.empty()) used.push_back(std::move(package));
     SP_DEVINSTALL_PARAMS_W params{};
     params.cbSize = sizeof(params);
     if (SetupDiGetDeviceInstallParamsW(devices, device, &params) &&
@@ -658,9 +700,17 @@ inline bool RemoveForUninstall(std::wstring* error, bool* restart_required) {
     if (error && error->empty()) *error = L"openvpn_dco_driver_store_unreadable";
   }
   std::vector<std::uint64_t> versions;
+  std::vector<bool> used_by_fuzevpn;
   versions.reserve(packages.size());
-  for (const auto& package : packages) versions.push_back(package.version);
-  const auto selected = SelectPackagesToDeleteAtUninstall(versions, other_product);
+  used_by_fuzevpn.reserve(packages.size());
+  for (const auto& package : packages) {
+    versions.push_back(package.version);
+    bool found = false;
+    for (const auto& name : used) found |= _wcsicmp(name.c_str(), package.published_name.c_str()) == 0;
+    used_by_fuzevpn.push_back(found);
+  }
+  const auto selected = SelectPackagesToDeleteAtUninstall(std::move(versions), used_by_fuzevpn,
+                                                          other_product || kept_device);
   bool kept_package = false;
   for (size_t index = 0; index < packages.size(); ++index) {
     if (!selected[index]) {
@@ -677,7 +727,7 @@ inline bool RemoveForUninstall(std::wstring* error, bool* restart_required) {
   if (restart_required) *restart_required = reboot;
   if (!success && error && error->empty())
     *error = L"openvpn_dco_removal_failed (win32=" + std::to_wstring(first_failure) + L")";
-  if (success && error && (kept_package || kept_device) && other_product)
+  if (success && error && (kept_package || kept_device))
     *error = L"openvpn_dco_kept_for_other_product";
   return success;
 }

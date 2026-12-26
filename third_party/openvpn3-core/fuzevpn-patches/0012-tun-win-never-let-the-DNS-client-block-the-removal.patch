@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: never let the DNS client block the removal
+
+The removal ends by notifying the DNS client service and flushing its cache.
+When that service was stopped, both failed on every attempt and the removal
+stayed incomplete. Record the failure, try once more when the session ends,
+and complete the removal. A connection still needs both.
+
+diff --git a/openvpn/tun/win/client/tunsetup.hpp b/openvpn/tun/win/client/tunsetup.hpp
+index f8f6270..b03dc1b 100644
+--- a/openvpn/tun/win/client/tunsetup.hpp
++++ b/openvpn/tun/win/client/tunsetup.hpp
+@@ -274,7 +274,9 @@ class Setup : public SetupBase
+                     Win::command_control->tunnel_closing();
+                 auto failed = remove_cmds->execute_failures(os);
+                 remove_cmds->enable_destroy(false);
+-                if (!failed.empty() && Win::command_control) {
++                const bool dns_stale = Win::command_control &&
++                    std::exchange(Win::command_control->dns_refresh_failed, false);
++                if ((!failed.empty() || dns_stale) && Win::command_control) {
+                     ActionList::Ptr pending(new ActionList());
+                     for (const auto& action : failed) pending->add(action);
+                     Win::command_control->cleanup_actions.emplace_back([pending]() mutable {
+@@ -284,8 +286,8 @@ class Setup : public SetupBase
+                         // A prior successful notification predates any DNS
+                         // action that only succeeded during this retry.
+                         if (pending->empty()) {
+-                            DNS::ActionApply().execute(ignored);
+-                            WinCmd("ipconfig /flushdns").execute(ignored);
++                            ActionRefreshRemovedDns(new DNS::ActionApply()).execute(ignored);
++                            ActionRefreshRemovedDns(new WinCmd("ipconfig /flushdns")).execute(ignored);
+                         }
+                         return pending->empty();
+                     });
+@@ -347,6 +349,41 @@ class Setup : public SetupBase
+     }
+ 
+   private:
++    // Tells the DNS client that a removal took DNS settings away. Without this
++    // service, stopped or failing, there is nothing left to undo: the failure
++    // is recorded, and tried again when the session ends, but it never makes
++    // the removal incomplete, which would keep the network blocked.
++    class ActionRefreshRemovedDns : public Action
++    {
++      public:
++        ActionRefreshRemovedDns(Action *refresh)
++            : refresh_(refresh)
++        {
++        }
++
++        void execute(std::ostream &os) override
++        {
++            try
++            {
++                refresh_->execute(os);
++            }
++            catch (const std::exception &e)
++            {
++                os << "NOTE: " << to_string() << " failed: " << e.what() << "\n";
++                if (Win::command_control)
++                    Win::command_control->dns_refresh_failed = true;
++            }
++        }
++
++        std::string to_string() const override
++        {
++            return refresh_->to_string();
++        }
++
++      private:
++        const Action::Ptr refresh_;
++    };
++
+ #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+     static Win::NetworkPostcondition pushed_configuration(const TunBuilderCapture& pull)
+     {
+@@ -992,11 +1029,11 @@ class Setup : public SetupBase
+ 
+                 // Apply changes to DNS settings
+                 create.add(new DNS::ActionApply());
+-                destroy.add(new DNS::ActionApply());
++                destroy.add(new ActionRefreshRemovedDns(new DNS::ActionApply()));
+ 
+                 // flush DNS cache
+                 create.add(new WinCmd("ipconfig /flushdns"));
+-                destroy.add(new WinCmd("ipconfig /flushdns"));
++                destroy.add(new ActionRefreshRemovedDns(new WinCmd("ipconfig /flushdns")));
+ 
+                 // Use WFP for DNS leak protection unless local traffic is blocked already.
+                 // Block DNS on all interfaces except the TAP adapter.
+@@ -1077,7 +1114,7 @@ class Setup : public SetupBase
+ 
+                         // Apply changes to DNS settings
+                         create.add(new DNS::ActionApply());
+-                        destroy.add(new DNS::ActionApply());
++                        destroy.add(new ActionRefreshRemovedDns(new DNS::ActionApply()));
+                     }
+                 }
+ 
+@@ -1104,7 +1141,7 @@ class Setup : public SetupBase
+ 
+                 // flush DNS cache
+                 create.add(new WinCmd("ipconfig /flushdns"));
+-                destroy.add(new WinCmd("ipconfig /flushdns"));
++                destroy.add(new ActionRefreshRemovedDns(new WinCmd("ipconfig /flushdns")));
+             }
+         }
+ 
+diff --git a/openvpn/win/command_context.hpp b/openvpn/win/command_context.hpp
+index 65aa8ec..7c7beb8 100644
+--- a/openvpn/win/command_context.hpp
++++ b/openvpn/win/command_context.hpp
+@@ -91,6 +91,8 @@ struct CommandControl {
+     std::function<void()> tunnel_closing;
+     // Populated only on the worker, then retried after that worker is joined.
+     std::vector<std::function<bool()>> cleanup_actions;
++    // The DNS client was not told about removed settings. Worker only.
++    bool dns_refresh_failed = false;
+ };
+ inline thread_local CommandControl* command_control = nullptr;
+ inline thread_local std::uint64_t cleanup_deadline = 0;

@@ -41,6 +41,7 @@
 #include <cstdint> // for std::uint32_t
 #include <memory>
 #include <new>
+#include <optional>
 
 #include <tap-windows.h>
 
@@ -63,6 +64,7 @@
 #include <openvpn/win/cmd.hpp>
 #include <openvpn/win/winerr.hpp>
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+#include <algorithm>
 #include <openvpn/win/fuze_network_journal.hpp>
 #endif
 
@@ -404,6 +406,9 @@ struct DeviceInstanceIdInterfacePair
 {
     std::string net_cfg_instance_id;
     std::string device_interface;
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+    bool fuzevpn_owned = false;
+#endif
 };
 
 class DevInfoSetHelper
@@ -435,6 +440,17 @@ class DevInfoSetHelper
   private:
     HDEVINFO handle;
 };
+
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+inline bool fuzevpn_owned_adapter(HDEVINFO devices, SP_DEVINFO_DATA &device)
+{
+    DEVPROPTYPE type = DEVPROP_TYPE_EMPTY;
+    DEVPROP_BOOLEAN value = DEVPROP_FALSE;
+    return SetupDiGetDevicePropertyW(devices, &device, &Win::kFuzeVpnOwnerKey, &type, reinterpret_cast<PBYTE>(&value),
+                                     sizeof(value), nullptr, 0)
+           && type == DEVPROP_TYPE_BOOLEAN && value == DEVPROP_TRUE;
+}
+#endif
 
 struct DeviceInstanceIdInterfaceList : public std::vector<DeviceInstanceIdInterfacePair>
 {
@@ -513,6 +529,9 @@ struct DeviceInstanceIdInterfaceList : public std::vector<DeviceInstanceIdInterf
                 DeviceInstanceIdInterfacePair pair;
                 pair.net_cfg_instance_id = str_net_cfg_instance_id;
                 pair.device_interface = std::string(dev_if);
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+                pair.fuzevpn_owned = fuzevpn_owned_adapter(device_info_set, dev_info_data);
+#endif
                 push_back(pair);
 
                 dev_if += strlen(dev_if) + 1;
@@ -539,8 +558,20 @@ inline HANDLE tap_open(const Type tun_type,
     if (tun_type != TapWindows6)
         inst_id_interface_list.reset(new DeviceInstanceIdInterfaceList());
 
+    TapNameGuidPairList ordered(guids);
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+    // Our own adapter comes first: another VPN product cannot connect while we
+    // hold the only one it has.
+    if (tun_type == OvpnDco)
+        std::stable_partition(ordered.begin(), ordered.end(), [&](const TapNameGuidPair &tap)
+                              { return std::any_of(inst_id_interface_list->begin(),
+                                                   inst_id_interface_list->end(),
+                                                   [&](const DeviceInstanceIdInterfacePair &pair)
+                                                   { return pair.fuzevpn_owned && pair.net_cfg_instance_id == tap.guid; }); });
+#endif
+
     // iterate over list of TAP adapters on system
-    for (TapNameGuidPairList::const_iterator i = guids.begin(); i != guids.end(); i++)
+    for (TapNameGuidPairList::const_iterator i = ordered.begin(); i != ordered.end(); i++)
     {
         const TapNameGuidPair &tap = *i;
 
@@ -1011,7 +1042,7 @@ class BestGateway
             OPENVPN_THROW(tun_win_util, "Failed to get routing table");
         }
 
-        std::map<NET_IFINDEX, ULONG> metric_per_iface;
+        std::map<NET_IFINDEX, std::optional<ULONG>> metric_per_iface;
         ULONG gw_metric = 0;
 
         const MIB_IPFORWARD_ROW2 *gw = nullptr;
@@ -1022,9 +1053,14 @@ class BestGateway
             IP::Addr dst = IP::Addr::from_sockaddr((const sockaddr *)&row->DestinationPrefix.Prefix);
             bool default_gw = dst.all_zeros() && row->DestinationPrefix.PrefixLength == 0;
 
-            ULONG metric = row->Metric + get_iface_metric(metric_per_iface, row->InterfaceIndex, af);
+            if (!default_gw)
+                continue;
+            const auto iface_metric = get_iface_metric(metric_per_iface, row->InterfaceIndex, af);
+            if (!iface_metric)
+                continue;
+            const ULONG metric = row->Metric + *iface_metric;
 
-            if (default_gw && (!gw || metric < gw_metric))
+            if (!gw || metric < gw_metric)
             {
                 gw = row;
                 gw_metric = metric;
@@ -1117,7 +1153,7 @@ class BestGateway
 
         // find the best route excluding VPN interface
         const MIB_IPFORWARD_ROW2 *gw = nullptr;
-        std::map<NET_IFINDEX, ULONG> metric_per_iface;
+        std::map<NET_IFINDEX, std::optional<ULONG>> metric_per_iface;
         ULONG gw_metric = 0;
         for (size_t i = 0; i < rt2->NumEntries; ++i)
         {
@@ -1137,16 +1173,13 @@ class BestGateway
                     continue;
                 }
 
-                if (!gw)
-                {
-                    gw = row;
+                const auto iface_metric = get_iface_metric(metric_per_iface, row->InterfaceIndex, af);
+                if (!iface_metric)
                     continue;
-                }
-
-                ULONG metric = row->Metric + get_iface_metric(metric_per_iface, row->InterfaceIndex, af);
+                const ULONG metric = row->Metric + *iface_metric;
 
                 // use new gateway if it has longer prefix OR the same prefix but lower metric
-                if ((row->DestinationPrefix.PrefixLength > gw->DestinationPrefix.PrefixLength) || ((row->DestinationPrefix.PrefixLength == gw->DestinationPrefix.PrefixLength) && (metric < gw_metric)))
+                if (!gw || (row->DestinationPrefix.PrefixLength > gw->DestinationPrefix.PrefixLength) || ((row->DestinationPrefix.PrefixLength == gw->DestinationPrefix.PrefixLength) && (metric < gw_metric)))
                 {
                     gw = row;
                     gw_metric = metric;
@@ -1195,15 +1228,19 @@ class BestGateway
                     << " for destination " << dest);
     }
 
-    static ULONG get_iface_metric(std::map<NET_IFINDEX, ULONG> &metric_per_iface, NET_IFINDEX iface, ADDRESS_FAMILY af)
+    // The metric of an interface, or nothing if it cannot carry traffic: the
+    // routing table keeps the gateways of unplugged adapters.
+    static std::optional<ULONG> get_iface_metric(std::map<NET_IFINDEX, std::optional<ULONG>> &metric_per_iface, NET_IFINDEX iface, ADDRESS_FAMILY af)
     {
         if (!metric_per_iface.contains(iface))
         {
             MIB_IPINTERFACE_ROW ir{};
             ir.InterfaceIndex = iface;
             ir.Family = af;
-            ::GetIpInterfaceEntry(&ir);
-            metric_per_iface[iface] = ir.Metric;
+            if (::GetIpInterfaceEntry(&ir) == NO_ERROR && ir.Connected)
+                metric_per_iface[iface] = ir.Metric;
+            else
+                metric_per_iface[iface] = std::nullopt;
         }
         return metric_per_iface[iface];
     }

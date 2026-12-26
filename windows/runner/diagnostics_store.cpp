@@ -128,11 +128,16 @@ bool PrivateDescriptor(PSECURITY_DESCRIPTOR descriptor, PSID user) {
   }
   return true;
 }
-bool ExactPath(HANDLE file, const std::filesystem::path& expected) {
+std::wstring FinalPath(HANDLE file) {
   std::wstring actual(32768, L'\0');
   DWORD size = GetFinalPathNameByHandleW(file, actual.data(), static_cast<DWORD>(actual.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-  if (!size || size >= actual.size()) return false;
+  if (!size || size >= actual.size()) return {};
   actual.resize(size); if (actual.rfind(L"\\\\?\\", 0) == 0) actual.erase(0, 4);
+  return actual;
+}
+bool ExactPath(HANDLE file, const std::filesystem::path& expected) {
+  auto actual = FinalPath(file);
+  if (actual.empty()) return false;
   auto name = expected.wstring();
   while (name.size() > 2 && name.back() == L'\\') name.pop_back();
   while (actual.size() > 2 && actual.back() == L'\\') actual.pop_back();
@@ -287,9 +292,18 @@ bool Purge(State* state, int64_t now) {
   bool changed = false;
   const bool rollback = !Date(now) || now + kClockToleranceMs < state->last_seen;
   if (rollback) {
-    changed = !state->reports.empty() || state->automatic_consent;
+    changed = Date(now) || !state->reports.empty() || state->automatic_consent;
     for (auto& report : state->reports) ClearBytes(&report.body);
     state->reports.clear(); state->automatic_consent = false;
+    if (Date(now)) {
+      // Kept as observed, a clock that ran ahead would refuse every report and
+      // withdraw every new consent until the real time catches up. The delay
+      // left by the server and the hourly budget still apply from now on.
+      if (state->retry_after_until)
+        state->retry_after_until = now + (std::max)(int64_t{0}, state->retry_after_until - state->last_seen);
+      for (auto& attempt : state->rate_attempts) attempt.at = (std::min)(attempt.at, now);
+      state->last_seen = now;
+    }
   } else {
     auto& reports = state->reports;
     for (auto& report : reports) if (now >= report.expires_at) { ClearBytes(&report.body); changed = true; }
@@ -300,11 +314,13 @@ bool Purge(State* state, int64_t now) {
   rates.erase(std::remove_if(rates.begin(), rates.end(), [now](const RateAttempt& r) { return r.at <= now - kHourMs; }), rates.end());
   changed |= previous != rates.size();
   if (Date(now) && now > state->last_seen) {
+    // Maintenance reloads the encrypted state every minute. Persist this
+    // observation even when nothing expired, otherwise a later clock rollback
+    // would be compared with an older write only. Once an hour is enough, and
+    // only while something stored depends on the clock.
+    changed |= now - state->last_seen >= kHourMs && (state->automatic_consent ||
+        !state->reports.empty() || !rates.empty() || state->retry_after_until);
     state->last_seen = now;
-    // Maintenance reloads the encrypted state on each pass. Persist this
-    // observation even when no payload or retry metadata expired, otherwise
-    // a later clock rollback would be compared with an older write only.
-    changed = true;
   }
   return changed;
 }
@@ -349,7 +365,9 @@ std::string MarkAttempt(State* state, const std::string& id, bool automatic, int
   Purge(state, now);
   if (state->retry_after_until > now) return "diagnostic_rate_limited";
   for (auto& report : state->reports) if (report.id == id) {
-    if (report.paused_for_auth || !report.terminal_code.empty() || report.next_attempt_at > now) return "diagnostic_not_ready";
+    // The report's own backoff paces automatic sends only. The account's
+    // Retry-After and hourly budget also bind an explicit request.
+    if (report.paused_for_auth || !report.terminal_code.empty() || (automatic && report.next_attempt_at > now)) return "diagnostic_not_ready";
     if (automatic && ((!report.manual && !state->automatic_consent) || report.automatic_attempts >= 5)) return "diagnostic_consent_required";
     const auto automatic_count = std::count_if(state->rate_attempts.begin(), state->rate_attempts.end(), [](const RateAttempt& a) { return a.automatic; });
     if (state->rate_attempts.size() >= 20 || (automatic && automatic_count >= 10) || report.attempts >= 100) return "diagnostic_rate_limited";
@@ -409,13 +427,32 @@ bool Decode(const std::vector<uint8_t>& bytes, State* output) {
 FileStore::FileStore() {
   PWSTR path = nullptr;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path))) {
-    directory_ = std::filesystem::path(path) / L"FuzeVPN" / L"DiagnosticsPending"; CoTaskMemFree(path);
+    local_app_data_ = path; CoTaskMemFree(path);
   }
 }
 FileStore::FileStore(std::filesystem::path directory) : directory_(std::move(directory)) {}
+FileStore FileStore::InProfile(std::filesystem::path local_app_data) {
+  FileStore store{std::filesystem::path()};
+  store.local_app_data_ = std::move(local_app_data);
+  return store;
+}
+// A profile moved to another disk leaves a junction behind. Only the folder that
+// Windows names is resolved: Directory then refuses any link on the real path,
+// which must be on a local fixed disk too.
+bool FileStore::Locate() {
+  if (local_app_data_.empty()) return true;
+  if (!fuzevpn_installation::IsLocalFixedVolume(local_app_data_)) { SetLastError(ERROR_ACCESS_DENIED); return false; }
+  Handle folder; folder.value = CreateFileW(local_app_data_.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (folder.value == INVALID_HANDLE_VALUE) return false;
+  const std::filesystem::path real = FinalPath(folder.value);
+  if (real.empty()) return false;
+  directory_ = real / L"FuzeVPN" / L"DiagnosticsPending"; local_app_data_.clear();
+  return true;
+}
 std::string FileStore::Load(State* state) {
   Wipe(state); Directory directory;
-  if (!directory.Open(directory_, false)) {
+  if (!Locate() || !directory.Open(directory_, false)) {
     const DWORD error = GetLastError();
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? "" : OsError(error);
   }
@@ -450,7 +487,7 @@ std::string FileStore::Save(const State& state, const std::function<bool()>& cur
   struct CipherRelease { DATA_BLOB* data; ~CipherRelease() { LocalFree(data->pbData); } } release{&cipher};
   if (cipher.cbData > kMaximumCipherBytes) return "diagnostic_queue_full";
   Directory directory;
-  if (!directory.Open(directory_, true)) return OsError(GetLastError());
+  if (!Locate() || !directory.Open(directory_, true)) return OsError(GetLastError());
   PurgeTemporaries(directory_, directory.user.data());
   const auto random = RandomName(); if (random.empty()) return "storage_io_error";
   const auto temporary = directory_ / (L"pending-" + std::wstring(random.begin(), random.end()) + L".tmp");
@@ -474,7 +511,7 @@ std::string FileStore::Save(const State& state, const std::function<bool()>& cur
 }
 std::string FileStore::Erase() {
   Directory directory;
-  if (!directory.Open(directory_, false)) {
+  if (!Locate() || !directory.Open(directory_, false)) {
     const DWORD error = GetLastError(); return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? "" : OsError(error);
   }
   const auto path = directory_ / kStateFile; Handle file;
@@ -501,11 +538,6 @@ std::string FileStore::PurgeExpired(int64_t now) {
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 #include "runtime_namespace.h"
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
-#include <deque>
-#include <mutex>
 #include <thread>
 
 namespace {
@@ -555,7 +587,6 @@ EncodableValue StateValue(const State& state) {
 std::string ChannelError(const std::string& error) {
   if (error.rfind("storage_", 0) == 0) return "diagnostics_storage_failed";
   if (error == "operation_cancelled") return "diagnostics_stale_session";
-  if (error.rfind("diagnostic_", 0) == 0) return "diagnostics_" + error.substr(11);
   return error;
 }
 // Serializes independent GUI instances belonging to the same Windows account,
@@ -608,13 +639,11 @@ struct DiagnosticsStoreChannel::Impl {
   };
   HWND window;
   std::unique_ptr<flutter::MethodChannel<EncodableValue>> channel;
-  std::atomic<bool> stopping{false};
   fuzevpn_diagnostics::SessionFence session;
   std::atomic<unsigned> pending{0};
   std::string account;  // Platform thread only; jobs capture their account.
+  fuzevpn_diagnostics::JobQueue<Job> jobs;
   std::mutex mutex;
-  std::condition_variable ready;
-  std::deque<Job> jobs;
   std::deque<Completion> completions;
   fuzevpn_diagnostics::FileStore store;
   std::thread worker;
@@ -626,13 +655,12 @@ struct DiagnosticsStoreChannel::Impl {
     PurgeExpired();
   }
   ~Impl() {
-    channel->SetMethodCallHandler(nullptr); stopping = true; session.Invalidate();
-    ready.notify_all();
+    channel->SetMethodCallHandler(nullptr); session.Invalidate(); jobs.Stop();
     if (worker.joinable()) worker.join();
     for (auto& completion : completions) if (completion.result) completion.result->Error("diagnostics_stale_session");
   }
   bool Current(const Job& job) const {
-    return !stopping && session.Matches(job.generation, job.revision);
+    return !jobs.stopping() && session.Matches(job.generation, job.revision);
   }
   void Submit(const flutter::MethodCall<EncodableValue>& call,
               std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
@@ -642,7 +670,7 @@ struct DiagnosticsStoreChannel::Impl {
       result->Error("invalid_argument"); return;
     }
     const bool bind = job.method == "bindSession", clear = job.method == "clear";
-    if (stopping || (bind ? job.generation <= session.generation() : job.generation != session.generation())) {
+    if (jobs.stopping() || (bind ? job.generation <= session.generation() : job.generation != session.generation())) {
       result->Error("diagnostics_stale_session"); return;
     }
     if (pending >= 4 && !bind && !clear) { result->Error("diagnostics_busy"); return; }
@@ -696,14 +724,12 @@ struct DiagnosticsStoreChannel::Impl {
       } else if (job.method != "readState") { result->NotImplemented(); return; }
     }
     job.result = std::move(result); ++pending;
-    { std::lock_guard<std::mutex> lock(mutex); jobs.push_back(std::move(job)); }
-    ready.notify_one();
+    jobs.Push(std::move(job));
   }
   void PurgeExpired() {
-    if (stopping) return;
+    if (jobs.stopping()) return;
     Job job; job.method = "purge";
-    { std::lock_guard<std::mutex> lock(mutex); if (jobs.size() >= 8) return; jobs.push_back(std::move(job)); }
-    ready.notify_one();
+    jobs.Push(std::move(job), 8);
   }
   std::string Execute(Job& job, EncodableValue* value) {
     using namespace fuzevpn_diagnostics;
@@ -765,16 +791,9 @@ struct DiagnosticsStoreChannel::Impl {
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     for (;;) {
       Job job;
-      {
-        std::unique_lock<std::mutex> lock(mutex);
-        if (!ready.wait_for(lock, std::chrono::minutes(1), [&] { return stopping || !jobs.empty(); })) {
-          job.method = "purge";
-        } else {
-          if (jobs.empty() && stopping) break;
-          if (jobs.empty()) continue;
-          job = std::move(jobs.front()); jobs.pop_front();
-        }
-      }
+      const auto next = jobs.Take(&job, std::chrono::minutes(1));
+      if (next == decltype(jobs)::Next::stopped) break;
+      if (next == decltype(jobs)::Next::idle) job.method = "purge";
       Completion completion; completion.generation = job.generation; completion.revision = job.revision;
       completion.cancellation = job.method == "clear" || (job.method == "bindSession" && job.flag);
       try { completion.error = Execute(job, &completion.value); }

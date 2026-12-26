@@ -117,11 +117,14 @@ struct Key {
 template <typename Api = Win32Api>
 class Store final {
  public:
+  static bool ReadPublished(Record* record, DWORD* error) {
+    Key<Api> software, application, endpoint;
+    return OpenKeys(false, &software, &application, &endpoint, error) &&
+        ReadRecord(endpoint.value, record, error);
+  }
   static bool Read(DWORD expected_process, Record* record, DWORD* error) {
     if (expected_process == 0) return Fail(ERROR_FILE_NOT_FOUND, error);
-    Key<Api> software, application, endpoint;
-    if (!OpenKeys(false, &software, &application, &endpoint, error) ||
-        !ReadRecord(endpoint.value, record, error)) return false;
+    if (!ReadPublished(record, error)) return false;
     // A crash leaves a stale record. It is never an instruction to connect to
     // an old name while the current SCM process is absent or has changed.
     if (record->process_id != expected_process) return Fail(ERROR_FILE_NOT_FOUND, error);
@@ -278,7 +281,7 @@ class PublishedPipe final {
   }
   // `arm(pipe, name)` runs once each instance exists and before the name is
   // published: the server arms its listen there, so no client can reach an
-  // instance nobody listens on (audit M5). `disarm(pipe)` runs before each
+  // instance nobody listens on. `disarm(pipe)` runs before each
   // pipe is closed on a later failure, so a pending listen is drained first.
   // `instances` (1 to kMaximumInstances) instances share one random name: the
   // first creates it exclusively, the others join it with the same security
@@ -365,6 +368,21 @@ inline bool ReadServicePipeName(DWORD expected_process, std::wstring* name) {
   DWORD error = ERROR_SUCCESS;
   const bool read = endpoint_detail::Store<>::Read(expected_process, &record, &error);
   if (read) *name = endpoint_detail::PipeName(record);
+  SetLastError(read ? ERROR_SUCCESS : error);
+  return read;
+}
+
+// The last published pipe, whichever engine owns it. Only SYSTEM and
+// administrators can write the record, but a crash leaves it behind: the
+// caller checks that the pipe still exists.
+inline bool ReadPublishedServicePipe(DWORD* process, std::wstring* name) {
+  endpoint_detail::Record record;
+  DWORD error = ERROR_SUCCESS;
+  const bool read = endpoint_detail::Store<>::ReadPublished(&record, &error);
+  if (read) {
+    *process = record.process_id;
+    *name = endpoint_detail::PipeName(record);
+  }
   SetLastError(read ? ERROR_SUCCESS : error);
   return read;
 }

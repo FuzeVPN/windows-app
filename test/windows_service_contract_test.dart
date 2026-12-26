@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -56,7 +57,7 @@ void main() {
       contains('instance_decision != FuzeVpnSingleInstanceDecision::primary'),
     );
     expect(main, contains('FuzeVpnStartedMinimized(command_line_arguments)'));
-    expect(main, contains('ReuseExistingInstance(minimized)'));
+    expect(main, contains('ReuseExistingInstance(minimized, &instance_mutex)'));
     expect(main, contains('FuzeVpnTryReuseExistingWindow('));
     expect(singleInstance, contains('minimized || post_activation(window)'));
     expect(main, contains('FindWindowExW'));
@@ -90,6 +91,37 @@ void main() {
       expect(cmake, contains('FLUTTER_VERSION='));
     },
   );
+
+  test('AUDIT8516-379 a service the application creates is named and '
+      'described in the language of Windows', () {
+    final broker = source('windows/runner/privileged_broker.cpp');
+    final creation = broker.substring(
+      broker.indexOf('int InstallVpnService()'),
+      broker.indexOf('int UninstallVpnService()'),
+    );
+    final native = source('windows/runner/generated_native_catalogs.h');
+
+    expect(broker, isNot(contains('Gère les tunnels')));
+    expect(broker, isNot(contains('service VPN"')));
+    expect(creation, contains('NativeSystemCatalog('));
+    expect(creation, contains('.service_display_name'));
+    expect(creation, contains('.service_description'));
+    // The reviewed sentences of the installer, not a second translation.
+    for (final code in ['en', 'es', 'fr']) {
+      final installer =
+          jsonDecode(source('installer/l10n/catalogs/$code.json')) as Map;
+      final line = native
+          .split('\n')
+          .firstWhere((line) => line.startsWith('  {L"$code"'));
+      final description = (installer['msi.ServiceDescription'] as String)
+          .replaceAllMapped(
+            RegExp(r'[^\x00-\x7f]'),
+            (match) =>
+                '\\u${match[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
+          );
+      expect(line, contains('L"$description"'));
+    }
+  });
 
   test('service installation requires a valid Authenticode signature', () {
     final broker = source('windows/runner/privileged_broker.cpp');
@@ -254,7 +286,7 @@ void main() {
 
       expect(broker, contains('SERVICE_CONFIG_FAILURE_ACTIONS'));
       final recoveryPaths = RegExp(
-        r'if \(!RestoreNetworkProtection\(&recovered_user\)',
+        r'const bool recovered = RestoreNetworkProtection\(&recovered_user, &recovered_session_user\)',
       ).allMatches(broker);
       expect(recoveryPaths, hasLength(2));
       for (final recovery in recoveryPaths) {
@@ -262,7 +294,11 @@ void main() {
           'runtime_ownership.AuthorizeMutation(recovered_user, true)',
           recovery.start,
         );
-        final cleanup = broker.indexOf('!StopBrokerTunnels()', recovery.start);
+        // The cleanup is skipped, as before, when the recovery failed.
+        final cleanup = broker.indexOf(
+          'if (!recovered || !StopBrokerTunnels())',
+          recovery.start,
+        );
         final status = broker.indexOf('PublishTunnelStatus', cleanup);
         expect(ownership, greaterThan(recovery.start));
         expect(cleanup, greaterThan(ownership));
@@ -308,8 +344,8 @@ void main() {
     final server = source('windows/runner/broker_pipe_server.h');
     final endpoint = source('windows/runner/service_pipe_endpoint.h');
 
-    expect(server, contains('kServiceRequestPipeInstances = 4'));
-    expect(server, contains('kMaxConnectionsPerAccount = 2'));
+    expect(server, contains('kServiceRequestPipeInstances = 6'));
+    expect(server, contains('kMaxConnectionsPerAccount = 4'));
     expect(endpoint, contains('first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0'));
     final serviceLoop = broker.substring(
       broker.indexOf('int RunVpnServiceLoop()'),
@@ -499,7 +535,9 @@ void main() {
     );
     expect(
       tunnel,
-      contains('SolicitTunnelTraffic(configuration, interface_luid)'),
+      contains(
+        'SolicitTunnelTraffic(configuration.dns, configuration.addresses, interface_luid)',
+      ),
     );
     expect(tunnel, contains('tick + fuzevpn::kWireGuardHandshakeWaitMs'));
     expect(tunnel, contains('tick + fuzevpn::kWireGuardInitialTrafficWaitMs'));
@@ -510,7 +548,7 @@ void main() {
       'snapshot.stage = Stage::adapter_open;',
     );
     final adapterLookup = tunnel.indexOf(
-      'TunnelRuntime::AdapterLuid(&interface_luid, attempt_deadline)',
+      'TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)',
     );
     expect(adapterStage, isNot(-1));
     expect(adapterLookup, greaterThan(adapterStage));

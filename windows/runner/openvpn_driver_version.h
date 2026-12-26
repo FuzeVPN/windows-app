@@ -29,6 +29,9 @@ inline bool ParseOpenVpnDriverVersion(std::wstring_view text, std::uint64_t* ver
 // Such a bound driver is never reused, even if a stale bundled INF were older.
 inline constexpr std::uint64_t kMinimumSafeOpenVpnDriverVersion =
     (std::uint64_t{2} << 48) | (std::uint64_t{8} << 32) | (std::uint64_t{14} << 16);
+// The version of the package FuzeVPN ships (tools/dependency-pins.json).
+inline constexpr std::uint64_t kBundledOpenVpnDriverVersion =
+    (std::uint64_t{2} << 48) | (std::uint64_t{8} << 32) | (std::uint64_t{15} << 16);
 inline bool OpenVpnDriverVersionCompatible(std::uint64_t installed, std::uint64_t bundled) {
   // Newer versions are never downgraded. A changed major ABI must be reviewed.
   return bundled && installed >= bundled && installed >= kMinimumSafeOpenVpnDriverVersion &&

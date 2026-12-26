@@ -147,11 +147,16 @@ executable sections and asset hashes, then records the final signed bytes.
 The portable package keeps its own receipt beside the folder used to build the ZIP.
 
 Capture the unsigned inventory before packaging. The final verifier uses it
-to prove that AOT and data assets have not been substituted during signing:
+to prove that AOT and data assets have not been substituted during signing.
+The loop also builds the test program that the verifier runs on the signed x64
+portable package:
 
 ```powershell
+Import-Module .\tools\BuildSupport.psm1 -Force
 foreach ($arch in @('x64', 'arm64')) {
   .\tools\build-windows-multiarch.ps1 -Architecture $arch -Offline
+  $cmake = (Get-FuzeVisualStudioTools -Architecture $arch).CMake
+  Invoke-FuzeChecked $cmake @('--build', "build/windows/$arch", '--config', 'Release', '--target', 'fuzevpn_portable_production_test')
   $release = Join-Path $projectRoot "build/windows/$arch/runner/Release"
   $baseline = Join-Path $projectRoot "build/release-$version/signing/unsigned-baseline-$arch"
   if (Test-Path -LiteralPath $baseline) { throw 'Use a new baseline directory.' }
@@ -239,6 +244,16 @@ the bytes extracted from each EXE, MSI and ZIP. It reads installer data without
 executing installation or custom actions. ARM64 execution on real hardware
 requires separate qualification.
 
+On the portable package of the computer's own architecture, it also runs the
+publisher check that the interface makes before it starts the engine as
+administrator (`PortablePublisherPolicyVerified`). For the other architecture,
+this value is `false`. Copy the staged `FuzeVPN` folder and the test program to
+a computer of that architecture, then run:
+
+```powershell
+.\fuzevpn_portable_production_test.exe --bundle .\FuzeVPN
+```
+
 ### Test the signed client on existing FuzeVPN servers
 
 Use the exact signed packages intended for publication. Sign in with the test
@@ -296,7 +311,8 @@ current Windows native-assets manifest is packaged as
 GitHub release publication and updating the live update API are separate
 operations. `tools/new-windows-update-manifest.ps1` creates metadata from a
 verified installer or portable package report; each architecture and package
-kind needs its own matching URL and SHA-256.
+kind needs its own matching URL and SHA-256. It refuses a package that FuzeVPN
+did not sign, because installed applications would refuse it too.
 
 Run `./tools/tests/update-manifest-test.ps1 -FixtureVersion $version` with
 the four signed reports in `dist/production` (installer and portable for each
@@ -359,6 +375,23 @@ the archive with these scripts. Set `wix.version` in the pins, run the five
 extension DLLs; the hashes depend on the build directory), then run
 `tools/wix/archive-wix-source.ps1` and copy its archive, `.sha256` file and
 patch into `third_party/wix/`. Update `wix.hash` and delete the previous archive.
+When only FuzeVPN's own files in the archive changed, for example the setup
+theme, run `tools/wix/archive-wix-source.ps1 -ProjectFilesOnly` in the checkout
+and update `wix.hash`.
+
+**VPN helper in Go (`fuzevpn-amneziawg.exe`).** Take the Windows AMD64 zip of
+the new Go release and its SHA-256 from
+`https://go.dev/dl/?mode=json&include=all`. Update the `go` pin (`version`,
+`name`, `url`, `hash`) and the version in `.github/workflows/codeql.yml`
+(`GOTOOLCHAIN`), `docs/development.md` and `THIRD_PARTY_NOTICES.md`. For a
+module, run `go get <module>@<version>` with the pinned Go in
+`windows/amneziawg`: it updates `go.mod` and `go.sum`. After an update of
+`amneziawg-windows`, compare `tunnel_windows.go`, an adapted copy, with the new
+release. After an update of Xray-core, adapt `xray-windows.patch`, then the
+version and file hashes in `tools/build-amneziawg.ps1`. Run
+`tools/bootstrap-windows.ps1`, which downloads and verifies the modules, then
+`tools/build-amneziawg.ps1 -Architecture x64 -Test`. The WireGuard tunnel
+service contains the Go runtime too: rebuild it with the same Go release.
 
 **WireGuard tunnel service.** Extract
 `third_party/wireguard/1.1/wireguard-windows-1.1.1-source.zip`, create its

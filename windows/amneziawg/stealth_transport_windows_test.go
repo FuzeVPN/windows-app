@@ -22,22 +22,23 @@ import (
 // lifetime as one helper. No dial in these tests can reach the real network.
 func TestStealthLoopbackTransport(t *testing.T) {
 	const childMode = "FUZEVPN_TEST_STEALTH_TRANSPORT"
-	fixtures := map[string]string{
-		"raw": stealthFixture, "xhttp": stealthXHTTPFixture,
-		"relay-raw": stealthFixture, "relay-xhttp": stealthXHTTPFixture,
+	checks := map[string]func(*testing.T, string){
+		"handshake": checkLoopbackTransport, "relay": checkRelay,
+		"foreign": checkForeignSender, "retired": checkRetiredConnection,
+		"helper": checkHelperRecords,
 	}
-	if fixture, ok := fixtures[os.Getenv(childMode)]; ok {
-		if strings.HasPrefix(os.Getenv(childMode), "relay-") {
-			checkRelay(t, fixture)
-			return
-		}
-		checkLoopbackTransport(t, fixture)
+	fixtures := map[string]string{"raw": stealthFixture, "xhttp": stealthXHTTPFixture}
+	if check, transport, ok := strings.Cut(os.Getenv(childMode), "-"); ok {
+		checks[check](t, fixtures[transport])
 		return
 	}
-	for mode := range fixtures {
+	for _, mode := range []string{
+		"handshake-raw", "handshake-xhttp", "relay-raw", "relay-xhttp",
+		"foreign-raw", "foreign-xhttp", "retired-xhttp", "helper-raw",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStealthLoopbackTransport$")
 			cmd.Env = append(os.Environ(), childMode+"="+mode)
@@ -87,7 +88,8 @@ func checkLoopbackTransport(t *testing.T, fixture string) {
 	internet.UseAlternativeSystemDialer(internet.WithAdapter(probe))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	instance, port, err := startStealth(ctx, cfg)
+	sender := newLocalSender()
+	instance, port, err := startStealth(ctx, cfg, sender)
 	if err != nil || port == 0 {
 		t.Fatal("loopback listener unavailable")
 	}
@@ -109,6 +111,7 @@ func checkLoopbackTransport(t *testing.T, fixture string) {
 		t.Fatal(err)
 	}
 	defer udp.Close()
+	sender.admit(udp.LocalAddr().(*net.UDPAddr).AddrPort().Port())
 	datagram := make([]byte, 148)
 	datagram[0] = 1
 	if _, err := udp.Write(datagram); err != nil {

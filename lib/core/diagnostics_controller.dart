@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'answers.dart';
 import 'api_client.dart';
 import 'diagnostics_models.dart';
 import 'diagnostics_store.dart';
@@ -69,6 +70,8 @@ class DiagnosticsController extends ChangeNotifier {
   Timer? _expiryTimer;
   Timer? _automaticTimer;
   final _manualRequests = <String>{};
+  // When an explicit request the server or the hourly budget holds back goes.
+  final _requestedAt = <String, DateTime>{};
   final _cancelledReports = <String>{};
   final _events = Queue<({Duration at, DiagnosticEvent value})>();
   final _automaticIncidents = <String, _Incident>{};
@@ -77,19 +80,50 @@ class DiagnosticsController extends ChangeNotifier {
   final _preparedOwners = Expando<String>();
   final List<DiagnosticReceipt> _receipts = [];
   Map<String, Object?>? _lastSnapshot;
-  FrozenDiagnosticReport? _preparedReport;
   DiagnosticError? _lastError;
-  DiagnosticsFailure? lastFailure;
+
+  /// Why a report of this account could not be prepared, stored or sent.
+  DiagnosticsFailure? get lastFailure => _lastFailure;
+  DiagnosticsFailure? _lastFailure;
+  set lastFailure(DiagnosticsFailure? failure) {
+    _lastFailure = failure;
+    _failedReport = null;
+    if (failure != null) _lastFailureAt = nextMoment();
+  }
+
+  /// When the last one was met, see [nextMoment].
+  int get lastFailureAt => _lastFailureAt;
+  int _lastFailureAt = 0;
+
+  /// The queued report that [lastFailure] is about.
+  String? _failedReport;
+  DiagnosticsFailure? _queueFailure;
+  DiagnosticsFailure? _environmentFailure;
+
+  /// What limits diagnostics although no report is concerned.
+  DiagnosticsFailure? get backgroundFailure =>
+      _queueFailure ?? _environmentFailure;
 
   String? get accountId => _accountId;
   bool get hasSession => _accountId != null && _tokenProvider != null;
   bool get automaticConsent => _consent;
-  bool get isCollecting => _collecting;
   bool get isSending => _sendingId != null;
+  @visibleForTesting
   bool get isPausedForAuthentication => _authPaused;
   String? get sendingReportId => _sendingId;
-  Map<String, Object?>? get lastSnapshot => _lastSnapshot;
-  FrozenDiagnosticReport? get preparedReport => _preparedReport;
+
+  /// Whether the person gave up sending this report, even while it leaves.
+  bool isCancelled(String reportId) => _cancelledReports.contains(reportId);
+
+  /// How long an explicitly requested report still has to wait, if it does.
+  Duration? requestedDelay(String reportId) {
+    final at = _manualRequests.contains(reportId)
+        ? _requestedAt[reportId]
+        : null;
+    final delay = at?.difference(_now().toUtc());
+    return delay != null && delay > Duration.zero ? delay : null;
+  }
+
   List<QueuedDiagnosticReport> get pendingReports => List.unmodifiable(
     _stored.reports
         .where((report) => _now().toUtc().isBefore(report.expiresAt))
@@ -142,8 +176,11 @@ class DiagnosticsController extends ChangeNotifier {
                 'environment': environment,
               }).reportFragments['environment']!
               as Map<String, Object?>;
+      _environmentFailure = null;
     } catch (_) {
-      lastFailure = const DiagnosticsFailure('diagnostic_environment_invalid');
+      _environmentFailure = const DiagnosticsFailure(
+        'diagnostic_environment_invalid',
+      );
       _notify();
     }
   }
@@ -167,6 +204,7 @@ class DiagnosticsController extends ChangeNotifier {
     _automaticTimer = null;
     _automaticIncidents.clear();
     _manualRequests.clear();
+    _requestedAt.clear();
     _cancelledReports.clear();
     _consentRevision++;
     _generation = ++_nextGeneration;
@@ -177,12 +215,13 @@ class DiagnosticsController extends ChangeNotifier {
     _consent = false;
     _optOutPending = _locallyRevokedAccounts.contains(_accountId);
     _authPaused = false;
+    _queueFailure = null;
     if (previous != null && previous != _accountId) {
+      lastFailure = null;
       _events.clear();
       _droppedEvents = 0;
       _lastError = null;
       _lastSnapshot = null;
-      _preparedReport = null;
       _receipts.clear();
     }
     _sessionReady = () async {
@@ -207,7 +246,7 @@ class DiagnosticsController extends ChangeNotifier {
         await _reload(generation);
       } catch (error) {
         if (_current(generation)) {
-          lastFailure = _failure(error, 'diagnostics_storage_failed');
+          _queueFailure = _failure(error, 'diagnostics_storage_failed');
         }
       }
       _notify();
@@ -224,14 +263,12 @@ class DiagnosticsController extends ChangeNotifier {
   Future<void> suspendSession({bool purge = false}) =>
       sessionChanged(purgePrevious: purge);
 
+  /// Returns whether the choice was saved. The switch itself announces a
+  /// failure, which concerns no report.
   Future<bool> setAutomaticConsent(bool enabled) async {
     final generation = _generation;
     final revision = ++_consentRevision;
-    if (!hasSession) {
-      lastFailure = const DiagnosticsFailure('diagnostic_session_required');
-      _notify();
-      return false;
-    }
+    if (!hasSession) return false;
     // Revocation stops in-memory sending immediately, even if persistence fails.
     if (!enabled) {
       _locallyRevokedAccounts.add(_accountId!);
@@ -260,16 +297,28 @@ class DiagnosticsController extends ChangeNotifier {
       }
       await _reload(generation);
       if (!_current(generation) || revision != _consentRevision) return false;
-      _consent = enabled;
       if (enabled) _locallyRevokedAccounts.remove(_accountId);
       _optOutPending = !enabled;
-      lastFailure = null;
+      // The store withdraws a consent when the Windows clock goes back: show
+      // what it kept rather than what was asked.
+      _consent = enabled && _stored.automaticConsent;
       _notify();
-      return true;
-    } catch (error) {
+      return _consent == enabled;
+    } catch (_) {
       if (_current(generation) && revision == _consentRevision) {
-        if (enabled) _consent = false;
-        lastFailure = _failure(error, 'diagnostics_storage_failed');
+        if (enabled) {
+          // The acceptance may be stored although it is announced as not
+          // saved: refuse it here until a new choice, and in storage too.
+          _consent = false;
+          _optOutPending = true;
+          _locallyRevokedAccounts.add(_accountId!);
+          _notify();
+          try {
+            await _store.setConsent(generation: generation, enabled: false);
+          } catch (_) {
+            // The refusal above still holds for this run.
+          }
+        }
         _notify();
       }
       return false;
@@ -472,7 +521,6 @@ class DiagnosticsController extends ChangeNotifier {
         truncated: _droppedEvents > 0,
       );
       if (_accountId != null) _preparedOwners[report] = _accountId!;
-      _preparedReport = report;
       lastFailure = null;
       _notify();
       return report;
@@ -514,7 +562,7 @@ class DiagnosticsController extends ChangeNotifier {
       if (!_current(generation)) return false;
       if (_cancelledReports.contains(report.reportId)) return false;
       if (!_now().isBefore(report.createdAt.add(const Duration(hours: 24)))) {
-        throw const DiagnosticsFailure('diagnostics_expired');
+        throw const DiagnosticsFailure('diagnostic_expired');
       }
       _preparedOwners[report] = _accountId!;
       await _store.enqueue(generation: generation, report: report);
@@ -528,8 +576,19 @@ class DiagnosticsController extends ChangeNotifier {
       return _current(generation);
     } catch (error) {
       if (_current(generation)) {
-        lastFailure = _failure(error, 'diagnostics_storage_failed');
+        final failure = lastFailure = _failure(
+          error,
+          'diagnostics_storage_failed',
+        );
         _notify();
+        if (failure.code == 'diagnostic_consent_required') {
+          // Withdrawn by the store since the last read: show it.
+          try {
+            await _reload(generation);
+          } catch (_) {
+            // The next read shows it.
+          }
+        }
       }
       return false;
     }
@@ -558,10 +617,29 @@ class DiagnosticsController extends ChangeNotifier {
     _cancelledReports.add(reportId);
     try {
       await _store.remove(generation: generation, reportId: reportId);
+    } catch (_) {
+      // Holds for this run, but the stored report would leave after a restart.
+      if (_current(generation)) {
+        lastFailure = const DiagnosticsFailure('diagnostic_cancel_failed');
+      }
+      _notify();
+      return;
+    }
+    // The queue has room again too.
+    if (_current(generation) &&
+        (_failedReport == reportId ||
+            const {
+              'diagnostic_cancel_failed',
+              'diagnostic_queue_full',
+            }.contains(lastFailure?.code))) {
+      lastFailure = null;
+    }
+    try {
       await _reload(generation);
     } catch (error) {
+      // The report is removed: only the queue could not be read again.
       if (_current(generation)) {
-        lastFailure = _failure(error, 'diagnostics_storage_failed');
+        _queueFailure = _failure(error, 'diagnostics_storage_failed');
       }
     }
     _notify();
@@ -581,6 +659,7 @@ class DiagnosticsController extends ChangeNotifier {
   }
 
   Future<void> _drain(int generation) async {
+    String? sent;
     _wakeTimer?.cancel();
     try {
       await _sessionReady;
@@ -615,7 +694,9 @@ class DiagnosticsController extends ChangeNotifier {
           }
           final explicit = _manualRequests.contains(report.reportId);
           if (!explicit && report.automaticAttempts >= 5) continue;
-          var eligible = report.nextAttemptAt ?? now;
+          // The report's own backoff paces automatic attempts. An explicit
+          // request only waits for the server and for the hourly budget.
+          var eligible = explicit ? now : report.nextAttemptAt ?? now;
           final accountDelay = _stored.retryAfterUntil;
           if (accountDelay != null && accountDelay.isAfter(eligible)) {
             eligible = accountDelay;
@@ -640,6 +721,7 @@ class DiagnosticsController extends ChangeNotifier {
           }
           if (!eligible.isBefore(report.expiresAt)) continue;
           if (eligible.isAfter(now)) {
+            if (explicit) _requestedAt[report.reportId] = eligible;
             if (wake == null || eligible.isBefore(wake)) wake = eligible;
             continue;
           }
@@ -654,6 +736,7 @@ class DiagnosticsController extends ChangeNotifier {
           }
           return;
         }
+        sent = next.reportId;
         await _send(
           next,
           generation,
@@ -662,7 +745,13 @@ class DiagnosticsController extends ChangeNotifier {
       }
     } catch (error) {
       if (_current(generation)) {
-        lastFailure = _failure(error, 'diagnostics_storage_failed');
+        final failure = _failure(error, 'diagnostics_storage_failed');
+        if (_manualRequests.isEmpty && pendingReports.isEmpty) {
+          _queueFailure = failure;
+        } else {
+          lastFailure = failure;
+          _failedReport = sent ?? _manualRequests.lastOrNull;
+        }
       }
     } finally {
       if (_current(generation)) {
@@ -715,6 +804,7 @@ class DiagnosticsController extends ChangeNotifier {
       );
       if (!_current(generation) || cancellation.isCancelled) return;
       received = true;
+      _manualRequests.remove(pending.reportId);
       _receipts.removeWhere((r) => r.clientReportId == receipt.clientReportId);
       _receipts.add(receipt);
       if (_receipts.length > 10) _receipts.removeAt(0);
@@ -723,7 +813,9 @@ class DiagnosticsController extends ChangeNotifier {
     } catch (error) {
       if (!_current(generation) || cancellation.isCancelled) return;
       if (received) {
-        lastFailure = const DiagnosticsFailure('diagnostics_storage_failed');
+        // Nothing is left to send: only its local copy could not be removed.
+        lastFailure = null;
+        _queueFailure = const DiagnosticsFailure('diagnostics_storage_failed');
         return;
       }
       final code = error is ApiException
@@ -734,7 +826,8 @@ class DiagnosticsController extends ChangeNotifier {
         httpStatus: error is ApiException ? error.observedHttpStatus : null,
         windowsError: error is ApiException ? error.windowsError : null,
       );
-      if (error is ApiException && error.observedHttpStatus == 401) {
+      _failedReport = pending.reportId;
+      if (error is ApiException && error.apiStatus == 401) {
         _authPaused = true;
         await _store.updateReport(
           generation: generation,
@@ -744,7 +837,7 @@ class DiagnosticsController extends ChangeNotifier {
       } else {
         final terminal =
             error is ApiException &&
-            error.observedHttpStatus != null &&
+            error.apiStatus != null &&
             ((error.statusCode >= 400 &&
                     error.statusCode < 500 &&
                     error.statusCode != 408 &&
@@ -792,6 +885,7 @@ class DiagnosticsController extends ChangeNotifier {
   Future<void> _reload(int generation) async {
     final state = await _store.readState(generation);
     if (!_current(generation)) return;
+    _queueFailure = null;
     _stored = state;
     _consent = state.automaticConsent && !_optOutPending;
     _expiryTimer?.cancel();
@@ -819,6 +913,14 @@ class DiagnosticsController extends ChangeNotifier {
       );
     }
     _notify();
+    for (final reportId in state.rejectedReportIds) {
+      try {
+        await _store.remove(generation: generation, reportId: reportId);
+      } catch (_) {
+        // Tried again by the next read; the native store also expires it.
+      }
+      if (!_current(generation)) return;
+    }
   }
 
   static DiagnosticsFailure _failure(Object error, String fallback) {

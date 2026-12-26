@@ -27,12 +27,12 @@
   <String Id="FilesInUseTitle" Value="Dateien werden verwendet" />
   <String Id="HelpCloseButton" Value="Schließen" />
   <String Id="HelpHeader" Value="Hilfe" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: installieren, reparieren, deinstallieren. /quiet: unbeaufsichtigter Modus. /norestart: nicht neu starten. DesktopShortcut=1: Desktopverknüpfung. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: anfänglicher Ordner. Updates behalten den installierten Ordner bei." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: installieren, reparieren, deinstallieren. /quiet: unbeaufsichtigter Modus. /norestart: nicht neu starten. DesktopShortcut=1: Desktopverknüpfung. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: anfänglicher Ordner, den nur ein Administrator ändern kann. Updates behalten den installierten Ordner bei." />
   <String Id="InstallAcceptCheckbox" Value="Ich stimme den Lizenzbedingungen zu" />
   <String Id="InstallCancelButton" Value="Abbrechen" />
   <String Id="InstallHeader" Value="Willkommen" />
   <String Id="InstallInstallButton" Value="Installieren" />
-  <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;license terms&lt;/a&gt;." />
+  <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;Lizenzbedingungen&lt;/a&gt;." />
   <String Id="InstallMessage" Value="Installieren Sie FuzeVPN auf diesem Computer." />
   <String Id="InstallMessageOptions" Value="Installieren Sie FuzeVPN auf diesem Computer." />
   <String Id="InstallOptionsButton" Value="Optionen" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Version [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Abbrechen" />
   <String Id="ModifyHeader" Value="Wartung" />
+  <String Id="ModifyKeepsDataText" Value="Beim Deinstallieren von FuzeVPN bleiben Ihre Sitzung, Ihre Einstellungen und Ihre Protokolle in Ihrem Windows-Konto erhalten. Um auch diesen PC aus Ihrem FuzeVPN-Konto zu entfernen, öffnen Sie zuerst die Anwendung und wählen Sie „Abmelden und dieses Gerät vergessen“." />
   <String Id="ModifyRepairButton" Value="Reparieren" />
   <String Id="ModifyUninstallButton" Value="Deinstallieren" />
   <String Id="OptionsBrowseButton" Value="Durchsuchen" />

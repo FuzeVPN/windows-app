@@ -119,19 +119,6 @@ WireGuardEndpointResult PrepareWireGuardEndpoints(const std::string& original,
       ? WireGuardEndpointResult::ipv4_unavailable : WireGuardEndpointResult::ready;
 }
 
-// Compatibility for callers needing a single formatted address. Connections
-// use the complete candidate set below and retain the hostname for reconnect.
-template <typename Prepare, typename Stop, typename Resolve>
-WireGuardEndpointResult PrepareWireGuardEndpoint(const std::string& original,
-    Prepare prepare, Stop stop, Resolve resolve, std::string* numeric_endpoint) {
-  if (!numeric_endpoint) return WireGuardEndpointResult::invalid;
-  numeric_endpoint->clear();
-  std::vector<std::string> endpoints;
-  const auto status = PrepareWireGuardEndpoints(original, prepare, stop, resolve, &endpoints);
-  if (status == WireGuardEndpointResult::ready) *numeric_endpoint = endpoints.front();
-  return status;
-}
-
 enum class WireGuardAttemptResult { connected, retry, failed };
 
 // All candidates share one deadline. A dead first address cannot consume the

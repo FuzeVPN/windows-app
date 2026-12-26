@@ -4,6 +4,7 @@ param()
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot '../BuildSupport.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'TestDirectories.psm1') -Force
 $root = Get-FuzeProjectRoot
 $core = Join-Path $root 'third_party/openvpn3-core'
 $evidence = Join-Path $core 'fuzevpn-license-provenance'
@@ -32,8 +33,7 @@ foreach ($record in $provenance.CurrentFiles) {
 $verifyArguments = @{}
 if ($env:FUZEVPN_OPENVPN3_UPSTREAM_GIT_DIR) { $verifyArguments.UpstreamGitDir = $env:FUZEVPN_OPENVPN3_UPSTREAM_GIT_DIR }
 & (Join-Path $core 'fuzevpn-patches/verify.ps1') @verifyArguments
-$fixture = Join-Path $root ('build/openvpn-licensing-tests/' + [guid]::NewGuid().ToString('N'))
-[void][IO.Directory]::CreateDirectory($fixture)
+$fixture = New-FuzeTestDirectory 'openvpn-licensing-tests'
 $tools = Get-FuzeVisualStudioTools
 Invoke-FuzeChecked $tools.CMake @("-DSOURCE_ROOT=$root", "-DBUNDLE_DIR=$fixture", '-DOPENVPN_ENABLED=ON',
   '-P', (Join-Path $root 'tools/package-native-notices.cmake'))
@@ -82,4 +82,5 @@ try {
 } finally { $packaged.Dispose() }
 $pins = Get-FuzeDependencyPins
 Assert-FuzeHash -Path (Join-Path $fixture ('openvpn-dco/source-' + $pins.openvpn_dco.version + '.zip')) -Hash $pins.openvpn_dco.source_hash
+Remove-FuzeTestDirectory $fixture
 Write-Host 'OpenVPN licensing verified: upstream licensing headers unchanged, tree equals upstream base plus the FuzeVPN patch series, historical evidence and patch inventory included in actual package output.'

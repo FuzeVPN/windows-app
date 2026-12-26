@@ -1,0 +1,373 @@
+{
+  "killSwitch": {"label": "Kill switch", "sourceTerm": "kill switch"},
+  "splitTunneling": {"label": "Tunnel fractionné", "sourceTerm": "tunnel fractionné"},
+  "quotedLabelExceptions": [
+    {"language": "ka", "label": "Accès au réseau local", "form": "ლოკალურ ქსელზე წვდომით", "reason": "Instrumental case required by the sentence."},
+    {"language": "th", "label": "Diagnostic", "form": "ปุ่มวินิจฉัย", "reason": "The noun prefix is dropped after the word for button."},
+    {"language": "lo", "label": "Diagnostic", "form": "ປຸ່ມວິນິດໄສ", "reason": "The noun prefix is dropped after the word for button."},
+    {"language": "km", "label": "Diagnostic", "form": "ប៊ូតុង វិនិច្ឆ័យ", "reason": "The noun prefix is dropped after the word for button."},
+    {"language": "lt", "label": "Diagnostic", "form": "Diagnostikos mygtukas", "reason": "Genitive case required before the word for button."},
+    {"language": "hy", "label": "Diagnostic", "form": "Ախտորոշման կոճակ", "reason": "Genitive case required before the word for button."},
+    {"language": "ka", "label": "Diagnostic", "form": "დიაგნოსტიკის ღილაკი", "reason": "Genitive case required before the word for button."},
+    {"language": "so", "label": "Diagnostic", "form": "Badhanka Ogaanshuhu", "reason": "Nominative article required by the sentence."},
+    {"language": "sq", "label": "Diagnostic", "form": "Butoni Diagnostikim", "reason": "Indefinite form used after the word for button."}
+  ],
+  "languages": {
+    "en": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Split tunneling"},
+      "address": {"register": "neutral", "form": "you"}
+    },
+    "es": {
+      "killSwitch": {"term": "Kill switch", "rejected": ["bloqueo de red", "interruptor de seguridad"]},
+      "splitTunneling": {"term": "Túnel dividido", "rejected": ["split tunnel"]},
+      "address": {"register": "informal", "form": "tú", "rejected": ["usted", "Usted", "ustedes", "Ustedes", "requiere su", "Requiere su", "su cuenta", "Su cuenta", "su VPN", "Su VPN", "su conexión", "Su conexión", "sus preferencias", "Sus preferencias", "su próxima", "Su próxima", "su tráfico siempre", "Su tráfico siempre", "su tráfico ya", "Su tráfico ya", "su tráfico circulará", "Su tráfico circulará", "su sesión", "Su sesión", "su lista", "Su lista", "puede cancelar", "Puede cancelar", "sustituya", "Sustituya", "inténtelo", "Inténtelo", "quítelo", "Quítelo", "cierre FuzeVPN", "Cierre FuzeVPN", "repita", "Repita", "contacte", "Contacte", "Espere", "Vuelva", "vuelva", "Revise", "Consulte", "consulte", "Inicie", "Desconecte", "Instale", "instale FuzeVPN", "Use", "use el túnel", "Reinicie", "Reintente", "Seleccione", "Cierre", "Compruebe", "elija", "Elija", "Intente", "suponga", "Abra", "Actualice", "Active", "Desactive", "Descargue", "Elimine", "Introduzca", "Añada", "Permita", "Confirme", "Verifique", "Guarde", "Retire", "Utilice", "Póngase"]}
+    },
+    "pt_BR": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Túnel dividido", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "você", "rejected": ["tu", "Tu", "teu", "Teu", "tua", "Tua", "teus", "Teus", "tuas", "Tuas", "contigo", "Contigo"]}
+    },
+    "de": {
+      "killSwitch": {"term": "Kill Switch", "rejected": ["Kill-Switch", "Notausschalter"]},
+      "splitTunneling": {"term": "Split-Tunneling", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "Sie", "rejected": ["du", "Du", "dich", "dir", "dein", "deine", "deinen", "deinem", "deiner", "deines", "Deine", "Deinen", "Deinem", "Deiner", "Versuche es", "versuche es", "Prüfe", "prüfe", "Trenne", "trenne", "Melde dich", "Deaktiviere", "deaktiviere", "Aktualisiere", "Warte", "Wähle", "wähle ein", "Öffne", "öffne", "Schließe", "Starte", "Installiere FuzeVPN", "Klicke", "Entferne", "Bestätige", "Lade"]}
+    },
+    "fr": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Tunnel fractionné", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "vous", "rejected": ["tu", "Tu", "te", "Te", "toi", "Toi", "ton", "Ton", "ta", "Ta", "tes", "Tes"]}
+    },
+    "ar": {
+      "killSwitch": {"term": "Kill switch", "rejected": ["مفتاح الإيقاف"]},
+      "splitTunneling": {"term": "تقسيم القناة", "rejected": ["النفق المنقسم", "تقسيم النفق", "split tunnel"]},
+      "address": {"register": "informal", "form": "singular", "rejected": ["أنتم", "لديكم", "حسابكم", "جهازكم", "اتصالكم", "شبكتكم", "يمكنكم", "بياناتكم"]},
+      "connected": {"rejected": ["أثناء الاتصال"]}
+    },
+    "tr": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Bölünmüş tünel", "rejected": ["bölünmüş tünelleme", "split tunnel"]},
+      "address": {"register": "formal", "form": "siz", "rejected": ["sen", "Sen", "sana", "Sana", "seni", "Seni", "senin", "Senin"]}
+    },
+    "ja": {
+      "killSwitch": {"term": "キルスイッチ", "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "スプリットトンネル", "rejected": ["スプリットトンネリング", "split tunnel"]},
+      "address": {"register": "formal", "form": "です・ます", "rejected": ["*してね", "*だよ"]},
+      "connected": {"rejected": ["接続中"]}
+    },
+    "id": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Split tunneling", "rejected": ["tunneling terpisah"]},
+      "address": {"register": "formal", "form": "Anda", "rejected": ["kamu", "Kamu", "kau", "Kau", "engkau", "Engkau"]}
+    },
+    "ru": {
+      "killSwitch": {"term": "Аварийный выключатель", "forms": ["аварийн"], "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "Раздельное туннелирование", "forms": ["раздельное туннелирование", "раздельного туннелирования"], "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "вы", "rejected": ["ты", "Ты", "тебя", "Тебя", "тебе", "Тебе", "твой", "Твой", "твоя", "Твоя", "твоё", "Твоё", "твои", "Твои", "твоего", "Твоего", "твоей", "Твоей", "твою", "Твою"]},
+      "connected": {"rejected": ["При подключении"]}
+    },
+    "it": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Split tunneling", "rejected": ["tunnel suddiviso"]},
+      "address": {"register": "informal", "form": "tu", "rejected": ["Lei", "il suo account", "la sua connessione", "il suo traffico", "Riprovi", "riprovi", "Contatti", "contatti", "Selezioni", "Verifichi", "verifichi", "Apra", "Chiuda", "chiuda", "Installi", "Riavvii", "riavvii", "Disattivi", "Scelga", "scelga"]}
+    },
+    "ko": {
+      "killSwitch": {"term": "Kill switch", "rejected": ["킬 스위치"]},
+      "splitTunneling": {"term": "분할 터널링", "rejected": ["스플릿 터널링", "split tunnel"]},
+      "address": {"register": "formal", "form": "하세요", "rejected": ["네가", "너의", "너는", "*해라", "*하십시오"]},
+      "connected": {"rejected": ["연결 중"]}
+    },
+    "pl": {
+      "killSwitch": {"term": "Kill switch", "rejected": ["wyłącznik awaryjny", "wyłącznika awaryjnego", "wyłącznikiem awaryjnym"]},
+      "splitTunneling": {"term": "Tunelowanie dzielone", "forms": ["tunelowanie dzielone", "tunelowania dzielonego"], "rejected": ["split tunnel"]},
+      "address": {"register": "informal", "form": "Ty", "rejected": ["Pan", "Pani", "Pana", "Panu", "Państwo", "Państwa", "Państwu"]}
+    },
+    "nl": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Split tunneling"},
+      "address": {"register": "formal", "form": "u", "rejected": ["je", "Je", "jij", "Jij", "jou", "Jou", "jouw", "Jouw"]}
+    },
+    "hi": {
+      "killSwitch": {"term": "kill switch", "rejected": ["किल स्विच"]},
+      "splitTunneling": {"term": "स्प्लिट टनलिंग", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "आप", "rejected": ["तू", "तुम", "तुम्हारा", "तुम्हारी", "तुम्हारे", "तुम्हें"]}
+    },
+    "vi": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Đường hầm phân tách", "rejected": ["chia đường hầm", "split tunnel"]},
+      "address": {"register": "neutral", "form": "bạn", "rejected": ["quý khách", "Quý khách", "mày", "Mày"]}
+    },
+    "uk": {
+      "killSwitch": {"term": "Аварійний вимикач", "forms": ["аварійний вимикач", "аварійного вимикача", "аварійним вимикачем"], "rejected": ["аварійне блокування", "kill switch"]},
+      "splitTunneling": {"term": "Роздільне тунелювання", "forms": ["роздільне тунелювання", "роздільного тунелювання"], "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "ви", "rejected": ["ти", "Ти", "тебе", "Тебе", "тобі", "Тобі", "твій", "Твій", "твоя", "Твоя", "твоє", "Твоє", "твої", "Твої", "твого", "Твого", "твоєї", "Твоєї", "твою", "Твою"]},
+      "connected": {"rejected": ["Під час підключення"]}
+    },
+    "th": {
+      "killSwitch": {"term": "Kill switch", "rejected": ["คิลสวิตช์"]},
+      "splitTunneling": {"term": "การแยกอุโมงค์", "rejected": ["การแยกช่องสัญญาณ", "split tunnel"]},
+      "address": {"register": "formal", "form": "คุณ", "rejected": ["*ของเธอ*"]}
+    },
+    "zh_Hans": {
+      "killSwitch": {"term": "Kill switch", "rejected": ["终止开关"]},
+      "splitTunneling": {"term": "拆分隧道", "rejected": ["分离隧道", "split tunnel"]},
+      "address": {"register": "formal", "form": "您", "rejected": ["*你*"]}
+    },
+    "zh_Hant": {
+      "killSwitch": {"term": "終止開關", "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "分割通道", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "您", "rejected": ["*你*"]}
+    },
+    "fa": {
+      "killSwitch": {"term": "کلید قطع اضطراری", "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "تونل تقسیم‌شده", "rejected": ["اسپلیت تانلینگ", "split tunnel"]},
+      "address": {"register": "formal", "form": "شما", "rejected": ["تو", "کن"]}
+    },
+    "ur": {
+      "killSwitch": {"term": "Kill switch", "rejected": ["کل سوئچ"]},
+      "splitTunneling": {"term": "اسپلٹ ٹنلنگ", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "آپ", "rejected": ["تم", "تمہارا", "تمہاری", "تمہارے", "تمہیں"]}
+    },
+    "fil": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Split tunneling"},
+      "address": {"register": "informal", "form": "ka", "rejected": ["kayo", "Kayo", "ninyo", "Ninyo", "inyo", "Inyo", "inyong", "Inyong"]}
+    },
+    "ms": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Terowong berpecah", "rejected": ["terowong terpisah", "split tunnel"]},
+      "address": {"register": "formal", "form": "anda", "rejected": ["awak", "Awak", "kamu", "Kamu"]}
+    },
+    "ro": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Tunel divizat", "forms": ["tunelul divizat", "tunelului divizat", "tunel divizat"], "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "dvs.", "rejected": ["tu", "tău", "ta", "tale", "tăi", "Încearcă", "apoi încearcă", "sau încearcă", "Conectează-te", "Deschide", "Finalizează", "Verifică", "Folosește", "sau folosește", "Selectează", "Actualizează", "Așteaptă", "Îl poți", "Poți", "poți", "te va", "Alege", "Închide", "Instalează", "Repornește", "Dezactivează", "Activează"]}
+    },
+    "cs": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Dělené tunelování", "forms": ["dělené tunelování", "děleného tunelování"], "rejected": ["rozdělené tunelování", "split tunnel"]},
+      "address": {"register": "formal", "form": "vy", "rejected": ["tvůj", "Tvůj", "tvoje", "Tvoje", "tvé", "Tvé", "tvá", "Tvá", "tvého", "Tvého", "tobě", "Tobě", "tebe", "Tebe", "tě", "Tě"]}
+    },
+    "sv": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Delad tunnel", "forms": ["delad tunnel", "delade tunnel"], "rejected": ["split tunnel"]},
+      "address": {"register": "informal", "form": "du", "rejected": ["ni", "Ni", "er", "ert", "era", "Er", "Ert", "Era"]}
+    },
+    "da": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Opdelt tunnel", "forms": ["opdelt tunnel", "opdelte tunnel"], "rejected": ["split tunnel"]},
+      "address": {"register": "informal", "form": "du", "rejected": ["Dem", "Deres"]}
+    },
+    "nb": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Delt tunnel", "forms": ["delt tunnel", "delte tunnel"], "rejected": ["delt tunnelering", "split tunnel"]},
+      "address": {"register": "informal", "form": "du", "rejected": ["Dem", "Deres"]}
+    },
+    "el": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Διαχωρισμός σήραγγας", "forms": ["διαχωρισμός σήραγγας", "διαχωρισμό σήραγγας", "διαχωρισμού σήραγγας"], "rejected": ["διαιρεμένη σήραγγα", "split tunnel"]},
+      "address": {"register": "formal", "form": "εσείς", "rejected": ["εσύ", "Εσύ", "εσένα", "Εσένα", "σου", "Σου"]}
+    },
+    "bn": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "স্প্লিট টানেলিং", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "আপনি", "rejected": ["তুমি", "তোমার", "তোমাকে", "তুই", "তোর"]}
+    },
+    "sw": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Tunnel iliyogawanywa", "rejected": ["handaki lililogawanywa", "split tunnel"]},
+      "address": {"register": "informal", "form": "singular", "rejected": ["yenu", "wenu", "zenu", "lenu", "chenu", "vyenu", "ninyi"]}
+    },
+    "my": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Tunnel ခွဲခြားခြင်း", "rejected": ["ခွဲဥမင်", "split tunnel"]},
+      "address": {"register": "formal", "form": "သင်", "rejected": ["မင်း", "မင်းရဲ့", "နင်"]}
+    },
+    "km": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "បណ្ដាញរូងបំបែក", "rejected": ["ផ្លូវរូងបំបែក", "split tunnel"]},
+      "address": {"register": "formal", "form": "អ្នក", "rejected": ["ឯង"]}
+    },
+    "uz": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Bo‘lingan tunnel", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "siz", "rejected": ["sen", "Sen", "sening", "Sening", "seni", "Seni", "senga", "Senga"]}
+    },
+    "ne": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "स्प्लिट टनेलिङ", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "तपाईं", "rejected": ["तँ", "तिमी", "तिम्रो", "तिमीलाई"]},
+      "connected": {"rejected": ["जडान हुँदा"]}
+    },
+    "si": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "බෙදුණු උමඟ", "rejected": ["බෙදූ උමග", "split tunnel"]},
+      "address": {"register": "formal", "form": "ඔබ", "rejected": ["ඔයා", "ඔයාගේ", "උඹ"]}
+    },
+    "ta": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "சுரங்கப் பிரிப்பு", "forms": ["சுரங்கப் பிரிப்ப"], "rejected": ["பிரிக்கப்பட்ட சுரங்க", "பிரித்த சுரங்க", "split tunnel"]},
+      "address": {"register": "formal", "form": "நீங்கள்", "rejected": ["நீ", "உன்", "உன்னுடைய", "உனது"]}
+    },
+    "te": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "స్ప్లిట్ టన్నెలింగ్", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "మీరు", "rejected": ["నువ్వు", "నీ", "నీకు"]}
+    },
+    "mr": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "स्प्लिट टनेलिंग", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "आपण / तुम्ही", "rejected": ["तू", "तुझा", "तुझी", "तुझे", "तुझ्या"]}
+    },
+    "gu": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "સ્પ્લિટ ટનલિંગ", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "તમે", "rejected": ["તું", "તારું", "તારી", "તારા", "તારો"]}
+    },
+    "ha": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Rababben rami", "rejected": ["raba rami", "rarraba zirga-zirgar", "split tunnel"]},
+      "address": {"register": "informal", "form": "ka", "rejected": ["Kuna", "kuna", "kuke", "Ku", "ku", "kun", "kwa", "naku", "asusunku", "haɗinku", "sadarwarku", "na'urarku"]}
+    },
+    "am": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "የተከፈለ ዋሻ", "forms": ["የተከፈለ ዋሻ", "የተከፈለውን ዋሻ"], "rejected": ["የተከፋፈለ ቱነል", "split tunnel"]},
+      "address": {"register": "formal", "form": "እርስዎ", "rejected": ["አንተ", "አንቺ"]}
+    },
+    "hu": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Osztott alagút", "forms": ["osztott alagút", "osztott alagutat"], "rejected": ["megosztott alag", "split tunnel"]},
+      "address": {"register": "formal", "form": "Ön", "rejected": ["te", "Te", "téged", "Téged", "neked", "Neked", "tiéd", "Tiéd"]}
+    },
+    "bg": {
+      "killSwitch": {"term": "Аварийно прекъсване", "forms": ["аварийно"], "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "Разделно тунелиране", "forms": ["разделно тунелиране", "разделното тунелиране"], "rejected": ["разделен тунел", "split tunnel"]},
+      "address": {"register": "formal", "form": "вие", "rejected": ["ти", "Ти", "твой", "Твой", "твоя", "Твоя", "твоят", "Твоят", "твоята", "Твоята", "твоето", "Твоето", "твоите", "Твоите", "теб", "Теб"]}
+    },
+    "fi": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Jaettu tunnelointi", "forms": ["jaettu tunnelointi", "jaettua tunnelointia", "jaetun tunneloinnin"], "rejected": ["split tunnel"]},
+      "address": {"register": "informal", "form": "sinä", "rejected": ["te", "Te", "teidän", "Teidän", "teille", "Teille", "teitä", "Teitä", "teidät", "Teidät"]}
+    },
+    "sk": {
+      "killSwitch": {"term": "Núdzové odpojenie", "forms": ["núdzov"], "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "Delené tunelovanie", "forms": ["delené tunelovanie", "deleného tunelovania"], "rejected": ["rozdelené tunelovanie", "split tunnel"]},
+      "address": {"register": "formal", "form": "vy", "rejected": ["ty", "Ty", "tvoj", "Tvoj", "tvoja", "Tvoja", "tvoje", "Tvoje", "tebe", "Tebe", "ťa", "Ťa", "tvojho", "Tvojho"]}
+    },
+    "hr": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Podijeljeno tuneliranje", "forms": ["podijeljeno tuneliranje", "podijeljenog tuneliranja"], "rejected": ["podijeljeni tunel", "split tunnel"]},
+      "address": {"register": "formal", "form": "vi", "rejected": ["tvoj", "Tvoj", "tvoja", "Tvoja", "tvoje", "Tvoje", "tebe", "Tebe"]}
+    },
+    "sr": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Подељено тунелирање", "forms": ["подељено тунелирање", "подељеног тунелирања"], "rejected": ["подељени тунел", "split tunnel"]},
+      "address": {"register": "formal", "form": "ви", "rejected": ["твој", "Твој", "твоја", "Твоја", "твоје", "Твоје", "тебе", "Тебе"]}
+    },
+    "he": {
+      "killSwitch": {"term": "מתג ניתוק", "forms": ["מתג ניתוק", "מתג הניתוק"], "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "מנהור מפוצל", "forms": ["מנהור מפוצל", "מנהור המפוצל"], "rejected": ["פיצול מנהרה", "split tunnel"]},
+      "address": {"register": "neutral", "form": "יש + infinitive, שלך", "rejected": ["אתם", "שלכם", "לכם", "תצאו", "הפעילו", "ובחרו", "בחרו", "השתמשו", "הסירו", "נסו", "כבו", "בדקו", "עדכנו", "המתינו", "לחצו", "פתחו", "סגרו", "התחברו", "המתן", "ונסה", "נסה", "בחר", "לחץ"]}
+    },
+    "pa": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "ਸਪਲਿਟ ਟਨਲਿੰਗ", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "ਤੁਸੀਂ", "rejected": ["ਤੂੰ", "ਤੇਰਾ", "ਤੇਰੀ", "ਤੇਰੇ"]}
+    },
+    "kn": {
+      "killSwitch": {"term": "ಕಿಲ್ ಸ್ವಿಚ್", "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "ಸ್ಪ್ಲಿಟ್ ಟನಲಿಂಗ್", "rejected": ["ಟನೆಲಿಂಗ್", "split tunnel"]},
+      "address": {"register": "formal", "form": "ನೀವು", "rejected": ["ನೀನು", "ನಿನ್ನ"]}
+    },
+    "ml": {
+      "killSwitch": {"term": "കിൽ സ്വിച്ച്", "forms": ["കിൽ സ്വിച്ച"], "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "സ്പ്ലിറ്റ് ടണലിംഗ്", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "നിങ്ങൾ", "rejected": ["നീ", "നിന്റെ"]}
+    },
+    "or": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "ସ୍ପ୍ଲିଟ୍ ଟନେଲିଂ", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "ଆପଣ", "rejected": ["ତୁମେ", "ତୁମର", "ତୁ", "ତୋର"]}
+    },
+    "ps": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "وېشل شوی تونل", "forms": ["وېشل شوی تونل", "وېشل شوي تونل"], "rejected": ["وېشلی تونل", "split tunnel"]},
+      "address": {"register": "formal", "form": "تاسو", "rejected": ["ستا"]}
+    },
+    "lt": {
+      "killSwitch": {"term": "Apsaugos jungiklis", "forms": ["apsaugos jungikl"], "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "Padalytasis tunelis", "forms": ["padalytasis tunelis", "padalytąjį tunelį", "padalytojo tunelio"], "rejected": ["skaidyt", "split tunnel"]},
+      "address": {"register": "formal", "form": "jūs", "rejected": ["tu", "Tu", "tavo", "Tavo", "tau", "Tau", "tave", "Tave"]}
+    },
+    "lv": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Dalītais tunelis", "forms": ["dalītais tunelis", "dalīto tuneli", "dalītā tuneļa"], "rejected": ["sadalītā tunelēšana", "split tunnel"]},
+      "address": {"register": "formal", "form": "jūs", "rejected": ["tu", "Tu", "tavs", "Tavs", "tava", "Tava", "tavu", "Tavu", "tev", "Tev", "tevi", "Tevi"]}
+    },
+    "et": {
+      "killSwitch": {"term": "Hädaseiskamine", "forms": ["hädaseiskami"], "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "Jagatud tunnel", "rejected": ["jagatud tunneldami", "split tunnel"]},
+      "address": {"register": "formal", "form": "teie", "rejected": ["sina", "Sina", "sinu", "Sinu", "sa", "Sa", "su", "Su", "sul", "Sul"]}
+    },
+    "sl": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Razdeljeni predor", "forms": ["razdeljeni predor", "razdeljenega predora"], "rejected": ["razdeljeni tunel", "deljeno tuneliranje", "split tunnel"]},
+      "address": {"register": "formal", "form": "vi", "rejected": ["tvoj", "Tvoj", "tvoja", "Tvoja", "tvoje", "Tvoje", "tebe", "Tebe"]}
+    },
+    "sq": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Tunel i ndarë", "forms": ["tunel i ndarë", "tuneli i ndarë", "tunelin e ndarë", "tunelit të ndarë"], "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "ju", "rejected": ["ti", "Ti", "yt", "Yt", "jote", "Jote", "Prit", "provo"]}
+    },
+    "kk": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Бөлінген туннель", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "сіз", "rejected": ["сен", "Сен", "сенің", "Сенің", "сені", "Сені", "саған", "Саған"]}
+    },
+    "az": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Bölünmüş tunel", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "siz", "rejected": ["sən", "Sən", "sənin", "Sənin", "səni", "Səni", "sənə", "Sənə"]}
+    },
+    "hy": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Բաժանված թունել", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "դուք", "rejected": ["դու", "Դու", "քո", "Քո", "քեզ", "Քեզ"]}
+    },
+    "ka": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "გაყოფილი გვირაბი", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "თქვენ", "rejected": ["შენ", "შენი", "შენს"]}
+    },
+    "lo": {
+      "killSwitch": {"term": "ສະວິດຕັດການເຊື່ອມຕໍ່", "rejected": ["kill switch"]},
+      "splitTunneling": {"term": "ການແຍກອຸໂມງ", "rejected": ["split tunnel"]},
+      "address": {"register": "formal", "form": "ທ່ານ", "rejected": ["*ຂອງເຈົ້າ", "ເຈົ້າ"]}
+    },
+    "mg": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Tonelina mizara", "rejected": ["tionelina", "split tunnel"]},
+      "address": {"register": "informal", "form": "ianao", "rejected": ["ianareo", "Ianareo", "*nareo"]}
+    },
+    "so": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Tunnel-ka kala qaybsan", "forms": ["tunnel-ka kala qaybsan", "tunnel kala qaybsan"], "rejected": ["split tunnel"]},
+      "address": {"register": "informal", "form": "aad", "rejected": ["idinka", "idin", "*kiinna", "*tiinna", "*giinna"]}
+    },
+    "yo": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Ọ̀nà VPN pínpín", "rejected": ["ọ̀nà abẹ́lẹ̀ tí a pín", "split tunnel"]},
+      "address": {"register": "informal", "form": "o", "rejected": ["yín", "Ẹ yàn", "ẹ yàn", "Ẹ lò", "ẹ lò", "Ẹ kò", "ẹ kò", "Ẹ lè", "ẹ lè"]}
+    },
+    "ig": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Ọwara e kewara ekewa", "rejected": ["ọwara kewara ekewa", "split tunnel"]},
+      "address": {"register": "informal", "form": "ị", "rejected": ["unu", "Unu"]}
+    },
+    "rw": {
+      "killSwitch": {"term": "Kill switch"},
+      "splitTunneling": {"term": "Umuyoboro ugabanyije", "rejected": ["tunnel igabanyije", "split tunnel"]},
+      "address": {"register": "informal", "form": "u-", "rejected": ["wanyu", "Wanyu", "yanyu", "Yanyu", "banyu", "Banyu", "rwanyu", "Rwanyu", "mukeneye", "Mukeneye", "muyihitemo", "Muyihitemo", "muyikoreshe", "Muyikoreshe", "muhitemo", "Muhitemo", "mukoreshe", "Mukoreshe", "mushobora", "Mushobora", "mwongere", "Mwongere"]}
+    }
+  }
+}

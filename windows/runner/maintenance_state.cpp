@@ -13,6 +13,7 @@
 #include "maintenance_network_state.h"
 #include "maintenance_process_wait.h"
 #include "service_handoff_mutex.h"
+#include "wireguard_tunnel_host.h"
 #include "network_protection_persistence.h"
 #include "split_tunnel_driver_package.h"
 
@@ -113,8 +114,8 @@ bool ValidToken(const std::wstring& token) {
 bool ValidDirectory(const std::wstring& directory) {
   return fuzevpn_installation::IsCanonicalLocalAbsolutePath(directory);
 }
-bool ProtectedInstallationPath(const std::wstring& directory) {
-  return fuzevpn_installation::ValidateInstallationTarget(directory);
+bool ProtectedInstallationPath(const std::wstring& directory, bool uninstalling, std::wstring* rejected) {
+  return fuzevpn_installation::ValidateInstallationTarget(directory, uninstalling, rejected);
 }
 bool ExpectedService(SC_HANDLE service, const std::wstring& directory) {
   DWORD bytes = 0;
@@ -129,6 +130,15 @@ bool ExpectedService(SC_HANDLE service, const std::wstring& directory) {
   return config->dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
       fuzevpn_installation::SamePath(config->lpBinaryPathName, command) &&
       fuzevpn_installation::SamePath(config->lpServiceStartName, L"LocalSystem");
+}
+// A tunnel named "FuzeVPN" of WireGuard for Windows has the same service name.
+bool IsForeignTunnel(SC_HANDLE service) {
+  std::vector<BYTE> storage(8 * 1024);  // The most Windows ever needs.
+  auto* config = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(storage.data());
+  DWORD bytes = 0;
+  return QueryServiceConfigW(service, config, static_cast<DWORD>(storage.size()), &bytes) &&
+      config->lpBinaryPathName != nullptr &&
+      fuzevpn_tunnel_host::IsForeignServiceCommand(config->lpBinaryPathName);
 }
 bool StopConfirmed(const std::wstring& directory, bool previously_clean, DWORD* error) {
   bool historical_failure = false;
@@ -162,33 +172,46 @@ bool StopConfirmed(const std::wstring& directory, bool previously_clean, DWORD* 
     // exist. Such an old error requires an independent read-only network proof.
     const bool initially_stopped = state.dwCurrentState == SERVICE_STOPPED && state.dwProcessId == 0;
     Handle process;
-    if (state.dwProcessId != 0) {
-      maintenance_stage = L"service_process_open";
-      process.value = OpenProcess(SYNCHRONIZE, FALSE, state.dwProcessId);
-      if (!process.value) {
-        const DWORD status = GetLastError();
-        if (status != ERROR_ACCESS_DENIED && status != ERROR_INVALID_PARAMETER) return Fail(status, error);
-        snapshot_pid = state.dwProcessId;
-      }
-    }
-    if (state.dwCurrentState != SERVICE_STOPPED && state.dwCurrentState != SERVICE_STOP_PENDING) {
-      maintenance_stage = L"service_stop_control";
-      SERVICE_STATUS ignored{};
-      if (!ControlService(service.value, SERVICE_CONTROL_STOP, &ignored) &&
-          GetLastError() != ERROR_SERVICE_NOT_ACTIVE) return Fail(GetLastError(), error);
-    }
+    bool stop_sent = false, startup_failed = false;
     const ULONGLONG deadline = GetTickCount64() + kDeadlineMs;
     for (;;) {
+      // A service that is starting may get its process only now.
+      if (state.dwProcessId != 0 && !process.value && !snapshot_pid) {
+        maintenance_stage = L"service_process_open";
+        process.value = OpenProcess(SYNCHRONIZE, FALSE, state.dwProcessId);
+        if (!process.value) {
+          const DWORD status = GetLastError();
+          if (status != ERROR_ACCESS_DENIED && status != ERROR_INVALID_PARAMETER) return Fail(status, error);
+          snapshot_pid = state.dwProcessId;
+        }
+      }
+      if (!stop_sent && state.dwCurrentState != SERVICE_STOPPED && state.dwCurrentState != SERVICE_STOP_PENDING) {
+        maintenance_stage = L"service_stop_control";
+        SERVICE_STATUS ignored{};
+        stop_sent = ControlService(service.value, SERVICE_CONTROL_STOP, &ignored) != FALSE;
+        // A service accepts no command while it starts, nor once it began to
+        // stop: ask again until the deadline.
+        if (!stop_sent) {
+          const DWORD status = GetLastError();
+          if (status != ERROR_SERVICE_NOT_ACTIVE && status != ERROR_SERVICE_CANNOT_ACCEPT_CTRL)
+            return Fail(status, error);
+        }
+      }
+      // A startup that fails meanwhile leaves the same cached error as above.
+      if (state.dwCurrentState != SERVICE_STOPPED)
+        startup_failed = !stop_sent && state.dwCurrentState == SERVICE_START_PENDING;
       maintenance_stage = L"service_stop_confirmation";
       if (!QueryServiceStatusEx(service.value, SC_STATUS_PROCESS_INFO,
           reinterpret_cast<BYTE*>(&state), sizeof(state), &size)) return Fail(GetLastError(), error);
       if (state.dwCurrentState == SERVICE_STOPPED) {
         // The current service reaches STOPPED with exit zero only after its
         // tunnel workers and network cleanup finish. Crash/error is not proof.
+        // A service that has not run since Windows started has not failed.
         const bool failed_stop = (state.dwWin32ExitCode != NO_ERROR &&
+             !(initially_stopped && state.dwWin32ExitCode == ERROR_SERVICE_NEVER_STARTED) &&
              !(previously_clean && state.dwWin32ExitCode == ERROR_INSTALL_ALREADY_RUNNING)) ||
             state.dwServiceSpecificExitCode != 0;
-        if (failed_stop && !initially_stopped) return Fail(ERROR_SERVICE_SPECIFIC_ERROR, error);
+        if (failed_stop && !initially_stopped && !startup_failed) return Fail(ERROR_SERVICE_SPECIFIC_ERROR, error);
         historical_failure = failed_stop;
         if (snapshot_pid && state.dwProcessId == 0) {
           maintenance_stage = L"service_process_snapshot";
@@ -204,11 +227,13 @@ bool StopConfirmed(const std::wstring& directory, bool previously_clean, DWORD* 
   }
   // A separately surviving WireGuard tunnel must never be treated as stopped.
   maintenance_stage = L"wireguard_state";
-  Service wireguard{OpenServiceW(manager.value, L"WireGuardTunnel$FuzeVPN", SERVICE_QUERY_STATUS)};
+  Service wireguard{OpenServiceW(manager.value, L"WireGuardTunnel$FuzeVPN",
+      SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG)};
   if (wireguard.value) {
     SERVICE_STATUS state{};
     if (!QueryServiceStatus(wireguard.value, &state)) return Fail(GetLastError(), error);
-    if (state.dwCurrentState != SERVICE_STOPPED) return Fail(ERROR_BUSY, error);
+    if (state.dwCurrentState != SERVICE_STOPPED && !IsForeignTunnel(wireguard.value))
+      return Fail(ERROR_BUSY, error);
   } else if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) return Fail(GetLastError(), error);
   // This also detects a running broker. The registry gate prevents a new
   // runtime acquiring this mutex after the check; runtime checks it again
@@ -229,6 +254,13 @@ bool IsBlocked() {
   return status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND;
 }
 
+bool InstallerRunning() {
+  // Windows Installer holds this mutex for the whole execute sequence, from
+  // before the gate is closed until after it is reopened.
+  Handle sequence{OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\_MSIExecute")};
+  return sequence.value || GetLastError() != ERROR_FILE_NOT_FOUND;
+}
+
 bool UiMaintenance::ShouldExit(const std::wstring& executable) noexcept {
   try {
     Key key;
@@ -240,7 +272,7 @@ bool UiMaintenance::ShouldExit(const std::wstring& executable) noexcept {
         fuzevpn_installation::SamePath(directory + L"\\fuzevpn_windows.exe", executable)) {
       // A repair can replace a stale transaction without deleting the key.
       if (initialized_ && previous_ != transaction) return true;
-      // An instance launched while the installer waits already sees the new
+      // An instance launched while the installer works already sees the new
       // transaction on its first read. A stale gate alone must leave the UI
       // available for diagnostics after an interrupted installation.
       Handle waiting{OpenEventW(SYNCHRONIZE, FALSE, ExitEvent(transaction).c_str())};
@@ -258,11 +290,17 @@ bool UiMaintenance::ShouldExit(const std::wstring& executable) noexcept {
 }
 
 bool BeginInstallerMaintenance(const std::wstring& transaction,
-                               const std::wstring& directory, DWORD* error) {
+                               const std::wstring& directory, DWORD* error,
+                               bool uninstalling, std::wstring* rejected) {
   maintenance_stage = L"request_validation";
   if (!ValidToken(transaction) || !ValidDirectory(directory)) return Fail(ERROR_INVALID_PARAMETER, error);
   maintenance_stage = L"target_security";
-  if (!ProtectedInstallationPath(directory)) return Fail(ERROR_ACCESS_DENIED, error);
+  if (!ProtectedInstallationPath(directory, uninstalling, rejected)) return Fail(ERROR_ACCESS_DENIED, error);
+  // Without it the service cannot run, nor a full uninstall remove its filters:
+  // name the cause before anything changes.
+  maintenance_stage = L"filtering_engine";
+  const DWORD engine = FilteringEngineStatus();
+  if (engine != ERROR_SUCCESS) return Fail(engine, error);
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
       L"O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)", SDDL_REVISION_1,

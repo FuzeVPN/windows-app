@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Kullanılan dosyalar" />
   <String Id="HelpCloseButton" Value="Kapat" />
   <String Id="HelpHeader" Value="Yardım" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: yükle, onar, kaldır. /quiet: sessiz mod. /norestart: yeniden başlatma. DesktopShortcut=1: masaüstü kısayolu. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: başlangıç klasörü. Güncellemeler yüklü klasörü korur." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: yükle, onar, kaldır. /quiet: sessiz mod. /norestart: yeniden başlatılmaz. DesktopShortcut=1: masaüstü kısayolu. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: başlangıç klasörü; yalnızca bir yönetici değiştirebilir. Güncellemeler yüklü klasörü korur." />
   <String Id="InstallAcceptCheckbox" Value="Lisans koşullarını kabul ediyorum" />
   <String Id="InstallCancelButton" Value="İptal" />
   <String Id="InstallHeader" Value="Hoş geldiniz" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Sürüm [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="İptal" />
   <String Id="ModifyHeader" Value="Bakım" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN’i kaldırmak oturumunuzu, ayarlarınızı ve günlüklerinizi Windows hesabınızda bırakır. Bu bilgisayarı FuzeVPN hesabınızdan da kaldırmak için önce uygulamayı açın ve “Çıkış yap ve bu cihazı unut” seçeneğini seçin." />
   <String Id="ModifyRepairButton" Value="Onar" />
   <String Id="ModifyUninstallButton" Value="Kaldır" />
   <String Id="OptionsBrowseButton" Value="Gözat" />

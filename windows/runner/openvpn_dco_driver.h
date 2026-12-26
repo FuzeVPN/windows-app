@@ -3,11 +3,39 @@
 #define RUNNER_OPENVPN_DCO_DRIVER_H_
 #include "diagnostics_state.h"
 
+#include <cstdint>
 #include <string>
 
-// Stages the signed, bundled OpenVPN DCO driver in the Windows driver store.
-// It never downloads or executes an external OpenVPN installer.
+// Stages the signed, bundled OpenVPN DCO driver in the Windows driver store and
+// makes sure that a started adapter can use it. It never downloads or executes
+// an external OpenVPN installer. Core opens an adapter alone and skips one that
+// another product uses or left configured, so an adapter marked FuzeVPN is
+// created next to those of other products, and Core tries it first. Where
+// Windows refuses it, any other compatible adapter is still accepted.
 bool EnsureBundledOpenVpnDcoDriver();
+
+// Why the last EnsureBundledOpenVpnDcoDriver returned false: a fixed ASCII step
+// and the Win32 code of the first refusal, 0 when Windows gave none.
+//   package_missing, package_invalid   the bundled files
+//   enumeration                        the list of adapters cannot be read
+//   foreign_driver                     another product needs another driver
+//   package_install                    adding the package to the driver store
+//   adapter_create, adapter_mark, adapter_install   an adapter of our own
+//   adapter_update                     repairing an existing adapter
+//   adapter_not_ready                  the code is the CM_PROB_* of the adapter
+//   restart_pending                    the driver loads after a restart
+// "none" after a success.
+struct OpenVpnDriverFailure {
+  const char* step = "none";
+  std::uint32_t code = 0;
+};
+OpenVpnDriverFailure LastOpenVpnDcoDriverFailure();
+
+// After EnsureBundledOpenVpnDcoDriver: false when Windows gives no IPv6, as with
+// the DisabledComponents registry value, to the adapter marked FuzeVPN, or to
+// any other when that one is not started. Waits a little for an adapter that was
+// just created, and answers true when it cannot tell.
+bool OpenVpnDcoAdapterHasIpv6();
 
 // Privileged service start: moves every present ovpn-dco device bound to a
 // package older than the bundled one with the same major ABI (e.g. 2.8.7 left
@@ -29,10 +57,6 @@ bool EnsureBundledOpenVpnDcoDriver();
 // Synchronous SetupAPI work (typically well under a second, longer when a
 // device must restart): call it from a worker thread, not the SCM handler.
 bool UpgradeInstalledDcoDriverIfOutdated(std::wstring* error);
-
-// Uninstall cleanup (elevated/SYSTEM): see fuzevpn::dco::RemoveForUninstall
-// in openvpn_dco_package.h, which the installer can also include directly.
-bool RemoveOpenVpnDcoDriverForUninstall(std::wstring* error, bool* restart_required);
 
 // Read-only package presence check used by the unelevated UI. Installation is
 // deferred until the privileged broker receives a real connect request.

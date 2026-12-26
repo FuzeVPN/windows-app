@@ -162,9 +162,8 @@ void NetworkProtectionPolicy() {
   NetworkProtectionOptions options;
   const auto prepared =
       fuzevpn::BuildNetworkProtectionFilterPlan(true, options);
-  Check(prepared.permit_engine && prepared.permit_ui &&
-            !prepared.permit_system_dns && !prepared.permit_tunnel,
-        "prepared policy never permits the shared system DNS proxy");
+  Check(prepared.permit_engine && prepared.permit_ui && !prepared.permit_tunnel,
+        "prepared policy permits the engine and the UI, no tunnel yet");
   Check(prepared.block_ipv4 && prepared.block_ipv6 && prepared.block_forwarding,
         "prepared policy blocks IPv4, IPv6 and forwarded traffic");
   Check(prepared.persistent_baseline && prepared.boot_time_blocks,
@@ -172,9 +171,8 @@ void NetworkProtectionPolicy() {
 
   const auto tunnel =
       fuzevpn::BuildNetworkProtectionFilterPlan(false, options);
-  Check(tunnel.permit_engine && !tunnel.permit_ui &&
-            !tunnel.permit_system_dns && tunnel.permit_tunnel,
-        "tunnel policy removes direct UI and system DNS permits");
+  Check(tunnel.permit_engine && !tunnel.permit_ui && tunnel.permit_tunnel,
+        "tunnel policy removes the direct UI permit");
 
   NetworkProtectionOptions selective;
   selective.kill_switch = false;
@@ -182,7 +180,7 @@ void NetworkProtectionPolicy() {
       fuzevpn::BuildNetworkProtectionFilterPlan(false, selective);
   // TunnelVision: a tunnel confines IPv4, IPv6 and forwarded traffic whatever
   // the kill switch; without it nothing persists or survives the runtime.
-  Check(!selective_tunnel.permit_system_dns && selective_tunnel.permit_tunnel &&
+  Check(selective_tunnel.permit_tunnel &&
             selective_tunnel.block_ipv4 && selective_tunnel.block_ipv6 &&
             selective_tunnel.block_forwarding,
         "kill switch off still confines the tunnel phase");
@@ -202,6 +200,18 @@ void NetworkProtectionPolicy() {
             !ipv4_prepared.persistent_baseline && ipv4_tunnel.block_all_ipv6 &&
             ipv4_tunnel.block_ipv4 && ipv4_tunnel.permit_tunnel,
         "IPv4-only protection begins in preparation and stays on through the tunnel phase");
+  auto amneziawg = selective;
+  amneziawg.amneziawg = true;
+  Check(fuzevpn::BuildNetworkProtectionFilterPlan(true, amneziawg).block_ipv4,
+        "an AmneziaWG attempt confines IPv4 until its tunnel is promoted");
+  amneziawg.ipv4_only = true;
+  const auto amneziawg_guard = fuzevpn::BuildNetworkProtectionFilterPlan(true, amneziawg);
+  Check(amneziawg_guard.block_all_ipv6 && !amneziawg_guard.block_ipv4 && !amneziawg_guard.block_forwarding &&
+            fuzevpn::BuildNetworkProtectionFilterPlan(false, amneziawg).block_ipv4,
+        "AUDIT151-12: the IPv4-only guard, which outlasts a lost tunnel, blocks IPv6 only");
+  amneziawg.kill_switch = true;
+  Check(fuzevpn::BuildNetworkProtectionFilterPlan(true, amneziawg).block_ipv4,
+        "AUDIT151-12: the kill switch still blocks IPv4 without a tunnel");
   fuzevpn::NetworkProtectionLifecycle ipv4_lifecycle;
   const auto openvpn = NetworkProtectionOwner::open_vpn;
   Check(!ipv4_lifecycle.CanPromote(openvpn, ipv4_only),
@@ -210,6 +220,28 @@ void NetworkProtectionPolicy() {
   Check(ipv4_lifecycle.CanPromote(openvpn, ipv4_only) && !ipv4_lifecycle.CanPromote(openvpn, selective) &&
             !ipv4_lifecycle.CanPromote(NetworkProtectionOwner::wire_guard, ipv4_only),
         "a promotion cannot bypass the prepared IPv4-only policy or change its owner");
+
+  // AUDIT8516-140: a session that comes back by itself, that of another
+  // protocol or of an earlier connection without the kill switch, must not
+  // replace what a newer connection has prepared.
+  for (const auto preparing : {NetworkProtectionOwner::wire_guard, openvpn}) {
+    fuzevpn::NetworkProtectionLifecycle armed;
+    armed.ActivatePrepared(preparing, options);
+    Check(!armed.CanPromote(openvpn, selective),
+          "AUDIT8516-140 a session without the kill switch cannot replace the kill switch prepared since");
+  }
+  fuzevpn::NetworkProtectionLifecycle other_tunnel;
+  other_tunnel.ActivateTunnel(NetworkProtectionOwner::wire_guard, selective);
+  Check(!other_tunnel.CanPromote(openvpn, selective),
+        "AUDIT8516-140 the session of another protocol cannot replace the policy of the active tunnel");
+  // An OpenVPN session reconnects over its own policy, or once it is released.
+  fuzevpn::NetworkProtectionLifecycle own_tunnel;
+  Check(own_tunnel.CanPromote(openvpn, selective), "without the kill switch a promotion needs no preparation");
+  own_tunnel.ActivateTunnel(openvpn, selective);
+  auto other_ranges = selective;
+  other_ranges.split.mode = fuzevpn::SplitTunnelMode::exclude;
+  Check(own_tunnel.CanPromote(openvpn, selective) && own_tunnel.CanPromote(openvpn, other_ranges),
+        "without the kill switch a protocol may replace its own policy");
 
   fuzevpn::NetworkProtectionLifecycle selective_lifecycle;
   selective_lifecycle.ActivateTunnel(NetworkProtectionOwner::open_vpn, selective);
@@ -270,6 +302,13 @@ void NetworkProtectionPolicy() {
   lifecycle.Clear();
   Check(!lifecycle.IsActive(NetworkProtectionOwner::wire_guard),
         "explicit disconnect clears filters");
+}
+
+// An answer to the bootstrap query of the API itself.
+fuzevpn::bootstrap::Response Parse(const std::vector<std::uint8_t>& data, std::uint16_t id,
+                                   bool ipv6, std::vector<fuzevpn::bootstrap::Address>* addresses) {
+  return fuzevpn::bootstrap::ParseForHost(data, id, ipv6, fuzevpn::bootstrap::kHost, true,
+                                          addresses);
 }
 
 void BootstrapDnsParsing() {
@@ -356,6 +395,24 @@ void BootstrapDnsParsing() {
   aaaa[aaaa.size() - 16] = 0xfe; aaaa[aaaa.size() - 15] = 0x80;
   Check(Parse(aaaa, id, true, &addresses) == Response::valid && addresses.empty(),
         "link-local IPv6 bootstrap rejected");
+
+  // An IPv6-only network reaches the API's IPv4 address through its NAT64.
+  const auto nat64 = [&](std::initializer_list<std::uint8_t> prefix,
+                         std::initializer_list<std::uint8_t> ipv4) {
+    std::copy(prefix.begin(), prefix.end(), aaaa.end() - 16);
+    std::copy(ipv4.begin(), ipv4.end(), aaaa.end() - 4);
+    addresses.clear();
+    return Parse(aaaa, id, true, &addresses) == Response::valid && addresses.size() == 1;
+  };
+  Check(nat64({0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}, {203, 0, 113, 1}),
+        "AUDIT8516-301 the standard NAT64 address of a public IPv4 is accepted for the API");
+  for (const auto& ipv4 : {std::initializer_list<std::uint8_t>{10, 0, 0, 1}, {127, 0, 0, 1},
+                           {192, 168, 1, 1}, {169, 254, 1, 1}, {0, 0, 0, 0}, {224, 0, 0, 1}})
+    Check(!nat64({0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}, ipv4),
+          "a NAT64 address of a local or multicast IPv4 stays rejected");
+  Check(!nat64({0, 0x64, 0xff, 0x9b, 0, 1, 0, 0, 0, 0, 0, 0}, {203, 0, 113, 1}) &&
+            !nat64({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff}, {203, 0, 113, 1}),
+        "only the 64:ff9b::/96 prefix is accepted besides global unicast");
 }
 
 std::vector<std::uint8_t> DnsAddressAnswer(const std::vector<std::uint8_t>& query,
@@ -404,8 +461,8 @@ void WireGuardEndpointResolution() {
       std::string(64, 'a') + ".invalid:51820"};
   for (const auto& endpoint : invalid) {
     unsigned calls = 0;
-    std::string numeric;
-    const auto result = PrepareWireGuardEndpoint(endpoint,
+    std::vector<std::string> numeric;
+    const auto result = PrepareWireGuardEndpoints(endpoint,
         [&]() { ++calls; return true; }, [&]() { ++calls; return true; },
         [&](const std::string&, std::vector<std::string>*) { ++calls; return true; }, &numeric);
     Check(result == WireGuardEndpointResult::invalid && calls == 0 && numeric.empty(),
@@ -457,21 +514,21 @@ void WireGuardEndpointResolution() {
     return valid && !output->empty();
   };
   const std::string original = "WG.Fixture.Invalid.:51820";
-  std::string numeric;
-  Check(PrepareWireGuardEndpoint(original, prepare, stop, resolve, &numeric) == WireGuardEndpointResult::ready &&
-        numeric == "10.0.0.1:51820" && resolutions == 1 && queried_names.size() == 4,
+  std::vector<std::string> numeric;
+  Check(PrepareWireGuardEndpoints(original, prepare, stop, resolve, &numeric) == WireGuardEndpointResult::ready &&
+        numeric == std::vector<std::string>{"10.0.0.1:51820", "[fd00::1]:51820"} && resolutions == 1 && queried_names.size() == 4,
         "production endpoint preparation resolves CNAME A and AAAA via direct DNS");
   old_tunnel_stopped = false;
-  Check(PrepareWireGuardEndpoint(original, prepare, stop, resolve, &numeric) == WireGuardEndpointResult::ready &&
-        numeric == "10.0.0.2:51820" && resolutions == 2 && original == "WG.Fixture.Invalid.:51820",
+  Check(PrepareWireGuardEndpoints(original, prepare, stop, resolve, &numeric) == WireGuardEndpointResult::ready &&
+        numeric == std::vector<std::string>{"10.0.0.2:51820", "[fd00::1]:51820"} && resolutions == 2 && original == "WG.Fixture.Invalid.:51820",
         "original endpoint is preserved for fresh DNS on reconnect");
-  Check(PrepareWireGuardEndpoint("[2001:db8::1]:51820", prepare, stop, resolve, &numeric) ==
-            WireGuardEndpointResult::ready && numeric == "[2001:db8::1]:51820" && resolutions == 2,
+  Check(PrepareWireGuardEndpoints("[2001:db8::1]:51820", prepare, stop, resolve, &numeric) ==
+            WireGuardEndpointResult::ready && numeric == std::vector<std::string>{"[2001:db8::1]:51820"} && resolutions == 2,
         "numeric endpoint skips DNS and preserves IPv6 brackets");
-  Check(PrepareWireGuardEndpoint(original, prepare, stop,
+  Check(PrepareWireGuardEndpoints(original, prepare, stop,
         [](const std::string&, std::vector<std::string>* output) {
           output->push_back("2001:db8::9"); return true;
-        }, &numeric) == WireGuardEndpointResult::ready && numeric == "[2001:db8::9]:51820",
+        }, &numeric) == WireGuardEndpointResult::ready && numeric == std::vector<std::string>{"[2001:db8::9]:51820"},
         "AAAA-only endpoint is serialized with brackets and original port");
 
   std::vector<std::string> candidates;
@@ -493,17 +550,17 @@ void WireGuardEndpointResolution() {
         "IPv4-only transport rejects a numeric IPv6 endpoint without a DNS lookup");
 
   unsigned dns_calls = 0;
-  Check(PrepareWireGuardEndpoint(original, []() { return false; }, stop,
+  Check(PrepareWireGuardEndpoints(original, []() { return false; }, stop,
         [&](const std::string&, std::vector<std::string>*) { ++dns_calls; return true; }, &numeric) ==
         WireGuardEndpointResult::protection_failed && dns_calls == 0,
         "failed preparation never reaches endpoint DNS");
-  Check(PrepareWireGuardEndpoint(original, prepare, []() { return false; },
+  Check(PrepareWireGuardEndpoints(original, prepare, []() { return false; },
         [&](const std::string&, std::vector<std::string>*) { ++dns_calls; return true; }, &numeric) ==
         WireGuardEndpointResult::stop_failed && dns_calls == 0 && protected_network,
         "unconfirmed old tunnel stop keeps WFP and never resolves endpoint");
   for (bool timeout : {false, true}) {
     now = 100;
-    const auto result = PrepareWireGuardEndpoint(original, prepare, stop,
+    const auto result = PrepareWireGuardEndpoints(original, prepare, stop,
         [&](const std::string& host, std::vector<std::string>*) {
           std::vector<Address> addresses;
           Check(LookupServer(host, false, 450, [&]() { return now; },

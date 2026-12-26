@@ -33,7 +33,9 @@ inline bool SameNetworkProtectionOptions(
 //   down: network_protection.cpp watches it). AmneziaWG and IPv4-only
 //   connections start their dynamic policy during preparation. IPv4-only
 //   connections return to a prepared policy if the interface disappears so
-//   IPv6 stays blocked through retries, until the policy is released.
+//   IPv6 stays blocked through retries, until the policy is released. That
+//   guard can outlast the attempt: without the kill switch it blocks IPv6 and
+//   the ranges reserved to the VPN, never IPv4, DNS or the local network.
 //   This policy never cuts the network after a reboot or runtime crash.
 // While a tunnel is up, IPv4, IPv6 and forwarded traffic are confined to the
 // tunnel whatever the kill switch (TunnelVision, DHCP option 121, on-link
@@ -45,7 +47,6 @@ struct NetworkProtectionFilterPlan {
   bool persistent_baseline;
   bool permit_engine;
   bool permit_ui;
-  bool permit_system_dns;
   bool permit_tunnel;
   bool block_ipv4;
   bool block_ipv6;
@@ -56,12 +57,12 @@ struct NetworkProtectionFilterPlan {
 
 inline NetworkProtectionFilterPlan BuildNetworkProtectionFilterPlan(
     bool prepared, const NetworkProtectionOptions& options) {
-  const bool confine = options.kill_switch || options.amneziawg || !prepared;
+  const bool confine = options.kill_switch || !prepared ||
+                       (options.amneziawg && !options.ipv4_only);
   return {
       options.kill_switch,
       !options.amneziawg || prepared,
       prepared,
-      false,
       !prepared,
       confine,
       confine || !options.ipv4_only,
@@ -76,18 +77,19 @@ inline NetworkProtectionFilterPlan BuildNetworkProtectionFilterPlan(
 // leave the previously active phase, owner and options unchanged.
 class NetworkProtectionLifecycle {
  public:
-  bool IsSamePrepared(NetworkProtectionOwner owner,
-                      const NetworkProtectionOptions& options) const {
-    return phase_ == NetworkProtectionPhase::prepared && owner_ == owner &&
-           SameNetworkProtectionOptions(options_, options);
-  }
-
+  // A promotion can come from an engine that reconnects by itself, long after
+  // its own preparation. It never replaces the policy of another protocol, nor
+  // one a newer connection prepared with more protections. Only a policy that
+  // is confined from its promotion on needs no preparation of its own.
   bool CanPromote(NetworkProtectionOwner owner,
                   const NetworkProtectionOptions& options) const {
-    return (!options.kill_switch && !options.amneziawg && !options.ipv4_only &&
-            !options_.ipv4_only) ||
-           (phase_ != NetworkProtectionPhase::inactive && owner_ == owner &&
-            SameNetworkProtectionOptions(options_, options));
+    const auto unprepared = [](const NetworkProtectionOptions& value) {
+      return !value.kill_switch && !value.amneziawg && !value.ipv4_only;
+    };
+    if (phase_ == NetworkProtectionPhase::inactive) return unprepared(options);
+    return owner_ == owner &&
+           (SameNetworkProtectionOptions(options_, options) ||
+            (unprepared(options) && unprepared(options_)));
   }
 
   void ActivatePrepared(NetworkProtectionOwner owner,

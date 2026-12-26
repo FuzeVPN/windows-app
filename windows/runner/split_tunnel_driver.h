@@ -31,10 +31,6 @@
 // user is told to restart Windows.
 namespace fuzevpn {
 
-// Stable codes (error(); the qualification probe prints them). Never a path.
-// Only the fact that the exclusion failed reaches the connect reply.
-inline constexpr char kSplitTunnelAppsUnavailableCode[] = "split_tunnel_apps_unavailable";
-
 // The Windows side, behind an interface so that the sequencing can be tested
 // without a driver (windows/tests/split_tunnel_driver_test.cpp).
 class SplitTunnelDriverIo {
@@ -75,8 +71,9 @@ class SplitTunnelDriver {
 
   // Excludes the images `device_paths` (NT device paths, see
   // ResolveSplitTunnelApps). `tunnel_luid` 0 is a connection being prepared:
-  // a documentation address stands for the tunnel. Loads and initializes the
-  // driver first when this process does not hold it yet.
+  // a documentation address stands for the tunnel, as for an adapter without
+  // an address. Loads and initializes the driver first when this process does
+  // not hold it yet.
   bool Engage(const std::vector<std::wstring>& device_paths, std::uint64_t tunnel_luid, bool ipv6_allowed) {
     error_.clear();
     if (device_paths.empty()) return Release();
@@ -200,6 +197,8 @@ class SplitTunnelDriver {
   // The driver may hold filters in FuzeVPN's sublayer: removing the policy
   // must then keep the sublayer instead of failing on FWP_E_IN_USE.
   bool sublayer_in_use() const { return zombie_ || orphan_held_; }
+  // A stable code, never a path. The qualification probe prints it; only the
+  // fact that the exclusion failed reaches the connect reply.
   const std::string& error() const { return error_; }
   const split_tunnel_driver::IpAddresses& registered() const { return registered_; }
 
@@ -266,8 +265,13 @@ class SplitTunnelDriver {
 
   bool RegisterAddresses(bool force) {
     split_tunnel_driver::IpAddresses tunnel, internet;
-    if (tunnel_luid_ == 0) tunnel.tunnel_ipv4 = split_tunnel_driver::kPreparedTunnelIpv4;
-    else io_->TunnelAddresses(tunnel_luid_, &tunnel);
+    if (tunnel_luid_ != 0) io_->TunnelAddresses(tunnel_luid_, &tunnel);
+    // The adapter can outlive its addresses, when a connection drops. Without
+    // one the driver would let go of the excluded applications, and FuzeVPN's
+    // own filters would block them.
+    if (split_tunnel_driver::IsZeroAddress(tunnel.tunnel_ipv4) &&
+        (!ipv6_allowed_ || split_tunnel_driver::IsZeroAddress(tunnel.tunnel_ipv6)))
+      tunnel.tunnel_ipv4 = split_tunnel_driver::kPreparedTunnelIpv4;
     io_->InternetAddresses(tunnel_luid_, &internet);
     const auto addresses = split_tunnel_driver::ComposeIpAddresses(tunnel, internet, ipv6_allowed_);
     if (!force && addresses == registered_) return true;

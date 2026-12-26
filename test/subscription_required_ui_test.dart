@@ -32,7 +32,12 @@ class _SubscriptionRequiredController extends ConnectionUxController {
   }
 
   @override
-  Future<void> toggleConnection() async {
+  Future<void> quickConnect() async {
+    connectionToggles++;
+  }
+
+  @override
+  Future<void> disconnectVpn() async {
     connectionToggles++;
   }
 }
@@ -110,14 +115,6 @@ void main() {
           );
           expect(find.text(strings.text('Inactif')), findsOneWidget);
           expect(find.text(strings.text('Non autorisé')), findsOneWidget);
-          expect(
-            find.text(
-              strings.text(
-                'Déconnectez le VPN pour consulter votre abonnement.',
-              ),
-            ),
-            findsNothing,
-          );
           expect(app.subscriptionRefreshes, 1);
           expect(app.connectionToggles, 0);
           expect(app.profile, same(profile));

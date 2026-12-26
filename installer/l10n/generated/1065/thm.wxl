@@ -27,8 +27,8 @@
   <String Id="FilesInUseTitle" Value="فایل‌های در حال استفاده" />
   <String Id="HelpCloseButton" Value="بستن" />
   <String Id="HelpHeader" Value="راهنما" />
-  <String Id="HelpText" Value="/install، /repair، /uninstall: نصب، تعمیر، حذف نصب. /quiet: حالت بی‌صدا. /norestart: راه‌اندازی مجدد نشود. DesktopShortcut=1: میانبر دسکتاپ. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: پوشه اولیه. به‌روزرسانی‌ها پوشه نصب‌شده را حفظ می‌کنند." />
-  <String Id="InstallAcceptCheckbox" Value="I &amp;agree to the license terms and conditions" />
+  <String Id="HelpText" Value="/install، /repair، /uninstall: نصب، تعمیر، حذف نصب. /quiet: حالت بی‌صدا. /norestart: راه‌اندازی مجدد نشود. DesktopShortcut=1: میانبر دسکتاپ. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: پوشهٔ اولیه که فقط مدیر می‌تواند آن را تغییر دهد. به‌روزرسانی‌ها پوشهٔ نصب‌شده را حفظ می‌کنند." />
+  <String Id="InstallAcceptCheckbox" Value="شرایط مجوز را می‌پذیرم" />
   <String Id="InstallCancelButton" Value="لغو" />
   <String Id="InstallHeader" Value="خوش آمدید" />
   <String Id="InstallInstallButton" Value="نصب" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="نسخه [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="لغو" />
   <String Id="ModifyHeader" Value="نگهداری" />
+  <String Id="ModifyKeepsDataText" Value="با حذف نصب FuzeVPN، نشست، تنظیمات و گزارش‌های فنی شما در حساب Windows شما باقی می‌مانند. برای اینکه این رایانه از حساب FuzeVPN شما نیز حذف شود، ابتدا برنامه را باز کنید و «خروج و فراموش کردن این دستگاه» را انتخاب کنید." />
   <String Id="ModifyRepairButton" Value="تعمیر" />
   <String Id="ModifyUninstallButton" Value="حذف نصب" />
   <String Id="OptionsBrowseButton" Value="مرور" />

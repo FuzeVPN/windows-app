@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/diagnostic_log.dart';
+import 'package:fuzevpn_windows/core/local_diagnostic_trace.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 
 import 'support/audit_fixtures.dart' as fixtures;
+import 'support/backend_support_vocabulary.dart';
 
 const _location = Location(
   id: 'source',
@@ -117,6 +119,56 @@ class _QuietUpdates extends WindowsUpdateController {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final entry in {
+    'installed_copy_active': 1056,
+    'portable_file_unavailable': 2,
+    'portable_folder_unsupported': 4395,
+    'broker_busy': 170,
+  }.entries) {
+    test('AUDIT8516-305 the log names the refusal ${entry.key}', () async {
+      final before = DiagnosticLog.recentLines.length;
+      await DiagnosticLog.recordFailure(
+        area: 'wireguard',
+        event: 'connection_failed',
+        error: PlatformException(
+          code: entry.key,
+          message: 'private-native-error-message',
+          details: {
+            'stage': 'broker_connection',
+            'win32_error': entry.value,
+            'private': 'private-native-error-detail',
+          },
+        ),
+      );
+      final line = DiagnosticLog.recentLines.skip(before).single;
+      expect(line, contains('code=${entry.key} '));
+      expect(line, contains('windows_error=${entry.value} '));
+      expect(line, contains('stage=broker_connection '));
+      expect(line, isNot(contains('private')));
+
+      // The local trace keeps the reason. A support report must stay within
+      // the server's closed vocabulary, or the server refuses all of it.
+      final trace = await LocalDiagnosticTrace.collect(
+        path: 'build/audit8516-305-no-such-trace/absent.log',
+        currentLines: [line],
+      );
+      expect(trace['status'], isNot('rejected'));
+      final event = (trace['events'] as List).single as Map;
+      expect(event, containsPair('code', entry.key));
+      final sent = LocalDiagnosticTrace.supportEvent(event)!;
+      expect(
+        sent['code'],
+        entry.key == 'broker_busy' ? 'broker_busy' : 'broker_unavailable',
+      );
+      expect(sent['stage'], 'broker_connection');
+      expect(sent['windows_error'], entry.value);
+      expect(
+        backendSupportViolations({'source': 'application', ...sent}),
+        isEmpty,
+      );
+    });
+  }
 
   for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     test(

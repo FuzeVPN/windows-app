@@ -14,6 +14,8 @@
 #include "openvpn_identity_record.h"
 #include "openvpn_nrpt_owner.h"
 
+unsigned TestDcoUninstall();
+
 namespace {
 unsigned failures = 0;
 void Check(bool ok, const char* message) {
@@ -206,6 +208,25 @@ void DcoUpgradeDecisions() {
         "next to other-ABI bindings only the outdated same-ABI device moves, individually");
 }
 
+// An adapter of our own next to those of other products.
+void DcoOwnAdapterVersion() {
+  using fuzevpn::dco::OwnAdapterVersion;
+  const std::uint64_t bundled = Version(L"2.8.15.0"), newer = Version(L"2.9.0.0");
+  Check(OwnAdapterVersion({}, bundled) == bundled &&
+            OwnAdapterVersion({{true, bundled, true, false}}, bundled) == bundled &&
+            OwnAdapterVersion({{true, Version(L"2.8.7.0"), true, false}}, bundled) == bundled,
+        "AUDIT8516-331 without a newer driver, a new adapter gets the bundled one");
+  Check(OwnAdapterVersion({{true, newer, true, false}}, bundled) == newer &&
+            OwnAdapterVersion({{true, newer, false, false}, {false, 0, false, false}}, bundled) == newer,
+        "AUDIT8516-331 next to a newer driver, a new adapter gets that one");
+  Check(!OwnAdapterVersion({{true, Version(L"1.2.1.0"), true, false}}, bundled) &&
+            !OwnAdapterVersion({{true, Version(L"3.0.0.0"), true, false}}, bundled) &&
+            !OwnAdapterVersion({{true, newer, true, false}, {true, Version(L"2.9.1.0"), true, false}}, bundled) &&
+            !OwnAdapterVersion({{true, newer, true, false}, {true, bundled, true, false}}, bundled) &&
+            !OwnAdapterVersion({{false, 0, true, false}}, bundled) && !OwnAdapterVersion({}, 0),
+        "AUDIT8516-331 no adapter is added where a driver would have to be replaced or guessed");
+}
+
 void DcoPackageCleanup() {
   using fuzevpn::dco::SelectPackagesToDeleteAtUninstall;
   using fuzevpn::dco::SelectVulnerablePackagesToDelete;
@@ -224,26 +245,32 @@ void DcoPackageCleanup() {
         "a vulnerable package is kept while no safe replacement is staged");
   Check(SelectVulnerablePackagesToDelete({old_driver, newer}, 2) == std::vector<bool>{true, false},
         "a newer staged package is a safe replacement");
-  Check(SelectPackagesToDeleteAtUninstall({old_driver, bundled, legacy_abi, 0}, false) ==
-            std::vector<bool>{true, true, true, true},
-        "without another OpenVPN product every unused package goes at uninstall");
-  Check(SelectPackagesToDeleteAtUninstall({old_driver, bundled, legacy_abi, 0}, true) ==
-            std::vector<bool>{true, false, false, false},
+  const std::vector<bool> own_bundled{false, true, false, false, false};
+  Check(SelectPackagesToDeleteAtUninstall({old_driver, bundled, legacy_abi, 0, safe_other},
+                                          own_bundled, false) ==
+            std::vector<bool>{true, true, false, false, false},
+        "AUDIT8516-120 at uninstall only FuzeVPN's own package and vulnerable ones go");
+  Check(SelectPackagesToDeleteAtUninstall({old_driver, bundled, legacy_abi, 0, newer}, own_bundled,
+                                          true) == std::vector<bool>{true, false, false, false, false},
         "with another OpenVPN product only vulnerable packages with a safe replacement go");
+  Check(SelectPackagesToDeleteAtUninstall({old_driver, bundled}, {false, true}, false) ==
+            std::vector<bool>{false, true},
+        "the package deleted with FuzeVPN's adapter is not a safe replacement");
+  Check(SelectPackagesToDeleteAtUninstall({old_driver}, {true}, false) == std::vector<bool>{true},
+        "FuzeVPN's own package goes even without a replacement");
+  Check(SelectPackagesToDeleteAtUninstall({bundled, newer}, {false, true}, false) ==
+            std::vector<bool>{false, false},
+        "AUDIT8516-331 the newer driver FuzeVPN's adapter shared with another product stays");
 }
 
 void DcoUninstallPolicy() {
   using fuzevpn::dco::IsOtherOpenVpnProductName;
-  using fuzevpn::dco::ShouldRemoveAtUninstall;
   Check(IsOtherOpenVpnProductName(L"OpenVPN 2.6.14-I001 amd64") &&
             IsOtherOpenVpnProductName(L"OpenVPN Connect") &&
             !IsOtherOpenVpnProductName(L"FuzeVPN") &&
             !IsOtherOpenVpnProductName(L"FuzeVPN (OpenVPN DCO)") &&
             !IsOtherOpenVpnProductName(L"WireGuard"),
         "other OpenVPN products are recognised by name");
-  Check(ShouldRemoveAtUninstall(true, true) && ShouldRemoveAtUninstall(true, false) &&
-            ShouldRemoveAtUninstall(false, false) && !ShouldRemoveAtUninstall(false, true),
-        "adapters FuzeVPN did not mark are kept when another OpenVPN product is installed");
   const wchar_t ids[] = L"other\0root\\ovpn-dco\0";
   const wchar_t unrelated[] = L"wintun\0";
   const wchar_t unterminated[] = {L'o', L'v', L'p', L'n'};
@@ -260,6 +287,16 @@ void DcoReadOnlyEnumeration() {
         "present ovpn-dco devices can be enumerated");
   std::vector<fuzevpn::dco::DriverStorePackage> packages;
   Check(fuzevpn::dco::EnumerateDriverStorePackages(&packages), "driver store can be enumerated");
+  // The uninstaller matches adapters and packages by published name.
+  Check(fuzevpn::dco::ForEachDevice(true, [&](HDEVINFO list, SP_DEVINFO_DATA* device) {
+          std::uint64_t version = 0;
+          if (!fuzevpn::dco::BoundDriverVersion(list, device, &version)) return;
+          const auto name = fuzevpn::dco::BoundPackageName(list, device);
+          bool found = false;
+          for (const auto& package : packages)
+            found |= _wcsicmp(package.published_name.c_str(), name.c_str()) == 0;
+          Check(found, "the package an ovpn-dco adapter uses is found in the driver store");
+        }), "ovpn-dco adapters can be matched to their packages");
   for (const auto& package : packages)
     Check(package.published_name.size() > 7 &&
               _wcsnicmp(package.published_name.c_str(), L"oem", 3) == 0,
@@ -297,8 +334,10 @@ int wmain(int argc, wchar_t** argv) {
   Check(length > 0 && length < MAX_PATH, "test executable path is known");
   if (length > 0 && length < MAX_PATH) ExitedOwnerIsStale(self_path);
   DcoUpgradeDecisions();
+  DcoOwnAdapterVersion();
   DcoPackageCleanup();
   DcoUninstallPolicy();
+  failures += TestDcoUninstall();
   DcoReadOnlyEnumeration();
   IdentityRecordRoundTrip();
   std::cout << (failures == 0 ? "PASS" : "FAIL") << ": OpenVPN maintenance\n";

@@ -96,6 +96,21 @@ class _LocationsPageState extends State<_LocationsPage> {
     });
   }
 
+  /// How well [location] answers the search: lower is better, null is no.
+  int? _searchRank(AppStrings strings, Location location, String query) {
+    final ranks = [
+      ?matchRank(foldText(location.displayName), query),
+      ?matchRank(foldText(location.city), query),
+      ?strings.countryRank(location.countryCode, query),
+    ]..sort();
+    return ranks.firstOrNull;
+  }
+
+  static List<T> _sorted<T>(Iterable<T> items, String Function(T) keyOf) {
+    final keys = {for (final item in items) item: keyOf(item)};
+    return keys.keys.toList()..sort((a, b) => keys[a]!.compareTo(keys[b]!));
+  }
+
   Location? _candidate(List<Location> locations) =>
       widget.controller.preferredLocation(locations);
 
@@ -105,7 +120,9 @@ class _LocationsPageState extends State<_LocationsPage> {
   VoidCallback? _select(Location? location) =>
       location == null || widget.controller.isConnectionBusy
       ? null
-      : () => _requestLocationChange(context, widget.controller, location);
+      : () => unawaited(
+          _requestLocationChange(context, widget.controller, location),
+        );
 
   Widget _server(Location location, {String? cityTitle, Key? key}) {
     final controller = widget.controller;
@@ -169,50 +186,51 @@ class _LocationsPageState extends State<_LocationsPage> {
     final noCompatibleLocation = _NoticeCard(
       icon: Icons.tune_outlined,
       title: 'Protocole VPN',
-      message:
-          'Aucun emplacement compatible n’est disponible pour ce protocole.',
+      message: controller.noCompatibleLocationReason,
       actionLabel: 'Réglages',
       onAction: widget.onChooseProtocol,
+      answer: controller.answers[Asked.locations],
     );
-    final countries = [...buildLocationDirectory(ordered)]
-      ..sort(
-        (a, b) => _countryName(
-          context,
-          a.countryCode,
-        ).compareTo(_countryName(context, b.countryCode)),
-      );
+    final strings = AppLocalizations.of(context).strings;
+    final countries = _sorted(
+      buildLocationDirectory(ordered),
+      (group) => strings.sortKey(strings.countryName(group.countryCode)),
+    );
     final country = countries
         .where((group) => group.countryCode == _countryCode)
         .firstOrNull;
     final city = country?.cities
         .where((group) => _cityKey(group) == _city)
         .firstOrNull;
-    final query = _query.trim().toLowerCase();
+    final query = foldText(_query).trim();
     final searching = query.isNotEmpty;
     final filtering = searching || _filter != _LocationFilter.all;
     final favoriteCount = ordered.where(controller.isFavoriteLocation).length;
     final p2pCount = ordered.where((location) => location.p2pAllowed).length;
-    final matches = filtering
-        ? ordered
-              .where(
-                (location) =>
-                    switch (_filter) {
-                      _LocationFilter.all => true,
-                      _LocationFilter.favorites =>
-                        controller.isFavoriteLocation(location),
-                      _LocationFilter.p2p => location.p2pAllowed,
-                    } &&
-                    (location.displayName.toLowerCase().contains(query) ||
-                        location.city.toLowerCase().contains(query) ||
-                        location.countryCode.toLowerCase().contains(query) ||
-                        AppLocalizations.of(
-                          context,
-                        ).strings.countryMatches(location.countryCode, query)),
-              )
-              .toList(growable: false)
-        : const <Location>[];
-    final cities = [...?country?.cities]
-      ..sort((a, b) => a.city.compareTo(b.city));
+    // The best answers first; equal ones keep the order of the list.
+    final answers = <int, List<Location>>{};
+    if (filtering) {
+      for (final location in ordered) {
+        final listed = switch (_filter) {
+          _LocationFilter.all => true,
+          _LocationFilter.favorites => controller.isFavoriteLocation(location),
+          _LocationFilter.p2p => location.p2pAllowed,
+        };
+        final rank = !listed
+            ? null
+            : searching
+            ? _searchRank(strings, location, query)
+            : 0;
+        if (rank != null) (answers[rank] ??= []).add(location);
+      }
+    }
+    final matches = [
+      for (final rank in answers.keys.toList()..sort()) ...answers[rank]!,
+    ];
+    final cities = _sorted(
+      country?.cities ?? const <CityLocationGroup>[],
+      (group) => strings.sortKey(group.city),
+    );
     final rows = filtering
         ? matches.map((location) => _server(location)).toList()
         : city != null
@@ -281,29 +299,61 @@ class _LocationsPageState extends State<_LocationsPage> {
         : context.tr('Tous les pays');
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final choiceError = controller.locationChoiceError;
+    final migrationError = controller.locationMigrationError;
 
     return _PageLayout(
       scrollController: _scrollController,
       title: 'Emplacements',
-      notice: controller.locationMigrationError == null
+      notice: choiceError == null && migrationError == null
           ? null
-          : _NoticeCard(
-              icon: Icons.info_outline,
-              title: 'Changement de serveur',
-              message: controller.locationMigrationError!,
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                if (choiceError != null)
+                  _NoticeCard(
+                    icon: Icons.error_outline,
+                    title: 'À vérifier',
+                    message: choiceError,
+                    answer: controller.answers[Asked.connection],
+                  ),
+                if (migrationError != null)
+                  _NoticeCard(
+                    icon: Icons.info_outline,
+                    title: 'Changement de serveur',
+                    message: migrationError,
+                    // A refused change can leave the VPN down, which only the
+                    // connection page says otherwise.
+                    detail:
+                        controller.vpnStatus != VpnStatus.connected &&
+                            controller.errorMessage != null &&
+                            controller.errorMessage !=
+                                controller.locationMigrationMessage &&
+                            controller.errorMessage != migrationError &&
+                            controller.errorMessage != choiceError
+                        ? context.tr(controller.shownErrorMessage!)
+                        : null,
+                    answer: controller.answers[Asked.connection],
+                  ),
+              ],
             ),
       subtitle: controller.isLocationMigrationActive
           ? (controller.locationMigrationMessage ??
                 'Changement de serveur en cours…')
-          : controller.requiresExplicitDisconnect
+          : controller.vpnStatus == VpnStatus.connected &&
+                !controller.runtimeOwnedByAnotherUser
           ? 'Changer d’emplacement interrompra le VPN pendant la reconnexion.'
           : 'Choisissez un emplacement pour votre prochaine connexion.',
-      action: IconButton(
-        tooltip: context.tr('Actualiser les emplacements'),
-        onPressed: controller.isLoadingLocations
-            ? null
-            : controller.refreshLocations,
-        icon: const Icon(Icons.refresh),
+      action: SteadyFocus(
+        builder: (node) => IconButton(
+          focusNode: node,
+          tooltip: context.tr('Actualiser les emplacements'),
+          onPressed: controller.isLoadingLocations
+              ? null
+              : controller.reloadLocations,
+          icon: const Icon(Icons.refresh),
+        ),
       ),
       child: controller.isLoadingLocations
           ? const Center(
@@ -319,14 +369,16 @@ class _LocationsPageState extends State<_LocationsPage> {
               message:
                   'La liste des emplacements ne peut pas être chargée pour le moment.',
               actionLabel: 'Réessayer',
-              onAction: controller.refreshLocations,
+              onAction: controller.reloadLocations,
+              answer: controller.answers[Asked.locations],
             )
           : ordered.isEmpty && controller.locations.isEmpty
-          ? const _NoticeCard(
+          ? _NoticeCard(
               icon: Icons.public_off_outlined,
               title: 'Aucun emplacement disponible',
               message:
                   'Revenez dans quelques instants ou contactez l’assistance.',
+              answer: controller.answers[Asked.locations],
             )
           : ordered.isEmpty
           ? noCompatibleLocation
@@ -436,6 +488,7 @@ class _LocationsPageState extends State<_LocationsPage> {
                     icon: Icons.error_outline,
                     title: 'À vérifier',
                     message: error,
+                    answer: controller.answers[Asked.locationSettings],
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -614,8 +667,6 @@ class _LocationGroupRow extends StatelessWidget {
                   selected: selected,
                   label:
                       '$selectionLabel, $candidateLabel${p2pAllowed ? ', ${context.tr('P2P autorisé')}' : ''}, $count',
-                  onTap: onSelect,
-                  excludeSemantics: true,
                   child: Material(
                     color: selected
                         ? scheme.primaryContainer
@@ -634,59 +685,65 @@ class _LocationGroupRow extends StatelessWidget {
                       child: InkWell(
                         key: selectionKey,
                         onTap: onSelect,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 16,
-                          ),
-                          child: Row(
-                            children: [
-                              _CountryFlag(
-                                countryCode: countryCode,
-                                width: 36,
-                                height: 24,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (compact) ...[
-                                      nameLabel,
-                                      const SizedBox(height: 4),
-                                      countLabel,
-                                    ] else
-                                      Row(
-                                        children: [
-                                          Expanded(child: nameLabel),
-                                          const SizedBox(width: 12),
-                                          Flexible(child: countLabel),
-                                        ],
-                                      ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      candidateLabel,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ],
+                        // Only these texts, which the label already says:
+                        // Windows announces a row by the focus it reports.
+                        child: ExcludeSemantics(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 16,
+                            ),
+                            child: Row(
+                              children: [
+                                FocusOutline(
+                                  child: _CountryFlag(
+                                    countryCode: countryCode,
+                                    width: 36,
+                                    height: 24,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              // The slot stays reserved so the count column
-                              // lines up on selected and unselected rows.
-                              if (selected)
-                                Icon(
-                                  Icons.check_circle,
-                                  size: 20,
-                                  color: scheme.onPrimaryContainer,
-                                )
-                              else
-                                const SizedBox(width: 20),
-                            ],
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      if (compact) ...[
+                                        nameLabel,
+                                        const SizedBox(height: 4),
+                                        countLabel,
+                                      ] else
+                                        Row(
+                                          children: [
+                                            Expanded(child: nameLabel),
+                                            const SizedBox(width: 12),
+                                            Flexible(child: countLabel),
+                                          ],
+                                        ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        candidateLabel,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                // The slot stays reserved so the count column
+                                // lines up on selected and unselected rows.
+                                if (selected)
+                                  Icon(
+                                    Icons.check_circle,
+                                    size: 20,
+                                    color: scheme.onPrimaryContainer,
+                                  )
+                                else
+                                  const SizedBox(width: 20),
+                              ],
+                            ),
                           ),
                         ),
                       ),

@@ -26,6 +26,7 @@
 #include <map>
 #include <set>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,15 +51,32 @@ std::uint64_t protected_tunnel_luid = 0;
 std::wstring authenticated_broker_ui_path;
 std::uint64_t protection_generation = 1;
 fuzevpn_network_persistence::Intent protection_intent;
-// Audit M6: the published policy is a fail-closed block restored from a
+// The published policy is a fail-closed block restored from a
 // connection attempt that never reached its tunnel. No account owns it: any
 // account may bind, stop or replace it (IsRetainedNetworkProtectionUnowned).
 bool unowned_retained = false;
+// The settings of an attempt without the kill switch that found a kill-switch
+// block in place. The published policy is still that block, opened to this
+// attempt alone; these settings replace it once the tunnel is established
+// (PromoteUnderBlockLocked).
+std::optional<NetworkProtectionOptions> attempt_under_block;
+// SetSplitTunnelUnroutedRanges, for the tunnel of the last attempt.
+struct UnroutedRanges {
+  NetworkProtectionOwner owner;
+  std::vector<fuzevpn::IpPrefix> ranges;
+};
+std::optional<UnroutedRanges> unrouted_ranges;
 thread_local unsigned internal_stop_depth = 0;
 // Addresses the split-tunnel domain resolver learned, and the policy they
 // belong to. Dynamic sessions built for another policy never receive them.
 fuzevpn::SplitTunnelPolicy split_domain_policy;
 std::vector<fuzevpn::IpPrefix> split_domain_addresses;
+// Their filters in each dynamic session, so that one address can be removed.
+struct SplitDomainFilters {
+  fuzevpn::IpPrefix address;
+  std::vector<UINT64> ids;
+};
+std::map<HANDLE, std::vector<SplitDomainFilters>> split_domain_filters;
 // API addresses returned by this engine's own bootstrap resolver, most recent
 // last. They narrow the prepared UI exception (RecordNetworkProtectionApiAddresses).
 std::vector<fuzevpn::IpPrefix> api_bootstrap_hosts;
@@ -69,8 +87,8 @@ HANDLE ui_permit_session = nullptr;
 std::wstring ui_permit_path;
 // Addresses that session's UI exception admits (committed filters only).
 std::vector<fuzevpn::IpPrefix> ui_permit_hosts;
-// VPN transport endpoints of the connection being established or kept
-// (W-EnginePermit). A host name (`any_address`) pins only the port.
+// VPN transport endpoints of the connection being established or kept.
+// A host name (`any_address`) pins only the port.
 struct TransportEndpoint {
   bool any_address = false;
   fuzevpn::IpPrefix address;
@@ -109,7 +127,7 @@ TransportDeclaration attempt_transport;
 TransportDeclaration established_transport;
 constexpr std::size_t kMaxTransportEndpoints = 16;
 
-// Without the kill switch the confinement belongs to its tunnel (M8): a
+// Without the kill switch the confinement belongs to its tunnel: a
 // periodic check releases it once the protected interface is gone, or has
 // reported its link down for kTunnelDownChecks consecutive checks (ovpn-dco
 // keeps its adapter and only reports the link down). A state that cannot be
@@ -163,6 +181,19 @@ struct SplitAddressWatch {
 constexpr wchar_t kUiExecutableName[] = L"fuzevpn_windows.exe";
 constexpr wchar_t kServiceExecutableName[] = L"fuzevpn-service.exe";
 
+// The accounts a filter applies to, beside the image it names: any account can
+// start a Windows or FuzeVPN executable and run its own code inside it.
+// - the engine runs as SYSTEM, or elevated in the portable edition: exactly
+//   the accounts that may already change the policy (kManagementSddl);
+// - Windows services carry the fixed SID of their name (NT SERVICE\Dhcp and
+//   NT SERVICE\Dnscache), which Windows' own firewall rules match the same way.
+// CC is FWP_ACTRL_MATCH_FILTER.
+constexpr wchar_t kEngineAccountSddl[] = L"O:SYG:SYD:(A;;CCRC;;;SY)(A;;CCRC;;;BA)";
+constexpr wchar_t kDhcpClientSddl[] = L"O:SYG:SYD:(A;;CCRC;;;"
+    L"S-1-5-80-2940520708-3855866260-481812779-327648279-1710889582)";
+constexpr wchar_t kDnsClientSddl[] = L"O:SYG:SYD:(A;;CCRC;;;"
+    L"S-1-5-80-859482183-879914841-863379149-1145462774-2388618682)";
+
 struct FwpmMemoryDeleter {
   void operator()(FWP_BYTE_BLOB* value) const {
     if (value != nullptr) {
@@ -178,6 +209,7 @@ void CloseEngine(HANDLE* handle) {
   if (handle != nullptr && *handle != nullptr) {
     FwpmEngineClose0(*handle);
     installed_filter_ids.erase(*handle);
+    split_domain_filters.erase(*handle);
     installing_intents.erase(*handle);
     transient_engines.erase(*handle);
     if (ui_permit_session == *handle) {
@@ -244,18 +276,31 @@ bool CloseEngineLocked() {
     protected_tunnel_luid = 0;
   }
   if (engine_handle != nullptr) {
-    if (FwpmTransactionBegin0(engine_handle, 0) != ERROR_SUCCESS) return false;
-    const DWORD removed = fuzevpn_network_persistence::RemoveInTransaction(
-        engine_handle, false, split_driver.sublayer_in_use());
-    if (removed != ERROR_SUCCESS || FwpmTransactionCommit0(engine_handle) != ERROR_SUCCESS) {
-      FwpmTransactionAbort0(engine_handle);
-      return false;
+    HANDLE session = engine_handle;
+    HANDLE reopened = nullptr;
+    if (FwpmTransactionBegin0(session, 0) != ERROR_SUCCESS) {
+      // BFE restarted: this session is gone for good, but the persistent
+      // filters were loaded again. Any session of this account removes them.
+      if (FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, nullptr, &reopened) != ERROR_SUCCESS)
+        return false;
+      session = reopened;
+      if (FwpmTransactionBegin0(session, 0) != ERROR_SUCCESS) {
+        CloseEngine(&reopened);
+        return false;
+      }
     }
+    const bool removed = fuzevpn_network_persistence::RemoveInTransaction(
+        session, false, split_driver.sublayer_in_use()) == ERROR_SUCCESS &&
+        FwpmTransactionCommit0(session) == ERROR_SUCCESS;
+    if (!removed) FwpmTransactionAbort0(session);
+    CloseEngine(&reopened);
+    if (!removed) return false;
   }
   CloseEngine(&engine_handle);
   protected_tunnel_luid = 0;
   protection_lifecycle.Clear();
   unowned_retained = false;
+  attempt_under_block.reset();
   split_domain_policy = {};
   split_domain_addresses.clear();
   return true;
@@ -671,6 +716,34 @@ FWPM_FILTER_CONDITION0 AppCondition(FWP_BYTE_BLOB* app_id) {
   return condition;
 }
 
+// Backing storage for an account condition; it must outlive FwpmFilterAdd0.
+// Without `valid` no filter may be added: it would apply to every account.
+class AccountMatch {
+ public:
+  explicit AccountMatch(const wchar_t* sddl) {
+    ULONG size = 0;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor_, &size))
+      blob_ = {size, static_cast<UINT8*>(descriptor_)};
+  }
+  ~AccountMatch() { if (descriptor_) LocalFree(descriptor_); }
+  AccountMatch(const AccountMatch&) = delete;
+  AccountMatch& operator=(const AccountMatch&) = delete;
+
+  bool valid() const { return blob_.data != nullptr; }
+  FWPM_FILTER_CONDITION0 Condition() {
+    FWPM_FILTER_CONDITION0 condition{};
+    condition.fieldKey = FWPM_CONDITION_ALE_USER_ID;
+    condition.matchType = FWP_MATCH_EQUAL;
+    condition.conditionValue.type = FWP_SECURITY_DESCRIPTOR_TYPE;
+    condition.conditionValue.sd = &blob_;
+    return condition;
+  }
+
+ private:
+  PSECURITY_DESCRIPTOR descriptor_ = nullptr;
+  FWP_BYTE_BLOB blob_{};
+};
+
 FWPM_FILTER_CONDITION0 InterfaceCondition(const GUID& field, UINT64* luid) {
   FWPM_FILTER_CONDITION0 condition{};
   condition.fieldKey = field;
@@ -808,26 +881,41 @@ bool AddForwardedRangeFilter(HANDLE engine, const GUID& layer, const GUID& subla
 
 // Host prefixes learned by the split-tunnel domain resolver, with the same
 // weights as the listed ranges: an exclusion permit, or an inclusion block
-// outside the tunnel when the kill switch is on.
+// outside the tunnel when the kill switch is on. Like the ranges, they are
+// mirrored on the forwarding layers.
 bool AddSplitTunnelDomainFilters(HANDLE engine, const GUID& sublayer,
                                  const NetworkProtectionOptions& options,
                                  const std::vector<fuzevpn::IpPrefix>& addresses,
                                  const FWPM_FILTER_CONDITION0& not_loopback) {
   const bool include = options.split.mode == fuzevpn::SplitTunnelMode::include;
   if (include && !options.kill_switch) return true;
+  const auto& installed = installed_filter_ids[engine];
   for (const auto& address : addresses) {
+    const auto first = static_cast<std::ptrdiff_t>(installed.size());
     for (const GUID& layer :
          {address.ipv6 ? FWPM_LAYER_ALE_AUTH_CONNECT_V6 : FWPM_LAYER_ALE_AUTH_CONNECT_V4,
           address.ipv6 ? FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6 : FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4}) {
       const bool added = include
           ? AddSplitTunnelRangeFilter(engine, layer, sublayer, address, FWP_ACTION_BLOCK,
                                       kSplitTunnelBlockWeight, not_loopback,
-                                      L"FuzeVPN — tunnel fractionné, domaine protégé")
+                                      L"FuzeVPN - split tunnel, protected domain")
           : AddSplitTunnelRangeFilter(engine, layer, sublayer, address, FWP_ACTION_PERMIT,
                                       kSplitTunnelPermitWeight, not_loopback,
-                                      L"FuzeVPN — tunnel fractionné, domaine exclu");
+                                      L"FuzeVPN - split tunnel, excluded domain");
       if (!added) return false;
     }
+    const GUID& forward = address.ipv6 ? FWPM_LAYER_IPFORWARD_V6 : FWPM_LAYER_IPFORWARD_V4;
+    if (include
+            ? !AddForwardedRangeFilter(engine, forward, sublayer, address, FWP_ACTION_BLOCK,
+                                       kSplitTunnelBlockWeight, false,
+                                       L"FuzeVPN - split tunnel, protected domain")
+            : !AddForwardedRangeFilter(engine, forward, sublayer, address, FWP_ACTION_PERMIT,
+                                       kSplitTunnelPermitWeight, false,
+                                       L"FuzeVPN - split tunnel, excluded domain") ||
+              !AddForwardedRangeFilter(engine, forward, sublayer, address, FWP_ACTION_PERMIT,
+                                       kSplitTunnelPermitWeight, true,
+                                       L"FuzeVPN - split tunnel, excluded domain")) return false;
+    split_domain_filters[engine].push_back({address, {installed.begin() + first, installed.end()}});
   }
   return true;
 }
@@ -846,11 +934,17 @@ FWPM_FILTER_CONDITION0 NotLoopbackCondition() {
 // and vanish with the runtime so a crash falls back to the persistent policy.
 // The address rules are mirrored on the forwarding layers, so that virtual
 // machines, WSL2 and shared-connection clients follow the user's split policy.
+// `confined`: the plan blocks IPv4 outside the tunnel. An IPv4-only guard
+// without the kill switch does not, and no tunnel carries DNS then: only the
+// ranges reserved to the VPN stay blocked.
 bool AddSplitTunnelFilters(HANDLE engine, const GUID& sublayer,
-                           const NetworkProtectionOptions& options,
+                           const NetworkProtectionOptions& options, bool confined,
+                           FWP_BYTE_BLOB* system_app_id,
                            const FWPM_FILTER_CONDITION0& not_loopback) {
   const auto& split = options.split;
   if (!split.active()) return true;
+  AccountMatch dns_client(kDnsClientSddl);
+  if (!dns_client.valid()) return false;
   if (!split.domains.empty() && fuzevpn::SameSplitTunnelPolicy(split_domain_policy, split) &&
       !AddSplitTunnelDomainFilters(engine, sublayer, options, split_domain_addresses,
                                    not_loopback)) return false;
@@ -858,14 +952,13 @@ bool AddSplitTunnelFilters(HANDLE engine, const GUID& sublayer,
   std::vector<fuzevpn::IpPrefix> bypass, blocked_lan;
   if (!include) {
     bypass = split.prefixes;
-    const auto& lan = fuzevpn::LocalNetworkPrefixes();
     if (split.allow_lan) {
+      const auto& lan = fuzevpn::LocalNetworkPrefixes();
       bypass.insert(bypass.end(), lan.begin(), lan.end());
-    } else {
+    } else if (confined) {
       // Local network access switched off means blocked, kill switch or not:
-      // its on-link routes would otherwise keep it reachable. A local range
-      // the user excluded explicitly stays reachable.
-      blocked_lan = fuzevpn::SubtractIpPrefixes(lan, split.prefixes);
+      // its on-link routes would otherwise keep it reachable.
+      blocked_lan = fuzevpn::BlockedLocalNetworkPrefixes(split);
     }
   }
   for (const GUID& layer :
@@ -883,34 +976,45 @@ bool AddSplitTunnelFilters(HANDLE engine, const GUID& sublayer,
           if (prefix.ipv6 != ipv6_layer) continue;
           if (!AddForwardedRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_BLOCK,
                                        kSplitTunnelBlockWeight, false,
-                                       L"FuzeVPN — tunnel fractionné, plage protégée")) return false;
+                                       L"FuzeVPN - split tunnel, protected range")) return false;
         }
         auto outside = FlagsNoneSetCondition(kPassThroughFlags);
         if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_PERMIT,
                                kSplitTunnelPermitWeight, &outside, 1,
-                               L"FuzeVPN — tunnel fractionné, hors VPN")) return false;
+                               L"FuzeVPN - split tunnel, outside the VPN")) return false;
         continue;
       }
       for (const auto& prefix : bypass) {
         if (prefix.ipv6 != ipv6_layer) continue;
         if (!AddForwardedRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_PERMIT,
                                      kSplitTunnelPermitWeight, false,
-                                     L"FuzeVPN — tunnel fractionné, exclusion") ||
+                                     L"FuzeVPN - split tunnel, exclusion") ||
             !AddForwardedRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_PERMIT,
                                      kSplitTunnelPermitWeight, true,
-                                     L"FuzeVPN — tunnel fractionné, exclusion")) return false;
+                                     L"FuzeVPN - split tunnel, exclusion")) return false;
       }
       continue;
     }
     // Split tunneling always keeps DNS in the VPN, whatever the selective
     // settings: without a /0, wireguard-windows never blocks physical DNS.
-    for (const UINT16 port : std::array<UINT16, 2>{53, 853}) {
+    const std::vector<UINT16> dns_ports = confined ? std::vector<UINT16>{53, 853} : std::vector<UINT16>{};
+    for (const UINT16 port : dns_ports) {
       FWPM_FILTER_CONDITION0 conditions[]{not_loopback,
           NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, port)};
       if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_BLOCK,
                              kSplitTunnelBlockWeight, conditions,
                              static_cast<UINT32>(std::size(conditions)),
-                             L"FuzeVPN — tunnel fractionné, DNS dans le VPN")) return false;
+                             L"FuzeVPN - split tunnel, DNS in the VPN")) return false;
+    }
+    // An encrypted resolver set on an adapter answers on port 443, over TCP or
+    // QUIC, like any web site: there, only the DNS Client is kept in the VPN.
+    if (confined && (layer == FWPM_LAYER_ALE_AUTH_CONNECT_V4 || layer == FWPM_LAYER_ALE_AUTH_CONNECT_V6)) {
+      FWPM_FILTER_CONDITION0 conditions[]{not_loopback, AppCondition(system_app_id),
+          dns_client.Condition(), NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 443)};
+      if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_BLOCK,
+                             kSplitTunnelBlockWeight, conditions,
+                             static_cast<UINT32>(std::size(conditions)),
+                             L"FuzeVPN - split tunnel, encrypted DNS in the VPN")) return false;
     }
     if (include) {
       // As long as this policy is in place, listed ranges never leave outside
@@ -922,25 +1026,25 @@ bool AddSplitTunnelFilters(HANDLE engine, const GUID& sublayer,
         if (prefix.ipv6 != ipv6_layer) continue;
         if (!AddSplitTunnelRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_BLOCK,
                                        kSplitTunnelBlockWeight, not_loopback,
-                                       L"FuzeVPN — tunnel fractionné, plage protégée")) return false;
+                                       L"FuzeVPN - split tunnel, protected range")) return false;
       }
       auto outside = not_loopback;
       if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_PERMIT,
                              kSplitTunnelPermitWeight, &outside, 1,
-                             L"FuzeVPN — tunnel fractionné, hors VPN")) return false;
+                             L"FuzeVPN - split tunnel, outside the VPN")) return false;
       continue;
     }
     for (const auto& prefix : bypass) {
       if (prefix.ipv6 != ipv6_layer) continue;
       if (!AddSplitTunnelRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_PERMIT,
                                      kSplitTunnelPermitWeight, not_loopback,
-                                     L"FuzeVPN — tunnel fractionné, exclusion")) return false;
+                                     L"FuzeVPN - split tunnel, exclusion")) return false;
     }
     for (const auto& prefix : blocked_lan) {
       if (prefix.ipv6 != ipv6_layer) continue;
       if (!AddSplitTunnelRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_BLOCK,
                                      kSplitTunnelBlockWeight, not_loopback,
-                                     L"FuzeVPN — tunnel fractionné, réseau local")) return false;
+                                     L"FuzeVPN - split tunnel, local network")) return false;
     }
   }
   return true;
@@ -953,17 +1057,20 @@ bool AddControlTrafficPermits(HANDLE engine, const GUID& sublayer,
   system_app.matchType = FWP_MATCH_EQUAL;
   system_app.conditionValue.type = FWP_BYTE_BLOB_TYPE;
   system_app.conditionValue.byteBlob = system_app_id;
-  // Only the system service executable using the DHCP client/server port pair
-  // may perform address assignment. Unicast renewals are required as well as
-  // broadcast discovery. This does not admit application UDP or DNS.
+  AccountMatch dhcp_client(kDhcpClientSddl);
+  if (!dhcp_client.valid()) return false;
+  // Only the system's DHCP Client service using the DHCP client/server port
+  // pair may perform address assignment. Unicast renewals are required as well
+  // as broadcast discovery, so the server is not pinned. This does not admit
+  // application UDP or DNS.
   for (const GUID& layer : {FWPM_LAYER_ALE_AUTH_CONNECT_V4,
                             FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4}) {
-    FWPM_FILTER_CONDITION0 conditions[]{system_app, ProtocolCondition(IPPROTO_UDP),
+    FWPM_FILTER_CONDITION0 conditions[]{system_app, dhcp_client.Condition(), ProtocolCondition(IPPROTO_UDP),
         NumberCondition(FWPM_CONDITION_IP_LOCAL_PORT, 68),
         NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 67)};
     if (!AddPermitFilter(engine, layer, sublayer, conditions,
                           static_cast<UINT32>(std::size(conditions)),
-                          L"FuzeVPN — configuration DHCP IPv4")) return false;
+                          L"FuzeVPN - DHCP IPv4 configuration")) return false;
   }
   if (ipv4_only) return true;
   FWP_V6_ADDR_AND_MASK link_local{};
@@ -989,14 +1096,14 @@ bool AddControlTrafficPermits(HANDLE engine, const GUID& sublayer,
   remote_multicast.conditionValue.byteArray16 = &dhcp_multicast;
   for (unsigned variant = 0; variant < 3; ++variant) {
     const bool inbound = variant == 2;
-    FWPM_FILTER_CONDITION0 conditions[]{system_app, ProtocolCondition(IPPROTO_UDP),
+    FWPM_FILTER_CONDITION0 conditions[]{system_app, dhcp_client.Condition(), ProtocolCondition(IPPROTO_UDP),
         NumberCondition(FWPM_CONDITION_IP_LOCAL_PORT, 546),
         NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 547), local_link,
         variant == 0 ? remote_multicast : remote_link};
     if (!AddPermitFilter(engine, inbound ? FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6
                                         : FWPM_LAYER_ALE_AUTH_CONNECT_V6,
                           sublayer, conditions, static_cast<UINT32>(std::size(conditions)),
-                          L"FuzeVPN — configuration DHCP IPv6")) return false;
+                          L"FuzeVPN - DHCP IPv6 configuration")) return false;
   }
   FWP_BYTE_ARRAY16 routers{};
   routers.byteArray16[0] = 0xff;
@@ -1019,13 +1126,13 @@ bool AddControlTrafficPermits(HANDLE engine, const GUID& sublayer,
       if (!AddPermitFilter(engine, inbound ? FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6
                                           : FWPM_LAYER_ALE_AUTH_CONNECT_V6,
                             sublayer, conditions.data(), static_cast<UINT32>(conditions.size()),
-                            L"FuzeVPN — découverte des voisins IPv6")) return false;
+                            L"FuzeVPN - IPv6 neighbor discovery")) return false;
     }
   }
   return true;
 }
 
-// Audit M1 regression: the DHCP server and DNS proxy this host runs for its
+// The DHCP server and DNS proxy this host runs for its
 // internal virtual networks (network_protection_host_services.h), inbound
 // from those interfaces only. Only the system service host may answer, on
 // the server ports alone: DHCP from client port 68 to server port 67 (and the
@@ -1057,37 +1164,39 @@ bool AddHostServicePermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* s
         NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 68)},
         inbound ? FWPM_CONDITION_IP_ARRIVAL_INTERFACE : FWPM_CONDITION_IP_NEXTHOP_INTERFACE);
     if (!AddPermitFilter(engine, layer, sublayer, dhcp.data(), static_cast<UINT32>(dhcp.size()),
-                         L"FuzeVPN — serveur DHCP des réseaux virtuels internes")) return false;
+                         L"FuzeVPN - DHCP server of internal virtual networks")) return false;
   }
   auto dns = on_internal({app, ProtocolCondition(IPPROTO_UDP), ProtocolCondition(IPPROTO_TCP),
       NumberCondition(FWPM_CONDITION_IP_LOCAL_PORT, 53)}, FWPM_CONDITION_IP_ARRIVAL_INTERFACE);
   return AddPermitFilter(engine, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, sublayer, dns.data(),
                          static_cast<UINT32>(dns.size()),
-                         L"FuzeVPN — proxy DNS des réseaux virtuels internes");
+                         L"FuzeVPN - DNS proxy of internal virtual networks");
 }
 
 // The privileged engine is the only process with a standing exception, and
 // only for its bootstrap resolver: DNS to port 53 over UDP, with the TCP
 // fallback. The resolvers follow the adapters, so their addresses are not
-// pinned. Replies follow the flow the query opened.
+// pinned: the engine's account is. Replies follow the flow the query opened.
 bool AddEnginePermits(HANDLE engine, const GUID& sublayer,
                       FWP_BYTE_BLOB* engine_app_id, bool ipv4_only) {
   const auto app = AppCondition(engine_app_id);
+  AccountMatch account(kEngineAccountSddl);
+  if (!account.valid()) return false;
   for (const GUID& layer : {FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6}) {
     if (ipv4_only && IsIpv6Layer(layer)) continue;
-    FWPM_FILTER_CONDITION0 dns_udp[]{app, ProtocolCondition(IPPROTO_UDP),
+    FWPM_FILTER_CONDITION0 dns_udp[]{app, account.Condition(), ProtocolCondition(IPPROTO_UDP),
         NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 53)};
-    FWPM_FILTER_CONDITION0 dns_tcp[]{app, ProtocolCondition(IPPROTO_TCP),
+    FWPM_FILTER_CONDITION0 dns_tcp[]{app, account.Condition(), ProtocolCondition(IPPROTO_TCP),
         NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 53)};
     if (!AddPermitFilter(engine, layer, sublayer, dns_udp, static_cast<UINT32>(std::size(dns_udp)),
-                         L"FuzeVPN — moteur VPN, résolution d’amorçage") ||
+                         L"FuzeVPN - VPN engine, bootstrap DNS") ||
         !AddPermitFilter(engine, layer, sublayer, dns_tcp, static_cast<UINT32>(std::size(dns_tcp)),
-                         L"FuzeVPN — moteur VPN, résolution d’amorçage TCP")) return false;
+                         L"FuzeVPN - VPN engine, bootstrap DNS over TCP")) return false;
   }
   return true;
 }
 
-// W-EnginePermit: the VPN transport (WireGuard, OpenVPN "proto udp4") of the
+// The VPN transport (WireGuard, OpenVPN "proto udp4") of the
 // connection being established or kept. Its endpoints are declared by the
 // broker for each connect request (DeclareNetworkProtectionEngineEndpoints),
 // bound to the attempt by its Prepare, and may be narrowed live once a host
@@ -1097,7 +1206,8 @@ bool AddEnginePermits(HANDLE engine, const GUID& sublayer,
 // outlives the runtime. A host name admits its port at any address until
 // narrowed. While no endpoint of this owner is bound (no connect request of
 // this protocol has reached its Prepare in this process), the transport keeps
-// the former permit: any UDP.
+// the former permit: any UDP, DNS included. Both are for the engine's account
+// only: any other could run its code in these executables.
 bool AddTransportPermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* app_id,
                          NetworkProtectionOwner owner, const wchar_t* name,
                          bool amneziawg = false) {
@@ -1106,10 +1216,12 @@ bool AddTransportPermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* app
   const bool known = transport_declaration.Matches(owner, amneziawg);
   if (amneziawg && (!known || !IsAmneziaWgTransport(owner, transport_declaration.endpoints)))
     return false;
+  AccountMatch account(kEngineAccountSddl);
+  if (!account.valid()) return false;
   for (const GUID& layer : {FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
                             FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6}) {
     if (!known) {
-      FWPM_FILTER_CONDITION0 udp[]{app, ProtocolCondition(IPPROTO_UDP)};
+      FWPM_FILTER_CONDITION0 udp[]{app, account.Condition(), ProtocolCondition(IPPROTO_UDP)};
       if (!AddPermitFilter(engine, layer, sublayer, udp, static_cast<UINT32>(std::size(udp)), name))
         return false;
       continue;
@@ -1120,8 +1232,8 @@ bool AddTransportPermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* app
       AddressMask storage;
       std::vector<FWPM_FILTER_CONDITION0> conditions{app, ProtocolCondition(IPPROTO_UDP),
           NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, endpoint.port)};
-      if (!endpoint.any_address)
-        conditions.push_back(PrefixCondition(FWPM_CONDITION_IP_REMOTE_ADDRESS, endpoint.address, &storage));
+      conditions.push_back(endpoint.any_address ? account.Condition()
+          : PrefixCondition(FWPM_CONDITION_IP_REMOTE_ADDRESS, endpoint.address, &storage));
       if (!AddPermitFilter(engine, layer, sublayer, conditions.data(),
                            static_cast<UINT32>(conditions.size()), name)) return false;
     }
@@ -1136,7 +1248,7 @@ bool AddTransportPermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* app
 // limited to the declared endpoints like the engine's (AddTransportPermits).
 bool AddTunnelHostPermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* host_app_id) {
   return AddTransportPermits(engine, sublayer, host_app_id, NetworkProtectionOwner::wire_guard,
-                             L"FuzeVPN — moteur VPN, tunnel WireGuard");
+                             L"FuzeVPN - VPN engine, WireGuard tunnel");
 }
 
 // WireGuardNT and the helper exchange UDP on loopback, already outside the
@@ -1153,7 +1265,7 @@ bool AddStealthPermit(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* helper
                                         : FWPM_LAYER_ALE_AUTH_CONNECT_V4;
   return AddPermitFilter(engine, layer, sublayer, conditions,
                          static_cast<UINT32>(std::size(conditions)),
-                         L"FuzeVPN — moteur VPN, transport furtif");
+                         L"FuzeVPN - VPN engine, Stealth transport");
 }
 
 // The prepared UI only calls the API: outbound HTTPS to the addresses the
@@ -1169,7 +1281,7 @@ bool AddUiPermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* ui_app_id,
       FWPM_FILTER_CONDITION0 https[]{app, ProtocolCondition(IPPROTO_TCP),
           NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 443)};
       if (!AddPermitFilter(engine, layer, sublayer, https, static_cast<UINT32>(std::size(https)),
-                           L"FuzeVPN — préparation de l’application")) return false;
+                           L"FuzeVPN - application preparation")) return false;
       continue;
     }
     for (const auto& host : hosts) {
@@ -1179,7 +1291,7 @@ bool AddUiPermits(HANDLE engine, const GUID& sublayer, FWP_BYTE_BLOB* ui_app_id,
           NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 443),
           PrefixCondition(FWPM_CONDITION_IP_REMOTE_ADDRESS, host, &storage)};
       if (!AddPermitFilter(engine, layer, sublayer, https, static_cast<UINT32>(std::size(https)),
-                           L"FuzeVPN — préparation de l’application")) return false;
+                           L"FuzeVPN - application preparation")) return false;
     }
   }
   return true;
@@ -1196,13 +1308,13 @@ bool AddTunnelPermits(HANDLE engine, const GUID& sublayer, UINT64* tunnel_luid,
     if (ipv4_only && IsIpv6Layer(layer)) continue;
     if (!AddPermitFilter(engine, layer, sublayer,
                          InterfaceCondition(FWPM_CONDITION_IP_LOCAL_INTERFACE, tunnel_luid),
-                         L"FuzeVPN — interface VPN")) return false;
+                         L"FuzeVPN - VPN interface")) return false;
   }
   for (const GUID& layer : {FWPM_LAYER_IPFORWARD_V4, FWPM_LAYER_IPFORWARD_V6}) {
     if (ipv4_only && IsEqualGUID(layer, FWPM_LAYER_IPFORWARD_V6)) continue;
     for (const GUID* field : {&FWPM_CONDITION_IP_LOCAL_INTERFACE, &FWPM_CONDITION_IP_FORWARD_INTERFACE}) {
       if (!AddPermitFilter(engine, layer, sublayer, InterfaceCondition(*field, tunnel_luid),
-                           L"FuzeVPN — trafic transféré par le VPN")) return false;
+                           L"FuzeVPN - forwarded traffic through the VPN")) return false;
     }
   }
   return true;
@@ -1219,20 +1331,20 @@ bool AddConfinementBlocks(HANDLE engine, const GUID& sublayer,
     auto condition = not_loopback;
     if (plan.block_ipv4 &&
         !AddBlockFilter(engine, layer, sublayer, &condition, 1,
-                        options.kill_switch ? L"FuzeVPN — kill switch IPv4"
-                                            : L"FuzeVPN — IPv4 confiné au tunnel")) return false;
+                        options.kill_switch ? L"FuzeVPN - kill switch IPv4"
+                                            : L"FuzeVPN - IPv4 kept in the tunnel")) return false;
   }
   for (const GUID& layer : {FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6}) {
     auto condition = not_loopback;
     if (plan.block_ipv6 &&
         !AddBlockFilter(engine, layer, sublayer, &condition, 1,
-                        L"FuzeVPN — protection IPv6 obligatoire")) return false;
+                        L"FuzeVPN - required IPv6 protection")) return false;
   }
   for (const GUID& layer : {FWPM_LAYER_IPFORWARD_V4, FWPM_LAYER_IPFORWARD_V6}) {
     auto routed = FlagsNoneSetCondition(kPassThroughFlags);
     if (plan.block_forwarding &&
         !AddBlockFilter(engine, layer, sublayer, &routed, 1,
-                        L"FuzeVPN — trafic transféré hors VPN")) return false;
+                        L"FuzeVPN - forwarded traffic outside the VPN")) return false;
   }
   return true;
 }
@@ -1243,7 +1355,7 @@ bool AddIpv6Blocks(HANDLE engine, const GUID& sublayer,
   UINT64 highest_weight = (std::numeric_limits<UINT64>::max)();
   FWPM_FILTER0 filter{};
   filter.subLayerKey = sublayer;
-  filter.displayData.name = const_cast<wchar_t*>(L"FuzeVPN — blocage IPv6");
+  filter.displayData.name = const_cast<wchar_t*>(L"FuzeVPN - IPv6 block");
   filter.action.type = FWP_ACTION_BLOCK;
   filter.weight.type = FWP_UINT64;
   filter.weight.uint64 = &highest_weight;
@@ -1285,7 +1397,7 @@ bool AddIpv6Blocks(HANDLE engine, const GUID& sublayer,
   return AddFilter(engine, filter);
 }
 
-// Audit M1: boot-time blocks of all forwarded traffic, so that the interval
+// Boot-time blocks of all forwarded traffic, so that the interval
 // between TCP/IP start and BFE loading the persistent IPFORWARD blocks is
 // covered as well (the boot-time IP packet blocks are not documented to see
 // routed packets). WFP documents boot-time filters as enforced by tcpip.sys
@@ -1304,7 +1416,7 @@ void AddBootTimeForwardingBlocks(HANDLE engine, const GUID& sublayer) {
     boot.providerKey = const_cast<GUID*>(&fuzevpn_network_persistence::kProvider);
     boot.layerKey = layer;
     boot.subLayerKey = sublayer;
-    boot.displayData.name = const_cast<wchar_t*>(L"FuzeVPN — trafic transféré bloqué au démarrage");
+    boot.displayData.name = const_cast<wchar_t*>(L"FuzeVPN - forwarded traffic blocked at startup");
     boot.action.type = FWP_ACTION_BLOCK;
     boot.weight.type = FWP_EMPTY;
     UINT64 id = 0;
@@ -1335,9 +1447,10 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   *installed_engine = nullptr;
   *installed_transient = nullptr;
   // Without the kill switch all filters live in the dynamic session.
-  // AmneziaWG and IPv4-only connections also protect the setup phase.
-  if (!plan.persistent_baseline && (!enable_transient ||
-      (prepared && !options.amneziawg && !options.ipv4_only)))
+  // AmneziaWG and IPv4-only connections also protect the setup phase. Only a
+  // tunnel that replaces a block installs its empty persistent part alone.
+  if (!plan.persistent_baseline && prepared &&
+      (!enable_transient || (!options.amneziawg && !options.ipv4_only)))
     return false;
   if (options.amneziawg &&
       (owner != NetworkProtectionOwner::wire_guard || options.split.active())) return false;
@@ -1368,7 +1481,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   intent.kill_switch = options.kill_switch;
   intent.dns = options.dns_protection;
   intent.web_rtc = options.web_rtc_protection;
-  // Audit M6: the owner becomes durable only with its tunnel (Encode).
+  // The owner becomes durable only with its tunnel (Encode).
   intent.established = established;
 
   if (!transient_only) {
@@ -1383,7 +1496,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
     }
 
     // An existing provider or sublayer keeps the descriptor it was created
-    // with; strip a read-for-everyone grant left by 1.3.1 or earlier (L-WfpSD).
+    // with; strip a read-for-everyone grant left by 1.3.1 or earlier.
     // Outside the transaction, which WFP requires; a failure installs nothing.
     if (Capture(Stage::provider_add,
                 fuzevpn_network_persistence::RefreshManagementDescriptors(candidate_engine)) != ERROR_SUCCESS) {
@@ -1416,7 +1529,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
     layer.providerKey = const_cast<GUID*>(&fuzevpn_network_persistence::kProvider);
     layer.displayData.name = const_cast<wchar_t*>(L"FuzeVPN");
     layer.displayData.description =
-        const_cast<wchar_t*>(L"Protection contre les fuites réseau");
+        const_cast<wchar_t*>(L"Network leak protection");
     layer.weight = 0x100;
     fuzevpn_network_persistence::SecurityDescriptor security;
     if (!security.value) return fail();
@@ -1526,7 +1639,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
         boot.flags = FWPM_FILTER_FLAG_BOOTTIME;
         boot.layerKey = packet_layer;
         boot.subLayerKey = sublayer;
-        boot.displayData.name = const_cast<wchar_t*>(L"FuzeVPN — protection au démarrage");
+        boot.displayData.name = const_cast<wchar_t*>(L"FuzeVPN - startup protection");
         boot.action.type = FWP_ACTION_BLOCK;
         boot.weight.type = FWP_EMPTY;
         boot.numFilterConditions = 1;
@@ -1579,14 +1692,15 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   } else if (options.amneziawg) {
     if (tunnel_host_app_id)
       success = success && AddTransportPermits(transient, sublayer, tunnel_host_app_id.get(), owner,
-                                               L"FuzeVPN — moteur VPN, tunnel AmneziaWG", true);
+                                               L"FuzeVPN - VPN engine, AmneziaWG tunnel", true);
   } else if (plan.permit_engine) {
     success = success && AddTransportPermits(transient, sublayer, app_id.get(), owner,
-                                             L"FuzeVPN — moteur VPN, transport");
+                                             L"FuzeVPN - VPN engine, transport");
     if (tunnel_host_app_id)
       success = success && AddTunnelHostPermits(transient, sublayer, tunnel_host_app_id.get());
   }
-  success = success && AddSplitTunnelFilters(transient, sublayer, options, not_loopback);
+  success = success && AddSplitTunnelFilters(transient, sublayer, options, plan.block_ipv4,
+                                             control_app_id.get(), not_loopback);
   // Runtime-only: interface identifiers are never trusted across a restart,
   // so a crash or reboot falls back to blocking these services.
   if (plan.block_ipv4) {
@@ -1622,6 +1736,7 @@ void SwapProtectionLocked(HANDLE candidate_engine, HANDLE candidate_transient,
   // A newly installed policy belongs to the account bound for it; only
   // RestoreNetworkProtection publishes an unowned one.
   unowned_retained = false;
+  attempt_under_block.reset();
   if (prepared) {
     protection_lifecycle.ActivatePrepared(owner, options);
   } else {
@@ -1705,6 +1820,8 @@ fuzevpn::SplitAppsState SplitAppsStateLocked() {
 NetworkProtectionStatus ProtectionStatusLocked(NetworkProtectionOwner owner) {
   auto status = protection_lifecycle.Status(owner);
   if (status.active) status.apps = SplitAppsStateLocked();
+  if (status.phase == NetworkProtectionStatus::Phase::tunnel && unrouted_ranges && unrouted_ranges->owner == owner)
+    status.unrouted = unrouted_ranges->ranges;
   return status;
 }
 
@@ -1760,7 +1877,7 @@ bool PrepareAfterTunnelLossLocked(NetworkProtectionOwner owner) {
   return true;
 }
 
-// Audit M6: rewrites the persistent part of a live tunnel policy so that its
+// Rewrites the persistent part of a live tunnel policy so that its
 // record names the owner as established, keeping the committed dynamic
 // session (the tunnel's exceptions) as it is. Only called once those
 // exceptions are committed: a promotion that fails before leaves the record
@@ -1781,6 +1898,7 @@ bool RecordEstablishedLocked(NetworkProtectionOwner owner, const NetworkProtecti
 // attempt of this owner that reached its tunnel (a cached reconnect, or the
 // UI's prepareConnection ahead of its connect request).
 bool BeginTransportAttemptLocked(NetworkProtectionOwner owner, const NetworkProtectionOptions& options) {
+  unrouted_ranges.reset();
   // The initial stealth preparation has no transport exception. Even on
   // reconnect, only a new declaration can authorize a helper destination.
   if (options.stealth) {
@@ -1801,15 +1919,92 @@ bool BeginTransportAttemptLocked(NetworkProtectionOwner owner, const NetworkProt
   return true;
 }
 
+// Installs the prepared policy of an attempt whose transport is bound. It is
+// rebuilt even when the owner/options are unchanged: candidate-first
+// replacement preserves the active policy through each reconnect attempt.
+bool InstallAttemptLocked(NetworkProtectionOwner owner, const NetworkProtectionOptions& options,
+                          const TransportDeclaration& previous_transport, bool established) {
+  NET_LUID no_interface{};
+  HANDLE candidate_engine = nullptr;
+  HANDLE candidate_transient = nullptr;
+  const auto previous_intent = protection_intent;
+  if (!InstallFiltersLocked(true, no_interface, owner, options, &candidate_engine, &candidate_transient,
+                            established)) {
+    if (KeepIpv4OnlySessionLocked(candidate_engine, owner, options, previous_intent) || !candidate_engine) {
+      attempt_transport = previous_transport;
+      return false;
+    }
+    SwapProtectionLocked(candidate_engine, nullptr, owner, options, true, 0);
+    if (!options.kill_switch) CloseEngineLocked();
+    else ApplySplitAppsLocked(options, true, 0);
+    return false;
+  }
+  SwapProtectionLocked(candidate_engine, candidate_transient, owner, options, true, 0);
+  ApplySplitAppsLocked(options, true, 0);
+  return true;
+}
+
+// An attempt without the kill switch that finds a kill-switch block in place
+// does not lift it, whatever its other settings: the block admits this attempt
+// until its tunnel replaces it. Once restored, it has no transport or UI
+// exception of its own. It keeps its owner, or stays unowned: this account armed
+// no kill switch.
+bool PrepareUnderBlockLocked(NetworkProtectionOwner owner, const NetworkProtectionOptions& options,
+                             const TransportDeclaration& previous_transport) {
+  auto retained = options;
+  retained.kill_switch = true;
+  retained.dns_protection = protection_intent.dns;
+  retained.web_rtc_protection = protection_intent.web_rtc;
+  retained.split = {};
+  const bool unowned = unowned_retained;
+  const bool installed = InstallAttemptLocked(owner, retained, previous_transport,
+                                              protection_intent.established);
+  unowned_retained = unowned;
+  if (installed) attempt_under_block = options;
+  return installed;
+}
+
+// Promotes the tunnel of `attempt_under_block`. An unverified one only joins
+// the exceptions of the block. An established one replaces it: its dynamic
+// policy is committed first and the block removed last, so that nothing passes
+// in between and a failure at either step leaves the block to its attempt.
+bool PromoteUnderBlockLocked(NetworkProtectionOwner owner, std::uint64_t tunnel_luid, bool establish) {
+  const auto options = establish ? *attempt_under_block : protection_lifecycle.options();
+  NET_LUID interface_luid{};
+  interface_luid.Value = tunnel_luid;
+  HANDLE candidate_engine = nullptr;
+  HANDLE candidate_transient = nullptr;
+  HANDLE unused = nullptr;
+  if (!InstallFiltersLocked(false, interface_luid, owner, options, &unused, &candidate_transient,
+                            true, true, false, true)) return false;
+  if (!establish) {
+    SwapTransientLocked(candidate_transient);
+    protection_lifecycle.ActivateTunnel(owner, options);
+    protected_tunnel_luid = tunnel_luid;
+    return true;
+  }
+  if (!InstallFiltersLocked(false, interface_luid, owner, options, &candidate_engine, &unused,
+                            true, false)) {
+    CloseEngine(&candidate_transient);
+    return false;
+  }
+  SwapProtectionLocked(candidate_engine, candidate_transient, owner, options, false, tunnel_luid);
+  ApplySplitAppsLocked(options, false, tunnel_luid);
+  established_transport = attempt_transport.Matches(owner, options.amneziawg)
+                              ? attempt_transport : TransportDeclaration{};
+  return true;
+}
+
 }  // namespace
 
-bool SetNetworkProtectionUser(const std::string& user) {
+bool SetNetworkProtectionUser(const std::string& user, const std::string& session_user) {
   if (!CanManageNetworkProtection() || !fuzevpn_network_persistence::ValidUser(user)) return false;
   std::lock_guard<std::mutex> lock(protection_mutex);
   // A live owner keeps its policy; an unowned retained block is anybody's.
   if (engine_handle && !unowned_retained && !protection_intent.user.empty() &&
       protection_intent.user != user) return false;
   protection_intent.user = user;
+  protection_intent.session_user = session_user;
   return true;
 }
 
@@ -1912,9 +2107,16 @@ bool IsRetainedNetworkProtectionUnowned() {
   return engine_handle != nullptr && unowned_retained && VerifyFiltersLocked();
 }
 
-bool RestoreNetworkProtection(std::string* recovered_user) {
+bool IsNetworkProtectionUser(const std::string& user) {
+  if (!CanManageNetworkProtection() || !fuzevpn_network_persistence::ValidUser(user)) return false;
+  std::lock_guard<std::mutex> lock(protection_mutex);
+  return engine_handle != nullptr && !unowned_retained && protection_intent.user == user;
+}
+
+bool RestoreNetworkProtection(std::string* recovered_user, std::string* recovered_session_user) {
   if (!recovered_user || !CanManageNetworkProtection()) return false;
   recovered_user->clear();
+  if (recovered_session_user) recovered_session_user->clear();
   std::lock_guard<std::mutex> lock(protection_mutex);
   if (engine_handle || transient_engine_handle) return false;
   // A driver an earlier FuzeVPN process engaged still holds filters in the
@@ -1954,12 +2156,13 @@ bool RestoreNetworkProtection(std::string* recovered_user) {
                             false, true)) return false;
   SwapProtectionLocked(restored, transient, owner, options, true, 0);
   protected_tunnel_luid = 0;
-  // Audit M6: an attempt that never reached its tunnel left no owner. Its
+  // An attempt that never reached its tunnel left no owner. Its
   // fail-closed block stays (kill switch), but locks no account out: any
   // account may stop or replace it. Only an established policy brings its
   // owner back.
   unowned_retained = !intent.established;
   *recovered_user = intent.established ? intent.user : std::string();
+  if (recovered_session_user) *recovered_session_user = intent.session_user;
   return true;
 }
 
@@ -1973,9 +2176,12 @@ bool PrepareNetworkProtectionForInternalStop() {
   // the tunnels are stopped and vanishes with this process's dynamic session.
   if (!protection_intent.kill_switch) return true;
   const auto retained_owner =protection_intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn;
-  if (!transient_engine_handle &&
-      protection_lifecycle.Status(retained_owner).phase == NetworkProtectionStatus::Phase::prepared)
-    return VerifyFiltersLocked();
+  const bool retained = !transient_engine_handle &&
+      protection_lifecycle.Status(retained_owner).phase == NetworkProtectionStatus::Phase::prepared;
+  if (retained && VerifyFiltersLocked()) return true;
+  // A retained block that no longer verifies (BFE restarted, a filter removed
+  // by another tool) is installed again, provider included as after a restart:
+  // it could never verify by waiting, and the service would never stop.
   NetworkProtectionOptions options{protection_intent.kill_switch, protection_intent.dns,
                                    protection_intent.web_rtc, {}, protection_intent.amneziawg, false,
                                    protection_intent.ipv4_only};
@@ -1987,7 +2193,7 @@ bool PrepareNetworkProtectionForInternalStop() {
   // and, for a restored pending block, its absence of owner.
   const bool unowned = unowned_retained;
   if (!InstallFiltersLocked(true, none, owner, options, &prepared, &transient,
-                            protection_intent.established, false)) return false;
+                            protection_intent.established, false, retained)) return false;
   SwapProtectionLocked(prepared, transient, owner, options, true, 0);
   protected_tunnel_luid = 0;
   unowned_retained = unowned;
@@ -2025,9 +2231,11 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
     if (!CanManageNetworkProtection()) return !options.stealth;
     std::lock_guard<std::mutex> lock(protection_mutex);
     // Its promotion installs the transport of this attempt.
+    const auto previous_transport = attempt_transport;
     if (!BeginTransportAttemptLocked(owner, options)) return false;
-    if (engine_handle && !protection_intent.kill_switch && protection_lifecycle.IsActive(owner))
-      return CloseEngineLocked();
+    if (engine_handle && protection_intent.kill_switch)
+      return PrepareUnderBlockLocked(owner, options, previous_transport);
+    if (engine_handle && protection_lifecycle.IsActive(owner)) return CloseEngineLocked();
     return true;
   }
   // The Flutter process is never allowed to own WFP state. In production the
@@ -2038,35 +2246,18 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
     return false;
   }
   std::lock_guard<std::mutex> lock(protection_mutex);
-  // W-EnginePermit: this attempt admits the transport its request declared.
+  // This attempt admits the transport its request declared.
   const auto previous_transport = attempt_transport;
   // The attempt belongs to the account the broker bound for this request,
   // even though that account is persisted only once the tunnel is up.
   if (!fuzevpn_network_persistence::ValidUser(protection_intent.user)) return false;
   if (!BeginTransportAttemptLocked(owner, options)) return false;
+  if (!options.kill_switch && engine_handle && protection_intent.kill_switch)
+    return PrepareUnderBlockLocked(owner, options, previous_transport);
 
-  // Rebuild even when the owner/options are unchanged. Candidate-first
-  // replacement preserves the active policy through each reconnect attempt.
-  // Audit M6: a connection attempt never makes its owner durable; its
+  // A connection attempt never makes its owner durable; its
   // persisted record names no account until PromoteNetworkProtection.
-  NET_LUID no_interface{};
-  HANDLE candidate_engine = nullptr;
-  HANDLE candidate_transient = nullptr;
-  const auto previous_intent = protection_intent;
-  if (!InstallFiltersLocked(true, no_interface, owner, options, &candidate_engine, &candidate_transient,
-                            false)) {
-    if (KeepIpv4OnlySessionLocked(candidate_engine, owner, options, previous_intent) || !candidate_engine) {
-      attempt_transport = previous_transport;
-      return false;
-    }
-    SwapProtectionLocked(candidate_engine, nullptr, owner, options, true, 0);
-    if (!options.kill_switch) CloseEngineLocked();
-    else ApplySplitAppsLocked(options, true, 0);
-    return false;
-  }
-  SwapProtectionLocked(candidate_engine, candidate_transient, owner, options, true, 0);
-  ApplySplitAppsLocked(options, true, 0);
-  return true;
+  return InstallAttemptLocked(owner, options, previous_transport, false);
 }
 
 bool PromoteNetworkProtection(NetworkProtectionOwner owner,
@@ -2093,6 +2284,9 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
     return false;
   }
   if (options.ipv4_only && !transient_engine_handle) return false;
+  if (attempt_under_block && protection_lifecycle.IsActive(owner) &&
+      fuzevpn::SameNetworkProtectionOptions(*attempt_under_block, options))
+    return PromoteUnderBlockLocked(owner, tunnel_interface_luid, establish);
   if (!protection_lifecycle.CanPromote(owner, options)) {
     return false;
   }
@@ -2101,7 +2295,7 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
   interface_luid.Value = tunnel_interface_luid;
   HANDLE candidate_engine = nullptr;
   HANDLE candidate_transient = nullptr;
-  // Audit M6: the record keeps its current state through this installation.
+  // The record keeps its current state through this installation.
   // A pending attempt names its owner as established only once the tunnel's
   // exceptions are committed (RecordEstablishedLocked below), so a promotion
   // that fails half-way never leaves a durable owner without a tunnel.
@@ -2150,6 +2344,7 @@ bool ConfirmAmneziaWgNetworkProtection(std::uint64_t tunnel_interface_luid) {
       !protection_intent.amneziawg || !protection_lifecycle.IsTunnel(owner) ||
       !engine_handle || !transient_engine_handle || !VerifyFiltersLocked() ||
       !attempt_transport.Matches(owner, true)) return false;
+  if (attempt_under_block) return PromoteUnderBlockLocked(owner, tunnel_interface_luid, true);
   established_transport = attempt_transport;
   if (protection_intent.kill_switch && !protection_intent.established) {
     NET_LUID luid{};
@@ -2159,6 +2354,11 @@ bool ConfirmAmneziaWgNetworkProtection(std::uint64_t tunnel_interface_luid) {
   }
   if (!protection_intent.kill_switch) protection_intent.established = true;
   return true;
+}
+
+void SetSplitTunnelUnroutedRanges(NetworkProtectionOwner owner, std::vector<fuzevpn::IpPrefix> ranges) {
+  std::lock_guard<std::mutex> lock(protection_mutex);
+  unrouted_ranges = UnroutedRanges{owner, std::move(ranges)};
 }
 
 bool DisableNetworkProtection(NetworkProtectionOwner owner) {
@@ -2202,6 +2402,7 @@ bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
       fuzevpn::SameSplitTunnelPolicy(active.split, policy)) {
     auto& ids = installed_filter_ids[transient_engine_handle];
     const std::size_t previous = ids.size();
+    const std::size_t previous_addresses = split_domain_filters[transient_engine_handle].size();
     if (Capture(Stage::transaction_begin, FwpmTransactionBegin0(transient_engine_handle, 0)) !=
         ERROR_SUCCESS) return false;
     const auto not_loopback = NotLoopbackCondition();
@@ -2212,11 +2413,52 @@ bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
       FwpmTransactionAbort0(transient_engine_handle);
       // Aborted filters never existed: keep verification to committed ones.
       installed_filter_ids[transient_engine_handle].resize(previous);
+      split_domain_filters[transient_engine_handle].resize(previous_addresses);
       return false;
     }
     ++protection_generation;
   }
   split_domain_addresses.insert(split_domain_addresses.end(), added.begin(), added.end());
+  return true;
+}
+
+bool RemoveSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
+                                      const std::vector<fuzevpn::IpPrefix>& addresses) {
+  if (!CanManageNetworkProtection()) return false;
+  std::lock_guard<std::mutex> lock(protection_mutex);
+  if (!fuzevpn::SameSplitTunnelPolicy(split_domain_policy, policy)) return true;
+  const auto forgotten = [&](const fuzevpn::IpPrefix& kept) {
+    return std::any_of(addresses.begin(), addresses.end(), [&](const fuzevpn::IpPrefix& address) {
+      return fuzevpn::SameIpPrefix(kept, address);
+    });
+  };
+  const auto session = split_domain_filters.find(transient_engine_handle);
+  if (transient_engine_handle && session != split_domain_filters.end()) {
+    std::set<UINT64> removed;
+    for (const auto& filters : session->second)
+      if (forgotten(filters.address)) removed.insert(filters.ids.begin(), filters.ids.end());
+    if (!removed.empty()) {
+      if (FwpmTransactionBegin0(transient_engine_handle, 0) != ERROR_SUCCESS) return false;
+      const bool deleted = std::all_of(removed.begin(), removed.end(), [](UINT64 id) {
+        return FwpmFilterDeleteById0(transient_engine_handle, id) == ERROR_SUCCESS;
+      });
+      if (!deleted || FwpmTransactionCommit0(transient_engine_handle) != ERROR_SUCCESS) {
+        FwpmTransactionAbort0(transient_engine_handle);
+        return false;
+      }
+      auto& ids = installed_filter_ids[transient_engine_handle];
+      ids.erase(std::remove_if(ids.begin(), ids.end(),
+                               [&](UINT64 id) { return removed.count(id) != 0; }), ids.end());
+      auto& kept = session->second;
+      kept.erase(std::remove_if(kept.begin(), kept.end(), [&](const SplitDomainFilters& filters) {
+        return forgotten(filters.address);
+      }), kept.end());
+      ++protection_generation;
+    }
+  }
+  split_domain_addresses.erase(
+      std::remove_if(split_domain_addresses.begin(), split_domain_addresses.end(), forgotten),
+      split_domain_addresses.end());
   return true;
 }
 
@@ -2372,7 +2614,7 @@ PersistedNetworkProtection ReadPersistedNetworkProtection(
   if (!present) return PersistedNetworkProtection::absent;
   std::string releasing_account = intent.user;
   if (user && !intent.established) {
-    // Audit M6: a block left by an attempt that never reached its tunnel has
+    // A block left by an attempt that never reached its tunnel has
     // no owner; the restored runtime lets any account release it, so the
     // calling account is the one allowed to.
     status = CurrentProcessAccount(&releasing_account);

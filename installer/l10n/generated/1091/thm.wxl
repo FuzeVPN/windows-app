@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Foydalanilayotgan fayllar" />
   <String Id="HelpCloseButton" Value="Yopish" />
   <String Id="HelpHeader" Value="Yordam" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: o‘rnatish, tuzatish, o‘chirish. /quiet: jim rejim. /norestart: qayta ishga tushirmaslik. DesktopShortcut=1: ish stoli yorlig‘i. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: boshlang‘ich jild. Yangilanishlarda o‘rnatilgan jild saqlanadi." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: o‘rnatish, tuzatish, o‘chirish. /quiet: jim rejim. /norestart: qayta ishga tushirmaslik. DesktopShortcut=1: ish stoli yorlig‘i. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: boshlang‘ich jild, uni faqat administrator o‘zgartira oladi. Yangilanishlarda o‘rnatilgan jild saqlanadi." />
   <String Id="InstallAcceptCheckbox" Value="Litsenziya shartlariga &amp;roziman" />
   <String Id="InstallCancelButton" Value="Bekor qilish" />
   <String Id="InstallHeader" Value="Xush kelibsiz" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versiya [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Bekor qilish" />
   <String Id="ModifyHeader" Value="Xizmat ko‘rsatish" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN o‘chirilganda seansingiz, sozlamalaringiz va jurnallaringiz Windows hisobingizda qoladi. Bu kompyuterni FuzeVPN hisobingizdan ham olib tashlash uchun avval ilovani oching va “Chiqish va bu qurilmani unutish”ni tanlang." />
   <String Id="ModifyRepairButton" Value="Tuzatish" />
   <String Id="ModifyUninstallButton" Value="O‘chirish" />
   <String Id="OptionsBrowseButton" Value="Ko‘rib chiqish" />

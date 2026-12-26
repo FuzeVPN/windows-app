@@ -43,8 +43,10 @@ select the tag matching the package version (`v<version>`). The module version
 and checksums are in `windows/amneziawg/go.mod` and `go.sum`.
 `tools/build-amneziawg.ps1` applies `windows/amneziawg/xray-windows.patch` to
 the upstream source. The patch increases the UDP queue capacity, closes
-failed REALITY handshakes without sending follow-up web requests and ignores
-environment overrides for `xray.*` settings.
+failed REALITY handshakes without sending follow-up web requests, ignores
+environment overrides for `xray.*` settings, restricts the local UDP listener
+to one sender, drops its oversized datagrams and closes a replaced XHTTP
+connection as soon as it is idle.
 
 ## OpenVPN 3 source availability
 

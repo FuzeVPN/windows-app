@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
+import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 
 const _fixtureDirectory = 'test/fixtures/api-bootstrap';
 
@@ -20,6 +21,88 @@ Future<HttpServer> _server() => HttpServer.bindSecure(
     ..useCertificateChain('$_fixtureDirectory/certificate.pem')
     ..usePrivateKey('$_fixtureDirectory/private-key.pem'),
 );
+
+/// The longest time this process went without running.
+class _LongestPause {
+  _LongestPause() {
+    _beat = Timer.periodic(const Duration(milliseconds: 50), (_) => _note());
+  }
+
+  late final Timer _beat;
+  final _clock = Stopwatch()..start();
+  Duration _last = Duration.zero;
+  Duration _longest = Duration.zero;
+
+  void _note() {
+    final now = _clock.elapsed;
+    if (now - _last > _longest) _longest = now - _last;
+    _last = now;
+  }
+
+  Duration stop() {
+    _beat.cancel();
+    _note();
+    return _longest;
+  }
+}
+
+/// [failing] addresses accept the connection, then stay [silent] or close it;
+/// the one after them answers.
+Future<void> _expectFallback({
+  required int failing,
+  required bool silent,
+}) async {
+  final sockets = <Socket>[];
+  final peers = <ServerSocket>[];
+  final server = await HttpServer.bindSecure(
+    InternetAddress('127.0.0.${failing + 1}'),
+    0,
+    SecurityContext()
+      ..useCertificateChain('$_fixtureDirectory/certificate.pem')
+      ..usePrivateKey('$_fixtureDirectory/private-key.pem'),
+  );
+  ApiClient? api;
+  try {
+    server.listen((request) {
+      request.response.write(
+        '{"user_id":"test","email":"test@example.invalid"}',
+      );
+      unawaited(request.response.close());
+    });
+    for (var index = 1; index <= failing; index++) {
+      final peer = await ServerSocket.bind(
+        InternetAddress('127.0.0.$index'),
+        server.port,
+      );
+      peers.add(peer);
+      peer.listen((socket) {
+        sockets.add(socket);
+        socket.listen((_) {}, onError: (Object _) {});
+        if (!silent) socket.destroy();
+      });
+    }
+    api = ApiClient(
+      baseUri: Uri.parse('https://api-bootstrap.invalid:${server.port}'),
+      resolveApiAddresses: () async => [
+        for (var index = 1; index <= failing + 1; index++) '127.0.0.$index',
+      ],
+      connectionTimeout: const Duration(seconds: 6),
+      requestTimeout: const Duration(seconds: 10),
+      securityContext: _clientContext(),
+    );
+    expect((await api.me('synthetic')).userId, 'test');
+    expect(sockets, hasLength(failing));
+  } finally {
+    api?.close();
+    for (final socket in sockets) {
+      socket.destroy();
+    }
+    for (final peer in peers) {
+      await peer.close();
+    }
+    await server.close(force: true);
+  }
+}
 
 void main() {
   test(
@@ -342,6 +425,52 @@ void main() {
       }
     },
   );
+
+  test('AUDIT151-48 a connection cancelled while an address opens raises '
+      'nothing elsewhere', () async {
+    final peer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(peer.close);
+    peer.listen((socket) => socket.destroy());
+    final unhandled = <Object>[];
+    await runZonedGuarded(() async {
+      final api = ApiClient(
+        baseUri: Uri.parse('https://api-bootstrap.invalid:${peer.port}'),
+        resolveApiAddresses: () async => ['127.0.0.1', '127.0.0.2'],
+        securityContext: _clientContext(),
+      );
+      // Recorded just before the address is opened.
+      final stopObserving = DiagnosticLog.observe((_, event, _) {
+        if (event == 'tcp_started') api.close();
+      });
+      await expectLater(api.me('synthetic'), throwsA(anything));
+      stopObserving();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }, (error, _) => unhandled.add(error));
+    expect(unhandled, isEmpty);
+  });
+
+  for (final (name, silent) in [('silent', true), ('closing', false)]) {
+    for (final failing in [1, 2]) {
+      test('AUDIT151-48 $failing $name first addresses leave time for the next '
+          'one', () async {
+        // Real time counts here: when a busy machine froze this process, the
+        // attempt proves nothing and is made again.
+        for (var attempt = 1; ; attempt++) {
+          final pause = _LongestPause();
+          Object? failure;
+          try {
+            await _expectFallback(failing: failing, silent: silent);
+          } catch (error) {
+            failure = error;
+          }
+          if (failure == null) return;
+          if (pause.stop() < const Duration(seconds: 1) || attempt == 5) {
+            fail('$failure');
+          }
+        }
+      }, timeout: const Timeout(Duration(minutes: 2)));
+    }
+  }
 
   test(
     'connection deadline covers a native resolution that never finishes',

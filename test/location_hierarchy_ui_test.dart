@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
+import 'package:fuzevpn_windows/app_shell.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/main.dart';
@@ -64,6 +65,12 @@ class _HierarchyController extends ConnectionUxController {
     selectedLocation = target;
     notifyListeners();
     return LocationChangePreparation.selectedLocally;
+  }
+
+  @override
+  Future<void> quickConnect() async {
+    // As the controller does for a server that cannot be used.
+    selectSection(AppSection.locations);
   }
 
   @override
@@ -159,6 +166,132 @@ void main() {
     await _tap(tester, 'location-server-fr-paris');
     expect(controller.requested, [_paris]);
   });
+
+  testWidgets('AUDIT8516-417 a double press of Enter on the button that opens '
+      'the locations opens nothing else', (tester) async {
+    final app = _HierarchyController()..section = AppSection.connection;
+    await _pump(tester, app);
+    for (
+      var tab = 0;
+      tab < 40 && !_hasFocusWithin(_key('connection-location-action'));
+      tab++
+    ) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    for (final wait in [100, 500, 1000, 1000]) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(Duration(milliseconds: wait));
+      expect(app.section, AppSection.locations);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(app.requested, isEmpty);
+    }
+    // Tab goes on from the title of the page.
+    await _activateByKeyboard(tester, 'location-select-country-FR');
+    expect(app.requested, [_paris]);
+  });
+
+  const countries = [
+    ('BE', 'Bruxelles'),
+    ('BR', 'Recife'),
+    ('CA', 'Montreal'),
+    ('CH', 'Zurich'),
+    ('DE', 'Berlin'),
+    ('ES', 'Madrid'),
+    ('FR', 'Paris'),
+    ('GB', 'London'),
+    ('IT', 'Milan'),
+    ('JP', 'Tokyo'),
+    ('NL', 'Amsterdam'),
+    ('US', 'Denver'),
+  ];
+  for (final from in [
+    'its button',
+    'a full server',
+    'an unavailable server',
+    'Connect',
+  ]) {
+    for (final size in const [
+      Size(1280, 800),
+      Size(1080, 640),
+      Size(640, 720),
+    ]) {
+      for (final delay in [50, 150, 450]) {
+        testWidgets('AUDIT8516-417 the double click that opens the locations '
+            'from $from chooses none ($delay ms, ${size.width.round()} px)', (
+          tester,
+        ) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.view.resetPhysicalSize);
+          final app = _HierarchyController()
+            ..section = AppSection.connection
+            ..locations = [
+              for (final (country, city) in countries)
+                Location(
+                  id: '$country-1',
+                  city: city,
+                  countryCode: country,
+                  displayName: '$city 1',
+                ),
+            ];
+          final paris = app.selectedLocation = app.locations[6];
+          final kind = switch (from) {
+            'a full server' => DeviceEnrollmentIssueKind.serverFull,
+            'an unavailable server' =>
+              DeviceEnrollmentIssueKind.nodeUnavailable,
+            _ => null,
+          };
+          if (kind != null) {
+            app.deviceEnrollmentIssue = DeviceEnrollmentIssue(
+              kind: kind,
+              title: 'Synthetic title',
+              message: 'Synthetic message',
+            );
+          }
+          await tester.pumpWidget(FuzeVpnApp(controller: app));
+          await tester.pumpAndSettle();
+          if (from == 'an unavailable server') {
+            await tester.tap(find.text('Voir les options'));
+            await tester.pumpAndSettle();
+          }
+          final button = switch (from) {
+            'its button' => _key('connection-location-action'),
+            'Connect' => _key('connection-primary-action'),
+            _ => find.descendant(
+              of: from == 'a full server'
+                  ? find.byType(Card)
+                  : find.byType(AlertDialog),
+              matching: find.text('Choisir un emplacement'),
+            ),
+          };
+          await tester.ensureVisible(button);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.tap(button);
+          await tester.pump();
+          await tester.pump(Duration(milliseconds: delay));
+          expect(app.section, AppSection.locations);
+          // Whatever row is under the pointer.
+          for (final (country, _) in countries) {
+            final row = _key('location-select-country-$country').hitTestable();
+            if (row.evaluate().isEmpty) continue;
+            await tester.tap(row);
+          }
+          await tester.pump();
+          expect(app.requested, isEmpty);
+          expect(app.selectedLocation, paris);
+
+          // A moment later the rows answer.
+          await tester.pump(const Duration(milliseconds: 600));
+          await _tap(tester, 'location-select-country-BE');
+          expect(app.requested, [app.locations.first]);
+          await tester.pumpWidget(const SizedBox.shrink());
+          app.dispose();
+        });
+      }
+    }
+  }
 
   testWidgets('AUDIT-U04 - resizing preserves a location search', (
     tester,
@@ -550,4 +683,80 @@ void main() {
     await capture('servers');
     expect(tester.takeException(), isNull);
   });
+
+  // AUDIT151-53. Same shortcuts as AUDIT-U05, without pressing Tab first.
+  for (final (name, prepare) in <(String, Future<void> Function(WidgetTester))>[
+    ('at launch', (tester) async {}),
+    (
+      'after Windows gives the focus to the view',
+      (tester) async {
+        tester.platformDispatcher.onViewFocusChange!(
+          ui.ViewFocusEvent(
+            viewId: tester.view.viewId,
+            state: ui.ViewFocusState.focused,
+            direction: ui.ViewFocusDirection.undefined,
+          ),
+        );
+        await tester.pumpAndSettle();
+      },
+    ),
+    (
+      'after a mouse click',
+      (tester) async {
+        await tester.tap(
+          find.byTooltip('Réglages'),
+          kind: ui.PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+      },
+    ),
+    (
+      'after a click outside the search field',
+      (tester) async {
+        await tester.tap(find.byTooltip('Emplacements'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('location-search'));
+        await tester.pumpAndSettle();
+        await tester.tapAt(
+          tester.getTopLeft(find.byType(AppShell)) + const Offset(2, 2),
+          kind: ui.PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        expect(_hasFocusWithin(_key('location-search')), isFalse);
+      },
+    ),
+    (
+      'after Tab',
+      (tester) async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      },
+    ),
+  ]) {
+    testWidgets('AUDIT151-53 Ctrl+2 and Ctrl+F answer $name', (tester) async {
+      final app = _HierarchyController()..section = AppSection.connection;
+      await _pump(tester, app);
+      await prepare(tester);
+      final start = app.section;
+      final focus = FocusManager.instance.primaryFocus;
+      Future<AppSection> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        return app.section;
+      }
+
+      final digit = await press(LogicalKeyboardKey.digit2);
+      app.selectSection(start);
+      await tester.pumpAndSettle();
+      final find = await press(LogicalKeyboardKey.keyF);
+      expect(
+        (ctrl2: digit, ctrlF: find),
+        (ctrl2: AppSection.locations, ctrlF: AppSection.locations),
+        reason: 'page de départ=$start, focus principal=$focus',
+      );
+      expect(_hasFocusWithin(_key('location-search')), isTrue);
+    });
+  }
 }

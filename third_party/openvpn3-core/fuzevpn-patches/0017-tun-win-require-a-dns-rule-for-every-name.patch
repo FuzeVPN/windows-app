@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: require a DNS rule for every name
+
+The check that ends the setup accepted any NRPT rule with the right servers. A
+rule for a pushed domain alone left every other name to the resolvers of the
+physical adapters, which are blocked: the tunnel looked connected without any
+name resolution. Require the rule to cover every name.
+
+diff --git a/openvpn/tun/win/client/tunsetup.hpp b/openvpn/tun/win/client/tunsetup.hpp
+index d4b9126..cd5963c 100644
+--- a/openvpn/tun/win/client/tunsetup.hpp
++++ b/openvpn/tun/win/client/tunsetup.hpp
+@@ -545,7 +545,11 @@ class Setup : public SetupBase
+             Win::Reg::Key rule(base, wstring::from_utf8(NRPT::rule_id(GetCurrentProcessId())));
+             if (rule.defined()) {
+                 const auto [servers, error] = Win::Reg::get_string(rule, L"GenericDNSServers");
+-                if (error == ERROR_SUCCESS) {
++                // A rule for some names alone would leave the others to the
++                // resolvers of the physical adapters, which are blocked.
++                const auto [names, names_error] = Win::Reg::get_multi_string(rule, L"Name");
++                if (error == ERROR_SUCCESS && names_error == ERROR_SUCCESS &&
++                    std::find(names.begin(), names.end(), L".") != names.end()) {
+                     nrpt_present = true;
+                     for (const auto& server : string::split(wstring::to_utf8(servers), ';'))
+                         actual.dns.push_back(IP::Addr(server).to_string());
+diff --git a/openvpn/win/reg.hpp b/openvpn/win/reg.hpp
+index 5773f13..ac963e2 100644
+--- a/openvpn/win/reg.hpp
++++ b/openvpn/win/reg.hpp
+@@ -297,6 +297,38 @@ struct Reg
+         return {str, err};
+     }
+ 
++    /**
++     * @brief Read a REG_MULTI_SZ value from the Windows registry
++     *
++     * @param key   the key the value is to be read from
++     * @param name  the name of the REG_MULTI_SZ value
++     * @return std::pair<std::vector<std::wstring>, LSTATUS> the strings and the
++     *              status code of the registry operations.
++     */
++    static std::pair<std::vector<std::wstring>, LSTATUS> get_multi_string(Key &key, PCWSTR name)
++    {
++        LSTATUS err;
++        DWORD size = 0;
++        err = ::RegGetValueW(key(), nullptr, name, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size);
++        if (err)
++        {
++            return {{}, err};
++        }
++
++        std::wstring str(size / sizeof(std::wstring::value_type) + 2, L'\0');
++        PBYTE data = reinterpret_cast<PBYTE>(str.data());
++        err = ::RegGetValueW(key(), nullptr, name, RRF_RT_REG_MULTI_SZ, nullptr, data, &size);
++        if (err)
++        {
++            return {{}, err};
++        }
++
++        std::vector<std::wstring> strings;
++        for (PCWSTR next = str.c_str(); *next; next += ::wcslen(next) + 1)
++            strings.emplace_back(next);
++        return {strings, err};
++    }
++
+     /**
+      * @brief Read a REG_BINARY value from the Windows registry
+      *

@@ -8,6 +8,7 @@ import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 
 import 'support/audit_fixtures.dart' as fixture;
@@ -155,12 +156,13 @@ AppController _controller({
   required _Store store,
   _WireGuard? wireguard,
   _OpenVpn? openVpn,
+  fixture.ProbeWindow? window,
 }) => AppController(
   api: api,
   store: store,
   wireguard: wireguard ?? _WireGuard(),
   openVpn: openVpn ?? _OpenVpn(),
-  window: fixture.ProbeWindow(),
+  window: window ?? fixture.ProbeWindow(),
   updates: _NoUpdates(),
 );
 
@@ -311,42 +313,86 @@ void main() {
     expect(app.savedSessionVerificationPending, isFalse);
   });
 
-  testWidgets(
-    'automatic bootstrap retry is passive and stops after three retries',
-    (tester) async {
-      final api = _Api()..profileFailure = _bootstrapFailure;
-      final store = _Store()..autoConnect = true;
-      final wg = _WireGuard();
-      final ov = _OpenVpn();
-      final app = _controller(
-        api: api,
-        store: store,
-        wireguard: wg,
-        openVpn: ov,
-      );
-      await app.initialize();
-      expect(api.meCalls, 1);
-      for (final milliseconds in [500, 1500, 3000]) {
-        await tester.pump(Duration(milliseconds: milliseconds));
-        await tester.pump();
-      }
-      expect(api.meCalls, 4);
-      await tester.pump(const Duration(seconds: 30));
-      expect(api.meCalls, 4);
-      expect(app.savedSessionVerificationPending, isTrue);
-      expect(store.clearTokenCalls, 0);
-      expect(api.loginCalls, 0);
-      expect(wg.mutations, isEmpty);
-      expect(ov.mutations, isEmpty);
-      app.dispose();
-    },
-  );
+  // A launch connection that waits for the account keeps the longer budget of
+  // a launch (AUDIT8516-128); without one, three quick retries are enough.
+  for (final (launch, delays) in [
+    (false, [500, 1500, 3000]),
+    (
+      true,
+      [
+        250,
+        1000,
+        2000,
+        5000,
+        10000,
+        15000,
+        for (var retry = 0; retry < 9; retry++) 30000,
+      ],
+    ),
+  ]) {
+    testWidgets(
+      'automatic bootstrap retry is passive and stops after ${delays.length} '
+      'retries (launch connection $launch)',
+      (tester) async {
+        final api = _Api()..profileFailure = _bootstrapFailure;
+        final store = _Store()..autoConnect = launch;
+        final wg = _WireGuard();
+        final ov = _OpenVpn();
+        final app = _controller(
+          api: api,
+          store: store,
+          wireguard: wg,
+          openVpn: ov,
+        );
+        await app.initialize();
+        expect(api.meCalls, 1);
+        for (final milliseconds in delays) {
+          await tester.pump(Duration(milliseconds: milliseconds));
+          await tester.pump();
+        }
+        expect(api.meCalls, 1 + delays.length);
+        await tester.pump(const Duration(minutes: 5));
+        expect(api.meCalls, 1 + delays.length);
+        expect(app.savedSessionVerificationPending, isTrue);
+        expect(store.clearTokenCalls, 0);
+        expect(api.loginCalls, 0);
+        expect(wg.mutations, isEmpty);
+        expect(ov.mutations, isEmpty);
+        app.dispose();
+      },
+    );
+  }
 
-  testWidgets('automatic retry recovers without invoking launch auto-connect', (
-    tester,
-  ) async {
+  testWidgets('AUDIT8516-128 un signal réseau reçu pendant la dernière '
+      'vérification en relance d’autres', (tester) async {
     final api = _Api()..profileFailure = _bootstrapFailure;
-    final store = _Store()..autoConnect = true;
+    final window = fixture.ProbeWindow();
+    final app = _controller(api: api, store: _Store(), window: window);
+    await app.initialize();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 1500));
+    final gate = api.profileGate = Completer<UserProfile>();
+    api.profileFailure = null;
+    await tester.pump(const Duration(seconds: 3));
+    expect(api.meCalls, 4);
+    expect(app.isVerifyingSavedSession, isTrue);
+
+    await window.listener!(WindowsConnectivityEvent.networkAvailable);
+    api.profileGate = null;
+    gate.completeError(_bootstrapFailure);
+    await tester.pump();
+    expect(app.savedSessionVerificationPending, isTrue);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(app.savedSessionVerificationPending, isFalse);
+    expect(app.profile, fixture.account);
+    app.dispose();
+  });
+
+  testWidgets('automatic retry recovers without any VPN change when the launch '
+      'connection is off', (tester) async {
+    final api = _Api()..profileFailure = _bootstrapFailure;
+    final store = _Store();
     final wg = _WireGuard();
     final ov = _OpenVpn();
     final app = _controller(api: api, store: store, wireguard: wg, openVpn: ov);

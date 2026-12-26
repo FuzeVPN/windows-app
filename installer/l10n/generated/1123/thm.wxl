@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="کارېدونکې دوتنې" />
   <String Id="HelpCloseButton" Value="وتړئ" />
   <String Id="HelpHeader" Value="مرسته" />
-  <String Id="HelpText" Value="/install، /repair، /uninstall: نصب، ترمیم، لرې کول. /quiet: خاموش حالت. /norestart: بیا پیل مه کوئ. DesktopShortcut=1: د ډیسټاپ لنډلار. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: لومړنی فولډر. تازه کول نصب شوی فولډر ساتي." />
+  <String Id="HelpText" Value="/install، /repair، /uninstall: نصب، ترمیم، لیرې کول. /quiet: خاموش حالت. /norestart: بیا پیل مه کوئ. DesktopShortcut=1: د ډیسټاپ لنډلار. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: لومړنی فولډر، چې یوازې مدیر یې بدلولی شي. تازه کول نصب شوی فولډر ساتي." />
   <String Id="InstallAcceptCheckbox" Value="د جواز له شرایطو سره &amp;موافق یم" />
   <String Id="InstallCancelButton" Value="لغوه کړئ" />
   <String Id="InstallHeader" Value="ښه راغلاست" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="نسخه [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="لغوه کړئ" />
   <String Id="ModifyHeader" Value="ساتنه" />
+  <String Id="ModifyKeepsDataText" Value="د FuzeVPN په لیرې کولو سره ستاسو ناسته، تنظیمات او لاګونه ستاسو په Windows حساب کې پاتې کېږي. د دې لپاره چې دا کمپیوټر ستاسو له FuzeVPN حسابه هم لیرې شي، لومړی اپ پرانیزئ او “وځئ او دا وسیله هېره کړئ” وټاکئ." />
   <String Id="ModifyRepairButton" Value="ترمیم کړئ" />
   <String Id="ModifyUninstallButton" Value="لیرې کړئ" />
   <String Id="OptionsBrowseButton" Value="وپلټئ" />

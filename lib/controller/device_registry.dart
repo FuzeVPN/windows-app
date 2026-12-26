@@ -22,8 +22,15 @@ class DeviceRegistry {
   /// This PC's logical device on the account, as stored locally.
   String? currentDeviceId;
 
+  /// The account that binding was made for, null when unknown.
+  String? currentDeviceAccount;
+
   /// A server binding kept in memory after the protected store refused it.
   String? unsavedDeviceId;
+
+  /// A device the server enrolled for a command cancelled before it could
+  /// bind it to this PC.
+  ({String deviceId, String userId})? abandoned;
 
   /// Bumped by each refresh: only the latest one may publish its result.
   int refreshEpoch = 0;
@@ -38,21 +45,6 @@ class DeviceRegistry {
 
   bool isCurrent(VpnDevice device) => device.deviceId == currentDeviceId;
 
-  /// The second most recently added device, which a device-limit dialog
-  /// offers to replace.
-  VpnDevice? get penultimate {
-    if (devices.length < 2) return null;
-    final ordered = [...devices]
-      ..sort((first, second) {
-        final firstDate =
-            first.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final secondDate =
-            second.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return firstDate.compareTo(secondDate);
-      });
-    return ordered[ordered.length - 2];
-  }
-
   /// The same account and logical id can acquire a newer location or access
   /// state. Session validation alone cannot attest an older GET snapshot.
   void invalidateSnapshots() => mutationEpoch++;
@@ -62,6 +54,8 @@ class DeviceRegistry {
   void bind(String? value) {
     invalidateSnapshots();
     if (value != unsavedDeviceId) unsavedDeviceId = null;
+    if (value != null) abandoned = null;
+    if (value != currentDeviceId) currentDeviceAccount = null;
     currentDeviceId = value;
   }
 

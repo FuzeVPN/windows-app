@@ -33,8 +33,8 @@ void ProtectionIntent(std::vector<uint8_t> bytes) {
   FWP_BYTE_BLOB blob{static_cast<UINT32>(bytes.size()), bytes.empty() ? nullptr : bytes.data()};
   fuzevpn_network_persistence::Intent intent;
   if (!fuzevpn_network_persistence::Decode(blob, &intent)) return;
-  // Audit M6: an established record names its owner; a pending one (tunnel
-  // never came up) names nobody.
+  // An established record names its owner; a pending one (tunnel never
+  // came up) names nobody.
   FUZEVPN_FUZZ_CHECK(intent.established ? fuzevpn_network_persistence::ValidUser(intent.user) : intent.user.empty(),
                      "intent owner does not match its established state");
   FUZEVPN_FUZZ_CHECK(fuzevpn_network_persistence::Encode(intent) == bytes, "protection intent does not round-trip");

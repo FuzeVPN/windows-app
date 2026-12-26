@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Օգտագործվող ֆայլեր" />
   <String Id="HelpCloseButton" Value="Փակել" />
   <String Id="HelpHeader" Value="Օգնություն" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall՝ տեղադրել, վերանորոգել, հեռացնել։ /quiet՝ լուռ ռեժիմ։ /norestart՝ չվերագործարկել։ DesktopShortcut=1՝ աշխատասեղանի դյուրանցում։ InstallFolder=&quot;D:\Applications\FuzeVPN&quot;՝ սկզբնական պանակ։ Թարմացումների ժամանակ տեղադրման պանակը պահպանվում է։" />
+  <String Id="HelpText" Value="/install, /repair, /uninstall՝ տեղադրել, վերանորոգել, հեռացնել։ /quiet՝ լուռ ռեժիմ։ /norestart՝ չվերագործարկել։ DesktopShortcut=1՝ աշխատասեղանի դյուրանցում։ InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;՝ սկզբնական պանակ, որը կարող է փոփոխել միայն ադմինիստրատորը։ Թարմացումների ժամանակ տեղադրման պանակը պահպանվում է։" />
   <String Id="InstallAcceptCheckbox" Value="Ես &amp;համաձայն եմ արտոնագրի պայմաններին" />
   <String Id="InstallCancelButton" Value="Չեղարկել" />
   <String Id="InstallHeader" Value="Բարի գալուստ" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Տարբերակ [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Չեղարկել" />
   <String Id="ModifyHeader" Value="Սպասարկում" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN-ը հեռացնելուց հետո ձեր աշխատաշրջանը, կարգավորումները և մատյանները մնում են ձեր Windows հաշվում։ Այս համակարգիչը նաև FuzeVPN հաշվից հեռացնելու համար նախ բացեք հավելվածը և ընտրեք «Դուրս գալ և մոռանալ այս սարքը»։" />
   <String Id="ModifyRepairButton" Value="Վերանորոգել" />
   <String Id="ModifyUninstallButton" Value="Հեռացնել" />
   <String Id="OptionsBrowseButton" Value="Ընտրել" />

@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <cstdlib>
+
 namespace fuzevpn_tray {
 
 using NotifyIcon = decltype(&Shell_NotifyIconW);
@@ -125,6 +127,83 @@ inline UINT RetryDelayMs(unsigned attempt) {
   const unsigned shift = attempt < 5 ? attempt : 5;
   const UINT delay = 1000u << shift;
   return delay > 30000u ? 30000u : delay;
+}
+
+// What an event of the icon asks for. A click on a notification that the icon
+// shows opens the window, like a click on the icon itself.
+enum class IconAction { none, open, open_menu };
+
+inline IconAction ActionFor(LPARAM event) {
+  switch (event) {
+    case WM_LBUTTONUP:
+    case NIN_BALLOONUSERCLICK:
+      return IconAction::open;
+    case WM_RBUTTONUP:
+      return IconAction::open_menu;
+    default:
+      return IconAction::none;
+  }
+}
+
+// Brings the window back at the size it had: SW_SHOWNORMAL would also undo
+// a maximized window.
+inline int ShowCommand(bool minimized) {
+  return minimized ? SW_RESTORE : SW_SHOW;
+}
+
+using MetricsForDpi = int(WINAPI*)(int, UINT);
+
+// The size Windows gives the icon on a taskbar at [dpi]. GetSystemMetrics
+// keeps the scale the process started with. [metrics] is null before Windows
+// 10 1607.
+inline SIZE IconSize(UINT dpi, MetricsForDpi metrics) {
+  if (dpi == 0) dpi = USER_DEFAULT_SCREEN_DPI;
+  if (metrics == nullptr) {
+    const int side = MulDiv(16, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
+    return {side, side};
+  }
+  return {metrics(SM_CXSMICON, dpi), metrics(SM_CYSMICON, dpi)};
+}
+
+// Where the menu opens: at the pointer when it is on the icon, else (menu
+// opened with the keyboard) at the icon. [hovered] is where the pointer last
+// moved over the icon. It also covers an icon shown among the hidden ones,
+// for which Windows may give the rectangle of the button that shows them.
+inline POINT MenuAnchor(POINT pointer, const POINT* hovered, const RECT* icon) {
+  if (icon == nullptr || IsRectEmpty(icon) || PtInRect(icon, pointer)) {
+    return pointer;
+  }
+  const LONG width = icon->right - icon->left;
+  const LONG height = icon->bottom - icon->top;
+  if (hovered != nullptr && std::labs(pointer.x - hovered->x) <= width &&
+      std::labs(pointer.y - hovered->y) <= height) {
+    return pointer;
+  }
+  return {icon->left + width / 2, icon->top + height / 2};
+}
+
+using ActivateWindow = decltype(&SetForegroundWindow);
+using TrackMenu = decltype(&TrackPopupMenuEx);
+using PostToWindow = decltype(&PostMessageW);
+
+// Shows the menu and returns the chosen item, 0 for none. Windows gives a
+// menu the keyboard, and closes it on a click elsewhere, only when its owner
+// is in the foreground: [owner] is a hidden window, so that the main window
+// does not come up with the menu. Without the empty message the next menu
+// could close at once (TrackPopupMenu, Remarks).
+inline UINT RunMenu(HMENU menu,
+                    HWND owner,
+                    POINT anchor,
+                    bool right_to_left,
+                    ActivateWindow activate = &SetForegroundWindow,
+                    TrackMenu track = &TrackPopupMenuEx,
+                    PostToWindow post = &PostMessageW) {
+  activate(owner);
+  const UINT flags = TPM_BOTTOMALIGN | TPM_LEFTALIGN | TPM_RETURNCMD |
+                     (right_to_left ? TPM_LAYOUTRTL : 0u);
+  const BOOL chosen = track(menu, flags, anchor.x, anchor.y, owner, nullptr);
+  post(owner, WM_NULL, 0, 0);
+  return static_cast<UINT>(chosen);
 }
 
 // The connection state drawn over the icon.

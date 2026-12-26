@@ -17,6 +17,16 @@ class _AccountSubscriptionPanel extends StatelessWidget {
     final loading = accountIsCurrent && controller.isLoadingSubscription;
     final failed =
         !accountIsCurrent || controller.subscriptionErrorMessage != null;
+    final unavailable = context.tr(
+      accountIsCurrent
+          ? controller.subscriptionErrorMessage ??
+                'Les informations d’abonnement sont indisponibles.'
+          : 'Les informations d’abonnement sont indisponibles.',
+    );
+    final notice = _SubscriptionNotice(
+      icon: Icons.info_outline,
+      message: unavailable,
+    );
     return Semantics(
       liveRegion: true,
       child: Container(
@@ -40,22 +50,22 @@ class _AccountSubscriptionPanel extends StatelessWidget {
                 message: context.tr('Chargement de l’abonnement…'),
               )
             else if (failed || subscription == null) ...[
-              _SubscriptionNotice(
-                icon: Icons.info_outline,
-                message: context.tr(
-                  accountIsCurrent
-                      ? controller.subscriptionErrorMessage ??
-                            'Les informations d’abonnement sont indisponibles.'
-                      : 'Les informations d’abonnement sont indisponibles.',
-                ),
-              ),
+              // Nothing has failed yet in the frame before the first request.
+              if (failed)
+                Announced(
+                  message: unavailable,
+                  answer: controller.answers[Asked.subscription],
+                  child: notice,
+                )
+              else
+                notice,
               if (accountIsCurrent) ...[
                 const SizedBox(height: 8),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: TextButton.icon(
                     key: const ValueKey('account-subscription-retry'),
-                    onPressed: controller.refreshSubscription,
+                    onPressed: controller.retrySubscription,
                     icon: const Icon(Icons.refresh, size: 18),
                     label: Text(context.tr('Réessayer')),
                   ),

@@ -9,7 +9,7 @@ $output = Join-Path $PSScriptRoot 'generated'
 $locales = @(Get-Content (Join-Path $PSScriptRoot 'locales.json') -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
 $reference = Get-Content (Join-Path $PSScriptRoot 'source.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $keys = @($reference.PSObject.Properties.Name | Sort-Object -CaseSensitive)
-$nativeKeys = @((1..14 | ForEach-Object { "native.$_" }) + @('native.WindowsCode','native.WarningFormat','msi.Downgrade','msi.WindowsX64','msi.Rollback','msi.ServiceDisplayName','msi.ServiceDescription'))
+$nativeKeys = @((1..16 | ForEach-Object { "native.$_" }) + @('native.WindowsCode','native.WarningFormat','msi.Downgrade','msi.WindowsX64','msi.Rollback','msi.ServiceDisplayName','msi.ServiceDescription'))
 $utf8 = [Text.UTF8Encoding]::new($false)
 function Xml([string]$value) { [Security.SecurityElement]::Escape($value) }
 function EscapeCppString([string]$value) { 'L"' + $value.Replace('\','\\').Replace('"','\"').Replace("`r",'\r').Replace("`n",'\n').Replace("`t",'\t') + '"' }
@@ -94,9 +94,9 @@ $header = @"
 #include <string_view>
 namespace fuzevpn::installer::l10n {
 enum class Message { Native1, Native2, Native3, Native4, Native5, Native6, Native7,
-  Native8, Native9, Native10, Native11, Native12, Native13, Native14, WindowsCode,
+  Native8, Native9, Native10, Native11, Native12, Native13, Native14, Native15, Native16, WindowsCode,
   WarningFormat, Downgrade, WindowsX64, Rollback, ServiceDisplayName, ServiceDescription };
-struct Catalog { unsigned language_id; const wchar_t* code; const wchar_t* text[21]; };
+struct Catalog { unsigned language_id; const wchar_t* code; const wchar_t* text[23]; };
 inline constexpr Catalog catalogs[] = {
 $($rows -join "`n")
 };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
+import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/secure_store.dart';
 import 'package:fuzevpn_windows/core/windows_update_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
@@ -45,13 +48,21 @@ Widget localizedHost(Widget child) => MaterialApp(
 
 class UpdateApi extends ApiClient {
   WindowsUpdateRelease? candidate = release;
+  int checks = 0;
+  bool offline = false;
+  Object? failure;
   @override
   Future<WindowsUpdateRelease?> latestWindowsUpdate({
     String arch = 'x64',
     String channel = 'stable',
     WindowsUpdatePackage package = WindowsUpdatePackage.installer,
     bool revalidate = false,
-  }) async => candidate;
+  }) async {
+    checks++;
+    if (offline) throw const SocketException('Simulated offline');
+    if (failure case final failure?) throw failure;
+    return candidate;
+  }
 }
 
 class TestBuildUpdates extends WindowsUpdateController {
@@ -68,6 +79,7 @@ class UpdateBridge extends WindowsUpdateBridge {
   final helperExit = Completer<void>();
   final helperWaits = <bool>[];
   Object? prepareFailure;
+  Object? installFailure;
   @override
   Future<WindowsUpdateEnvironment> getEnvironment() async =>
       WindowsUpdateEnvironment(
@@ -91,6 +103,7 @@ class UpdateBridge extends WindowsUpdateBridge {
     installs++;
     await installGate?.future;
     if (cancelInstallation) throw PlatformException(code: 'update_cancelled');
+    if (installFailure case final failure?) throw failure;
   }
 
   @override
@@ -98,6 +111,32 @@ class UpdateBridge extends WindowsUpdateBridge {
     helperWaits.add(cancel);
     return helperExit.future;
   }
+}
+
+class UpdateStore extends ProbeStore {
+  bool reconnects = true;
+  @override
+  Future<SecuritySettings> securitySettings() async => SecuritySettings(
+    killSwitch: killSwitchSetting,
+    dnsProtection: true,
+    webRtcProtection: true,
+    automaticReconnect: reconnects,
+  );
+}
+
+/// The reply of the native channel when the service file is missing, or not.
+class _MissingServiceBridge extends UpdateBridge {
+  _MissingServiceBridge(this.serviceFileMissing);
+  final bool? serviceFileMissing;
+  @override
+  Future<WindowsUpdateEnvironment> getEnvironment() async =>
+      WindowsUpdateEnvironment.fromMap({
+        'version': '0.1.0',
+        'windows_build': 22631,
+        'arch': 'x64',
+        'installation_mode': 'unavailable',
+        'service_file_missing': ?serviceFileMissing,
+      });
 }
 
 class UpdateWindow extends ProbeWindow {
@@ -113,11 +152,31 @@ class UpdateWindow extends ProbeWindow {
 class UpdateWireGuard extends ProbeWireGuard {
   Completer<void>? disconnectGate;
   bool cleanupFails = false;
+  // Windows refuses to read the tunnel and protection states.
+  bool stateUnreadable = false;
+  Completer<void>? stateGate;
   @override
   Future<void> disconnect() async {
     await disconnectGate?.future;
     if (cleanupFails) throw StateError('Simulated cleanup failure');
     await super.disconnect();
+  }
+
+  @override
+  Future<bool> isConnected() async {
+    await stateGate?.future;
+    if (stateUnreadable) {
+      throw PlatformException(code: 'runtime_status_unavailable');
+    }
+    return super.isConnected();
+  }
+
+  @override
+  Future<bool> isNetworkProtectionActive() async {
+    if (stateUnreadable) {
+      throw PlatformException(code: 'runtime_status_unavailable');
+    }
+    return super.isNetworkProtectionActive();
   }
 }
 
@@ -127,7 +186,7 @@ class Fixture {
     app =
         AppController(
             api: ProbeApi(),
-            store: ProbeStore(),
+            store: store,
             window: window,
             wireguard: wg,
             openVpn: ProbeOpenVpn(),
@@ -141,6 +200,7 @@ class Fixture {
     wg.protectionActive = true;
   }
   final api = UpdateApi();
+  final store = UpdateStore();
   final bridge = UpdateBridge();
   final wg = UpdateWireGuard();
   final window = UpdateWindow();
@@ -158,7 +218,277 @@ class Fixture {
   }
 }
 
+const _busyText = 'Terminez l’opération VPN en cours avant de mettre à jour.';
+const _unknownStateText =
+    'L’état du VPN ne peut pas être confirmé pour le moment. Réessayez dans quelques instants.';
+const _otherSessionText =
+    'Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.';
+const _blockedText =
+    'Le kill switch bloque Internet. Reconnectez ou déconnectez le VPN, puis réessayez.';
+
+/// Opens the real settings page on its updates panel. [FuzeVpnApp] runs the
+/// startup of the controller, which reads the native state.
+Future<void> openUpdates(
+  WidgetTester tester,
+  Fixture f, {
+  bool download = true,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1280, 900);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  await tester.pumpWidget(FuzeVpnApp(controller: f.app));
+  await tester.pumpAndSettle();
+  await (download ? f.prepare() : f.updates.checkForUpdates());
+  f.app.selectSection(AppSection.settings);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('settings-category-updates')));
+  await tester.pumpAndSettle();
+  expect(find.byType(WindowsUpdatePanel), findsOneWidget);
+}
+
+Future<void> closeUpdates(WidgetTester tester, Fixture f) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  f.dispose();
+}
+
+Finder _installButton() =>
+    find.widgetWithText(FilledButton, 'Installer maintenant');
+
+Finder _downloadButton() =>
+    find.widgetWithText(FilledButton, 'Télécharger la mise à jour');
+
 void main() {
+  // The service lets the application reach only the known API addresses under
+  // the kill switch (AddUiPermits): the check passes, a download never does.
+  testWidgets('AUDIT8516-245 an update names the kill switch that blocks its '
+      'download', (tester) async {
+    final f = Fixture();
+    // The tunnel is gone, the kill switch stays and nothing reconnects.
+    f.store.reconnects = false;
+    f.app
+      ..vpnStatus = VpnStatus.disconnected
+      ..activeProtocol = null;
+    f.wg.connected = false;
+    await openUpdates(tester, f, download: false);
+    expect(f.app.vpnStatus, VpnStatus.blocked);
+    expect(f.updates.status, WindowsUpdateStatus.available);
+    expect(tester.widget<FilledButton>(_downloadButton()).onPressed, isNull);
+    expect(find.text(_blockedText), findsOneWidget);
+
+    // A download or a check already running when the block started.
+    for (final (code, text) in [
+      (
+        'update_download_network_error',
+        'Le téléchargement a été interrompu par une erreur réseau.',
+      ),
+      (
+        'update_download_timeout',
+        'Le délai de téléchargement a été dépassé. Réessayez.',
+      ),
+    ]) {
+      f.bridge.prepareFailure = PlatformException(
+        code: code,
+        details: {'stage': 'download_send'},
+      );
+      await f.updates.prepareUpdate();
+      await tester.pumpAndSettle();
+      expect(f.updates.error?.code, code);
+      expect(find.text(text), findsNothing);
+      expect(find.text(_blockedText), findsOneWidget, reason: code);
+      expect(find.textContaining(code), findsOneWidget);
+    }
+    f.api.failure = const SocketException('synthetic');
+    await f.updates.checkForUpdates();
+    await tester.pumpAndSettle();
+    expect(f.updates.error?.code, 'update_network_failed');
+    expect(find.textContaining('Vérifiez votre connexion'), findsNothing);
+    expect(find.text(_blockedText), findsOneWidget);
+
+    // A failure that the block does not explain keeps its own text.
+    f.api.failure = null;
+    f.bridge.prepareFailure = PlatformException(
+      code: 'update_hash_mismatch',
+      details: {'stage': 'package_hash'},
+    );
+    await f.updates.prepareUpdate();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Le SHA-256 du fichier reçu diffère de celui annoncé.'),
+      findsOneWidget,
+    );
+    expect(tester.widget<FilledButton>(_downloadButton()).onPressed, isNull);
+
+    // Disconnecting releases the block: the update downloads.
+    f.bridge.prepareFailure = null;
+    await f.app.disconnectVpn();
+    await tester.pumpAndSettle();
+    expect(f.app.vpnStatus, VpnStatus.disconnected);
+    expect(find.text(_blockedText), findsNothing);
+    await tester.ensureVisible(_downloadButton());
+    await tester.tap(_downloadButton());
+    await tester.pumpAndSettle();
+    expect(f.updates.status, WindowsUpdateStatus.ready);
+    await closeUpdates(tester, f);
+  });
+
+  testWidgets('AUDIT8516-245 a network failure without a block keeps its own '
+      'text', (tester) async {
+    final f = Fixture();
+    await openUpdates(tester, f, download: false);
+    expect(f.app.vpnStatus, VpnStatus.connected);
+    expect(find.text(_blockedText), findsNothing);
+    f.bridge.prepareFailure = PlatformException(
+      code: 'update_download_network_error',
+      details: {'stage': 'download_send'},
+    );
+    await tester.tap(_downloadButton());
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Le téléchargement a été interrompu par une erreur réseau.'),
+      findsOneWidget,
+    );
+    expect(find.text(_blockedText), findsNothing);
+    await closeUpdates(tester, f);
+  });
+
+  // CopyHelperForAttempt (portable_update.cpp): the previous helper is still
+  // running, or its file is still held.
+  testWidgets('AUDIT8516-246 a portable helper still in use is not a VPN '
+      'operation', (tester) async {
+    const running =
+        'Une installation est déjà en cours. Réessayez une fois terminée.';
+    final f = Fixture();
+    f.bridge.installationMode = WindowsInstallationMode.portable;
+    f.api.candidate = portableRelease;
+    await openUpdates(tester, f);
+    for (final (details, shown, hidden) in [
+      ({'stage': 'portable_helper_copy'}, running, _busyText),
+      (null, _busyText, running),
+    ]) {
+      f.bridge.installFailure = PlatformException(
+        code: 'update_busy',
+        details: details,
+      );
+      await f.app.installPreparedUpdate();
+      await tester.pumpAndSettle();
+      expect(f.updates.error?.code, 'update_busy');
+      expect(find.text(shown), findsOneWidget);
+      expect(find.text(hidden), findsNothing);
+      await f.prepare();
+    }
+    await closeUpdates(tester, f);
+  });
+
+  testWidgets('AUDIT151-82 an update that waits for another Windows session '
+      'names that session', (tester) async {
+    final f = Fixture();
+    f.wg.ownedByAnotherUser = true;
+    await openUpdates(tester, f);
+
+    expect(f.app.runtimeOwnedByAnotherUser, isTrue);
+    expect(tester.widget<FilledButton>(_installButton()).onPressed, isNull);
+    expect(find.text(_otherSessionText), findsOneWidget);
+    expect(find.text(_busyText), findsNothing);
+
+    // The session was taken while the confirmation was open.
+    await f.app.installPreparedUpdate();
+    await tester.pumpAndSettle();
+    expect(f.bridge.installs, 0);
+    expect(find.text(_otherSessionText), findsOneWidget);
+    expect(find.text(_busyText), findsNothing);
+    await closeUpdates(tester, f);
+  });
+
+  testWidgets('AUDIT8516-232 an update refused because the VPN state is '
+      'unknown says so', (tester) async {
+    final f = Fixture();
+    f.wg
+      ..connected = false
+      ..protectionActive = false
+      ..stateUnreadable = true;
+    await openUpdates(tester, f);
+    // Past the automatic verifications: nothing is running any more.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(f.app.runtimeVerificationPending, isTrue);
+    expect(f.app.isConnectionBusy, isFalse);
+
+    await tester.tap(_installButton());
+    await tester.pumpAndSettle();
+    await tester.tap(_installButton().last);
+    await tester.pumpAndSettle();
+
+    expect(f.bridge.installs, 0);
+    expect(f.window.quits, 0);
+    expect(f.updates.error?.code, 'runtime_status_unavailable');
+    expect(find.text(_unknownStateText), findsOneWidget);
+    expect(find.text(_busyText), findsNothing);
+
+    // The state is readable again: the same update installs.
+    f.wg.stateUnreadable = false;
+    await f.app.retryRuntimeVerification();
+    await f.prepare();
+    await f.app.installPreparedUpdate();
+    await tester.pumpAndSettle();
+    expect(f.bridge.installs, 1);
+    await closeUpdates(tester, f);
+  });
+
+  testWidgets('AUDIT8516-233 a refused update stops being mentioned once the '
+      'VPN operation is over', (tester) async {
+    final f = Fixture();
+    await openUpdates(tester, f);
+    f.wg.disconnectGate = Completer<void>();
+    // The operation starts while the confirmation is open.
+    await tester.tap(_installButton());
+    await tester.pumpAndSettle();
+    final stopping = f.app.disconnectVpn();
+    await tester.tap(_installButton().last);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(f.bridge.installs, 0);
+    expect(find.text(_busyText), findsOneWidget);
+
+    f.wg.disconnectGate!.complete();
+    await stopping;
+    await tester.pumpAndSettle();
+    expect(find.text(_busyText), findsNothing);
+
+    // A later failure shows its own reason and code.
+    f.api.failure = const ApiException(
+      statusCode: 503,
+      errorCode: 'internal_error',
+      observedHttpStatus: 503,
+    );
+    await f.updates.checkForUpdates();
+    await tester.pumpAndSettle();
+    expect(find.text('La recherche de mise à jour a échoué.'), findsOneWidget);
+    expect(find.textContaining('update_request_failed'), findsOneWidget);
+    await closeUpdates(tester, f);
+  });
+
+  test('AUDIT8516-233 an update confirmed during the periodic tunnel check '
+      'waits for that check', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    await f.prepare();
+    f.wg.stateGate = Completer<void>();
+    final checking = f.app.checkTunnelHealthNow();
+    final installing = f.app.installPreparedUpdate();
+    await Future<void>.delayed(Duration.zero);
+    expect(f.bridge.installs, 0);
+    f.wg.stateGate!.complete();
+    await checking;
+    await installing;
+    expect(f.app.updateInstallationError, isNull);
+    expect(f.updates.error, isNull);
+    expect(f.bridge.installs, 1);
+    expect(f.wg.connected, isFalse);
+    expect(f.updates.status, WindowsUpdateStatus.launched);
+  });
+
   for (final mode in [
     WindowsInstallationMode.installed,
     WindowsInstallationMode.portable,
@@ -225,6 +555,103 @@ void main() {
       },
     );
   }
+
+  group('AUDIT151-89 la recherche de mise à jour', () {
+    late UpdateApi api;
+    late UpdateWireGuard wg;
+    late AppController app;
+    late DateTime clock;
+
+    Future<void> start({bool offline = false}) async {
+      clock = DateTime.utc(2026, 12, 23, 8);
+      api = UpdateApi()
+        ..candidate = null
+        ..offline = offline;
+      wg = UpdateWireGuard();
+      app = AppController(
+        api: ProbeApi(),
+        store: ProbeStore(),
+        window: UpdateWindow(),
+        wireguard: wg,
+        openVpn: ProbeOpenVpn(),
+        updates: WindowsUpdateController(api: api, bridge: UpdateBridge()),
+        now: () => clock,
+      );
+      await app.initialize();
+    }
+
+    Future<void> elapse(WidgetTester tester, Duration duration) async {
+      for (var minutes = 0; minutes < duration.inMinutes; minutes += 10) {
+        clock = clock.add(const Duration(minutes: 10));
+        await tester.pump(const Duration(minutes: 10));
+      }
+      await tester.pump();
+    }
+
+    void stop() {
+      app.dispose();
+      api.close();
+    }
+
+    testWidgets('recommence toutes les 24 heures, jusqu’à une proposition', (
+      tester,
+    ) async {
+      await start();
+      await tester.pump();
+      expect(api.checks, 1);
+      expect(app.updates.status, WindowsUpdateStatus.noUpdate);
+      await elapse(tester, const Duration(hours: 23));
+      expect(api.checks, 1);
+      api.candidate = release;
+      await elapse(tester, const Duration(hours: 2));
+      expect(api.checks, 2);
+      expect(app.updates.status, WindowsUpdateStatus.available);
+
+      // The offer shown stays: nothing replaces it, an error least of all.
+      api.offline = true;
+      await elapse(tester, const Duration(hours: 49));
+      expect(api.checks, 2);
+      expect(app.updates.status, WindowsUpdateStatus.available);
+      stop();
+    });
+
+    testWidgets('recommence après un échec, signalé une seule fois', (
+      tester,
+    ) async {
+      await start(offline: true);
+      await tester.pump();
+      expect(app.updates.status, WindowsUpdateStatus.error);
+      final failures = <String>[];
+      final stopObserving = DiagnosticLog.observe((area, event, code) {
+        if (area == 'update' && event == 'failed') failures.add(code ?? '');
+      });
+      await elapse(tester, const Duration(minutes: 60));
+      expect(api.checks, greaterThan(1));
+      expect(failures, isEmpty);
+      api.offline = false;
+      await elapse(tester, const Duration(minutes: 40));
+      expect(app.updates.status, WindowsUpdateStatus.noUpdate);
+      final checks = api.checks;
+      await elapse(tester, const Duration(hours: 5));
+      expect(api.checks, checks);
+      stopObserving();
+      stop();
+    });
+
+    testWidgets('attend la fin d’un blocage par le kill switch', (
+      tester,
+    ) async {
+      await start(offline: true);
+      await tester.pump();
+      app.vpnStatus = VpnStatus.blocked;
+      await elapse(tester, const Duration(hours: 3));
+      expect(api.checks, 1);
+      app.vpnStatus = VpnStatus.disconnected;
+      await elapse(tester, const Duration(minutes: 40));
+      expect(api.checks, greaterThan(1));
+      stop();
+    });
+  });
 
   testWidgets('disabled test updates show a neutral notice without actions', (
     tester,
@@ -816,6 +1243,49 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'AUDIT8516-303 a missing service file asks to install FuzeVPN again',
+    (tester) async {
+      const missing =
+          'Un fichier de FuzeVPN manque sur cet ordinateur. Vérifiez la quarantaine de votre antivirus, puis réinstallez FuzeVPN depuis son site.';
+      const unknown =
+          'Le type d’installation ne peut pas être vérifié. Le téléchargement et l’installation des mises à jour sont désactivés.';
+      for (final serviceFileMissing in [true, false, null]) {
+        final bridge = _MissingServiceBridge(serviceFileMissing);
+        final api = UpdateApi();
+        final updates = WindowsUpdateController(api: api, bridge: bridge);
+        await updates.checkForUpdates();
+        await updates.prepareUpdate();
+        // Refused as before: only the explanation and the way out change.
+        expect(updates.canUpdate, isFalse);
+        expect(updates.error?.code, 'update_environment_unavailable');
+        expect(bridge.preparations, 0);
+        await tester.pumpWidget(
+          localizedHost(
+            SingleChildScrollView(
+              child: WindowsUpdatePanel(
+                key: UniqueKey(),
+                controller: updates,
+                onInstall: () async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final incomplete = serviceFileMissing ?? false;
+        expect(find.text(missing), incomplete ? findsNWidgets(2) : findsNothing);
+        expect(find.text(unknown), incomplete ? findsNothing : findsNWidgets(2));
+        expect(
+          find.text('Ouvrir le site FuzeVPN'),
+          incomplete ? findsOneWidget : findsNothing,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        updates.dispose();
+        api.close();
+      }
+    },
+  );
 
   test('update texts cover all supported languages and preserve placeholders', () {
     const messages = [

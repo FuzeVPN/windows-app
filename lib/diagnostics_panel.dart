@@ -35,7 +35,7 @@ Future<void> _showDiagnosticsDialog(
       scrollable: true,
       icon: const Icon(Icons.fact_check_outlined),
       titleTextStyle: Theme.of(context).textTheme.headlineSmall,
-      title: Text(context.tr('Diagnostic')),
+      title: FocusTitle(child: Text(context.tr('Diagnostic'))),
       content: SizedBox(
         width: 720,
         child: _DiagnosticsPanel(controller: controller),
@@ -65,8 +65,110 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
   // replaces the report and therefore hides an earlier confirmation.
   String? _copiedReportId;
   bool _copyFailed = false;
+  int? _copyAnswer;
+  // Received before the page opened: no news.
+  late final Set<String> _knownReceipts;
+  // The report that the person sends or cancels, and the state that it had
+  // here. What the attempts that begin by themselves come to is no news.
+  ({String id, String? status, int press})? _sent;
+  final _runFocus = SteadyFocusNode();
+  final _sendFocus = SteadyFocusNode();
+  final _repairFocus = SteadyFocusNode();
+  // Runs only while a card shows how long its report still waits, in a
+  // window that can be seen.
+  Timer? _delayTimer;
+  late final AppLifecycleListener _visibility;
+
+  @override
+  void initState() {
+    super.initState();
+    _knownReceipts = {
+      for (final item in controller.diagnosticDeliveries)
+        if (!item.pending) item.id,
+    };
+    _visibility = AppLifecycleListener(
+      onHide: () => _countDown(false),
+      onShow: () => setState(() {}),
+    );
+  }
+
+  void _countDown(bool shown) {
+    if (shown == (_delayTimer != null)) return;
+    _delayTimer?.cancel();
+    _delayTimer = shown
+        ? Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}))
+        : null;
+  }
+
+  @override
+  void dispose() {
+    _visibility.dispose();
+    _delayTimer?.cancel();
+    _runFocus.dispose();
+    _sendFocus.dispose();
+    _repairFocus.dispose();
+    super.dispose();
+  }
 
   Future<void> _run() => controller.runCompleteDiagnostic();
+
+  Future<void> _send() async {
+    final report = controller.preparedDiagnosticReport;
+    if (report == null) return;
+    await _follow(
+      report.reportId,
+      status: null,
+      controller.sendCompleteDiagnostic,
+    );
+  }
+
+  Future<void> _follow(
+    String id,
+    Future<void> Function() send, {
+    required String? status,
+  }) async {
+    final report = (id: id, status: status, press: nextMoment());
+    setState(() => _sent = report);
+    await send();
+    // The answer is said in this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _sent == report) setState(() => _sent = null);
+    });
+  }
+
+  Future<void> _cancel(DiagnosticDeliveryView item) async {
+    await _follow(
+      item.id,
+      status: item.status,
+      () => controller.cancelDiagnostic(item.id),
+    );
+    // Its card only goes away: a word says it.
+    if (mounted &&
+        !controller.diagnosticDeliveries.any((left) => left.id == item.id)) {
+      showNotice(context, 'Envoi annulé.');
+    }
+  }
+
+  Widget _deliveryStatus(DiagnosticDeliveryView item) {
+    final status = context.tr(item.status);
+    final text = Text(status, style: Theme.of(context).textTheme.titleSmall);
+    final sent = _sent?.id == item.id ? _sent : null;
+    if (item.pending ? sent == null : _knownReceipts.contains(item.id)) {
+      return text;
+    }
+    final answer = sent == null ? null : controller.answers[Asked.reports];
+    return Announced(
+      message: status,
+      onAppear:
+          sent == null ||
+          item.status != sent.status ||
+          sent.press < (answer ?? 0),
+      answer: answer,
+      // The answer to « Envoyer » is said beside that button.
+      movesPage: !item.pending || sent?.status != null,
+      child: text,
+    );
+  }
 
   Future<void> _copy() async {
     final reportId = controller.preparedDiagnosticReport?.reportId;
@@ -83,12 +185,15 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
     setState(() {
       _copiedReportId = reportId;
       _copyFailed = failed;
+      _copyAnswer = nextMoment();
     });
   }
 
   Future<void> _repair() async {
+    final controller = this.controller;
+    final focused = _repairFocus.hasFocus;
     final accepted = await showDialog<bool>(
-      context: context,
+      context: windowContext(context),
       builder: (context) => AlertDialog(
         scrollable: true,
         icon: const Icon(Icons.build_outlined),
@@ -111,9 +216,11 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
         ],
       ),
     );
-    if (accepted == true && mounted) {
-      await controller.repairDiagnosticCleanup();
-    }
+    if (accepted != true) return;
+    // The repair replaces the results, and its button with them.
+    if (focused && mounted) _runFocus.requestFocus();
+    // Another page may have been opened meanwhile from the notification area.
+    await controller.repairDiagnosticCleanup();
   }
 
   @override
@@ -135,6 +242,8 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
     final skippedChecks = checks
         .where((check) => check.result == 'skipped')
         .toList();
+    final deliveries = controller.diagnosticDeliveries;
+    _countDown(deliveries.any((item) => item.waiting));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -160,6 +269,7 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
                 runSpacing: 12,
                 children: [
                   FilledButton.icon(
+                    focusNode: _runFocus,
                     onPressed: !busy && controller.canRunCompleteDiagnostic
                         ? _run
                         : null,
@@ -180,8 +290,9 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
                   if (showSend)
                     FilledButton.tonalIcon(
                       key: const ValueKey('diagnostic-send'),
+                      focusNode: _sendFocus,
                       onPressed: controller.canSendCompleteDiagnostic
-                          ? controller.sendCompleteDiagnostic
+                          ? _send
                           : null,
                       icon: const Icon(Icons.send_outlined),
                       label: Text(
@@ -198,19 +309,22 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
                 const SizedBox(height: 16),
                 Semantics(
                   liveRegion: true,
-                  child: _DiagnosticNotice(text: message),
+                  child: _DiagnosticNotice(text: message, announced: true),
                 ),
               ],
               if (copyFeedback) ...[
                 const SizedBox(height: 12),
                 Semantics(
+                  // The same one when the message above it goes.
+                  key: const ValueKey('diagnostic-copy-feedback'),
                   liveRegion: true,
                   child: _DiagnosticNotice(
-                    key: const ValueKey('diagnostic-copy-feedback'),
                     text: _copyFailed
                         ? 'Le diagnostic local n’a pas pu être copié. Réessayez.'
                         : 'Diagnostic local copié.',
                     isError: _copyFailed,
+                    announced: true,
+                    answer: _copyAnswer,
                   ),
                 ),
               ],
@@ -223,13 +337,16 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
             clipBehavior: Clip.antiAlias,
             child: ExpansionTile(
               key: const PageStorageKey('diagnostic-complete-document'),
-              title: Text(context.tr('Diagnostic complet')),
+              title: FocusOutline(
+                child: Text(context.tr('Diagnostic complet')),
+              ),
               leading: const Icon(Icons.description_outlined),
               childrenPadding: const EdgeInsets.all(20),
               children: [
                 SelectableText(
                   key: const PageStorageKey('diagnostic-complete-content'),
                   controller.diagnosticLocalExport,
+                  textDirection: TextDirection.ltr,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -242,6 +359,30 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
             context.tr('Résultats du diagnostic'),
             style: Theme.of(context).textTheme.titleLarge,
           ),
+          if (controller.diagnosticCheckedAt case final date?) ...[
+            const SizedBox(height: 4),
+            Text(
+              context
+                  .tr('Diagnostic effectué le {date}')
+                  .replaceAll(
+                    '{date}',
+                    formatAppDateTime(date, Localizations.localeOf(context)),
+                  ),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (controller.diagnosticOutdated) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: const _DiagnosticNotice(
+                text:
+                    'L’état du VPN a changé depuis ce diagnostic. Relancez-le pour connaître l’état actuel.',
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           for (final check in checks)
             if (check.result != 'passed' && check.result != 'skipped')
@@ -252,6 +393,7 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
           if (controller.canRepairDiagnosticCleanup) ...[
             const SizedBox(height: 10),
             OutlinedButton.icon(
+              focusNode: _repairFocus,
               onPressed: busy ? null : _repair,
               icon: const Icon(Icons.build_outlined),
               label: Text(context.tr('Terminer la déconnexion')),
@@ -279,7 +421,12 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
           const SizedBox(height: 12),
           Semantics(
             liveRegion: true,
-            child: _DiagnosticNotice(text: message, isError: true),
+            child: _DiagnosticNotice(
+              text: message,
+              isError: true,
+              announced: true,
+              answer: controller.diagnosticFailureAnswer,
+            ),
           ),
           if (controller.diagnosticDeliveryCode case final code?) ...[
             const SizedBox(height: 8),
@@ -296,15 +443,16 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
             ),
           ],
         ],
-        if (controller.diagnosticDeliveries.isNotEmpty) ...[
+        if (deliveries.isNotEmpty) ...[
           const SizedBox(height: 20),
           Text(
             context.tr('Envoi des rapports'),
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 12),
-          for (final item in controller.diagnosticDeliveries)
+          for (final item in deliveries)
             Card(
+              key: ValueKey('diagnostic-delivery-${item.id}'),
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: Column(
@@ -315,17 +463,13 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
                       children: [
                         const Icon(Icons.description_outlined, size: 20),
                         const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            context.tr(item.status),
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                        ),
+                        Expanded(child: _deliveryStatus(item)),
                       ],
                     ),
                     const SizedBox(height: 10),
                     SelectableText(
                       item.id,
+                      textDirection: TextDirection.ltr,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
@@ -338,13 +482,15 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
                           children: [
                             if (item.retryable)
                               TextButton(
-                                onPressed: () =>
-                                    controller.retryDiagnostic(item.id),
+                                onPressed: () => _follow(
+                                  item.id,
+                                  status: item.status,
+                                  () => controller.retryDiagnostic(item.id),
+                                ),
                                 child: Text(context.tr('Réessayer')),
                               ),
                             TextButton(
-                              onPressed: () =>
-                                  controller.cancelDiagnostic(item.id),
+                              onPressed: () => _cancel(item),
                               child: Text(context.tr('Annuler l’envoi')),
                             ),
                           ],
@@ -372,8 +518,16 @@ class _DiagnosticsConsentControlState
     extends State<_DiagnosticsConsentControl> {
   bool _saving = false;
   bool _saveFailed = false;
+  int? _saveAnswer;
   String? _account;
   int _revision = 0;
+  final _focus = SteadyFocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
 
   Future<void> _change(bool value) async {
     final account = widget.controller.profile?.userId;
@@ -391,6 +545,7 @@ class _DiagnosticsConsentControlState
     setState(() {
       _saving = false;
       _saveFailed = !saved;
+      _saveAnswer = nextMoment();
     });
   }
 
@@ -417,11 +572,14 @@ class _DiagnosticsConsentControlState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SwitchListTile(
+            focusNode: _focus,
             contentPadding: EdgeInsets.zero,
             secondary: const Icon(Icons.description_outlined),
-            title: Text(
-              context.tr(
-                'Envoyer automatiquement les rapports d’erreurs importants',
+            title: FocusOutline(
+              child: Text(
+                context.tr(
+                  'Envoyer automatiquement les rapports d’erreurs importants',
+                ),
               ),
             ),
             subtitle: Text(
@@ -440,10 +598,11 @@ class _DiagnosticsConsentControlState
               padding: const EdgeInsets.only(bottom: 8),
               child: Semantics(
                 liveRegion: true,
-                child: Text(
+                child: AnnouncedText(
                   context.tr(
                     'Ce choix n’a pas pu être enregistré. Il pourrait être perdu au redémarrage. Réessayez.',
                   ),
+                  answer: _saveAnswer,
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
               ),
@@ -504,18 +663,27 @@ class _DiagnosticSurface extends StatelessWidget {
 
 class _DiagnosticNotice extends StatelessWidget {
   const _DiagnosticNotice({
-    super.key,
     required this.text,
     this.isError = false,
+    this.announced = false,
+    this.answer,
   });
 
   final String text;
   final bool isError;
 
+  /// Read aloud when it appears or changes, for the outcome of an action.
+  final bool announced;
+
+  /// See [Announced.answer].
+  final int? answer;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final color = isError ? scheme.error : scheme.onSurfaceVariant;
+    final style = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: color);
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -539,12 +707,9 @@ class _DiagnosticNotice extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              context.tr(text),
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(color: color),
-            ),
+            child: announced
+                ? AnnouncedText(context.tr(text), style: style, answer: answer)
+                : Text(context.tr(text), style: style),
           ),
         ],
       ),
@@ -579,7 +744,11 @@ class _DiagnosticCheckGroup extends StatelessWidget {
             ? AppTheme.successFor(context)
             : Theme.of(context).colorScheme.onSurfaceVariant,
       ),
-      title: Text(context.tr(title).replaceAll('{count}', '${checks.length}')),
+      title: FocusOutline(
+        child: Text(
+          context.tr(title).replaceAll('{count}', '${checks.length}'),
+        ),
+      ),
       children: [
         for (final check in checks) ...[
           const Divider(height: 1),
@@ -630,43 +799,27 @@ class _DiagnosticCheckTile extends StatelessWidget {
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 10),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: color.withValues(alpha: 0.2)),
-                      ),
-                      child: Text(
-                        context.tr(switch (check.result) {
-                          'passed' => 'Vérifié',
-                          'failed' => 'Problème détecté',
-                          'skipped' => 'Non exécuté',
-                          _ => 'Indéterminé',
-                        }),
-                        style: Theme.of(
-                          context,
-                        ).textTheme.labelMedium?.copyWith(color: color),
-                      ),
-                    ),
-                    if (check.ageMs != null)
-                      Tooltip(
-                        message: context.tr('Ancienneté de la mesure'),
-                        child: Text(
-                          '${context.tr('Ancienneté de la mesure')} : ${(check.ageMs! / 1000).ceil()} s',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ),
-                  ],
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: color.withValues(alpha: 0.2)),
+                  ),
+                  child: Text(
+                    context.tr(switch (check.result) {
+                      'passed' => 'Vérifié',
+                      'failed' => 'Problème détecté',
+                      'skipped' => 'Non exécuté',
+                      _ => 'Indéterminé',
+                    }),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelMedium?.copyWith(color: color),
+                  ),
                 ),
                 if (_diagnosticGuidance(check) case final guidance?) ...[
                   const SizedBox(height: 12),
@@ -728,6 +881,8 @@ String? _diagnosticGuidance(DiagnosticCheckView check) {
       'api_resolution_unavailable' ||
       'endpoint_resolution_failed' =>
         'FuzeVPN ne peut pas résoudre l’adresse du service de connexion.',
+      final code when isNetworkShareRefusal(code) =>
+        portableFolderUnsupportedMessage,
       'runtime_detection_failed' || 'service_configuration_mismatch' =>
         'Windows n’a pas permis de vérifier l’installation de FuzeVPN.',
       'runtime_status_unavailable' =>
@@ -737,13 +892,12 @@ String? _diagnosticGuidance(DiagnosticCheckView check) {
       'broker_unavailable' ||
       'broker_busy' ||
       'service_unavailable' ||
-      'runtime_unavailable' ||
       'native_bridge_unavailable' ||
       'native_operation_failed' ||
       'broker_write_failed' ||
       'broker_response_timeout' ||
-      'broker_protocol_error' =>
-        'Le service VPN local est indisponible. Fermez puis rouvrez FuzeVPN.',
+      'broker_protocol_error' => localServiceUnavailableMessage,
+      'runtime_unavailable' => installedFileMissingMessage,
       'permission_denied' =>
         'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
       'maintenance_in_progress' =>
@@ -751,7 +905,9 @@ String? _diagnosticGuidance(DiagnosticCheckView check) {
       'api_transport_unsupported' =>
         'FuzeVPN ne peut pas utiliser la configuration réseau de cet ordinateur pour joindre le service.',
       'tls_handshake_failed' =>
-        check.tlsReason == null
+        isCertificateDateReason(check.tlsReason)
+            ? windowsDateMessage
+            : check.tlsReason == null
             ? 'La négociation de la connexion sécurisée a échoué. La cause n’est pas encore identifiée.'
             : 'La connexion sécurisée au service n’a pas pu être vérifiée.',
       'storage_access_denied' ||

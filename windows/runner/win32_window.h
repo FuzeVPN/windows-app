@@ -56,6 +56,10 @@ class Win32Window {
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
+  // The theme of the title bar; that of Windows until another one is chosen.
+  enum class FrameTheme { system, light, dark };
+  void SetFrameTheme(FrameTheme theme);
+
  protected:
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
@@ -88,13 +92,14 @@ class Win32Window {
   // Retrieves a class instance pointer for |window|
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
-  // Update the window frame's theme to match the system theme.
-  static void UpdateTheme(HWND const window);
+  // Update the window frame's theme to match the chosen or system theme.
+  void UpdateTheme(HWND const window);
 
   // Load each window icon at the monitor's actual pixel size.
   void UpdateIcons(UINT dpi);
 
   bool quit_on_close_ = false;
+  FrameTheme frame_theme_ = FrameTheme::system;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

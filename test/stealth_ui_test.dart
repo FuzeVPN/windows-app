@@ -31,6 +31,8 @@ class _Controller extends AppController {
   @override
   bool stealthUpdateRequired = false;
   @override
+  bool stealthUnverified = false;
+  @override
   bool savedSessionVerificationPending = false;
   @override
   bool canResumeOffline = false;
@@ -115,6 +117,25 @@ void main() {
       expect(find.text('Stealth'), findsOneWidget);
       expect(selector().selected, {VpnProtocolPreference.stealth});
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'AUDIT8516-153 les réglages n’accusent pas un service jamais interrogé',
+    (tester) async {
+      final app = _Controller(AutomaticStore())
+        ..vpnProtocol = VpnProtocol.stealth
+        ..protocolPreference = VpnProtocolPreference.stealth
+        ..stealthAvailable = false
+        ..stealthUnverified = true;
+      await mount(tester, app);
+      expect(find.textContaining('En dernier recours'), findsOneWidget);
+      expect(find.text('Le mode furtif est indisponible.'), findsNothing);
+      app
+        ..stealthUnverified = false
+        ..refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Le mode furtif est indisponible.'), findsOneWidget);
     },
   );
 

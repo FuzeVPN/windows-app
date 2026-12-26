@@ -26,21 +26,8 @@ public:
         return status;
     }
     bool owned() const { return owned_; }
-    void MarkCreated() { owned_ = true; uncertain_ = false; }
-    void MarkUncertain() { uncertain_ = true; }
-    bool uncertain() const { return uncertain_; }
-    DWORD ReconcileUncertain(DWORD lookup_status) {
-        if (!uncertain_) return ERROR_SUCCESS;
-        if (lookup_status == ERROR_NOT_FOUND || lookup_status == ERROR_FILE_NOT_FOUND) {
-            uncertain_ = false;
-            return ERROR_SUCCESS;
-        }
-        // A timed-out CLI does not prove who created a now-present tuple.
-        // Preserve it and expose incomplete cleanup instead of deleting it.
-        return lookup_status == ERROR_SUCCESS ? ERROR_RETRY : lookup_status;
-    }
+    void MarkCreated() { owned_ = true; }
 private:
     bool owned_ = false;
-    bool uncertain_ = false;
 };
 } // namespace openvpn::Win

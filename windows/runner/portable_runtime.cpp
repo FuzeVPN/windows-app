@@ -29,6 +29,7 @@ bool Fail(DWORD code, DWORD* error) {
   return false;
 }
 bool Success(DWORD* error) { if (error) *error = ERROR_SUCCESS; return true; }
+bool InUse(DWORD error) { return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION; }
 std::string Lower(std::string value) {
   for (char& c : value) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
   return value;
@@ -179,8 +180,11 @@ bool PinManifest(const std::filesystem::path& root, const Manifest& manifest,
   for (const auto& entry : manifest.files) {
     auto file = std::make_unique<fuzevpn_update::PinnedFile>();
     LARGE_INTEGER size{};
-    if (!file->Open(root / RelativePath(entry.relative_path), true) ||
-        !GetFileSizeEx(file->get(), &size) || size.QuadPart < 0 ||
+    SetLastError(ERROR_SUCCESS);
+    const bool opened = file->Open(root / RelativePath(entry.relative_path), true);
+    // A file another program holds for a moment is not a wrong file.
+    if (!opened && InUse(GetLastError())) return Fail(GetLastError(), error);
+    if (!opened || !GetFileSizeEx(file->get(), &size) || size.QuadPart < 0 ||
         static_cast<std::uint64_t>(size.QuadPart) != entry.size ||
         !fuzevpn_update::MatchesHash(file->get(), entry.sha256)) return Fail(ERROR_INVALID_DATA, error);
     pins->push_back(std::move(file));
@@ -229,6 +233,95 @@ bool CheckProtected(const std::filesystem::path& root, const Manifest& manifest,
   for (const auto& file : manifest.files) allowed.insert(Lower(file.relative_path));
   return CheckTree(root, root, allowed, directories, error);
 }
+// Longest wait for a cache file another program (an antivirus scan) holds.
+constexpr DWORD kCacheBusyMs = 5000;
+// Renames a refused cache by handle: a reparse point in its place is moved
+// itself, never followed. Its parent is pinned and writable by administrators
+// only. An engine still running from it makes the rename, and this, fail.
+bool SetCacheAside(const std::filesystem::path& cache, DWORD* error) {
+  const ULONGLONG deadline = GetTickCount64() + kCacheBusyMs;
+  for (;;) {
+    HANDLE handle = CreateFileW(cache.c_str(), DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    DWORD failed = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    if (handle != INVALID_HANDLE_VALUE) {
+      if (!fuzevpn_installation::repair_detail::RenameAside(handle, cache)) failed = GetLastError();
+      CloseHandle(handle);
+    }
+    if (failed == ERROR_SUCCESS) return Success(error);
+    if ((!InUse(failed) && failed != ERROR_ACCESS_DENIED) || GetTickCount64() >= deadline)
+      return Fail(failed, error);
+    Sleep(250);
+  }
+}
+// Windows refuses to rename a folder while a program, such as an antivirus,
+// reads one of the files just copied into it, whatever sharing it allows.
+bool PublishCache(const std::filesystem::path& stage, const std::filesystem::path& target, DWORD* error) {
+  const ULONGLONG deadline = GetTickCount64() + kCacheBusyMs;
+  while (!MoveFileExW(stage.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) {
+    const DWORD failed = GetLastError();
+    if ((!InUse(failed) && failed != ERROR_ACCESS_DENIED) || GetTickCount64() >= deadline)
+      return Fail(failed, error);
+    Sleep(100);
+  }
+  return Success(error);
+}
+// Each object is opened itself, never through a reparse point, and held
+// against renaming while its children are visited by path.
+bool RemoveTree(const std::filesystem::path& path, unsigned depth = 0) {
+  if (depth > 16) return false;
+  HANDLE handle = CreateFileW(path.c_str(), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) return false;
+  BY_HANDLE_FILE_INFORMATION info{};
+  bool ok = GetFileInformationByHandle(handle, &info) != FALSE;
+  if (ok && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+      !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+    WIN32_FIND_DATAW item{};
+    HANDLE find = FindFirstFileW((path / L"*").c_str(), &item);
+    if (find != INVALID_HANDLE_VALUE) {
+      do {
+        if (wcscmp(item.cFileName, L".") && wcscmp(item.cFileName, L".."))
+          ok = RemoveTree(path / item.cFileName, depth + 1) && ok;
+      } while (FindNextFileW(find, &item));
+      FindClose(find);
+    }
+  }
+  FILE_DISPOSITION_INFO disposition{TRUE};
+  ok = ok && SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition));
+  CloseHandle(handle);
+  return ok;
+}
+// Best effort, under the preparation lock: what is still in use goes next time.
+void RemoveLeftovers(const std::filesystem::path& parent) {
+  std::vector<std::filesystem::path> found;
+  // Refused caches set aside, and the copies an interruption left.
+  for (const wchar_t* pattern : {L"*.untrusted-*", L".staging-*"}) {
+    WIN32_FIND_DATAW item{};
+    HANDLE find = FindFirstFileW((parent / pattern).c_str(), &item);
+    if (find == INVALID_HANDLE_VALUE) continue;
+    do { found.push_back(parent / item.cFileName); } while (FindNextFileW(find, &item));
+    FindClose(find);
+  }
+  for (const auto& path : found) RemoveTree(path);
+}
+// A copy that fails gives its space back: on a full disk, a standard account
+// could not remove it.
+class StagingFolder {
+ public:
+  explicit StagingFolder(std::filesystem::path path) : path_(std::move(path)) {}
+  StagingFolder(const StagingFolder&) = delete;
+  StagingFolder& operator=(const StagingFolder&) = delete;
+  ~StagingFolder() {
+    if (path_.empty()) return;
+    const DWORD error = GetLastError();
+    RemoveTree(path_);
+    SetLastError(error);
+  }
+  void Published() { path_.clear(); }
+ private:
+  std::filesystem::path path_;
+};
 LONG TrustStatus(const fuzevpn_update::PinnedFile& file) {
   WINTRUST_FILE_INFO info{};
   info.cbStruct = sizeof(info); info.pcwszFilePath = file.path().c_str(); info.hFile = file.get();
@@ -427,18 +520,31 @@ bool PrepareRuntime(const std::filesystem::path& source_root, const Manifest& ma
   if (!parents.Pin(target.parent_path(), false, error)) return false;
   const DWORD existing = GetFileAttributesW(target.c_str());
   if (existing != INVALID_FILE_ATTRIBUTES) {
-    if (!ValidateProtectedRuntime(target, manifest, error)) return false;
-    *destination = target;
-    return Success(error);
-  }
-  if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
+    DWORD refusal = ERROR_SUCCESS;
+    const ULONGLONG deadline = GetTickCount64() + kCacheBusyMs;
+    bool valid = ValidateProtectedRuntime(target, manifest, &refusal);
+    while (!valid && InUse(refusal) && GetTickCount64() < deadline) {
+      Sleep(250);
+      valid = ValidateProtectedRuntime(target, manifest, &refusal);
+    }
+    if (valid) {
+      *destination = target;
+      return Success(error);
+    }
+    // Its name binds the version and the manifest: extracting the ZIP again
+    // would find the same damaged folder. Replace it, never repair it in place.
+    if (InUse(refusal) || !SetCacheAside(target, &refusal)) return Fail(refusal, error);
+  } else if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {
     return Fail(GetLastError(), error);
+  }
+  RemoveLeftovers(target.parent_path());
   const std::string nonce = fuzevpn_update::NewToken();
   if (nonce.empty()) return Fail(ERROR_GEN_FAILURE, error);
   const auto stage = target.parent_path() / fuzevpn_update::Wide(".staging-" + nonce);
   if (!CreateDirectoryW(stage.c_str(), descriptor.get())) return Fail(GetLastError(), error);
-  // An interrupted copy leaves only a protected, unreferenced staging folder.
-  // No recursive deletion/repair can be redirected through an existing object.
+  StagingFolder staging(stage);
+  // An interrupted copy leaves only a protected, unreferenced staging folder,
+  // which the next preparation removes.
   {
     DirectoryPins staged;
     if (!staged.Pin(stage, false, error)) return false;
@@ -472,7 +578,8 @@ bool PrepareRuntime(const std::filesystem::path& source_root, const Manifest& ma
     std::vector<std::unique_ptr<fuzevpn_update::PinnedFile>> checked_files;
     if (!CheckProtected(stage, manifest, &checked_directories, &checked_files, error)) return false;
   }
-  if (!MoveFileExW(stage.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) return Fail(GetLastError(), error);
+  if (!PublishCache(stage, target, error)) return false;
+  staging.Published();
   if (!ValidateProtectedRuntime(target, manifest, error)) return false;
   *destination = target;
   return Success(error);

@@ -78,7 +78,7 @@
   "wix": {
     "version": "7.0.1",
     "source_archive": "third_party/wix/wix-source-7.0.1-fuze-x64.zip",
-    "hash": "d06eb4fdacb8b794a9bc6751c05e762bcbe0385e0145ccda0bc8dd332874d410",
+    "hash": "e2f03da5cfd283a35116e0c92f454fa3800c95b0269bc7cacb34b299a4238a3d",
     "prefix": ".toolchain/wix-source/"
   },
   "arm64_engine_artifacts": [

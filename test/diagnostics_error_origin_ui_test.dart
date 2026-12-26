@@ -125,13 +125,11 @@ void main() {
     const known = DiagnosticCheckView(
       'Connexion de l’application',
       'failed',
-      0,
       tlsReason: 'certificate_issuer_missing',
     );
     const untrusted = DiagnosticCheckView(
       'Connexion de l’application',
       'failed',
-      0,
       tlsReason: 'secret-should-not-appear',
     );
     expect(known.tlsReason, 'certificate_issuer_missing');

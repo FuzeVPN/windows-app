@@ -27,12 +27,12 @@
   <String Id="FilesInUseTitle" Value="Archivos en uso" />
   <String Id="HelpCloseButton" Value="Cerrar" />
   <String Id="HelpHeader" Value="Ayuda" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: instalar, reparar, desinstalar. /quiet: modo silencioso. /norestart: no reiniciar. DesktopShortcut=1: acceso directo del escritorio. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: carpeta inicial. Las actualizaciones conservan la carpeta instalada." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: instalar, reparar, desinstalar. /quiet: modo silencioso. /norestart: no reiniciar. DesktopShortcut=1: acceso directo del escritorio. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: carpeta inicial, que solo un administrador puede modificar. Las actualizaciones conservan la carpeta instalada." />
   <String Id="InstallAcceptCheckbox" Value="Acepto los términos y condiciones de la licencia" />
   <String Id="InstallCancelButton" Value="Cancelar" />
   <String Id="InstallHeader" Value="Bienvenido" />
   <String Id="InstallInstallButton" Value="Instalar" />
-  <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;license terms&lt;/a&gt;." />
+  <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;términos de la licencia&lt;/a&gt;." />
   <String Id="InstallMessage" Value="Instala FuzeVPN en este equipo." />
   <String Id="InstallMessageOptions" Value="Instala FuzeVPN en este equipo." />
   <String Id="InstallOptionsButton" Value="Opciones" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versión [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Cancelar" />
   <String Id="ModifyHeader" Value="Mantenimiento" />
+  <String Id="ModifyKeepsDataText" Value="Al desinstalar FuzeVPN, tu sesión, tus ajustes y tus registros se quedan en tu cuenta de Windows. Para quitar también este PC de tu cuenta de FuzeVPN, abre primero la aplicación y elige «Cerrar sesión y olvidar este dispositivo»." />
   <String Id="ModifyRepairButton" Value="Reparar" />
   <String Id="ModifyUninstallButton" Value="Desinstalar" />
   <String Id="OptionsBrowseButton" Value="Examinar" />

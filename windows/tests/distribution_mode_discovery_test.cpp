@@ -181,9 +181,21 @@ bool TestCurrentModeDiscovery() {
   if (!check(CurrentMode() == Mode::installed && GetLastError() == ERROR_SUCCESS &&
       completed_enumerations == 2 && enumeration_cursor_errors == 0,
       "invalid context cannot poison the next startup metadata read")) return false;
+  for (const auto state : {INSTALLSTATE_SOURCE, INSTALLSTATE_BADCONFIG, INSTALLSTATE_NOTUSED}) {
+    ResetDiscovery(); component_state = state;
+    const auto mode = CurrentMode();
+    const DWORD error = GetLastError();
+    if (!check(mode == Mode::unavailable && error == ERROR_BAD_CONFIGURATION &&
+        !IsServiceFileMissing(mode, error), "nonlocal component state stays unknown")) return false;
+  }
   ResetDiscovery(); component_state = INSTALLSTATE_ABSENT;
-  if (!check(CurrentMode() == Mode::unavailable && GetLastError() == ERROR_BAD_CONFIGURATION,
-      "nonlocal component state stays unknown")) return false;
+  {
+    const auto mode = CurrentMode();
+    const DWORD error = GetLastError();
+    if (!check(mode == Mode::unavailable && error == ERROR_FILE_NOT_FOUND &&
+        IsServiceFileMissing(mode, error) && !IsServiceFileMissing(Mode::portable, error),
+        "AUDIT8516-303 a missing service file has its own reason and is still refused")) return false;
+  }
   component_state = INSTALLSTATE_LOCAL;
   if (!check(CurrentMode() == Mode::installed && GetLastError() == ERROR_SUCCESS &&
       completed_enumerations == 2 && !lookup_before_enumeration_complete && enumeration_cursor_errors == 0,

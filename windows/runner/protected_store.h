@@ -20,8 +20,16 @@ class ScopedProtectedStoreUser final {
   void* previous_token_ = nullptr;
 };
 
+// The user of the current scope, for a thread of its own: a scope only covers
+// its thread. `*token` is a handle to impersonate, which the caller closes, or
+// null when this process acts for itself. False in a service without a selected
+// client: callers must fail closed.
+bool DuplicateProtectedStoreUser(void** token);
+
 // Native-only DPAPI values. This header deliberately has no Flutter dependency
-// so VPN engines can be compiled in isolated native modules.
+// so VPN engines can be compiled in isolated native modules. While an account
+// is selected above, every access to its profile below is bounded in time: one
+// that is given up reads as io_error, or fails with ERROR_TIMEOUT.
 bool ReadProtectedValue(const std::string& key, std::string* value);
 enum class ProtectedValueReadStatus {
   found, not_found, access_denied, corrupt, decryption_failed, io_error

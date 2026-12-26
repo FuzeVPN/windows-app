@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="使用中のファイル" />
   <String Id="HelpCloseButton" Value="閉じる" />
   <String Id="HelpHeader" Value="ヘルプ" />
-  <String Id="HelpText" Value="/install、/repair、/uninstall：インストール、修復、アンインストール。/quiet：サイレントモード。/norestart：再起動しない。DesktopShortcut=1：デスクトップショートカット。InstallFolder=&quot;D:\Applications\FuzeVPN&quot;：初期フォルダー。更新ではインストール先フォルダーが保持されます。" />
+  <String Id="HelpText" Value="/install、/repair、/uninstall：インストール、修復、アンインストール。/quiet：サイレントモード。/norestart：再起動しない。DesktopShortcut=1：デスクトップショートカット。InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;：初期フォルダー（管理者のみが変更できるフォルダー）。更新ではインストール先フォルダーが保持されます。" />
   <String Id="InstallAcceptCheckbox" Value="ライセンス条項および条件に同意します" />
   <String Id="InstallCancelButton" Value="キャンセル" />
   <String Id="InstallHeader" Value="ようこそ" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="バージョン[WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="キャンセル" />
   <String Id="ModifyHeader" Value="メンテナンス" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPNをアンインストールしても、セッション、設定、ログはWindowsアカウントに残ります。このPCをFuzeVPNアカウントからも削除するには、先にアプリを開いて「ログアウトしてこのデバイスを削除」を選択してください。" />
   <String Id="ModifyRepairButton" Value="修復" />
   <String Id="ModifyUninstallButton" Value="アンインストール" />
   <String Id="OptionsBrowseButton" Value="参照" />

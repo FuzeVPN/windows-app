@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'diagnostics_support.dart';
+import 'native_tunnel_errors.dart';
 
 /// Local complete-report trace references. These do not expand the version-1
 /// error/event catalogue sent outside windows.support.
@@ -29,6 +30,16 @@ const deviceEnrollmentTraceCodes = <String>{'device_location_locked'};
 /// existing `certificate_invalid` category (see [diagnosticCode]).
 const openVpnClientCertificateTraceCodes = <String>{
   'openvpn_client_certificate_rejected',
+};
+
+/// Local trace references for native tunnel causes version 1 cannot name.
+/// Reports keep one of its existing categories (see [diagnosticCode]).
+const nativeTunnelTraceCodes = <String>{
+  'split_tunnel_dns_client_stopped',
+  'split_tunnel_dns_port_in_use',
+  'split_tunnel_domains_failed',
+  'stealth_transport_failed',
+  'wireguard_ipv4_unavailable',
 };
 
 /// Version 1 of client-diagnostics-20260916. Never expand this from error text.
@@ -251,6 +262,12 @@ String diagnosticCode(String value) {
     // The service refused an identity change (sign-in, account change)
     // under a live tunnel or protection: the user must disconnect first.
     'tunnel_active' => 'login_requires_disconnect',
+    'split_tunnel_dns_client_stopped' ||
+    'split_tunnel_dns_port_in_use' ||
+    'split_tunnel_domains_failed' => 'network_protection_failed',
+    'stealth_transport_failed' => 'tunnel_failure',
+    'wireguard_ipv4_unavailable' => 'native_operation_failed',
+    _ when portableRefusalCodes.contains(value) => 'broker_unavailable',
     _ => value,
   };
   return diagnosticCodes.contains(canonical) ? canonical : 'unknown_error';

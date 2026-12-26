@@ -1,6 +1,7 @@
 // Isolated Win32 regression tests: no VPN, SCM mutation, UAC or user store I/O.
 // Including this translation unit exercises the actual private IPC boundary.
 #include <windows.h>
+#include <winioctl.h>
 #include <winsvc.h>
 #include <shellapi.h>
 #include <aclapi.h>
@@ -44,12 +45,19 @@ ULONGLONG transport_cancel_at = 0;
 bool transport_cancelled = false;
 bool test_diagnostic_changes_error = false;
 bool decline_portable_elevation = false;
+DWORD declined_portable_error = ERROR_CANCELLED;
+// The error the elevated helper itself reported or ended with.
+DWORD refused_portable_error = ERROR_SUCCESS;
 HANDLE ObserveLaunchPortableRuntime(HANDLE cancelled,
                                    std::filesystem::path* engine_path,
                                    DWORD* elevation_error) {
   if (!decline_portable_elevation)
     return LaunchPortableRuntime(cancelled, engine_path, elevation_error);
-  *elevation_error = ERROR_CANCELLED;
+  if (refused_portable_error != ERROR_SUCCESS) {
+    SetLastError(refused_portable_error);
+    return nullptr;
+  }
+  *elevation_error = declined_portable_error;
   // Simulate overlapping bootstrap I/O cleanup changing the thread error.
   SetLastError(ERROR_OPERATION_ABORTED);
   return nullptr;
@@ -306,16 +314,53 @@ BOOL WINAPI ObserveCloseService(SC_HANDLE handle) {
 }
 }
 namespace fuzevpn_ipc {
+// The pipe a runtime of this test really serves; empty for a fixed name.
+std::wstring test_broker_pipe;
 bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
   if (expected_process == 0) { SetLastError(ERROR_FILE_NOT_FOUND); return false; }
+  if (!test_broker_pipe.empty()) { *name = test_broker_pipe; return true; }
   endpoint_detail::Record record;
   record.process_id = expected_process;
   record.nonce.fill(7);
   *name = endpoint_detail::PipeName(record);
   return true;
 }
+// The pipe a portable copy's engine published; empty for none.
+std::wstring test_published_pipe;
+bool ObserveReadPublishedServicePipe(DWORD* process, std::wstring* name) {
+  if (test_published_pipe.empty()) { SetLastError(ERROR_FILE_NOT_FOUND); return false; }
+  *process = 900;
+  *name = test_published_pipe;
+  return true;
 }
+}
+// The maintenance gate of this PC, or the one a test closes.
+#include "../maintenance_state.h"
+bool test_maintenance_blocked = false;
+namespace fuzevpn_maintenance {
+bool TestIsBlocked() { return test_maintenance_blocked || IsBlocked(); }
+}
+// RunVpnServiceLoop with real private pipes and an in-memory endpoint registry
+// (FixtureApi): nothing is published on this PC.
+#include "service_pipe_endpoint_test.h"
+namespace fuzevpn_ipc {
+struct TestServicePipeApi : fuzevpn_service_endpoint_test::FixtureApi {
+  using Real = endpoint_detail::Win32Api;
+  static bool Random(std::array<BYTE, 32>* nonce) { return Real::Random(nonce); }
+  static DWORD ProcessId() { return Real::ProcessId(); }
+  // The service DACL lets only SYSTEM and administrators add instances: this
+  // unelevated process uses its default descriptor instead.
+  static HANDLE CreatePipe(const wchar_t* name, DWORD size, SECURITY_ATTRIBUTES*,
+                           DWORD instances, bool first) {
+    return Real::CreatePipe(name, size, nullptr, instances, first);
+  }
+  static void ClosePipe(HANDLE pipe) { Real::ClosePipe(pipe); }
+};
+using TestServicePipeEndpoint = endpoint_detail::PublishedPipe<TestServicePipeApi>;
+}
+#define ServicePipeEndpoint TestServicePipeEndpoint
 #define ReadServicePipeName ObserveReadServicePipeName
+#define ReadPublishedServicePipe ObserveReadPublishedServicePipe
 #define OpenSCManagerW ObserveOpenManager
 #define OpenServiceW ObserveOpenService
 #define QueryServiceStatusEx ObserveQueryService
@@ -342,7 +387,9 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #define GetTickCount64 ObserveTicks
 #define WaitForSingleObject ObserveTransportWait
 #define WinVerifyTrust ObserveTransportTrust
+#define IsBlocked TestIsBlocked
 #include "../privileged_broker.cpp"
+#undef IsBlocked
 #undef OpenSCManagerW
 #undef OpenServiceW
 #undef QueryServiceStatusEx
@@ -370,6 +417,8 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #undef WaitForSingleObject
 #undef WinVerifyTrust
 #undef ReadServicePipeName
+#undef ReadPublishedServicePipe
+#undef ServicePipeEndpoint
 
 #include <functional>
 #include <iostream>
@@ -382,13 +431,16 @@ bool ObserveReadServicePipeName(DWORD expected_process, std::wstring* name) {
 #include "service_pipe_endpoint_test.h"
 #include "legacy_runtime_guard_test.h"
 #include "../split_tunnel_arguments.h"
+#include "../network_protection_channel.h"
 
 bool IsWireGuardTunnelConnected() { return false; }
-bool IsAmneziaWgTunnelRunning() { return false; }
+bool test_amneziawg_running = false;
+bool IsAmneziaWgTunnelRunning() { return test_amneziawg_running; }
 bool IsOpenVpnTunnelConnected() { return false; }
 std::string test_runtime_user = "S-1-5-21-1-2-3-1001";
 std::optional<bool> test_wireguard_stopped = true;
 bool test_openvpn_stopped = true;
+bool test_openvpn_disconnect_stops = false;
 bool test_wireguard_protection = false;
 bool test_openvpn_protection = false;
 bool test_protection_known = true;
@@ -398,7 +450,18 @@ unsigned test_snapshot_queries = 0;
 std::string TestProtectedStoreUserId() { return test_runtime_user; }
 std::string test_written_diagnostic;
 std::string test_written_last_error;
-bool TestWriteUserDiagnostic(const std::string& filename, const std::string& text, bool) {
+// Declared by protected_store.h under its test name above.
+bool WriteUserDiagnostic(const std::string& filename, const std::string& text, bool append);
+// Every diagnostic write, while a test records them. The broker serializes them.
+std::vector<std::string>* test_diagnostic_writes = nullptr;
+// Set while diagnostics go to real files (BeginRealStoreFiles).
+std::atomic<bool> test_real_diagnostics{false};
+// How long each diagnostic write takes, for a slow Windows profile.
+std::atomic<DWORD> test_diagnostic_delay_ms{0};
+bool TestWriteUserDiagnostic(const std::string& filename, const std::string& text, bool append) {
+  if (test_real_diagnostics) return WriteUserDiagnostic(filename, text, append);
+  if (const DWORD delay = test_diagnostic_delay_ms) Sleep(delay);
+  if (test_diagnostic_writes != nullptr) test_diagnostic_writes->push_back(filename + ':' + text);
   test_written_diagnostic = text;
   if (filename == "native_last_error.txt") test_written_last_error = text;
   if (test_diagnostic_changes_error) SetLastError(ERROR_INVALID_DATA);
@@ -411,15 +474,51 @@ bool IsNetworkProtectionActive(NetworkProtectionOwner owner) {
                                                      test_openvpn_protection;
 }
 bool IsNetworkProtectionStateKnown() { return test_protection_known; }
+// AUDIT8516-109: requests that learnt the API address, and whether a
+// protection was already armed then.
+unsigned test_api_address_lookups = 0;
+bool test_api_address_lookup_late = false;
+void LearnApiBootstrapAddresses() {
+  ++test_api_address_lookups;
+  test_api_address_lookup_late |= test_wireguard_protection || test_openvpn_protection;
+}
+// AUDIT8516-300: the DNS lookup of wireguard.resolveApiAddresses.
+std::function<void()> test_api_lookup_wait;
+bool ResolveApiBootstrapAddresses(std::vector<std::string>* addresses) {
+  if (test_api_lookup_wait) test_api_lookup_wait();
+  *addresses = {"203.0.113.9"};
+  return true;
+}
+void AnswerApiAddressResolution(const std::vector<std::string>& addresses,
+                                flutter::MethodResult<flutter::EncodableValue>* result) {
+  flutter::EncodableList values;
+  for (const auto& address : addresses) values.emplace_back(address);
+  result->Success(flutter::EncodableValue(values));
+}
 // Persistent filtering is exercised by network_filter_test's mocked WFP engine.
 // The broker boundary test must never read or write the machine policy store.
-bool SetNetworkProtectionUser(const std::string&) { return true; }
-bool RestoreNetworkProtection(std::string* user) { user->clear(); return true; }
+std::string test_protection_session_user;
+bool test_protection_user_ok = true;
+bool SetNetworkProtectionUser(const std::string&, const std::string& session_user) {
+  test_protection_session_user = session_user;
+  return test_protection_user_ok;
+}
+// The durable owner a restored, established policy names, and the account
+// whose session showed its window.
+std::string test_restored_user;
+std::string test_restored_session_user;
+bool RestoreNetworkProtection(std::string* user, std::string* session_user) {
+  *user = test_restored_user;
+  if (session_user) *session_user = test_restored_session_user;
+  return true;
+}
 // Audit M6: a restored block of an attempt that never reached its tunnel.
 bool test_unowned_protection = false;
 bool IsRetainedNetworkProtectionUnowned() {
   return test_unowned_protection && (test_wireguard_protection || test_openvpn_protection);
 }
+// The persistent filters of a restored block outlive an internal stop.
+bool test_restored_block_survives_stop = false;
 // W-EnginePermit: endpoints the broker declared for the engine's transport.
 std::vector<std::pair<NetworkProtectionOwner, std::vector<std::string>>> test_declared_endpoints;
 bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
@@ -453,6 +552,8 @@ void ClearAuthenticatedBrokerUiPath() {}
 void RemoveWireGuardTunnelService() {}
 // Runs inside the synthetic WireGuard handler, while the broker dispatches.
 std::function<void(const std::string&)> test_wireguard_hook;
+// Error of the synthetic WireGuard connects, none when empty.
+std::string test_wireguard_connect_error;
 // Arguments of the last synthetic WireGuard connect, as the engine sees them.
 std::optional<flutter::EncodableValue> test_wireguard_connect_arguments;
 // The split-tunnel domain resolver changes NRPT and routes; this IPC
@@ -476,6 +577,8 @@ void HandleWireGuardPrivilegedCall(
         {flutter::EncodableValue("active"), flutter::EncodableValue(test_wireguard_protection)},
         {flutter::EncodableValue("phase"), flutter::EncodableValue("prepared")},
         {flutter::EncodableValue("killSwitch"), flutter::EncodableValue(true)},
+        {flutter::EncodableValue("splitTunnelUnroutedRanges"),
+         flutter::EncodableValue(flutter::EncodableList{flutter::EncodableValue("2001:db8::/32")})},
     }));
     return;
   }
@@ -485,19 +588,30 @@ void HandleWireGuardPrivilegedCall(
     test_wireguard_protection = true;
     test_unowned_protection = false;
   }
-  if (call.method_name() == "disconnect") test_wireguard_protection = false;
+  if (call.method_name() == "disconnect" && !test_restored_block_survives_stop)
+    test_wireguard_protection = false;
+  if (!test_wireguard_connect_error.empty() &&
+      (call.method_name() == "connect" || call.method_name() == "reconnect")) {
+    result->Error(test_wireguard_connect_error, "WireGuard operation failed.");
+    return;
+  }
   result->Success(flutter::EncodableValue(false));
 }
 void HandleOpenVpnPrivilegedCall(
-    const flutter::MethodCall<flutter::EncodableValue>&,
+    const flutter::MethodCall<flutter::EncodableValue>& call,
     flutter::MethodResult<flutter::EncodableValue>* result) {
   ++test_native_mutations;
+  if (test_openvpn_disconnect_stops && call.method_name() == "disconnect")
+    test_openvpn_stopped = true;
   if (test_openvpn_exception == 1) throw std::runtime_error("private-openvpn-profile-detail");
   if (test_openvpn_exception == 2) throw 17;
   result->Success(flutter::EncodableValue(false));
 }
+bool BeginRealStoreFiles(std::filesystem::path* folder);
+void EndRealStoreFiles();
 bool TestProtectedStoreAllowedKeys();
 bool TestProtectedStoreTokenRouting();
+bool TestProtectedStoreUserForThreads();
 bool TestProtectedDiagnosticRouting();
 bool TestProtectedStoreReadFailures();
 bool TestProtectedStoreWriteFailures();
@@ -943,6 +1057,37 @@ void TestNativeDiagnosticIdentifiers() {
   Check(test_written_diagnostic.ends_with(" area=openvpn event=native_error code=openvpn_certificate_expired\r\n") &&
         test_written_last_error == "openvpn.importAndConnect=openvpn_certificate_expired",
         "other native error codes are logged unchanged");
+  test_written_diagnostic.clear();
+  WriteSafeDiagnostic("wireguard.connect", "wireguard_ipv4_unavailable");
+  Check(test_written_diagnostic.ends_with(
+            " area=wireguard event=native_error code=wireguard_ipv4_unavailable\r\n") &&
+        test_written_last_error == "wireguard.connect=wireguard_ipv4_unavailable",
+        "AUDIT8516-193 a cause whose code holds a digit is logged");
+  // AmneziaWG and Stealth share the WireGuard channel; a reconnect has its own request.
+  for (const char* operation : {"connectAmneziaWg", "prepareAmneziaWgConnection", "getOrCreateAmneziaWgPublicKey",
+                                "resetAmneziaWgIdentity", "connectStealth", "reconnect"}) {
+    const std::string method = std::string("wireguard.") + operation;
+    test_written_diagnostic.clear(); test_written_last_error.clear();
+    WriteSafeOperation(method, "started");
+    Check(test_written_diagnostic.ends_with(" area=wireguard event=" + std::string(operation) + "_started\r\n"),
+          "AUDIT151-4 AUDIT151-23 every WireGuard engine leaves its operations in the native log");
+    WriteSafeDiagnostic(method, "tunnel_failure");
+    Check(test_written_diagnostic.ends_with(" area=wireguard event=native_error code=tunnel_failure\r\n") &&
+          test_written_last_error == method + "=tunnel_failure",
+          "AUDIT151-4 AUDIT151-23 every WireGuard engine leaves the cause of its failure");
+  }
+  test_written_diagnostic.clear();
+  WriteSafeOperation("openvpn.reconnect", "failed");
+  Check(test_written_diagnostic.ends_with(" area=openvpn event=reconnect_failed\r\n"),
+        "AUDIT151-23 an OpenVPN reconnect leaves its outcome");
+  WriteSafeDiagnostic("openvpn.reconnect", "openvpn_no_server_response");
+  Check(test_written_diagnostic.ends_with(" area=openvpn event=native_error code=openvpn_no_server_response\r\n"),
+        "AUDIT151-23 an OpenVPN reconnect leaves its cause");
+  for (const char* forged : {"4 code=other", "a4=b", "a4\r\nx", "A4", "4.4", ""}) {
+    test_written_diagnostic.clear();
+    WriteSafeDiagnostic("wireguard.connect", forged);
+    Check(test_written_diagnostic.empty(), "a native error code cannot forge fields or lines");
+  }
 }
 
 std::vector<uint8_t> EncodedCall(const std::string& method,
@@ -965,18 +1110,18 @@ void TestProtocolValidation() {
     Check(accepted(EncodedCall(method)), "valid no-argument application method accepted");
   }
   const auto traffic = EncodedCall("wireguard.trafficStatistics");
-  const auto status = EncodedCall("openvpn.isConnected");
+  const auto mutation = EncodedCall("openvpn.disconnect");
   const flutter::EncodableValue traffic_arguments(flutter::EncodableMap{
       {flutter::EncodableValue("killSwitch"), flutter::EncodableValue(true)},
   });
   const auto traffic_with_arguments =
       EncodedCall("openvpn.trafficStatistics", &traffic_arguments);
-  Check(fuzevpn_ipc::IsTrafficStatisticsRequest(traffic.data(), traffic.size()) &&
-        !fuzevpn_ipc::IsTrafficStatisticsRequest(status.data(), status.size()) &&
+  Check(fuzevpn_ipc::IsRuntimeStatusRequest(traffic.data(), traffic.size()) &&
+        !fuzevpn_ipc::IsRuntimeStatusRequest(mutation.data(), mutation.size()) &&
         !accepted(traffic_with_arguments) &&
-        !fuzevpn_ipc::IsTrafficStatisticsRequest(traffic_with_arguments.data(),
-                                                 traffic_with_arguments.size()),
-        "only a valid traffic counter read is served without broker stages");
+        !fuzevpn_ipc::IsRuntimeStatusRequest(traffic_with_arguments.data(),
+                                             traffic_with_arguments.size()),
+        "only a valid status read is served without broker stages");
   const auto counters = fuzevpn::TrafficStatisticsValue(
       564u * 1024u, std::numeric_limits<std::uint64_t>::max());
   const auto& counters_map = std::get<flutter::EncodableMap>(counters);
@@ -1028,6 +1173,21 @@ void TestProtocolValidation() {
           accepted(EncodedCall(method)) &&
           !accepted(EncodedCall(method, &invalid_ipv4_only)),
           "cached reconnect accepts a typed IPv4-only override or legacy null arguments");
+    flutter::EncodableMap protections{
+        {Value("killSwitch"), Value(true)}, {Value("dnsProtection"), Value(true)},
+        {Value("webRtcProtection"), Value(true)}, {Value("ipv4Only"), Value(false)},
+        {Value("splitTunnelMode"), Value("exclude")},
+        {Value("splitTunnelRoutes"), Value(flutter::EncodableList{Value("198.51.100.0/24")})},
+        {Value("splitTunnelLan"), Value(false)}};
+    const Value complete(protections);
+    protections[Value("killSwitch")] = Value("true");
+    const Value mistyped(protections);
+    protections[Value("killSwitch")] = Value(true);
+    protections[Value("endpoint")] = Value("192.0.2.10:51820");
+    const Value extended(protections);
+    Check(accepted(EncodedCall(method, &complete)) && !accepted(EncodedCall(method, &mistyped)) &&
+          !accepted(EncodedCall(method, &extended)),
+          "AUDIT8516-103 cached reconnect accepts the current protections and nothing else");
   }
   auto awg = flutter::EncodableMap{
       {Value("accountId"), Value("account-a")}, {Value("deviceId"), Value("device-a")},
@@ -1203,6 +1363,26 @@ void TestProtocolValidation() {
     Check(fuzevpn_ipc::ValidateResponseEnvelope(envelope->data(), envelope->size()),
           "the reconnect notice fits the IPC response contract");
   }
+  // AUDIT8516-237: the state carries the ranges without a route, and says
+  // "none" apart from "unknown".
+  {
+    NetworkProtectionStatus status;
+    status.active = true;
+    status.phase = NetworkProtectionStatus::Phase::tunnel;
+    const flutter::EncodableValue key("splitTunnelUnroutedRanges");
+    Check(NetworkProtectionStatusMap(status).count(key) == 0, "AUDIT8516-237 unknown ranges are left out");
+    status.unrouted.emplace();
+    auto map = NetworkProtectionStatusMap(status);
+    Check(map.count(key) == 1 && std::get<flutter::EncodableList>(map.at(key)).empty(),
+          "AUDIT8516-237 no range without a route is an empty list");
+    status.unrouted->assign(16, fuzevpn::MakeIpPrefix("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff/128"));
+    map = NetworkProtectionStatusMap(status);
+    const bool listed = map.count(key) == 1 && std::get<flutter::EncodableList>(map.at(key)).size() == 16;
+    const flutter::EncodableValue reply(std::move(map));
+    const auto envelope = codec.EncodeSuccessEnvelope(&reply);
+    Check(listed && fuzevpn_ipc::ValidateResponseEnvelope(envelope->data(), envelope->size()),
+          "AUDIT8516-237 the largest list fits the IPC response contract");
+  }
   const auto response = codec.EncodeSuccessEnvelope(&protection);
   Check(fuzevpn_ipc::ValidateResponseEnvelope(response->data(), response->size()),
         "valid bounded status map response accepted");
@@ -1362,9 +1542,9 @@ void TestIoAndAuthentication() {
         "overlapped write with minimal rights");
   Check(ReadExactOverlapped(pipes.server, nullptr, received, sizeof(received)) &&
         std::memcmp(sent, received, sizeof(sent)) == 0, "exact bytes round trip");
-  Check(!AuthenticatePipeServer(pipes.client, true),
+  Check(!AuthenticatePipeServer(pipes.client, true, nullptr, {}),
         "an arbitrary local process cannot impersonate the SCM service");
-  Check(!AuthenticatePipeServer(pipes.client, false),
+  Check(!AuthenticatePipeServer(pipes.client, false, nullptr, {}),
         "an unlaunched peer cannot impersonate the elevated broker");
 
   const auto read_started = GetTickCount64();
@@ -1462,6 +1642,14 @@ void TestBrokerFailureDetails() {
       {ExchangeFailure::kNone, "broker_unavailable", "broker_connection"},
       {ExchangeFailure::kBrokerUnavailable, "broker_unavailable", "broker_connection"},
       {ExchangeFailure::kInstallationRequired, "installation_required", "broker_connection"},
+      {ExchangeFailure::kPortableBusy, "broker_busy", "broker_connection"},
+      {ExchangeFailure::kPortableCopyActive, "runtime_owned_by_another_user", "broker_connection"},
+      {PortableRefusal(ERROR_SERVICE_ALREADY_RUNNING), "installed_copy_active", "broker_connection"},
+      {PortableRefusal(fuzevpn_handoff::kHeldByAnotherAccount), "runtime_owned_by_another_user",
+       "broker_connection"},
+      {ExchangeFailure::kPortableFolderUnsupported, "portable_folder_unsupported", "broker_connection"},
+      {ExchangeFailure::kPortableFileUnavailable, "portable_file_unavailable", "broker_connection"},
+      {ExchangeFailure::kPortableAccessDenied, "permission_denied", "broker_connection"},
       {ExchangeFailure::kRequestWriteFailed, "broker_write_failed", "broker_write"},
       {ExchangeFailure::kResponseUnavailable, "broker_response_timeout", "broker_response"}};
   for (const auto& item : cases) {
@@ -1549,12 +1737,164 @@ void TestBrokerFailureCapture() {
         failure == ExchangeFailure::kElevationCancelled &&
         windows_error == ERROR_CANCELLED && GetLastError() == ERROR_INVALID_DATA,
         "an explicitly dismissed elevation survives bootstrap and diagnostic cleanup");
+  declined_portable_error = ERROR_REPARSE_POINT_ENCOUNTERED;
+  Check(!Exchange(prepare, true, &response, true, &failure, &windows_error) &&
+        failure == ExchangeFailure::kPortableFolderUnsupported &&
+        windows_error == ERROR_REPARSE_POINT_ENCOUNTERED,
+        "AUDIT8516-304 a portable folder that cannot be used is named");
+  // AUDIT8516-305: the person accepted, then the helper refused.
+  const auto shown = [&] {
+    ReplyState reply;
+    const bool exchanged = Exchange(prepare, true, &response, true, &failure, &windows_error);
+    CompletePrivilegedCall(std::make_unique<RecordingResult>(&reply), exchanged, failure, &response, windows_error);
+    CheckBrokerFailureDetails(reply, reply.code.c_str(), "broker_connection",
+        refused_portable_error ? refused_portable_error : declined_portable_error);
+    return reply.code;
+  };
+  const struct { DWORD error; const char* code; } refusals[] = {
+      {ERROR_FILE_NOT_FOUND, "portable_file_unavailable"},
+      {ERROR_VIRUS_INFECTED, "portable_file_unavailable"},
+      {ERROR_SHARING_VIOLATION, "portable_file_unavailable"},
+      // A file of the folder that does not match the helper's own list.
+      {ERROR_INVALID_DATA, "portable_file_unavailable"},
+      {ERROR_INVALID_IMAGE_HASH, "portable_file_unavailable"},
+      // The previous helper or the installed service is not done yet.
+      {ERROR_BUSY, "broker_busy"},
+      {ERROR_SINGLE_INSTANCE_APP, "runtime_owned_by_another_user"},
+      // The journal of the installed service, not a file of this copy.
+      {ERROR_INTERNAL_DB_CORRUPTION, "broker_unavailable"},
+      {ERROR_SERVICE_ALREADY_RUNNING, "installed_copy_active"},
+      {ERROR_ACCESS_DENIED, "permission_denied"},
+      {ERROR_REPARSE_POINT_ENCOUNTERED, "portable_folder_unsupported"},
+      {ERROR_DISK_FULL, "broker_unavailable"},
+      {ERROR_CANCELLED, "broker_unavailable"}};
+  for (const auto& refusal : refusals) {
+    refused_portable_error = refusal.error;
+    Check(shown() == refusal.code,
+          ("AUDIT8516-305 the reason of the portable helper is lost, Windows error " +
+           std::to_string(refusal.error)).c_str());
+  }
+  refused_portable_error = ERROR_SUCCESS;
+  // Windows did not start the helper at all.
+  declined_portable_error = ERROR_VIRUS_INFECTED;
+  Check(shown() == "portable_file_unavailable",
+        "AUDIT8516-305 a helper blocked by the antivirus is reported as an unavailable service");
+  declined_portable_error = ERROR_CANCELLED;
   decline_portable_elevation = false;
   test_diagnostic_changes_error = false;
   inspect_pipe_connections = false;
   client_cancel_event = old_cancel;
   scm_scenario = old_scm;
   fuzevpn_distribution::test_distribution_mode = old_mode;
+}
+
+// AUDIT8516-298: the elevated helper of an administrator release fails to
+// reach the service. A program of the account may have replaced the folder.
+void TestReleaseHelperWritesNoProfile() {
+  const auto old_mode = fuzevpn_distribution::test_distribution_mode;
+  const auto old_scm = scm_scenario;
+  HANDLE old_cancel = client_cancel_event;
+  client_cancel_event = nullptr;
+  fuzevpn_distribution::test_distribution_mode = fuzevpn_distribution::Mode::installed;
+  scm_scenario = ScmScenario::running;
+  std::filesystem::path folder;
+  Check(BeginRealStoreFiles(&folder), "use real diagnostic files in the test folder");
+  const auto files = [&folder] {
+    std::error_code ignored;
+    size_t count = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ignored))
+      count += entry.is_regular_file() ? 1 : 0;
+    return count;
+  };
+  const size_t before = files();
+  test_real_diagnostics = true;
+  inspect_pipe_connections = true;
+  transport_cancelled = false;
+  transport_open_error = ERROR_ACCESS_DENIED;
+  const int code = RequestRuntimeReleaseAsHelper();
+  inspect_pipe_connections = false;
+  Check(code == ERROR_SERVICE_NOT_ACTIVE, "a failed exchange is returned as an exit code");
+  Check(files() == before,
+        "AUDIT8516-298 the elevated release helper writes no file in the user's profile");
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  test_real_diagnostics = false;
+  EndRealStoreFiles();
+  // The unelevated interface keeps the trace of that failure.
+  test_written_diagnostic.clear();
+  RecordElevatedReleaseFailure(ERROR_SERVICE_NOT_ACTIVE);
+  Check(test_written_diagnostic.ends_with(" area=broker event=connection_failed code=1062\r\n"),
+        "AUDIT8516-298 the interface records why the release helper failed");
+  test_written_diagnostic.clear();
+  for (const DWORD answered : {DWORD{ERROR_SUCCESS}, DWORD{ERROR_CANCELLED},
+                               DWORD{ERROR_ACCESS_DENIED}, DWORD{ERROR_GEN_FAILURE}})
+    RecordElevatedReleaseFailure(answered);
+  Check(test_written_diagnostic.empty(), "an answered or declined release is no failed connection");
+  client_cancel_event = old_cancel;
+  scm_scenario = old_scm;
+  fuzevpn_distribution::test_distribution_mode = old_mode;
+}
+
+// AUDIT8516-305: the helper ends before it answers. cmd.exe stands for it.
+void TestPortableHelperEnd() {
+  const auto helper = [](DWORD exit_code) {
+    std::wstring command = L"cmd.exe /d /c exit " + std::to_wstring(exit_code);
+    wchar_t system[MAX_PATH]{};
+    GetSystemDirectoryW(system, MAX_PATH);
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION process{};
+    Check(CreateProcessW((std::wstring(system) + L"\\cmd.exe").c_str(), command.data(), nullptr, nullptr, FALSE,
+        CREATE_NO_WINDOW, nullptr, system, &startup, &process) != FALSE, "stand-in helper");
+    CloseHandle(process.hThread);
+    return process.hProcess;
+  };
+  const std::wstring name = L"\\\\.\\pipe\\FuzeVPN.HelperEnd.Test." + std::to_wstring(GetCurrentProcessId());
+  const auto server = [&name] {
+    return CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1024, 1024, 0, nullptr);
+  };
+  // The error of a wait for a helper that never opens the pipe.
+  const auto connect = [&server](HANDLE process, HANDLE cancelled) {
+    const HANDLE pipe = server();
+    OVERLAPPED io{};
+    io.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    DWORD transferred = 0;
+    Check(!ConnectNamedPipe(pipe, &io) && GetLastError() == ERROR_IO_PENDING, "stand-in pipe");
+    const bool done = fuzevpn_portable::WaitForHelper(pipe, &io, process, cancelled, &transferred);
+    const DWORD error = GetLastError();
+    CloseHandle(io.hEvent);
+    CloseHandle(pipe);
+    return done ? ERROR_SUCCESS : error;
+  };
+  const struct { DWORD exit_code; DWORD expected; } ends[] = {
+      {ERROR_FILE_NOT_FOUND, ERROR_FILE_NOT_FOUND}, {ERROR_ACCESS_DENIED, ERROR_ACCESS_DENIED},
+      {ERROR_SUCCESS, ERROR_PROCESS_ABORTED}};
+  for (const auto& [exit_code, expected] : ends) {
+    const HANDLE process = helper(exit_code);
+    const DWORD error = connect(process, nullptr);
+    CloseHandle(process);
+    Check(error == expected, ("AUDIT8516-305 the end of the helper is reported as Windows error " +
+          std::to_string(error) + " instead of " + std::to_string(expected)).c_str());
+  }
+  const HANDLE running = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+  const HANDLE cancelled = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+  Check(connect(running, cancelled) == ERROR_CANCELLED, "a cancelled wait stays a cancellation");
+  CloseHandle(cancelled);
+  CloseHandle(running);
+
+  // It opened the pipe, then ended without an answer.
+  const HANDLE pipe = server();
+  const HANDLE client = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  Check(client != INVALID_HANDLE_VALUE, "stand-in client");
+  CloseHandle(client);
+  const HANDLE process = helper(ERROR_BUSY);
+  std::uint32_t answer = 0;
+  const bool read = fuzevpn_portable::TransferWithHelper(pipe, &answer, sizeof(answer), false, process, nullptr);
+  const DWORD error = GetLastError();
+  CloseHandle(process);
+  CloseHandle(pipe);
+  Check(!read && error == ERROR_BUSY,
+        ("AUDIT8516-305 a closed pipe hides the reason of the helper, Windows error " +
+         std::to_string(error)).c_str());
 }
 
 void TestPassiveBrokerTransport() {
@@ -1668,6 +2008,49 @@ void TestStoppedServiceStartsWithoutElevation() {
         (installer_launches == 1 || installation),
         "a held portable hand-off lease is never raced by a direct start");
 
+  // AUDIT8516-297: a portable copy runs its engine in another session.
+  const std::wstring portable_pipe = L"\\\\.\\pipe\\FuzeAuditPortableEngine-" +
+      std::to_wstring(GetCurrentProcessId());
+  // As in production, this account has no access to that pipe.
+  SECURITY_ATTRIBUTES engine_security{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
+  Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)", SDDL_REVISION_1,
+            &engine_security.lpSecurityDescriptor, nullptr) != FALSE, "protect the engine's pipe");
+  HANDLE engine_pipe = CreateNamedPipeW(portable_pipe.c_str(),
+      PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+      1, 1024, 1024, 0, &engine_security);
+  LocalFree(engine_security.lpSecurityDescriptor);
+  Check(engine_pipe != INVALID_HANDLE_VALUE, "create the portable engine's pipe");
+  fuzevpn_ipc::test_published_pipe = portable_pipe;
+  const auto exchange = [](ReplyState* reply) {
+    std::vector<uint8_t> response;
+    ExchangeFailure failure = ExchangeFailure::kNone;
+    DWORD windows_error = ERROR_SUCCESS;
+    flutter::MethodCall<flutter::EncodableValue> call("wireguard.prepareConnection", nullptr);
+    const bool exchanged = Exchange(call, true, &response, true, &failure, &windows_error);
+    CompletePrivilegedCall(std::make_unique<RecordingResult>(reply), exchanged, failure,
+                           &response, windows_error);
+  };
+  reset(ScmScenario::stopped); handoff_mutex_error = ERROR_ACCESS_DENIED;
+  ReplyState reply;
+  exchange(&reply);
+  Check(installer_launches == 0 && service_start_calls == 0 &&
+        reply.code == "runtime_owned_by_another_user",
+        "AUDIT8516-297 no elevation is asked for while a portable copy holds the runtime");
+  CheckBrokerFailureDetails(reply, "runtime_owned_by_another_user", "broker_connection",
+                            ERROR_BUSY);
+  // Without the marker nobody holds the runtime: the engine has just ended.
+  reset(ScmScenario::stopped);
+  Check(connect() == INVALID_HANDLE_VALUE && service_start_calls == 1,
+        "the service starts as soon as the portable copy has ended");
+  if (engine_pipe != INVALID_HANDLE_VALUE) CloseHandle(engine_pipe);
+  // The record of an engine that crashed, and a marker any account can create.
+  reset(ScmScenario::stopped); handoff_mutex_error = ERROR_ACCESS_DENIED;
+  Check(connect() == INVALID_HANDLE_VALUE && service_start_calls == 0 &&
+        (installer_launches == 1 || installation),
+        "a stale record and a marker alone still leave the elevated installer");
+  fuzevpn_ipc::test_published_pipe.clear();
+
   reset(ScmScenario::stopped); service_start_error = ERROR_ACCESS_DENIED;
   Check(connect() == INVALID_HANDLE_VALUE && service_start_calls == 1 &&
         (installer_launches == 1 || installation),
@@ -1722,7 +2105,28 @@ void TestRuntimeStatusFailures() {
   fuzevpn_distribution::test_distribution_mode = fuzevpn_distribution::Mode::installed;
 }
 
+// AUDIT8516-296: the delayed start of the service, while a portable copy runs.
+void TestServiceStartBesidePortableEngine() {
+  using fuzevpn_handoff::RuntimeClaim;
+  const auto claim = [](std::vector<bool> runtime_free, bool helper_promises) {
+    size_t attempt = 0;
+    return fuzevpn_handoff::ClaimRuntimeOrDefer(
+        [&] { return attempt < runtime_free.size() && runtime_free[attempt++]; },
+        [helper_promises] { return helper_promises; });
+  };
+  Check(claim({true}, false) == RuntimeClaim::acquired, "a free runtime is taken at once");
+  Check(claim({false, false}, true) == RuntimeClaim::deferred,
+        "AUDIT8516-296 the helper of a portable copy will start the service: no failure to report");
+  Check(claim({false, false}, false) == RuntimeClaim::refused,
+        "a runtime held without that promise stays a failure, which Windows retries");
+  Check(claim({false, true}, true) == RuntimeClaim::acquired,
+        "an engine that ends while the service asks leaves it the runtime");
+}
+
 void TestServiceIdleHandoff() {
+  // No durable record of a real hand-off is read or erased here.
+  const auto previous_decline = decline_idle_yield;
+  decline_idle_yield = [](bool) {};
   const auto previous_status_handle = service_status_handle;
   service_status_handle = reinterpret_cast<SERVICE_STATUS_HANDLE>(static_cast<ULONG_PTR>(108));
   inspect_service_status = true;
@@ -1785,6 +2189,7 @@ void TestServiceIdleHandoff() {
   service_yield_event = service_stop_event = nullptr;
   service_status_handle = previous_status_handle;
   inspect_service_status = false;
+  decline_idle_yield = previous_decline;
 }
 
 void TestRuntimeOwnership() {
@@ -1882,7 +2287,15 @@ void TestRuntimeOwnership() {
   }
   Check(status.code == "success" && other_owner,
         "status discloses only another-account ownership, without exposing its SID");
+  const auto ranges_disclosed = [&] {
+    const auto read = dispatch("wireguard.networkProtectionStatus");
+    const auto* values = read.value ? std::get_if<flutter::EncodableMap>(&*read.value) : nullptr;
+    Check(values != nullptr, "AUDIT8516-237 the state is readable");
+    return values && values->count(flutter::EncodableValue("splitTunnelUnroutedRanges")) != 0;
+  };
+  Check(!ranges_disclosed(), "AUDIT8516-237 the ranges of another account are never disclosed");
   test_runtime_user = "account-a";
+  Check(ranges_disclosed(), "AUDIT8516-237 the owner reads its own ranges");
   test_wireguard_stopped = std::nullopt;
   Check(dispatch("wireguard.disconnect").code == "success" && runtime_ownership.HasOwner(),
         "unknown stop confirmation cannot release account ownership");
@@ -1924,6 +2337,126 @@ void TestRuntimeOwnership() {
   test_runtime_user = "account-a";
   Check(dispatch("wireguard.disconnect").code == "success" && !runtime_ownership.HasOwner(),
         "explicit cancellation releases the idle enrolment reservation");
+
+  // The tunnel of account A dropped without a kill switch and its attempts to
+  // come back fail, while its session stays open.
+  const auto fail_from_owner = [&](std::optional<bool> stopped, bool protection) {
+    test_wireguard_connect_error.clear();
+    dispatch("wireguard.prepareConnection", &options);
+    test_wireguard_stopped = stopped;
+    test_wireguard_protection = protection;
+    test_wireguard_connect_error = "wireguard_start_failed";
+    const bool failed = dispatch("wireguard.reconnect").code == "wireguard_start_failed";
+    const bool kept = runtime_ownership.HasOwner();
+    test_wireguard_connect_error.clear();
+    test_wireguard_stopped = true;
+    return failed && kept;
+  };
+  Check(fail_from_owner(false, false) && fail_from_owner(std::nullopt, false) &&
+        fail_from_owner(true, true),
+        "a failed attempt keeps the owner of a tunnel, of a kill switch and of an unknown state");
+  Check(!fail_from_owner(true, false) && !runtime_ownership.HasOwner(),
+        "AUDIT8516-291 a failed attempt that leaves no tunnel and no block frees the runtime");
+  test_runtime_user = "account-b";
+  Check(dispatch("wireguard.prepareConnection", &options).code == "success",
+        "AUDIT8516-291 another account can then connect");
+  dispatch("wireguard.disconnect");
+  test_runtime_user = "account-a";
+
+  // Nothing is attempted any more (automatic reconnection off): the OpenVPN
+  // engine is still there, with neither tunnel nor block.
+  static ULONGLONG clock = 0;
+  const auto previous_clock = lost_runtime_clock;
+  lost_runtime_clock = [] { return clock; };
+  const auto lose_tunnel = [&](ULONGLONG now) {
+    clock = now;
+    test_runtime_user = "account-a";
+    dispatch("wireguard.prepareConnection", &options);
+    test_wireguard_protection = false;
+    test_openvpn_stopped = false;
+    test_runtime_user = "account-b";
+  };
+  const auto owned_by_another = [&](ULONGLONG now) {
+    clock = now;
+    const auto status = dispatch("wireguard.networkProtectionStatus");
+    const auto* values = status.value ? std::get_if<flutter::EncodableMap>(&*status.value) : nullptr;
+    const auto found = values ? values->find(flutter::EncodableValue("ownedByAnotherUser"))
+                              : flutter::EncodableMap::const_iterator{};
+    return values && found != values->end() && found->second == flutter::EncodableValue(true);
+  };
+  const auto ranges_listed = [&](ULONGLONG now) {
+    clock = now;
+    const auto status = dispatch("wireguard.networkProtectionStatus");
+    const auto* values = status.value ? std::get_if<flutter::EncodableMap>(&*status.value) : nullptr;
+    return !values || values->count(flutter::EncodableValue("splitTunnelUnroutedRanges")) != 0;
+  };
+  // The other account's window reads the state every four seconds.
+  const auto watch = [&](ULONGLONG from, ULONGLONG to) {
+    bool owned = true;
+    for (ULONGLONG now = from; now < to; now += 4000) owned = owned_by_another(now) && owned;
+    return owned;
+  };
+  lose_tunnel(1000);
+  Check(watch(1000, 61000) && dispatch("wireguard.prepareConnection", &options).code ==
+            "runtime_owned_by_another_user" && !test_openvpn_stopped,
+        "a tunnel that has just dropped stays reserved for its owner");
+  test_openvpn_disconnect_stops = true;
+  Check(!owned_by_another(61000) && !ranges_listed(61000),
+        "AUDIT8516-237 nor are they with a runtime its owner lost");
+  Check(!owned_by_another(61000) && runtime_ownership.OwnedByAnotherUser("account-b") &&
+        !test_openvpn_stopped,
+        "AUDIT8516-291 a runtime its owner lost for a minute is offered, not taken, by a reading");
+  Check(dispatch("wireguard.disconnect").code == "runtime_owned_by_another_user" &&
+        !test_openvpn_stopped, "another account still cannot stop it for nothing");
+  Check(dispatch("wireguard.prepareConnection", &options).code == "success" &&
+        test_openvpn_stopped && runtime_ownership.OwnedByAnotherUser("account-a"),
+        "AUDIT8516-291 the attempt of another account stops what is left and takes the runtime");
+  dispatch("wireguard.disconnect");
+  // The window that read the offer no longer sees another owner: it stops
+  // reading, and its account connects when it likes.
+  for (const ULONGLONG later : {30000ULL, 600000ULL}) {
+    const ULONGLONG dropped = clock + 1000;
+    lose_tunnel(dropped);
+    const bool offered = watch(dropped, dropped + 60000) && !owned_by_another(dropped + 60000);
+    clock = dropped + 60000 + later;
+    Check(offered && dispatch("wireguard.prepareConnection", &options).code == "success" &&
+          runtime_ownership.OwnedByAnotherUser("account-a"),
+          "AUDIT8516-291 an offered runtime stays offered while nobody reads it");
+    dispatch("wireguard.disconnect");
+  }
+  const auto offer = [&](ULONGLONG dropped) {
+    lose_tunnel(dropped);
+    return watch(dropped, dropped + 60000) && !owned_by_another(dropped + 60000);
+  };
+  const bool offered_before_attempt = offer(2000000);
+  lose_tunnel(2070000);  // The owner tries again, for nothing.
+  Check(offered_before_attempt && dispatch("wireguard.prepareConnection", &options).code ==
+            "runtime_owned_by_another_user" && runtime_ownership.OwnedByAnotherUser("account-b"),
+        "a request of the owner withdraws the offer");
+  const bool offered_before_block = offer(3000000);
+  test_wireguard_protection = true;
+  const bool withheld = owned_by_another(3070000);
+  test_wireguard_protection = false;
+  Check(offered_before_block && withheld && owned_by_another(3074000),
+        "a block that comes back withdraws the offer for another minute");
+  lose_tunnel(4000000);
+  Check(watch(4000000, 4050000), "the owner's tunnel dropped again");
+  lose_tunnel(4050000);
+  Check(watch(4050000, 4100000), "an attempt of the owner restarts the delay");
+  test_wireguard_protection = true;
+  Check(watch(4100000, 4200000), "a block is never offered");
+  test_wireguard_protection = false;
+  Check(owned_by_another(4200000) && owned_by_another(4300000),
+        "two distant readings do not prove that the tunnel stayed down");
+  watch(4304000, 4360000);
+  test_openvpn_disconnect_stops = false;
+  Check(!owned_by_another(4360000) && dispatch("wireguard.prepareConnection", &options).code ==
+            "runtime_owned_by_another_user" && runtime_ownership.OwnedByAnotherUser("account-b"),
+        "an engine that cannot be stopped keeps its owner");
+  lost_runtime_clock = previous_clock;
+  lost_runtime_watch.Reset();
+  test_openvpn_stopped = true;
+  test_runtime_user = "account-a";
   runtime_ownership = Ownership();
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
 }
@@ -2105,6 +2638,8 @@ void TestAdministratorRelease() {
         "an administrator release never transfers ownership; a standard account is refused");
   Check(owner.AuthorizeRelease("account-a", false, std::nullopt) == Authorization::allowed,
         "the owner keeps its ordinary release");
+  Check(owner.AuthorizeRelease("account-a", true, true) == Authorization::administrator_release,
+        "AUDIT8516-607 a release approved with the owner's own password is one too");
   Check(owner.AuthorizeRelease("", true, true) == Authorization::state_unavailable,
         "an unidentified caller is refused even with an administrator token");
 
@@ -2112,8 +2647,16 @@ void TestAdministratorRelease() {
   ResetSyntheticRuntime();
   const flutter::EncodableValue options(flutter::EncodableMap{});
   test_runtime_user = "account-a";
+  test_api_address_lookups = 0;
+  test_api_address_lookup_late = false;
   Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success" &&
         test_wireguard_protection, "owner arms the synthetic persistent policy");
+  Check(test_api_address_lookups == 1 && !test_api_address_lookup_late,
+        "AUDIT8516-109 the API address is learnt before the protection is armed");
+  test_amneziawg_running = true;
+  Check(DispatchAs("openvpn.prepareConnection", &options, false).code == "tunnel_active" &&
+        test_api_address_lookups == 1, "AUDIT8516-109 a refused preparation learns nothing");
+  test_amneziawg_running = false;
   test_runtime_user = "account-b";
   unsigned mutations = test_native_mutations;
   Check(DispatchAs("wireguard.disconnect", nullptr, false).code == "runtime_owned_by_another_user" &&
@@ -2128,6 +2671,8 @@ void TestAdministratorRelease() {
   Check(DispatchAs("broker.releaseRuntime", nullptr, true).code == "success" &&
         !test_wireguard_protection && !runtime_ownership.HasOwner(),
         "an elevated administrator stops both protocols and releases the owner");
+  Check(test_written_diagnostic.ends_with(" area=broker event=releaseRuntime_succeeded\r\n"),
+        "AUDIT8516-193 the release ends with a line the local reader knows");
   Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success" &&
         runtime_ownership.owner() == "account-b",
         "the released runtime can be reserved by the next account");
@@ -2145,6 +2690,180 @@ void TestAdministratorRelease() {
   Check(DispatchAs("broker.releaseRuntime", nullptr, false).code == "success" &&
         !runtime_ownership.HasOwner(),
         "an explicit release of an idle runtime borrows and returns it");
+
+  // The window of the account that lost its VPN this way may be in the middle
+  // of an attempt: nothing it asks takes the VPN back before it has read so.
+  ResetSyntheticRuntime();
+  const auto release_told = [](const char* account) -> std::int64_t {
+    test_runtime_user = account;
+    const auto status = DispatchAs("wireguard.networkProtectionStatus", nullptr, false);
+    const auto* values = status.value ? std::get_if<flutter::EncodableMap>(&*status.value) : nullptr;
+    Check(values != nullptr, "AUDIT8516-519 the state is readable");
+    if (values == nullptr) return -1;
+    const auto found = values->find(flutter::EncodableValue("administratorRelease"));
+    // Zero is said too: without it, the window takes the service for an older one.
+    return found == values->end() ? -1 : found->second.LongValue();
+  };
+  const auto refused_until_read = [&](const char* method) {
+    const unsigned before = test_native_mutations;
+    return DispatchAs(method, &options, false).code == "connection_cancelled" &&
+        test_native_mutations == before && !runtime_ownership.HasOwner();
+  };
+  test_runtime_user = "account-a";
+  DispatchAs("wireguard.prepareConnection", &options, false);
+  Check(release_told("account-a") == 0, "AUDIT8516-519 without a release nothing is told");
+  DispatchAs("wireguard.disconnect", nullptr, false);
+  DispatchAs("wireguard.prepareConnection", &options, false);
+  Check(release_told("account-a") == 0, "AUDIT8516-519 the owner's own Disconnect is no such release");
+  test_runtime_user = "account-b";
+  test_wireguard_stopped = std::nullopt;
+  DispatchAs("broker.releaseRuntime", nullptr, true);
+  test_wireguard_stopped = true;
+  Check(runtime_ownership.owner() == "account-a" && release_told("account-a") == 0,
+        "AUDIT8516-519 a release that is not confirmed is not told");
+  test_runtime_user = "account-b";
+  DispatchAs("broker.releaseRuntime", nullptr, true);
+  test_runtime_user = "account-a";
+  Check(refused_until_read("wireguard.prepareConnection") &&
+        refused_until_read("wireguard.prepareAmneziaWgConnection") &&
+        refused_until_read("openvpn.prepareConnection") &&
+        refused_until_read("wireguard.reconnect") && refused_until_read("openvpn.reconnect"),
+        "AUDIT8516-519 an attempt from before the release takes nothing back");
+  Check(DispatchAs("wireguard.disconnect", nullptr, false).code == "success" &&
+        refused_until_read("wireguard.reconnect"),
+        "AUDIT8516-519 a Disconnect is still accepted, and tells nothing");
+  test_protection_known = false;
+  DispatchAs("wireguard.networkProtectionStatus", nullptr, false);
+  test_protection_known = true;
+  Check(refused_until_read("wireguard.reconnect"),
+        "AUDIT8516-519 a state that could not be read told nothing");
+  Check(release_told("account-b") == 0 && release_told("account-c") == 0,
+        "AUDIT8516-519 no other account learns of the release");
+  test_runtime_user = "account-a";
+  Check(refused_until_read("wireguard.reconnect"),
+        "AUDIT8516-519 what another account reads does not count");
+  const auto first = release_told("account-a");
+  Check(first > 0 && release_told("account-a") == first,
+        "AUDIT8516-519 the account is told which release it was");
+  Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success" &&
+        runtime_ownership.owner() == "account-a",
+        "AUDIT8516-519 the account that knows of it can connect");
+  Sleep(50);
+  test_runtime_user = "account-b";
+  DispatchAs("broker.releaseRuntime", nullptr, true);
+  Check(release_told("account-a") > first, "AUDIT8516-519 a second release has another number");
+  // Taken by another account meanwhile, that is what the window learns.
+  test_runtime_user = "account-a";
+  DispatchAs("wireguard.prepareConnection", &options, false);
+  test_runtime_user = "account-b";
+  DispatchAs("broker.releaseRuntime", nullptr, true);
+  DispatchAs("wireguard.prepareConnection", &options, false);
+  test_runtime_user = "account-a";
+  Check(DispatchAs("wireguard.reconnect", nullptr, false).code == "runtime_owned_by_another_user",
+        "AUDIT8516-519 the VPN of another account is still refused as such");
+
+  // The administrator whose password approves the release may own that VPN: its
+  // window, left open in the other session, is told like any other.
+  ResetSyntheticRuntime();
+  test_runtime_user = "account-a";
+  Check(DispatchAs("broker.releaseRuntime", nullptr, true).code == "success" &&
+        release_told("account-a") == 0,
+        "AUDIT8516-607 without a VPN there is nothing to release");
+  DispatchAs("wireguard.prepareConnection", &options, false);
+  Check(DispatchAs("wireguard.disconnect", nullptr, true).code == "success" &&
+        release_told("account-a") == 0,
+        "AUDIT8516-607 the owner's own Disconnect is no such release, even elevated");
+  DispatchAs("wireguard.prepareConnection", &options, false);
+  test_wireguard_stopped = std::nullopt;
+  DispatchAs("broker.releaseRuntime", nullptr, true);
+  test_wireguard_stopped = true;
+  Check(runtime_ownership.owner() == "account-a" && release_told("account-a") == 0,
+        "AUDIT8516-607 a release that is not confirmed is not told");
+  Check(DispatchAs("broker.releaseRuntime", nullptr, true).code == "success" &&
+        !test_wireguard_protection && !runtime_ownership.HasOwner(),
+        "AUDIT8516-607 the owner's password releases its VPN");
+  Check(refused_until_read("wireguard.prepareConnection") &&
+        refused_until_read("wireguard.prepareAmneziaWgConnection") &&
+        refused_until_read("openvpn.prepareConnection") &&
+        refused_until_read("wireguard.reconnect") && refused_until_read("openvpn.reconnect"),
+        "AUDIT8516-607 its window takes nothing back");
+  Check(release_told("account-b") == 0 && release_told("account-a") > 0,
+        "AUDIT8516-607 its window alone is told");
+  test_runtime_user = "account-a";
+  Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success",
+        "AUDIT8516-607 the next press connects");
+
+  // Without a kill switch, an attempt that fails frees the VPN until the next
+  // one: a release approved in between must stop that one as well.
+  const auto fails = [&](const std::string& method) {
+    test_runtime_user = "account-a";
+    test_wireguard_connect_error = "wireguard_start_failed";
+    test_openvpn_exception = method.rfind("openvpn.", 0) == 0 ? 1 : 0;
+    const auto reply = DispatchAs(method, &options, false);
+    test_wireguard_connect_error.clear();
+    test_openvpn_exception = 0;
+    Check(reply.code != "success" && !runtime_ownership.HasOwner(),
+          "AUDIT8516-616 a failed attempt leaves no owner");
+  };
+  const auto release = [](const char* administrator) {
+    test_runtime_user = administrator;
+    return DispatchAs("broker.releaseRuntime", nullptr, true).code == "success" &&
+        !runtime_ownership.HasOwner();
+  };
+  for (const char* method : {"wireguard.reconnect", "openvpn.reconnect", "openvpn.prepareConnection"}) {
+    for (const char* administrator : {"account-b", "account-a"}) {
+      ResetSyntheticRuntime();
+      fails(method);
+      Check(release(administrator), "AUDIT8516-616 the release that follows succeeds");
+      test_runtime_user = "account-a";
+      Check(refused_until_read("wireguard.prepareConnection") &&
+            refused_until_read("wireguard.prepareAmneziaWgConnection") &&
+            refused_until_read("openvpn.prepareConnection") &&
+            refused_until_read("wireguard.reconnect") && refused_until_read("openvpn.reconnect"),
+            "AUDIT8516-616 the next automatic attempt takes nothing back");
+      const auto told = release_told("account-a");
+      Check(told > 0 && release_told("account-b") == 0, "AUDIT8516-616 that window alone is told");
+      Check(release("account-b") && release_told("account-a") == told,
+            "AUDIT8516-616 a second release finds nothing more");
+      test_runtime_user = "account-a";
+      Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success" &&
+            runtime_ownership.owner() == "account-a",
+            "AUDIT8516-616 the next press connects");
+    }
+  }
+  // What only borrows the VPN does not end that recovery.
+  ResetSyntheticRuntime();
+  fails("wireguard.reconnect");
+  for (const char* account : {"account-a", "account-b"}) {
+    test_runtime_user = account;
+    DispatchAs("wireguard.getOrCreatePublicKey", nullptr, false);
+  }
+  DispatchAs("wireguard.disconnect", nullptr, false);
+  test_wireguard_stopped = std::nullopt;
+  Check(!release("account-a") && !release("account-b") && release_told("account-a") == 0,
+        "AUDIT8516-616 a release that is not confirmed is not told");
+  test_wireguard_stopped = true;
+  Check(release("account-b") && release_told("account-a") > 0,
+        "AUDIT8516-616 a request that takes nothing changes nothing");
+  // An account that gave the VPN up itself has nothing to be told.
+  ResetSyntheticRuntime();
+  fails("wireguard.reconnect");
+  test_runtime_user = "account-a";
+  DispatchAs("wireguard.disconnect", nullptr, false);
+  Check(release("account-b") && release_told("account-a") == 0,
+        "AUDIT8516-616 a Disconnect ends the recovery");
+  fails("wireguard.reconnect");
+  test_runtime_user = "account-a";
+  DispatchAs("wireguard.prepareConnection", &options, false);
+  DispatchAs("wireguard.disconnect", nullptr, false);
+  Check(release("account-b") && release_told("account-a") == 0,
+        "AUDIT8516-616 a connection made since does too");
+  // Taken by another account meanwhile, the VPN released is that one.
+  fails("wireguard.reconnect");
+  test_runtime_user = "account-b";
+  DispatchAs("wireguard.prepareConnection", &options, false);
+  Check(release("account-c") && release_told("account-a") == 0 && release_told("account-b") > 0,
+        "AUDIT8516-616 the account that holds the VPN is told");
   ResetSyntheticRuntime();
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
   test_runtime_user = "S-1-5-21-1-2-3-1001";
@@ -2205,17 +2924,69 @@ void TestUnownedRetainedBlock() {
   test_runtime_user = "S-1-5-21-1-2-3-1001";
 }
 
-// Audit M6: the owner's last logoff, or another account's logon while the
-// owner has no session, releases its runtime; a restart, Fast Startup or
-// sleep, a remaining session or an unknown presence never does.
+// AUDIT8516-4: a request refused before it reaches an engine ends in the
+// service's log like any other, with its cause.
+void TestRefusedRequestsAreLogged() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  ResetSyntheticRuntime();
+  const flutter::EncodableValue options(flutter::EncodableMap{});
+  test_runtime_user = "account-a";
+  Check(DispatchAs("wireguard.prepareConnection", &options, false).code == "success", "account A takes the VPN");
+  std::vector<std::string> writes;
+  const auto refused = [&](const char* method, const std::string& code) {
+    const std::string name(method), area = name.substr(0, name.find('.')), step = name.substr(area.size() + 1);
+    writes.clear();
+    test_diagnostic_writes = &writes;
+    const auto reply = DispatchAs(name, &options, false);
+    test_diagnostic_writes = nullptr;
+    const auto at = [&](const std::string& ending) {
+      return std::find_if(writes.begin(), writes.end(), [&](const std::string& line) {
+        return line.ends_with(ending);
+      }) - writes.begin();
+    };
+    const auto started = at(" event=" + step + "_started\r\n"), cause = at(" event=native_error code=" + code + "\r\n"),
+        failed = at(" event=" + step + "_failed\r\n"), none = std::ssize(writes);
+    return reply.code == code && started < cause && cause < failed && failed < none &&
+        at("native_last_error.txt:" + name + '=' + code) < none &&
+        at("native_last_operation.txt:" + name + "=failed") < none;
+  };
+  test_runtime_user = "account-b";
+  Check(refused("openvpn.prepareConnection", "runtime_owned_by_another_user") &&
+        refused("wireguard.prepareConnection", "runtime_owned_by_another_user"),
+        "AUDIT8516-4 a request refused for another account's VPN is logged as failed, with its cause");
+  test_maintenance_blocked = true;
+  Check(refused("wireguard.prepareConnection", "maintenance_in_progress"),
+        "AUDIT8516-4 a request refused during an update is logged as failed, with its cause");
+  test_maintenance_blocked = false;
+  test_runtime_user.clear();
+  Check(refused("wireguard.prepareConnection", "runtime_status_unavailable"),
+        "AUDIT8516-4 a request without a Windows account is logged as failed, with its cause");
+  ResetSyntheticRuntime();
+  test_runtime_user = "account-a";
+  test_protection_user_ok = false;
+  Check(refused("wireguard.prepareConnection", "runtime_status_unavailable"),
+        "AUDIT8516-4 an owner Windows cannot bind is logged as failed, with its cause");
+  test_protection_user_ok = true;
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  test_runtime_user = "S-1-5-21-1-2-3-1001";
+}
+
+// Audit M6: the owner's last logoff, or another account's arrival while the
+// owner has no session, releases its runtime once that other account is active;
+// a restart (however long), Fast Startup or sleep, a remaining session or an
+// unknown presence never does.
 void TestOwnerLogoffRelease() {
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
   const auto previous_query = owner_presence_query;
   static fuzevpn_session::OwnerPresence presence = fuzevpn_session::OwnerPresence::absent;
   static std::vector<DWORD> excluded;
   static unsigned queries = 0;
-  owner_presence_query = [](const std::string& owner, const std::vector<DWORD>& logged_off) {
+  static std::string session_account;
+  owner_presence_query = [](const std::string& owner, const std::string& session,
+                            const std::vector<DWORD>& logged_off) {
     ++queries;
+    session_account = session;
     excluded = logged_off;
     return owner == "account-a" ? presence : fuzevpn_session::OwnerPresence::absent;
   };
@@ -2227,6 +2998,37 @@ void TestOwnerLogoffRelease() {
     test_runtime_user = "account-a";
     DispatchAs("wireguard.prepareConnection", &options, false);
   };
+  // AUDIT8516-294: the UI of "account-a" runs in the session of "account-h".
+  const auto previous_session_account = client_session_account;
+  static std::string hosting;
+  client_session_account = [](HANDLE) { return hosting; };
+  const auto prepare_from = [&](const std::string& session_user) {
+    hosting = session_user;
+    bool shutdown = false;
+    Dispatch(EncodedCall("wireguard.prepareConnection", &options), &shutdown, nullptr, nullptr,
+             false, false, GetCurrentProcess());
+    return runtime_ownership.session_account();
+  };
+  prepare();
+  Check(prepare_from("account-h") == "account-h" && test_protection_session_user == "account-h",
+        "AUDIT8516-294 the account whose session shows the owner's window is remembered");
+  Check(prepare_from("") == "account-h", "an unreadable session keeps the last known account");
+  Check(DispatchAs("wireguard.isConnected", nullptr, false).code == "success" &&
+        runtime_ownership.session_account() == "account-h",
+        "a status request changes nothing");
+  presence = fuzevpn_session::OwnerPresence::present;
+  service_logoff_queue.Check(fuzevpn_session::UnbiasedMilliseconds() -
+                             fuzevpn_session::kLogonCheckDelayMs - 1);
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 1 && session_account == "account-h" &&
+        runtime_ownership.HasOwner() && test_wireguard_protection,
+        "AUDIT8516-294 the presence check knows which session the owner uses");
+  Check(prepare_from("account-a").empty() && test_protection_session_user.empty(),
+        "the owner back in its own session is looked for there only");
+  Check(prepare_from("account-h") == "account-h" &&
+        DispatchAs("wireguard.disconnect", nullptr, false).code == "success" &&
+        !runtime_ownership.HasOwner() && runtime_ownership.session_account().empty(),
+        "a disconnect forgets the session with the owner");
+  client_session_account = previous_session_account;
   const auto previous_shutting_down = system_shutting_down;
   static bool shutting_down = false;
   system_shutting_down = [] { return shutting_down; };
@@ -2238,12 +3040,40 @@ void TestOwnerLogoffRelease() {
   Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner(),
         "nothing is released before the logoff grace has elapsed");
   prepare();
-  presence = fuzevpn_session::OwnerPresence::absent;
+  presence = fuzevpn_session::OwnerPresence::replaced;
   service_logoff_queue.Logoff(7, overdue);
   Check(ProcessOwnerLogoffs(nullptr, nullptr) && queries == 1 &&
         excluded == std::vector<DWORD>{7} && !runtime_ownership.HasOwner() &&
         !test_wireguard_protection,
-        "the owner's last logoff stops the runtime and removes its persistent policy");
+        "the owner's last logoff beside an active account stops the runtime and removes its persistent policy");
+  prepare();
+  presence = fuzevpn_session::OwnerPresence::absent;
+  service_logoff_queue.Logoff(7, overdue);
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 1 &&
+        excluded == std::vector<DWORD>{7} && runtime_ownership.HasOwner() &&
+        test_wireguard_protection &&
+        service_logoff_queue.NextTimeout(now()) == INFINITE,
+        "AUDIT8516-105 a logoff followed by a long shutdown phase keeps the persistent policy");
+  const auto notify = [](DWORD event, DWORD session) {
+    WTSSESSION_NOTIFICATION change{sizeof(WTSSESSION_NOTIFICATION), session};
+    VpnServiceControlHandler(SERVICE_CONTROL_SESSIONCHANGE, event, &change, nullptr);
+    return service_logoff_queue.NextTimeout(fuzevpn_session::UnbiasedMilliseconds());
+  };
+  for (const DWORD event : {WTS_CONSOLE_CONNECT, WTS_REMOTE_CONNECT, WTS_SESSION_UNLOCK,
+                            WTS_SESSION_LOGON}) {
+    service_logoff_queue.Clear();
+    Check(notify(event, 8) <= fuzevpn_session::kLogonCheckDelayMs,
+          "AUDIT8516-105 an account logging on, coming back or unlocking has the owner checked");
+  }
+  service_logoff_queue.Clear();
+  Check(notify(WTS_SESSION_LOCK, 8) == INFINITE && notify(WTS_CONSOLE_DISCONNECT, 8) == INFINITE &&
+        notify(WTS_REMOTE_DISCONNECT, 8) == INFINITE,
+        "nobody arrives when a session is locked or left");
+  presence = fuzevpn_session::OwnerPresence::replaced;
+  service_logoff_queue.Check(now() - fuzevpn_session::kLogonCheckDelayMs - 1);
+  Check(ProcessOwnerLogoffs(nullptr, nullptr) && !runtime_ownership.HasOwner() &&
+        !test_wireguard_protection,
+        "AUDIT8516-105 the retained runtime is released once another account is back");
   prepare();
   presence = fuzevpn_session::OwnerPresence::present;
   service_logoff_queue.Logoff(8, overdue);
@@ -2276,7 +3106,7 @@ void TestOwnerLogoffRelease() {
         runtime_ownership.HasOwner() && test_wireguard_protection,
         "the owner logging on again keeps its runtime");
   prepare();
-  presence = fuzevpn_session::OwnerPresence::absent;
+  presence = fuzevpn_session::OwnerPresence::replaced;
   service_logoff_queue.Logon(16, now() - fuzevpn_session::kLogonCheckDelayMs - 1);
   Check(ProcessOwnerLogoffs(nullptr, nullptr) && queries == 1 && !runtime_ownership.HasOwner() &&
         !test_wireguard_protection,
@@ -2288,10 +3118,23 @@ void TestOwnerLogoffRelease() {
   Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner() &&
         service_logoff_queue.NextTimeout(now()) == INFINITE,
         "a suspend (Fast Startup, hibernation) cancels and refuses pending releases");
-  service_logoff_queue.Resume();
+  VpnServiceControlHandler(SERVICE_CONTROL_POWEREVENT, PBT_APMRESUMEAUTOMATIC, nullptr, nullptr);
   Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 0 && runtime_ownership.HasOwner() &&
         test_wireguard_protection,
         "a resume never restores the releases cancelled by the suspend");
+  Check(service_logoff_queue.NextTimeout(now()) <= fuzevpn_session::kLogonCheckDelayMs,
+        "AUDIT8516-290 the owner whose release a sleep cancelled is checked after the wake");
+  presence = fuzevpn_session::OwnerPresence::absent;
+  service_logoff_queue.Resume(now() - fuzevpn_session::kLogonCheckDelayMs - 1);
+  Check(!ProcessOwnerLogoffs(nullptr, nullptr) && queries == 1 && runtime_ownership.HasOwner() &&
+        test_wireguard_protection && service_logoff_queue.NextTimeout(now()) == INFINITE,
+        "a wake at the logon screen (Fast Startup) keeps the persistent policy");
+  presence = fuzevpn_session::OwnerPresence::replaced;
+  service_logoff_queue.Resume(now() - fuzevpn_session::kLogonCheckDelayMs - 1);
+  Check(ProcessOwnerLogoffs(nullptr, nullptr) && !runtime_ownership.HasOwner() &&
+        !test_wireguard_protection,
+        "AUDIT8516-290 the account in front of the woken PC is freed from the absent owner's block");
+  prepare();
   service_logoff_queue.Logoff(15, overdue);
   Check(ProcessOwnerLogoffs(nullptr, nullptr) && !runtime_ownership.HasOwner(),
         "logoffs after the resume are handled again");
@@ -2302,8 +3145,8 @@ void TestOwnerLogoffRelease() {
     service_logoff_queue.Logoff(17, overdue,
         biased - fuzevpn_session::kOwnerLogoffGraceMs - 1 - 3600000);
     Check(!service_logoff_queue.TakeDue(now(), nullptr, biased) &&
-          service_logoff_queue.NextTimeout(now()) == INFINITE,
-          "a grace that spans a sleep is dropped, never decided");
+          service_logoff_queue.NextTimeout(now()) <= fuzevpn_session::kLogonCheckDelayMs,
+          "AUDIT8516-290 a grace that spans a sleep is never decided: a new check follows");
   }
   service_logoff_queue.Logoff(17, overdue);
   shutting_down = true;
@@ -2319,6 +3162,395 @@ void TestOwnerLogoffRelease() {
         "an unconfirmed stop keeps ownership and retries later");
   owner_presence_query = previous_query;
   system_shutting_down = previous_shutting_down;
+  service_logoff_queue.Clear();
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  test_runtime_user = "S-1-5-21-1-2-3-1001";
+}
+
+// AUDIT8516-289 (AUDIT151-0): the service starts with the established policy
+// of account A while account B already has the only session. The production
+// loop runs here over the doubles above: no SCM, WFP, registry or WTS access.
+void TestRestoredOwnerAtServiceStart() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  const auto previous_query = owner_presence_query;
+  const auto previous_shutting_down = system_shutting_down;
+  const auto previous_status_handle = service_status_handle;
+  static std::atomic<unsigned> queries{0};
+  static std::atomic<bool> other_account_active{false};
+  static std::string session_account;
+  owner_presence_query = [](const std::string& owner, const std::string& session,
+                            const std::vector<DWORD>&) {
+    session_account = session;
+    ++queries;
+    return owner != "account-a" ? fuzevpn_session::OwnerPresence::present
+        : other_account_active.load() ? fuzevpn_session::OwnerPresence::replaced
+                                      : fuzevpn_session::OwnerPresence::absent;
+  };
+  system_shutting_down = [] { return false; };
+  service_status_handle = reinterpret_cast<SERVICE_STATUS_HANDLE>(static_cast<ULONG_PTR>(108));
+  inspect_service_status = true;
+  for (const bool restored : {false, true}) {
+    ResetSyntheticRuntime();
+    fuzevpn_service_endpoint_test::FixtureApi::Reset();
+    static std::atomic<unsigned> disconnects{0};
+    queries = disconnects = 0;
+    other_account_active = restored;
+    test_wireguard_hook = [](const std::string& method) {
+      if (method == "disconnect") ++disconnects;
+    };
+    service_accepts_yield.store(false);
+    service_yield_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    service_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    test_restored_user = restored ? "account-a" : "";
+    test_restored_session_user = restored ? "account-h" : "";
+    int result = -1;
+    std::thread loop([&result] { result = RunVpnServiceLoop(); });
+    for (int waited = 0; waited < 5000 && !service_accepts_yield.load(); waited += 10) Sleep(10);
+    Sleep(200);  // The control thread has reached its wait.
+    const bool serving = service_accepts_yield.load();
+    Check(serving, "the service loop serves over its doubles");
+    const DWORD next = service_logoff_queue.NextTimeout(fuzevpn_session::UnbiasedMilliseconds());
+    if (!restored) {
+      Check(next == INFINITE && queries.load() == 0,
+            "a service start without a restored owner schedules no presence check");
+    } else {
+      test_wireguard_protection = true;  // Retained by the start-up cleanup.
+      const unsigned before = disconnects.load();
+      Check(next != INFINITE,
+            "AUDIT8516-289 a service start checks whether the restored owner is present");
+      for (DWORD waited = 0; serving && waited < fuzevpn_session::kLogonCheckDelayMs + 2000 &&
+           disconnects.load() == before; waited += 50) Sleep(50);
+      Check(disconnects.load() != before && queries.load() == 1,
+            "AUDIT8516-289 an account already logged on is freed from the absent owner's block");
+      Check(session_account == "account-h",
+            "AUDIT8516-294 a restored owner is looked for in the session that showed its window");
+    }
+    SetEvent(service_stop_event);
+    loop.join();
+    Check(result == NO_ERROR && !runtime_ownership.HasOwner(),
+          "the service loop stops cleanly without an owner");
+    CloseHandle(service_yield_event);
+    CloseHandle(service_stop_event);
+    service_yield_event = service_stop_event = nullptr;
+  }
+  test_wireguard_hook = nullptr;
+  test_restored_user.clear();
+  test_restored_session_user.clear();
+  service_status_handle = previous_status_handle;
+  inspect_service_status = false;
+  owner_presence_query = previous_query;
+  system_shutting_down = previous_shutting_down;
+  service_logoff_queue.Clear();
+  fuzevpn_service_endpoint_test::FixtureApi::Reset();
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+}
+
+// AUDIT8516-369: a portable engine was killed with its kill switch on. The
+// installed service restored the block, then the same account's portable copy
+// asks it to yield so that Disconnect can lift that block.
+unsigned test_declined_yields = 0;
+bool test_declined_for_another = false;
+std::string test_yield_requester;
+void TestRestoredBlockYieldsToItsAccount() {
+  const auto previous_status_handle = service_status_handle;
+  const auto previous_decline = decline_idle_yield;
+  const auto previous_requester = yield_requester_account;
+  const auto previous_confirm = confirm_idle_yield;
+  service_status_handle = reinterpret_cast<SERVICE_STATUS_HANDLE>(static_cast<ULONG_PTR>(108));
+  inspect_service_status = true;
+  decline_idle_yield = [](bool another_account) {
+    ++test_declined_yields;
+    test_declined_for_another = another_account;
+  };
+  yield_requester_account = [] { return test_yield_requester; };
+  confirm_idle_yield = [](DWORD*) { return true; };
+  service_yield_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  service_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  const auto restored = [] {
+    ResetSyntheticRuntime();
+    service_idle_request.Clear(); service_accepts_yield.store(true);
+    dco_upgrade_running = false; test_unowned_protection = false;
+    ResetEvent(service_yield_event); ResetEvent(service_stop_event);
+    runtime_ownership.AuthorizeMutation("account-a", true);
+    test_wireguard_protection = true;
+    restored_block_untouched = true;
+    test_yield_requester = "account-a"; test_declined_yields = 0;
+    VpnServiceControlHandler(fuzevpn_handoff::kYieldIdleControl, 0, nullptr, nullptr);
+  };
+  restored();
+  Check(ConsumeServiceIdleHandoff() && test_declined_yields == 0 && !service_accepts_yield.load(),
+        "AUDIT8516-369 a restored block yields to the portable copy of its account");
+  restored(); runtime_ownership = fuzevpn::RuntimeOwnership{}; test_unowned_protection = true;
+  test_yield_requester = "account-b";
+  Check(ConsumeServiceIdleHandoff() && test_declined_yields == 0,
+        "a block that belongs to nobody yields to any account, as its Disconnect would lift it");
+  const auto kept = [&](const char* message, unsigned declined = 1) {
+    Check(!ConsumeServiceIdleHandoff() && service_accepts_yield.load() &&
+          test_declined_yields == declined && test_wireguard_protection, message);
+  };
+  restored(); test_yield_requester = "account-b"; kept("a restored block never yields to another account");
+  Check(test_declined_for_another, "AUDIT8516-369 the answer says that another account keeps its block");
+  restored(); test_yield_requester.clear(); kept("nor to an account that is not established");
+  Check(!test_declined_for_another, "an account that is not established is told nothing of the owner");
+  restored(); test_wireguard_stopped = false; kept("nor with a WireGuard tunnel");
+  Check(!test_declined_for_another, "the owner itself is sent to its installed copy");
+  // Connected without a kill switch: no persistent block names the owner.
+  restored(); test_wireguard_stopped = false; test_wireguard_protection = false;
+  test_yield_requester = "account-b";
+  Check(!ConsumeServiceIdleHandoff() && test_declined_yields == 1 && test_declined_for_another,
+        "AUDIT8516-369 the answer says that the VPN belongs to another account");
+  restored(); test_openvpn_stopped = false; kept("nor with an OpenVPN tunnel");
+  restored(); restored_block_untouched = false; kept("nor once a request of the service used it");
+  restored(); test_wireguard_stopped.reset(); kept("nor in an unknown tunnel state");
+  restored(); runtime_ownership = fuzevpn::RuntimeOwnership{};
+  kept("a block whose owner is unknown is kept");
+  // Neither says that the service holds the VPN: the helper waits.
+  const auto previous_defer = defer_idle_yield;
+  defer_idle_yield = [] {};
+  restored(); dco_upgrade_running = true; kept("nothing yields during a driver upgrade", 0);
+  dco_upgrade_running = false;
+  defer_idle_yield = previous_defer;
+  restored(); test_protection_known = false; runtime_ownership = fuzevpn::RuntimeOwnership{};
+  kept("an unknown filtering policy never yields", 0);
+  // The requests the interface repeats do not touch the block; a command does.
+  restored();
+  test_runtime_user = "account-a";
+  DispatchAs("wireguard.networkProtectionStatus", nullptr, false);
+  Check(restored_block_untouched, "a status read leaves the restored block untouched");
+  test_runtime_user = "account-b";
+  DispatchAs("wireguard.disconnect", nullptr, false);
+  Check(restored_block_untouched, "a refused request leaves the restored block untouched");
+  test_runtime_user = "account-a";
+  DispatchAs("wireguard.disconnect", nullptr, false);
+  Check(!restored_block_untouched, "a command of its account ends the restored block");
+  test_runtime_user = "S-1-5-21-1-2-3-1001";
+  CloseHandle(service_yield_event); CloseHandle(service_stop_event);
+  service_yield_event = service_stop_event = nullptr;
+
+  // The whole loop: the service stops without an error and lets go of the
+  // block as at any stop, which keeps the persistent filters.
+  static std::atomic<unsigned> disconnects{0};
+  static std::atomic<unsigned> confirmations{0};
+  ResetSyntheticRuntime();
+  fuzevpn_service_endpoint_test::FixtureApi::Reset();
+  disconnects = confirmations = 0;
+  confirm_idle_yield = [](DWORD*) { ++confirmations; return true; };
+  const auto previous_query = owner_presence_query;
+  owner_presence_query = [](const std::string&, const std::string&, const std::vector<DWORD>&) {
+    return fuzevpn_session::OwnerPresence::present;
+  };
+  service_idle_request.Clear();
+  service_accepts_yield.store(false);
+  service_yield_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  service_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  test_restored_user = "account-a";
+  test_yield_requester = "account-a";
+  test_wireguard_protection = true;
+  test_restored_block_survives_stop = true;
+  int result = -1;
+  std::thread loop([&result] { result = RunVpnServiceLoop(); });
+  for (int waited = 0; waited < 5000 && !service_accepts_yield.load(); waited += 10) Sleep(10);
+  const bool serving = service_accepts_yield.load();
+  test_wireguard_hook = [](const std::string& method) { if (method == "disconnect") ++disconnects; };
+  VpnServiceControlHandler(fuzevpn_handoff::kYieldIdleControl, 0, nullptr, nullptr);
+  for (int waited = 0; waited < 5000 && result == -1; waited += 10) Sleep(10);
+  Check(serving && result == NO_ERROR && confirmations.load() == 1 && disconnects.load() == 1,
+        "AUDIT8516-369 the service hands the block over and stops without an error");
+  if (result == -1) SetEvent(service_stop_event);
+  loop.join();
+  test_wireguard_hook = nullptr;
+  test_restored_block_survives_stop = false;
+  test_restored_user.clear();
+  owner_presence_query = previous_query;
+  CloseHandle(service_yield_event); CloseHandle(service_stop_event);
+  service_yield_event = service_stop_event = nullptr;
+  service_status_handle = previous_status_handle;
+  inspect_service_status = false;
+  decline_idle_yield = previous_decline;
+  yield_requester_account = previous_requester;
+  confirm_idle_yield = previous_confirm;
+  restored_block_untouched = false;
+  service_logoff_queue.Clear();
+  fuzevpn_service_endpoint_test::FixtureApi::Reset();
+  ResetSyntheticRuntime();
+}
+
+// AUDIT8516-381: after a crash, the helper of a portable copy starts the
+// installed service itself, then asks it to yield as soon as it runs. The
+// service is still in the driver check of its start.
+void TestIdleYieldDuringDriverCheck() {
+  const auto previous_status_handle = service_status_handle;
+  const auto previous_decline = decline_idle_yield;
+  const auto previous_defer = defer_idle_yield;
+  const auto previous_requester = yield_requester_account;
+  const auto previous_confirm = confirm_idle_yield;
+  const auto previous_query = owner_presence_query;
+  static std::atomic<unsigned> confirmations{0}, declines{0}, deferrals{0};
+  service_status_handle = reinterpret_cast<SERVICE_STATUS_HANDLE>(static_cast<ULONG_PTR>(381));
+  inspect_service_status = true;
+  confirm_idle_yield = [](DWORD*) { ++confirmations; return true; };
+  decline_idle_yield = [](bool) { ++declines; };
+  defer_idle_yield = [] { ++deferrals; };
+  yield_requester_account = [] { return std::string("account-a"); };
+  owner_presence_query = [](const std::string&, const std::string&, const std::vector<DWORD>&) {
+    return fuzevpn_session::OwnerPresence::present;
+  };
+  service_yield_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  service_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  const auto restored = [] {
+    ResetSyntheticRuntime();
+    confirmations = declines = deferrals = 0;
+    service_idle_request.Clear(); service_accepts_yield.store(true);
+    ResetEvent(service_yield_event); ResetEvent(service_stop_event);
+    test_unowned_protection = false;
+    runtime_ownership.AuthorizeMutation("account-a", true);
+    test_wireguard_protection = true;
+    restored_block_untouched = true;
+  };
+
+  restored();
+  dco_upgrade_running = true;
+  VpnServiceControlHandler(fuzevpn_handoff::kYieldIdleControl, 0, nullptr, nullptr);
+  Check(!ConsumeServiceIdleHandoff() && service_idle_request.Pending() && service_accepts_yield.load() &&
+        confirmations == 0 && declines == 0,
+        "AUDIT8516-381 a request received during the driver check waits for its end");
+  Check(deferrals == 1, "AUDIT8516-381 the helper is told that the service cannot decide yet");
+  Check(!ConsumeServiceIdleHandoff(confirm_idle_yield, false) && service_idle_request.Pending() && deferrals == 1,
+        "a request of the interface served meanwhile leaves it waiting");
+  EndDcoDriverUpgrade();
+  Check(!dco_upgrade_running.load() && WaitForSingleObject(service_yield_event, 0) == WAIT_OBJECT_0,
+        "AUDIT8516-381 the end of the driver check wakes the service for that request");
+  Check(ConsumeServiceIdleHandoff() && confirmations == 1 && declines == 0,
+        "AUDIT8516-381 the block is then handed over without a second request");
+  restored();
+  service_idle_request.Queue(GetTickCount64() - fuzevpn_handoff::kRequestLifetimeMs);
+  dco_upgrade_running = true;
+  Check(!ConsumeServiceIdleHandoff(), "nothing is handed over during a driver upgrade");
+  EndDcoDriverUpgrade();
+  Check(!ConsumeServiceIdleHandoff() && confirmations == 0 && !service_idle_request.Pending() &&
+        test_wireguard_protection, "an upgrade that outlasts the request hands nothing over");
+
+  // The whole loop, with a single request sent during the check.
+  for (const bool tunnel_started : {false, true}) {
+    restored();
+    runtime_ownership = fuzevpn::RuntimeOwnership{};
+    fuzevpn_service_endpoint_test::FixtureApi::Reset();
+    service_accepts_yield.store(false);
+    test_restored_user = "account-a";
+    test_restored_block_survives_stop = true;
+    dco_upgrade_running = true;
+    std::atomic<int> result{-1};
+    std::thread loop([&result] { result = RunVpnServiceLoop(); });
+    for (int waited = 0; waited < 5000 && !service_accepts_yield.load(); waited += 10) Sleep(10);
+    VpnServiceControlHandler(fuzevpn_handoff::kYieldIdleControl, 0, nullptr, nullptr);
+    Sleep(200);
+    Check(result == -1 && service_idle_request.Pending() && confirmations == 0 && declines == 0,
+          "AUDIT8516-381 the service keeps the request until the end of its driver check");
+    // A command of the installed interface, served meanwhile.
+    if (tunnel_started) test_wireguard_stopped = restored_block_untouched = false;
+    EndDcoDriverUpgrade();
+    for (int waited = 0; waited < 1000 && result == -1 && declines == 0; waited += 10) Sleep(10);
+    if (!tunnel_started) {
+      Check(result == NO_ERROR && confirmations == 1 && declines == 0,
+            "AUDIT8516-381 the service then stops for the helper that started it");
+    } else {
+      Sleep(100);
+      Check(result == -1 && confirmations == 0 && declines == 1 && service_accepts_yield.load(),
+            "AUDIT8516-381 a tunnel started during the check is kept, and the request refused once");
+    }
+    test_wireguard_stopped = true;
+    if (result == -1) SetEvent(service_stop_event);
+    loop.join();
+  }
+  test_restored_block_survives_stop = false;
+  test_restored_user.clear();
+  CloseHandle(service_yield_event); CloseHandle(service_stop_event);
+  service_yield_event = service_stop_event = nullptr;
+  service_status_handle = previous_status_handle;
+  inspect_service_status = false;
+  decline_idle_yield = previous_decline;
+  defer_idle_yield = previous_defer;
+  yield_requester_account = previous_requester;
+  confirm_idle_yield = previous_confirm;
+  owner_presence_query = previous_query;
+  restored_block_untouched = false;
+  service_idle_request.Clear();
+  service_logoff_queue.Clear();
+  fuzevpn_service_endpoint_test::FixtureApi::Reset();
+  ResetSyntheticRuntime();
+}
+
+// AUDIT8516-293: a server that never answers does not hold the service, nor
+// Windows, until the end of the attempt.
+void TestServiceStopDuringConnect() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  ResetSyntheticRuntime();
+  test_runtime_user = "account-a";
+  const auto previous_status_handle = service_status_handle;
+  service_status_handle = reinterpret_cast<SERVICE_STATUS_HANDLE>(static_cast<ULONG_PTR>(293));
+  inspect_service_status = true;
+  service_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  for (const DWORD control : {SERVICE_CONTROL_STOP, SERVICE_CONTROL_SHUTDOWN}) {
+    ResetEvent(service_stop_event);
+    static bool interrupted;
+    interrupted = false;
+    test_wireguard_hook = [control](const std::string& method) {
+      if (method != "reconnect") return;
+      Check(!fuzevpn_cancel::ConnectCancellationRequested(), "a connect starts uninterrupted");
+      VpnServiceControlHandler(control, 0, nullptr, nullptr);
+      interrupted = fuzevpn_cancel::ConnectCancellationRequested();
+    };
+    DispatchAs("wireguard.reconnect", nullptr, false);
+    Check(interrupted && WaitForSingleObject(service_stop_event, 0) == WAIT_OBJECT_0,
+          "AUDIT8516-293 a stop of the service or of Windows interrupts the connect in flight");
+    Check(!fuzevpn_cancel::ConnectCancellationRequested(), "the interruption ends with that connect");
+  }
+  test_wireguard_hook = nullptr;
+
+  // A connect that begins once the stop is known is interrupted as well, and
+  // Windows hears from the service meanwhile.
+  static ServiceRequestGate gate;
+  std::atomic<bool> held{false};
+  std::atomic<bool> cancelled{false};
+  std::thread worker([&] {
+    std::lock_guard<std::timed_mutex> lock(gate.mutex);
+    held = true;
+    Sleep(100);
+    const ScopedCancellableRequest request(true, "account-a");
+    cancelled = !fuzevpn_cancel::WaitUnlessConnectCancelled(3000);
+  });
+  while (!held.load()) Sleep(1);
+  const unsigned updates = inspected_service_status_updates;
+  {
+    const auto lock = LockGateForControl(&gate);
+    Check(lock.owns_lock() && cancelled.load(),
+          "AUDIT8516-293 a connect that begins during the stop is interrupted");
+    Check(inspected_service_status_updates > updates &&
+          inspected_service_state == SERVICE_STOP_PENDING,
+          "AUDIT8516-293 the service reports its progress while it waits");
+  }
+  worker.join();
+
+  // Without a stop, the control thread leaves the connect alone.
+  ResetEvent(service_stop_event);
+  held = cancelled = false;
+  std::thread patient([&] {
+    std::lock_guard<std::timed_mutex> lock(gate.mutex);
+    const ScopedCancellableRequest request(true, "account-a");
+    held = true;
+    cancelled = !fuzevpn_cancel::WaitUnlessConnectCancelled(600);
+  });
+  while (!held.load()) Sleep(1);
+  { const auto lock = LockGateForControl(&gate); }
+  patient.join();
+  Check(!cancelled.load(), "a pending control decision never interrupts a connect");
+
+  CloseHandle(service_stop_event);
+  service_stop_event = nullptr;
+  service_status_handle = previous_status_handle;
+  inspect_service_status = false;
   service_logoff_queue.Clear();
   ResetSyntheticRuntime();
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
@@ -2589,6 +3821,306 @@ bool ExchangeWithTestService(HANDLE client, const std::string& method,
                               deadline);
 }
 
+// A portable engine that serves its interface over real pipes, both played by
+// this process. `interface_ended` stands for the end of the interface.
+class PortableEngineFixture final {
+ public:
+  PortableEngineFixture() {
+    using Endpoint = fuzevpn_service_endpoint_test::FixtureApi;
+    ResetSyntheticRuntime();
+    Endpoint::Reset();
+    inspect_pipe_connections = false;
+    SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::elevated_broker);
+    fuzevpn_distribution::test_distribution_mode = fuzevpn_distribution::Mode::portable;
+    launched_broker_elevated = [](HANDLE) { return true; };
+    test_runtime_user = TokenUserSidString(token);
+    engine_ = std::thread([this] {
+      served = ServeParentRequests({interface_ended, GetCurrentProcessId(), token}, nullptr,
+                                   nullptr, nullptr);
+    });
+    for (int waited = 0; waited < 3000 && Endpoint::writes == 0; waited += 10) Sleep(10);
+    Sleep(50);
+    Check(Endpoint::stored.has_value(), "the portable engine publishes its pipe");
+    if (Endpoint::stored)
+      fuzevpn_ipc::test_broker_pipe = fuzevpn_ipc::endpoint_detail::PipeName(*Endpoint::stored);
+  }
+  ~PortableEngineFixture() {
+    End();
+    RetainLaunchedBroker(nullptr, {});
+    fuzevpn_ipc::test_broker_pipe.clear();
+    test_wireguard_hook = nullptr;
+    launched_broker_elevated = previous_elevated_;
+    fuzevpn_distribution::test_distribution_mode = previous_mode_;
+    inspect_pipe_connections = previous_inspection_;
+    test_runtime_user = previous_user_;
+    SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+    fuzevpn_service_endpoint_test::FixtureApi::Reset();
+    ResetSyntheticRuntime();
+    CloseHandle(interface_ended);
+    if (token != nullptr) CloseHandle(token);
+  }
+  // The window knows the engine it launched.
+  void Launch() {
+    HANDLE self = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, 0,
+                    FALSE, DUPLICATE_SAME_ACCESS);
+    RetainLaunchedBroker(self, *CurrentExecutablePath());
+  }
+  void End() {
+    SetEvent(interface_ended);
+    if (engine_.joinable()) engine_.join();
+  }
+
+  HANDLE interface_ended = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  HANDLE token = OwnImpersonationToken(nullptr);
+  std::atomic<bool> served{false};
+
+ private:
+  const fuzevpn_distribution::Mode previous_mode_ = fuzevpn_distribution::test_distribution_mode;
+  bool (*const previous_elevated_)(HANDLE) = launched_broker_elevated;
+  const bool previous_inspection_ = inspect_pipe_connections;
+  const std::string previous_user_ = test_runtime_user;
+  std::thread engine_;
+};
+
+struct CancellationOutcome { bool answered = false; bool cancelled = false; };
+CancellationOutcome CancelFromTheInterface() {
+  std::vector<uint8_t> response;
+  ExchangeFailure failure = ExchangeFailure::kNone;
+  DWORD error = ERROR_SUCCESS;
+  CancellationOutcome outcome;
+  outcome.answered = ExchangeCancellation(&response, &failure, &error);
+  if (!outcome.answered) return outcome;
+  ReplyState reply;
+  RecordingResult result(&reply);
+  flutter::StandardMethodCodec::GetInstance().DecodeAndProcessResponseEnvelope(
+      response.data(), response.size(), &result);
+  outcome.cancelled = reply.code == "success" && ReplyFlag(reply, "cancelled");
+  return outcome;
+}
+
+// AUDIT8516-295: Disconnect interrupts the connect of a portable copy as it
+// does with the service, and so does the end of its interface.
+void TestPortableConnectCancellation() {
+  PortableEngineFixture engine;
+  const flutter::MethodCall<flutter::EncodableValue> connect("wireguard.connect",
+      std::make_unique<flutter::EncodableValue>(WireGuardConnectArguments(
+          {flutter::EncodableValue("0.0.0.0/0")}, {flutter::EncodableValue("10.10.0.1")},
+          "198.51.100.10:51820")));
+  std::atomic<bool> connecting{false}, interrupted{false};
+  test_wireguard_hook = [&](const std::string& method) {
+    if (method != "connect") return;
+    connecting = true;
+    interrupted = !fuzevpn_cancel::WaitUnlessConnectCancelled(5000);
+  };
+  // The request worker of the window, which holds client_mutex meanwhile.
+  const auto start_connect = [&] {
+    connecting = interrupted = false;
+    std::thread worker([&connect] {
+      std::vector<uint8_t> response;
+      Exchange(connect, false, &response);
+    });
+    for (int waited = 0; waited < 3000 && !connecting; waited += 10) Sleep(10);
+    Check(connecting, "the portable engine runs the connect");
+    return worker;
+  };
+  const auto without_engine = CancelFromTheInterface();
+  Check(without_engine.answered && !without_engine.cancelled,
+        "a window that launched no engine has nothing to cancel");
+  engine.Launch();
+  {
+    // The window runs with the credentials of an account that has no session.
+    const auto previous_session_account = client_session_account;
+    client_session_account = [](HANDLE client) {
+      return client != nullptr ? std::string("S-1-5-21-1-2-3-1002") : std::string();
+    };
+    const flutter::MethodCall<flutter::EncodableValue> prepare("wireguard.prepareConnection",
+        std::make_unique<flutter::EncodableValue>(flutter::EncodableMap{}));
+    std::vector<uint8_t> response;
+    test_protection_session_user.clear();
+    Check(Exchange(prepare, false, &response) && test_protection_session_user == "S-1-5-21-1-2-3-1002",
+          "AUDIT8516-294 a portable engine remembers whose session shows its interface");
+    client_session_account = previous_session_account;
+  }
+  const auto idle = CancelFromTheInterface();
+  Check(idle.answered && !idle.cancelled, "an idle portable engine cancels nothing");
+  {
+    auto worker = start_connect();
+    const auto outcome = CancelFromTheInterface();
+    worker.join();
+    Check(outcome.cancelled && interrupted,
+          "AUDIT8516-295 the interface interrupts the connect of its portable engine");
+  }
+  {
+    auto worker = start_connect();
+    engine.End();
+    worker.join();
+    Check(interrupted && engine.served,
+          "AUDIT8516-295 a portable engine abandons its connect when its interface ends");
+  }
+
+  // Another process of the same account is no client of that engine.
+  HANDLE alive = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  {
+    CancellationChannel channel({alive, GetCurrentProcessId() + 4, engine.token});
+    fuzevpn_ipc::test_broker_pipe += L"-other";
+    channel.Create(fuzevpn_ipc::test_broker_pipe + kCancellationPipeSuffix, nullptr);
+    channel.Start();
+    const ScopedCancellableRequest request(true, test_runtime_user);
+    Check(!CancelFromTheInterface().answered && !fuzevpn_cancel::ConnectCancellationRequested(),
+          "a portable engine takes no cancellation from another process");
+  }
+  CloseHandle(alive);
+}
+
+// Windows refuses its session query to everything but the service: the
+// portable engine reads whose desktop it is on.
+void TestDesktopAccountOfThePortableEngine() {
+  HANDLE token = OwnImpersonationToken(nullptr);
+  const std::string account = ClientSessionAccount(token);
+  CloseHandle(token);
+  LPWSTR logged_on = nullptr;
+  DWORD bytes = 0;
+  std::wstring expected;
+  if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSUserName, &logged_on, &bytes)) {
+    expected = logged_on;
+    WTSFreeMemory(logged_on);
+  }
+  if (GetShellWindow() == nullptr) {
+    Check(account.empty(), "without a desktop, the account of the session stays unknown");
+    return;
+  }
+  if (expected.empty()) return;
+  PSID sid = nullptr;
+  wchar_t name[256]{}, domain[256]{};
+  DWORD name_size = 256, domain_size = 256;
+  SID_NAME_USE use = SidTypeUnknown;
+  Check(ConvertStringSidToSidA(account.c_str(), &sid) &&
+        LookupAccountSidW(nullptr, sid, name, &name_size, domain, &domain_size, &use) &&
+        _wcsicmp(name, expected.c_str()) == 0,
+        "AUDIT8516-294 without the service's rights, the account of the session is read from its desktop");
+  if (sid != nullptr) LocalFree(sid);
+}
+
+// A DNS server that stays silent until `answer` is set.
+struct SilentDns {
+  std::atomic<bool> asked{false};
+  std::atomic<bool> answer{false};
+  SilentDns() {
+    test_api_lookup_wait = [this] {
+      asked = true;
+      for (int waited = 0; waited < 4000 && !answer; waited += 10) Sleep(10);
+    };
+  }
+  ~SilentDns() { test_api_lookup_wait = nullptr; }
+  bool WaitUntilAsked() const {
+    for (int waited = 0; waited < 3000 && !asked; waited += 10) Sleep(10);
+    return asked;
+  }
+};
+
+// AUDIT8516-300, service side: Disconnect is served during the lookup.
+void TestDisconnectDuringApiLookup() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  ResetSyntheticRuntime();
+  const bool previous_inspection = inspect_pipe_connections;
+  inspect_pipe_connections = false;
+  const std::wstring name = L"\\\\.\\pipe\\FuzeAuditApiLookup-" +
+      std::to_wstring(GetCurrentProcessId());
+  const auto previous_token = service_client_token;
+  service_client_token = OwnImpersonationToken;
+  ServiceRequestGate gate;
+  std::vector<HANDLE> instances;
+  fuzevpn_ipc::PipeInstanceWorkers<> workers;
+  bool armed = true;
+  constexpr DWORD kInstances = fuzevpn_ipc::kServiceRequestPipeInstances;
+  for (DWORD index = 0; index < kInstances; ++index) {
+    instances.push_back(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX |
+        FILE_FLAG_OVERLAPPED | (index == 0 ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        kInstances, 64 * 1024, 64 * 1024, 0, nullptr));
+    armed = armed && instances.back() != INVALID_HANDLE_VALUE && workers.Arm(instances.back());
+  }
+  Check(armed && workers.Start([&gate](HANDLE pipe, HANDLE stop) {
+          ServeServiceClient(pipe, stop, &gate);
+        }), "serve the service's instances");
+  const auto request = [&name](const char* method) {
+    ReplyState reply;
+    RecordingResult result(&reply);
+    std::vector<uint8_t> response;
+    HANDLE client = OpenTestServiceInstance(name);
+    if (client == INVALID_HANDLE_VALUE) return reply;
+    const ULONGLONG deadline = GetTickCount64() + 8000;
+    if (WriteFrameOverlapped(client, nullptr, EncodedCall(method), deadline) &&
+        ReadFrameOverlapped(client, nullptr, &response, deadline) &&
+        WriteExactOverlapped(client, nullptr, &kResponseAckMagic, sizeof(kResponseAckMagic),
+                             deadline))
+      flutter::StandardMethodCodec::GetInstance().DecodeAndProcessResponseEnvelope(
+          response.data(), response.size(), &result);
+    CloseHandle(client);
+    return reply;
+  };
+  {
+    SilentDns dns;
+    ReplyState resolved;
+    std::thread lookup([&] { resolved = request("wireguard.resolveApiAddresses"); });
+    Check(dns.WaitUntilAsked(), "the service asks the DNS server");
+    ReplyState disconnected;
+    std::atomic<bool> done{false};
+    std::thread stop([&] { disconnected = request("wireguard.disconnect"); done = true; });
+    for (int waited = 0; waited < 2000 && !done; waited += 10) Sleep(10);
+    Check(done, "AUDIT8516-300 the service disconnects while a DNS server stays silent");
+    dns.answer = true;
+    stop.join();
+    lookup.join();
+    Check(disconnected.code == "success", "the disconnect succeeds");
+    const auto* addresses = resolved.value ?
+        std::get_if<flutter::EncodableList>(&*resolved.value) : nullptr;
+    Check(resolved.code == "success" && addresses != nullptr && addresses->size() == 1,
+          "the lookup is answered once the DNS server is");
+  }
+  {
+    SilentDns dns;
+    ReplyState resolved;
+    std::thread lookup([&] { resolved = request("wireguard.resolveApiAddresses"); });
+    Check(dns.WaitUntilAsked(), "the service asks the DNS server again");
+    {
+      std::lock_guard<std::timed_mutex> lock(gate.mutex);
+      test_wireguard_protection = true;
+      runtime_ownership.AuthorizeMutation("account-b", true);
+    }
+    dns.answer = true;
+    lookup.join();
+    Check(resolved.code == "runtime_owned_by_another_user",
+          "a lookup is refused once another account took the VPN meanwhile");
+  }
+  // A served request still writes its last stage in the account's profile when
+  // its client, already answered, sends the next one.
+  ResetSyntheticRuntime();
+  {
+    SilentDns dns;
+    ReplyState resolved;
+    std::thread lookup([&] { resolved = request("wireguard.resolveApiAddresses"); });
+    Check(dns.WaitUntilAsked(), "the service asks the DNS server for a slow profile");
+    test_diagnostic_delay_ms = 100;
+    const auto wireguard = request("wireguard.disconnect");
+    const auto openvpn = request("openvpn.disconnect");
+    const auto status = request("wireguard.networkProtectionStatus");
+    Check(wireguard.code == "success" && openvpn.code == "success" && status.code == "success",
+          "AUDIT8516-300 a lookup leaves room for the commands of an account with a slow profile");
+    dns.answer = true;
+    lookup.join();
+    Check(resolved.code == "success", "and that lookup is answered");
+    test_diagnostic_delay_ms = 0;
+  }
+  workers.Detach();
+  for (HANDLE instance : instances) CloseHandle(instance);
+  service_client_token = previous_token;
+  inspect_pipe_connections = previous_inspection;
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+}
+
 void TestConcurrentServiceInstances() {
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
   ResetSyntheticRuntime();
@@ -2596,7 +4128,8 @@ void TestConcurrentServiceInstances() {
   inspect_pipe_connections = false;
   const std::wstring name = L"\\\\.\\pipe\\FuzeAuditConcurrentService-" +
       std::to_wstring(GetCurrentProcessId());
-  constexpr DWORD kInstances = 3;
+  constexpr unsigned kLimit = fuzevpn_ipc::kMaxConnectionsPerAccount;
+  constexpr DWORD kInstances = kLimit + 1;
   std::vector<HANDLE> instances;
   for (DWORD index = 0; index < kInstances; ++index) {
     instances.push_back(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX |
@@ -2645,17 +4178,23 @@ void TestConcurrentServiceInstances() {
           "the silent client delays nobody (its own deadline is 5 s)");
     if (active != INVALID_HANDLE_VALUE) CloseHandle(active);
 
-    // One account holds at most two instances: a third connection of the
-    // same account is dropped before any read or dispatch.
-    const int authentications_before_second = test_service_authentications.load();
-    HANDLE second_silent = OpenTestServiceInstance(name);
-    Check(second_silent != INVALID_HANDLE_VALUE, "the account's second client connects");
-    // The lease is charged before the authentication: wait for both.
-    for (int waited = 0; waited < 100 && (service_connection_quota.Held(account) < 2 ||
-         test_service_authentications.load() == authentications_before_second); ++waited)
+    // One account never holds every instance: one more connection of the same
+    // account than its limit is dropped before any read or dispatch.
+    for (int waited = 0; waited < 100 && service_connection_quota.Held(account) > 1; ++waited)
       Sleep(10);
-    Check(service_connection_quota.Held(account) == 2,
-          "both silent clients hold an instance of this account");
+    const int authentications_before_others = test_service_authentications.load();
+    std::vector<HANDLE> other_silent;
+    for (unsigned index = 1; index < kLimit; ++index) {
+      other_silent.push_back(OpenTestServiceInstance(name));
+      Check(other_silent.back() != INVALID_HANDLE_VALUE, "the account's other clients connect");
+    }
+    // The lease is charged before the authentication: wait for both.
+    for (int waited = 0; waited < 100 && (service_connection_quota.Held(account) < kLimit ||
+         test_service_authentications.load() <
+             authentications_before_others + static_cast<int>(kLimit) - 1); ++waited)
+      Sleep(10);
+    Check(service_connection_quota.Held(account) == kLimit,
+          "every silent client holds an instance of this account");
     const int authentications_before_over_quota = test_service_authentications.load();
     HANDLE over_quota = OpenTestServiceInstance(name);
     const ULONGLONG refused_at = GetTickCount64();
@@ -2663,11 +4202,12 @@ void TestConcurrentServiceInstances() {
     Check(over_quota != INVALID_HANDLE_VALUE &&
           !ExchangeWithTestService(over_quota, "wireguard.isConnected", &refused) &&
           GetTickCount64() - refused_at < 2000 && dispatched() == 1,
-          "an account already holding two instances cannot take the last one");
+          "an account at its limit cannot take the last instance");
     Check(test_service_authentications.load() == authentications_before_over_quota,
           "an over-quota connection is dropped before the caller authentication runs");
     if (over_quota != INVALID_HANDLE_VALUE) CloseHandle(over_quota);
-    if (second_silent != INVALID_HANDLE_VALUE) CloseHandle(second_silent);
+    for (const HANDLE client : other_silent)
+      if (client != INVALID_HANDLE_VALUE) CloseHandle(client);
     for (int waited = 0; waited < 100 && service_connection_quota.Held(account) > 1; ++waited)
       Sleep(10);
 
@@ -2775,6 +4315,249 @@ void TestConcurrentServiceInstances() {
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
 }
 
+// AUDIT151-57, AUDIT8516-302: the reads the interface repeats while connected
+// go through the per-client path of the service, then of the portable broker.
+void TestStatusReadsStaySilent() {
+  const bool previous_inspection = inspect_pipe_connections;
+  inspect_pipe_connections = false;
+  ServiceRequestGate gate;
+  gate.wireguard_status = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  gate.openvpn_status = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  gate.yielded = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  service_client_token = OwnImpersonationToken;
+  for (const bool portable : {false, true}) {
+    SetPrivilegedRuntimeKind(portable ? PrivilegedRuntimeKind::elevated_broker
+                                      : PrivilegedRuntimeKind::vpn_service);
+    ResetSyntheticRuntime();
+    const std::string label = portable ? "AUDIT8516-302 portable: " : "AUDIT151-57 service: ";
+    const std::wstring name = L"\\\\.\\pipe\\FuzeAuditStatusReads-" +
+        std::to_wstring(GetCurrentProcessId()) + (portable ? L"-portable" : L"");
+    HANDLE instance = CreateNamedPipeW(name.c_str(),
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1, 64 * 1024, 64 * 1024, 0, nullptr);
+    Check(instance != INVALID_HANDLE_VALUE, "create the status read instance");
+    HANDLE parent_token = OwnImpersonationToken(nullptr);
+    // What one served request wrote, once its instance has been released.
+    std::string code;
+    const auto writes_of = [&](const std::string& method) {
+      std::vector<std::string> writes;
+      std::vector<uint8_t> response;
+      ReplyState reply;
+      RecordingResult result(&reply);
+      {
+        fuzevpn_ipc::PipeInstanceWorkers<> workers;
+        std::atomic<bool> handled{false};
+        test_diagnostic_writes = &writes;
+        Check(workers.Arm(instance) && workers.Start([&](HANDLE pipe, HANDLE stop) {
+                if (!portable) {
+                  ServeServiceClient(pipe, stop, &gate);
+                } else {
+                  ServeParentClient(pipe, stop, GetCurrentProcessId(), parent_token, false,
+                                    &gate, nullptr);
+                }
+                handled = true;
+              }), "serve one status read");
+        HANDLE client = OpenTestServiceInstance(name);
+        Check(client != INVALID_HANDLE_VALUE &&
+              ExchangeWithTestService(client, method, &response) &&
+              flutter::StandardMethodCodec::GetInstance().DecodeAndProcessResponseEnvelope(
+                  response.data(), response.size(), &result), "a status read is answered");
+        for (int waited = 0; waited < 200 && !handled; ++waited) Sleep(10);
+        if (client != INVALID_HANDLE_VALUE) CloseHandle(client);
+        workers.Detach();
+        test_diagnostic_writes = nullptr;
+      }
+      code = reply.code;
+      return writes;
+    };
+    for (const char* method : {"wireguard.isConnected", "openvpn.isConnected",
+         "wireguard.activeProtocol", "wireguard.networkProtectionStatus",
+         "openvpn.networkProtectionStatus", "wireguard.isNetworkProtectionActive",
+         "wireguard.trafficStatistics", "openvpn.trafficStatistics"}) {
+      const auto writes = writes_of(method);
+      Check(code == "success" && writes.empty(),
+            (label + method + " succeeds without writing to the disk").c_str());
+    }
+    // A failed read keeps one trace, however often the interface repeats it.
+    test_protection_known = false;
+    const auto failed = writes_of("wireguard.networkProtectionStatus");
+    const std::string failure = code;
+    Check(failure != "success" && failed.size() == 1 &&
+          failed.front().starts_with("native_diagnostic.log:") &&
+          failed.front().ends_with(" area=runtime event=runtime_status_unavailable code=" +
+                                   failure + "\r\n"),
+          (label + "a failed read is recorded").c_str());
+    Check(writes_of("wireguard.networkProtectionStatus").empty() && code == failure,
+          (label + "the same failure is recorded once").c_str());
+    test_protection_known = true;
+    Check(writes_of("wireguard.networkProtectionStatus").empty() && code == "success",
+          (label + "the read that recovers writes nothing").c_str());
+    test_protection_known = false;
+    Check(writes_of("wireguard.networkProtectionStatus").size() == 1,
+          (label + "a new failure is recorded again").c_str());
+    test_protection_known = true;
+    writes_of("wireguard.networkProtectionStatus");
+    // A request that changes the runtime keeps all its stages.
+    const auto mutation = writes_of("wireguard.disconnect");
+    const auto wrote = [&mutation](const std::string& entry) {
+      return std::find(mutation.begin(), mutation.end(), entry) != mutation.end();
+    };
+    Check(wrote("native_stage.txt:request_decoded") &&
+          wrote("native_stage.txt:response_acknowledged") &&
+          wrote("native_stage.txt:client_connected") == portable,
+          (label + "a disconnection keeps its stages").c_str());
+    if (instance != INVALID_HANDLE_VALUE) CloseHandle(instance);
+    if (parent_token != nullptr) CloseHandle(parent_token);
+  }
+  service_client_token = ServiceClientToken;
+  CloseHandle(gate.wireguard_status);
+  CloseHandle(gate.openvpn_status);
+  CloseHandle(gate.yielded);
+  inspect_pipe_connections = previous_inspection;
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+}
+
+// A program of the account that answers no request to share one file: every
+// other open of it waits in Windows until this handle is closed.
+class HeldFile final {
+ public:
+  explicit HeldFile(const std::filesystem::path& path) {
+    { std::ofstream file(path, std::ios::binary | std::ios::app); }
+    asked_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    overlapped_.hEvent = asked_;
+    // A scanner may hold the new file for a moment and refuse the oplock.
+    for (int attempt = 0; attempt < 50 && !held_; ++attempt) {
+      if (attempt != 0) Sleep(40);
+      file_ = CreateFileW(path.c_str(), GENERIC_READ,
+          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+          FILE_FLAG_OVERLAPPED, nullptr);
+      if (file_ == INVALID_HANDLE_VALUE) continue;
+      held_ = !DeviceIoControl(file_, FSCTL_REQUEST_BATCH_OPLOCK, nullptr, 0, nullptr, 0, nullptr,
+                               &overlapped_) && GetLastError() == ERROR_IO_PENDING;
+      if (!held_) CloseHandle(file_);
+    }
+  }
+  ~HeldFile() {
+    if (held_) {
+      CloseHandle(file_);
+      WaitForSingleObject(asked_, 5000);
+    }
+    CloseHandle(asked_);
+  }
+  HeldFile(const HeldFile&) = delete;
+  HeldFile& operator=(const HeldFile&) = delete;
+  bool held() const { return held_; }
+  bool asked() const { return held_ && WaitForSingleObject(asked_, 0) == WAIT_OBJECT_0; }
+
+ private:
+  HANDLE file_ = INVALID_HANDLE_VALUE;
+  HANDLE asked_ = nullptr;
+  OVERLAPPED overlapped_{};
+  bool held_ = false;
+};
+
+bool WriteAsTestAccount(const std::function<bool()>& access) {
+  HANDLE token = OwnImpersonationToken(nullptr);
+  bool succeeded = false;
+  {
+    ScopedProtectedStoreUser user(token);
+    succeeded = access();
+  }
+  if (token != nullptr) CloseHandle(token);
+  return succeeded;
+}
+
+// AUDIT8516-122: an account that locks its own diagnostic file delays the
+// machine-wide request gate for a bounded time only.
+void TestLockedProfileDiagnostics() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  ResetSyntheticRuntime();
+  std::filesystem::path folder;
+  Check(BeginRealStoreFiles(&folder), "use real diagnostic files in the test folder");
+  const std::wstring name = L"\\\\.\\pipe\\FuzeAuditLockedProfile-" +
+      std::to_wstring(GetCurrentProcessId());
+  HANDLE instances[2];
+  for (DWORD index = 0; index < 2; ++index)
+    instances[index] = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED |
+        (index == 0 ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        2, 64 * 1024, 64 * 1024, 0, nullptr);
+  ServiceRequestGate gate;
+  gate.wireguard_status = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  gate.openvpn_status = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  gate.yielded = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  service_client_token = OwnImpersonationToken;
+  {
+    fuzevpn_ipc::PipeInstanceWorkers<> workers;
+    Check(workers.Arm(instances[0]) && workers.Arm(instances[1]) &&
+          workers.Start([&gate](HANDLE pipe, HANDLE stop) {
+            ServeServiceClient(pipe, stop, &gate);
+          }), "serve requests that write real diagnostics");
+    // A disconnection writes its stages; a status read writes nothing.
+    const auto served = [&name] {
+      HANDLE client = OpenTestServiceInstance(name);
+      std::vector<uint8_t> response;
+      const bool answered = client != INVALID_HANDLE_VALUE &&
+          ExchangeWithTestService(client, "wireguard.disconnect", &response);
+      if (client != INVALID_HANDLE_VALUE) CloseHandle(client);
+      return answered;
+    };
+    test_real_diagnostics = true;
+    Check(served() && std::filesystem::file_size(folder / L"native_stage.txt") != 0,
+          "an ordinary request writes its stage in the account's folder");
+    {
+      HeldFile stage(folder / L"native_stage.txt");
+      Check(stage.held(), "a program of the account locks its diagnostic file");
+      Check(served() && stage.asked(),
+            "AUDIT8516-122 a request is answered although its diagnostic file never opens");
+      const ULONGLONG started = GetTickCount64();
+      Check(served() && GetTickCount64() - started < 2000,
+            "AUDIT8516-122 the next request hardly waits for that account's file");
+      const bool available = gate.mutex.try_lock_for(std::chrono::seconds(2));
+      if (available) gate.mutex.unlock();
+      Check(available, "AUDIT8516-122 the service control loop can still take the request gate");
+    }
+    // The account's log answers again once the file is free and the thread
+    // that was waiting for it has ended.
+    bool written = false;
+    for (int waited = 0; waited < 200 && !written; ++waited) {
+      written = WriteAsTestAccount([] {
+        return WriteUserDiagnostic("native_stage.txt", "free", false); });
+      if (!written) Sleep(10);
+    }
+    Check(written, "a diagnostic file that is free again is written");
+    workers.Detach();
+    test_real_diagnostics = false;
+  }
+  {
+    // The keys an engine reads and writes under the same gate.
+    HeldFile key(folder / L"wireguard_account_id.bin");
+    ULONGLONG started = GetTickCount64();
+    std::string value = "previous";
+    Check(key.held() && WriteAsTestAccount([&value] {
+            return ReadProtectedValueStatus("wireguard_account_id", &value) ==
+                ProtectedValueReadStatus::io_error;
+          }) && key.asked() && value.empty() && GetTickCount64() - started < 7000,
+          "AUDIT8516-122 a locked key is given up and never reported as missing");
+    started = GetTickCount64();
+    ProtectedStoreFailure failure;
+    Check(WriteAsTestAccount([&failure] {
+            return !WriteProtectedValueDetailed("wireguard_account_id", "account", &failure);
+          }) && failure.stage != nullptr && GetTickCount64() - started < 2000,
+          "AUDIT8516-122 replacing a locked key fails within the reduced budget");
+  }
+  service_client_token = ServiceClientToken;
+  for (const HANDLE instance : instances) CloseHandle(instance);
+  CloseHandle(gate.wireguard_status);
+  CloseHandle(gate.openvpn_status);
+  CloseHandle(gate.yielded);
+  EndRealStoreFiles();
+  ResetSyntheticRuntime();
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+}
+
 // Pure building blocks of the request instances.
 void TestRequestInstanceQuota() {
   fuzevpn_ipc::AccountConnectionQuota quota(2);
@@ -2799,6 +4582,55 @@ LRESULT CALLBACK TestWindowProc(HWND window, UINT message, WPARAM wparam,
     return 0;
   }
   return DefWindowProcW(window, message, wparam, lparam);
+}
+// AUDIT8516-300 from the window to a portable engine: neither the window's
+// request queue nor the engine keeps Disconnect behind a DNS lookup.
+void TestDisconnectBesideApiLookup() {
+  WNDCLASSW window_class{};
+  window_class.lpfnWndProc = TestWindowProc;
+  window_class.hInstance = GetModuleHandleW(nullptr);
+  window_class.lpszClassName = L"FuzeAuditLookupMessageWindow";
+  Check(RegisterClassW(&window_class) != 0, "register the lookup message window");
+  HWND window = CreateWindowExW(0, window_class.lpszClassName, L"", 0,
+      0, 0, 0, 0, HWND_MESSAGE, nullptr, window_class.hInstance, nullptr);
+  {
+    PortableEngineFixture engine;
+    engine.Launch();
+    SilentDns dns;
+    Check(window != nullptr && InitializePrivilegedCallDispatcher(window),
+          "initialize the dispatcher of the window");
+    const auto pump = [window](const ReplyState& reply, DWORD milliseconds) {
+      const auto deadline = GetTickCount64() + milliseconds;
+      while (!reply.replied && GetTickCount64() < deadline) {
+        MSG message{};
+        while (PeekMessageW(&message, window, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+        Sleep(1);
+      }
+      return reply.replied;
+    };
+    ReplyState resolved, disconnected, stopped;
+    const flutter::MethodCall<flutter::EncodableValue> resolve("resolveApiAddresses", nullptr);
+    const flutter::MethodCall<flutter::EncodableValue> disconnect("disconnect", nullptr);
+    ForwardPrivilegedCall("wireguard", resolve, std::make_unique<RecordingResult>(&resolved),
+                          false);
+    Check(dns.WaitUntilAsked(), "the engine asks the DNS server for the window");
+    ForwardPrivilegedCall("wireguard", disconnect,
+                          std::make_unique<RecordingResult>(&disconnected), false);
+    Check(pump(disconnected, 2000) && disconnected.code == "success" && !resolved.replied,
+          "AUDIT8516-300 Disconnect of a portable copy passes a lookup in progress");
+    dns.answer = true;
+    Check(pump(resolved, 3000) && resolved.code == "success", "the lookup is answered as well");
+    pump(disconnected, 3000);
+    // The window asks its engine to stop: it does, though its interface runs.
+    ShutdownPrivilegedCallDispatcher();
+    std::vector<uint8_t> response;
+    const flutter::MethodCall<flutter::EncodableValue> shutdown("broker.shutdown", nullptr);
+    Check(Exchange(shutdown, false, &response), "a stop request is answered");
+    for (int waited = 0; waited < 3000 && !engine.served; waited += 10) Sleep(10);
+    Check(engine.served, "a portable engine stops when its window asks for it");
+  }
+  DestroyWindow(window);
+  UnregisterClassW(window_class.lpszClassName, window_class.hInstance);
 }
 void TestPlatformDelivery() {
   WNDCLASSW window_class{};
@@ -2899,6 +4731,8 @@ int main() {
   TestNativeDiagnosticIdentifiers();
   Check(TestProtectedStoreAllowedKeys(),
         "the protected-store channel accepts the renewable session record and no other new key");
+  Check(TestProtectedStoreUserForThreads(),
+        "AUDIT151-3: a thread opens files as the account of its request");
   Check(TestProtectedStoreTokenRouting(),
         "protected storage explicitly routes and restores the user's folder token");
   Check(TestProtectedDiagnosticRouting(),
@@ -2912,9 +4746,14 @@ int main() {
   TestRuntimeStatusFailures();
   TestBrokerFailureDetails();
   TestBrokerFailureCapture();
+  TestReleaseHelperWritesNoProfile();
+  TestPortableHelperEnd();
   TestPassiveBrokerTransport();
   TestStoppedServiceStartsWithoutElevation();
   Check(TestPassiveServicePipeRetry(), "passive authenticated service retry handles bounded recovery and terminal failures");
+  TestRestoredBlockYieldsToItsAccount();
+  TestIdleYieldDuringDriverCheck();
+  TestServiceStartBesidePortableEngine();
   TestServiceIdleHandoff();
   TestInstallationPolicy();
   TestProtocolValidation();
@@ -2923,14 +4762,23 @@ int main() {
   TestCallerAuthorization();
   TestAdministratorRelease();
   TestUnownedRetainedBlock();
+  TestRefusedRequestsAreLogged();
   TestOwnerLogoffRelease();
+  TestRestoredOwnerAtServiceStart();
   TestServerAuthorizationAndCancellation();
+  TestServiceStopDuringConnect();
   TestStealthDispatch();
   TestServerInspectionRights();
   TestScopedInspectionPrivilege();
   TestIoAndAuthentication();
   TestRequestInstanceQuota();
+  TestPortableConnectCancellation();
+  TestDesktopAccountOfThePortableEngine();
+  TestDisconnectDuringApiLookup();
   TestConcurrentServiceInstances();
+  TestStatusReadsStaySilent();
+  TestLockedProfileDiagnostics();
+  TestDisconnectBesideApiLookup();
   TestPlatformDelivery();
   std::cout << (failures == 0 ? "PASS" : "FAIL")
             << ": native security IPC, ACL, cancellation and platform delivery\n";

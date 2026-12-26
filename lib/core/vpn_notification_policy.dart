@@ -22,27 +22,124 @@ enum VpnNotificationEvent {
   /// A stop on purpose (Disconnect, sign-out) failed and the VPN's
   /// protections keep blocking Internet access: the user must try again.
   stopFailedWhileBlocked,
+
+  /// Another Windows account has the VPN: the connection that was tried here
+  /// ends, or the kill switch of that account begins to block Internet access.
+  heldByAnotherAccount,
 }
 
 /// Keeps Windows notifications intentionally rare and predictable.
 ///
 /// [intentional]: the VPN is being stopped on purpose (explicit Disconnect,
 /// account sign-out, update installation, removal of this device). Its end
-/// is never presented as an unexpected interruption. A stop that fails and
-/// leaves Internet blocked is still reported, since the window may be hidden.
+/// is never presented as an unexpected interruption, nor the connection it
+/// replaces as a failed one. A stop that fails and leaves Internet blocked is
+/// still reported, since the window may be hidden.
+///
+/// [sessionEnded]: that end only comes from the account session, which nobody
+/// asked to close: the connection it ends is a failed one.
 ///
 /// [cancelled]: the connect in progress was cancelled at the user's request
 /// (connection_cancelled). A kill switch it leaves in place is reported as
 /// [VpnNotificationEvent.cancelledWhileBlocked], never as a failure.
+///
+/// [locationChangeFailed]: a server change just ended without the
+/// reconnection it promised. Its state may not change: the kill switch was
+/// already blocking while the change was followed.
+///
+/// [waitingForLocationChange]: the kill switch blocks until the server is
+/// ready, then the connection follows. That is no failure.
+///
+/// [anothers]: the VPN shown belongs to another Windows account. [previous]
+/// and [current] then only tell of the one of this account: nothing.
+/// [anothersTunnelLost]: that account keeps the kill switch without a tunnel.
+///
+/// [released]: an administrator released the VPN. Nothing blocks or connects
+/// any more, whatever was shown before.
+///
+/// [known]: the last settled state that the person knows of, once [current] is
+/// settled too. What came since then may have told nothing of a loss.
+///
+/// [awaited]: the person asked for the connection that [current] ends, and
+/// nothing has told them its outcome yet.
 VpnNotificationEvent? vpnNotificationEventFor({
   required VpnStatus previous,
   required VpnStatus current,
   required bool initialized,
   required bool enabled,
   bool intentional = false,
+  bool sessionEnded = false,
   bool cancelled = false,
+  bool locationChangeFailed = false,
+  bool waitingForLocationChange = false,
+  bool released = false,
+  bool anothers = false,
+  bool anothersTunnelLost = false,
+  VpnStatus? known,
+  bool awaited = false,
 }) {
-  if (!initialized || !enabled || previous == current) return null;
+  if (!initialized || !enabled) return null;
+  final tried =
+      awaited ||
+      previous == VpnStatus.preparing ||
+      previous == VpnStatus.connecting;
+  if (anothers && !intentional && (tried || anothersTunnelLost)) {
+    return VpnNotificationEvent.heldByAnotherAccount;
+  }
+  final event = _eventBetween(
+    previous: previous,
+    current: current,
+    intentional: intentional,
+    sessionEnded: sessionEnded,
+    cancelled: cancelled,
+    locationChangeFailed: locationChangeFailed,
+    waitingForLocationChange: waitingForLocationChange,
+    released: released,
+  );
+  if (event != null || intentional || waitingForLocationChange) return event;
+  if (awaited && current == VpnStatus.error) {
+    return VpnNotificationEvent.importantError;
+  }
+  if (awaited && current == VpnStatus.blocked) {
+    return cancelled
+        ? VpnNotificationEvent.cancelledWhileBlocked
+        : VpnNotificationEvent.failedWhileBlocked;
+  }
+  // The failure told until then did not say that Internet is blocked.
+  if (known == VpnStatus.error && current == VpnStatus.blocked) {
+    return VpnNotificationEvent.failedWhileBlocked;
+  }
+  final lost = switch (known) {
+    VpnStatus.connected => current != VpnStatus.connected,
+    // Nothing holds the traffic back any more, and nobody asked for that.
+    VpnStatus.blocked =>
+      current == VpnStatus.disconnected || current == VpnStatus.error,
+    _ => false,
+  };
+  return lost ? VpnNotificationEvent.unexpectedDisconnection : null;
+}
+
+/// What the change from one state to the next one tells by itself.
+VpnNotificationEvent? _eventBetween({
+  required VpnStatus previous,
+  required VpnStatus current,
+  required bool intentional,
+  required bool sessionEnded,
+  required bool cancelled,
+  required bool locationChangeFailed,
+  required bool waitingForLocationChange,
+  required bool released,
+}) {
+  final failedWhileBlocked = cancelled
+      ? VpnNotificationEvent.cancelledWhileBlocked
+      : VpnNotificationEvent.failedWhileBlocked;
+  if (locationChangeFailed &&
+      !intentional &&
+      previous != VpnStatus.connected &&
+      current == VpnStatus.blocked) {
+    return failedWhileBlocked;
+  }
+  if (previous == current) return null;
   if (intentional && previous == VpnStatus.disconnecting) {
     return switch (current) {
       VpnStatus.connected || VpnStatus.error => VpnNotificationEvent.stopFailed,
@@ -54,11 +151,20 @@ VpnNotificationEvent? vpnNotificationEventFor({
     return VpnNotificationEvent.connected;
   }
   if (intentional) {
+    final connectionEnded =
+        (previous == VpnStatus.preparing || previous == VpnStatus.connecting) &&
+        (current == VpnStatus.error || current == VpnStatus.disconnected);
+    if (connectionEnded) {
+      return sessionEnded ? VpnNotificationEvent.importantError : null;
+    }
     if (current == VpnStatus.disconnected ||
         current == VpnStatus.disconnecting ||
         current == VpnStatus.blocked) {
       return null;
     }
+  }
+  if (released && current == VpnStatus.disconnected) {
+    return VpnNotificationEvent.unexpectedDisconnection;
   }
   if (previous == VpnStatus.connected &&
       (current == VpnStatus.disconnected || current == VpnStatus.blocked)) {
@@ -66,9 +172,7 @@ VpnNotificationEvent? vpnNotificationEventFor({
   }
   if (current == VpnStatus.blocked &&
       (previous == VpnStatus.connecting || previous == VpnStatus.preparing)) {
-    return cancelled
-        ? VpnNotificationEvent.cancelledWhileBlocked
-        : VpnNotificationEvent.failedWhileBlocked;
+    return waitingForLocationChange ? null : failedWhileBlocked;
   }
   if (current == VpnStatus.error) {
     return VpnNotificationEvent.importantError;

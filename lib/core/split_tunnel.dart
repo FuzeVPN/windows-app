@@ -523,9 +523,11 @@ class SplitTunnelSettings {
     required void Function(String) error,
   }) {
     final text = input.trim();
+    // An IPv6 address has two colons or more; a single one precedes a port, as
+    // in `cafe.be:8443`.
     final address =
         RegExp(r'^[0-9./]+$').hasMatch(text) ||
-        (text.contains(':') &&
+        (':'.allMatches(text).length >= 2 &&
             !text.contains('://') &&
             RegExp(r'^[0-9A-Fa-f:./%]+$').hasMatch(text));
     if (address) {
@@ -734,7 +736,7 @@ class SplitTunnelSettings {
 }
 
 /// Stable code a native engine reports in its connect reply when included
-/// ranges of an address family the tunnel does not carry get no route (M9).
+/// ranges of an address family the tunnel does not carry get no route.
 const splitTunnelRangesUnroutedCode = 'split_tunnel_ranges_unrouted';
 
 /// Effective policy state, separate from the installed driver's availability.
@@ -828,8 +830,14 @@ List<String> unroutedSplitTunnelRangesFromReply(Object? reply) {
   if (reply is! Map || reply['code'] != splitTunnelRangesUnroutedCode) {
     return const [];
   }
+  return splitTunnelRangesFromReply(reply) ?? const [];
+}
+
+/// The ranges without a route that a connect reply or a protection status
+/// lists; null when it does not say.
+List<String>? splitTunnelRangesFromReply(Map<Object?, Object?> reply) {
   final ranges = reply['splitTunnelUnroutedRanges'];
-  if (ranges is! List) return const [];
+  if (ranges is! List) return null;
   return List.unmodifiable(
     ranges.whereType<String>().where((range) => range.length <= 64).take(256),
   );

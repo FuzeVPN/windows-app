@@ -141,11 +141,16 @@ class WireGuardBridge {
 
   /// Reuses the last native configuration without a control-plane request.
   /// False means no configuration is available; failures remain exceptions.
+  /// The protections are sent again: they may have changed since then.
   Future<bool> reconnect() async {
     unroutedSplitTunnelRanges = const [];
     splitTunnelAppsUnavailable = false;
     final result = await _channel.invokeMethod<Object?>('reconnect', {
+      'killSwitch': _killSwitch,
+      'dnsProtection': _dnsProtection,
+      'webRtcProtection': _webRtcProtection,
       'ipv4Only': _ipv4Only,
+      ..._splitTunnel,
     });
     if (result is! Map) return result == true;
     if (result['connected'] != true) return false;
@@ -155,7 +160,7 @@ class WireGuardBridge {
   }
 
   /// Included split-tunnel ranges the last successful [connect] could not
-  /// route (no IPv6 in the tunnel, M9): the service keeps them blocked
+  /// route (no IPv6 in the tunnel): the service keeps them blocked
   /// outside the tunnel. Empty otherwise.
   List<String> unroutedSplitTunnelRanges = const [];
 

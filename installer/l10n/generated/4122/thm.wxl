@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Datoteke se koriste" />
   <String Id="HelpCloseButton" Value="Zatvori" />
   <String Id="HelpHeader" Value="Pomoć" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: instalacija, popravak, deinstalacija. /quiet: tihi način. /norestart: bez ponovnog pokretanja. DesktopShortcut=1: prečac na radnoj površini. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: početna mapa. Ažuriranja zadržavaju instalacijsku mapu." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: instalacija, popravak, deinstalacija. /quiet: tihi način. /norestart: bez ponovnog pokretanja. DesktopShortcut=1: prečac na radnoj površini. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: početna mapa koju može mijenjati samo administrator. Ažuriranja zadržavaju instalacijsku mapu." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Prihvaćam licencne odredbe i uvjete" />
   <String Id="InstallCancelButton" Value="Odustani" />
   <String Id="InstallHeader" Value="Dobro došli" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Verzija [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Odustani" />
   <String Id="ModifyHeader" Value="Održavanje" />
+  <String Id="ModifyKeepsDataText" Value="Deinstalacija FuzeVPN-a ostavlja vašu sesiju, postavke i zapisnike na vašem Windows računu. Da biste ovo računalo uklonili i sa svojeg FuzeVPN računa, najprije otvorite aplikaciju i odaberite „Odjavi se i zaboravi ovaj uređaj”." />
   <String Id="ModifyRepairButton" Value="Popravi" />
   <String Id="ModifyUninstallButton" Value="Deinstaliraj" />
   <String Id="OptionsBrowseButton" Value="Pregledaj" />

@@ -3,6 +3,8 @@
 #define RUNNER_WIREGUARD_TUNNEL_H_
 
 #include <optional>
+#include <string>
+#include <vector>
 #include "diagnostics_state.h"
 
 #include <flutter/method_call.h>
@@ -29,6 +31,11 @@ void HandleWireGuardPrivilegedCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     flutter::MethodResult<flutter::EncodableValue>* result);
 
+// Answers wireguard.resolveApiAddresses with the addresses the broker looked
+// up, none after a failed lookup. Call it with the request gate held.
+void AnswerApiAddressResolution(const std::vector<std::string>& addresses,
+                                flutter::MethodResult<flutter::EncodableValue>* result);
+
 // Query-only SCM access is intentionally kept in the unelevated UI process.
 bool IsWireGuardTunnelConnected();
 bool IsAmneziaWgTunnelRunning();
@@ -37,12 +44,6 @@ bool IsAmneziaWgTunnelRunning();
 std::optional<bool> IsWireGuardTunnelStopped();
 fuzevpn_diagnostics::EngineObservation WireGuardDiagnostics(const std::string& user, bool observe_owned_network = false);
 bool WireGuardDiagnosticsCurrent(const std::string& user, const fuzevpn_diagnostics::EngineObservation& observation);
-
-// Called when the UI exits so that a transient tunnel service and its
-// restricted configuration file do not remain behind.
-#ifndef FUZEVPN_SERVICE_PROCESS
-void StopWireGuardTunnel();
-#endif
 
 // Removes the stopped per-session tunnel registration when its privileged
 // owner exits. Normal Disconnect deliberately keeps it for fast reconnection.

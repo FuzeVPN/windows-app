@@ -86,6 +86,10 @@ bool FiltersStopped(DWORD* error) {
       const auto& filter = *filters[i];
       if (filter.providerKey && IsEqualGUID(*filter.providerKey, fuzevpn_network_persistence::kProvider) &&
           (filter.flags & (FWPM_FILTER_FLAG_PERSISTENT | FWPM_FILTER_FLAG_BOOTTIME))) continue;
+      // Windows Firewall turns its rules into filters with the rule's name and
+      // program. A rule for a FuzeVPN program (amneziawg_firewall.h, or one
+      // the Windows prompt created) outlives the engine and proves nothing.
+      if (filter.providerKey && IsEqualGUID(*filter.providerKey, FWPM_PROVIDER_MPSSVC_WF)) continue;
       if (filter.displayData.name && fuzevpn_maintenance_policy::VpnFilterName(filter.displayData.name))
         clear = Reject(ERROR_BUSY, error);
       for (UINT32 j = 0; j < filter.numFilterConditions && clear; ++j)
@@ -167,6 +171,11 @@ bool NrptStopped(DWORD* error) {
   return true;
 }
 }  // namespace
+
+DWORD FilteringEngineStatus() {
+  Engine engine;
+  return FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, nullptr, &engine.value);
+}
 
 bool ConfirmStoppedNetworkState(const std::wstring& directory, DWORD* error) {
   if (!ProcessesStopped(directory, error) || !FiltersStopped(error) ||

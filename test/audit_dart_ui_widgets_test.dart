@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
@@ -52,9 +53,12 @@ class _Controller extends AppController {
   int releaseCalls = 0;
   DeviceForgetResult forgetResult = DeviceForgetResult.forgotten;
   int forgetCalls = 0;
+  SplitTunnelSettings split = SplitTunnelSettings.disabled;
 
   @override
   Future<void> initialize() async {}
+  @override
+  SplitTunnelSettings get splitTunnel => split;
   @override
   bool get runtimeOwnedByAnotherUser => ownedByAnotherUser;
   @override
@@ -274,15 +278,48 @@ void main() {
     await _pump(tester, controller);
     await _tap(tester, find.text('Sécurité').first);
     for (final text in [
-      'Connecté, votre trafic reste toujours dans le tunnel. Le kill switch bloque aussi Internet pendant la connexion, la reconnexion, après une coupure, un plantage ou un redémarrage. Sans lui, rien n’est bloqué hors connexion.',
-      'Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.',
+      'Connecté, votre trafic reste toujours dans le tunnel. Le kill switch bloque aussi Internet pendant la connexion, la reconnexion, après une coupure, un plantage ou un redémarrage. Sans lui, Internet reste accessible hors connexion, sauf le temps qu’une connexion AmneziaWG s’établisse.',
+      'Connecté, le DNS hors du tunnel est toujours bloqué, que ce réglage soit activé ou non.',
       'Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.',
       // The guarantees above never cover what split tunneling sends
       // outside the VPN.
       'Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.',
-      'Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable et les nouvelles machines virtuelles ou appareils partagés n’obtiennent pas d’adresse. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ».',
+      'Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ». Si une machine virtuelle ou un partage de connexion démarré pendant le VPN n’obtient pas d’adresse, reconnectez le VPN ou utilisez ce même réglage.',
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
+    }
+  });
+
+  testWidgets('AUDIT151-98 the kill switch says what split tunneling leaves '
+      'outside the VPN', (tester) async {
+    final controller = _Controller()..section = AppSection.settings;
+    await _pump(tester, controller);
+    await _tap(tester, find.text('Sécurité').first);
+    final whole = find.textContaining(
+      'votre trafic reste toujours dans le tunnel',
+    );
+    const split =
+        'Avec le tunnel fractionné, le kill switch bloque le trafic destiné au VPN pendant la connexion, la reconnexion et après une coupure. Le trafic laissé hors du VPN n’est pas bloqué, sauf après un plantage ou un redémarrage. Sans kill switch, rien n’est bloqué hors connexion.';
+    final domains = [SplitTunnelDomain.tryParse('example.com')!];
+    expect(whole, findsOneWidget);
+    expect(find.text(split), findsNothing);
+    for (final mode in SplitTunnelMode.values) {
+      for (final enabled in [true, false]) {
+        controller
+          ..split = SplitTunnelSettings(
+            enabled: enabled,
+            mode: mode,
+            excludedRanges: const [],
+            includedRanges: const [],
+            allowLocalNetwork: false,
+            excludedDomains: domains,
+            includedDomains: domains,
+          )
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+        expect(whole, enabled ? findsNothing : findsOneWidget);
+        expect(find.text(split), enabled ? findsOneWidget : findsNothing);
+      }
     }
   });
 }

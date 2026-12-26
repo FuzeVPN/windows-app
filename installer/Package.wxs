@@ -12,10 +12,12 @@
     <!-- The old files are still present at InstallFiles. Replace them even
          when their PE versions match or MSI considers them user-modified. -->
     <Property Id="REINSTALLMODE" Value="amus" Secure="yes" />
-    <!-- Burn supplies muso on the command line, overriding the MSI default.
-         Restore the DevTest policy for upgrades before file costing. -->
-    <CustomAction Id="SetDevTestUpgradeMode" Property="REINSTALLMODE" Value="amus" />
     <?endif?>
+    <!-- By default MSI keeps an installed file whose version is higher than
+         the packaged one: OpenSSL stayed at 3.6.5 when FuzeVPN moved back to
+         3.5 LTS. An upgrade replaces every file. Burn supplies muso on the
+         command line, so an action sets the mode before file costing. -->
+    <CustomAction Id="SetUpgradeFileMode" Property="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Launch Condition="VersionNT64" Message="[FUZEVPN_WINDOWS_X64]" />
     <Launch Condition="NOT RollbackDisabled" Message="[FUZEVPN_ROLLBACK]" />
@@ -52,6 +54,7 @@
     <Binary Id="InstallerActions" SourceFile="$(var.CustomActionDll)" />
     <CustomAction Id="InitializeDesktopShortcut" BinaryRef="InstallerActions" DllEntry="InitializeDesktopShortcut" Execute="immediate" Return="check" />
     <CustomAction Id="RestoreInstallFolder" Property="INSTALLFOLDER" Value="[PREVIOUS_INSTALLFOLDER]" />
+    <CustomAction Id="SelectInstallFolder" BinaryRef="InstallerActions" DllEntry="SelectInstallFolder" Execute="immediate" Return="check" />
     <CustomAction Id="InitializeLocalization" BinaryRef="InstallerActions" DllEntry="InitializeLocalization" Execute="immediate" Return="check" />
     <CustomAction Id="InitializeMaintenance" BinaryRef="InstallerActions" DllEntry="InitializeMaintenance" Execute="immediate" Return="check" />
     <CustomAction Id="RollbackMaintenance" BinaryRef="InstallerActions" DllEntry="RollbackMaintenance" Execute="rollback" Impersonate="no" Return="check" HideTarget="yes" />
@@ -76,17 +79,16 @@
     <!-- Report both driver upgrade and removal restarts after commit (3010).
          The deferred and commit actions cannot call MsiSetMode. -->
     <CustomAction Id="ReportDriverRestart" BinaryRef="InstallerActions" DllEntry="ReportDriverRestart" Execute="immediate" Return="ignore" />
-    <!-- Audit M3: once the new files are installed, an ovpn-dco adapter still
+    <!-- Once the new files are installed, an ovpn-dco adapter still
          bound to an older same-ABI package moves to the bundled one, without
          waiting for the (on-demand) service or an OpenVPN connection. Best
          effort: the service repeats it at its next start. -->
     <CustomAction Id="UpgradeDcoDriver" BinaryRef="InstallerActions" DllEntry="UpgradeDcoDriver" Execute="deferred" Impersonate="no" Return="ignore" HideTarget="yes" />
     <InstallExecuteSequence>
-      <?if $(var.AllowSameVersionUpgrades) = yes ?>
-      <Custom Action="SetDevTestUpgradeMode" Before="CostInitialize" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
-      <?endif?>
+      <Custom Action="SetUpgradeFileMode" Before="CostInitialize" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
       <Custom Action="InitializeLocalization" Before="LaunchConditions" />
       <Custom Action="RestoreInstallFolder" Before="CostFinalize" Condition="PREVIOUS_INSTALLFOLDER" />
+      <Custom Action="SelectInstallFolder" Before="CostFinalize" Condition="INSTALLFOLDER AND NOT (Installed OR WIX_UPGRADE_DETECTED OR PREVIOUS_INSTALLFOLDER)" />
       <Custom Action="InitializeDesktopShortcut" Before="CostFinalize" Condition="DESKTOP_SHORTCUT = -1" />
       <Custom Action="InitializeMaintenance" Before="InstallInitialize" Condition="NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="RollbackMaintenance" After="InstallInitialize" Condition="NOT UPGRADINGPRODUCTCODE" />
@@ -101,6 +103,7 @@
     <InstallUISequence>
       <Custom Action="InitializeLocalization" Before="LaunchConditions" />
       <Custom Action="RestoreInstallFolder" Before="CostFinalize" Condition="PREVIOUS_INSTALLFOLDER" />
+      <Custom Action="SelectInstallFolder" Before="CostFinalize" Condition="INSTALLFOLDER AND NOT (Installed OR WIX_UPGRADE_DETECTED OR PREVIOUS_INSTALLFOLDER)" />
       <Custom Action="InitializeDesktopShortcut" Before="CostFinalize" Condition="DESKTOP_SHORTCUT = -1" />
     </InstallUISequence>
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -148,7 +151,10 @@
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="DesktopFolder">
-      <Component Id="DesktopShortcut" Guid="{816C5662-8421-4DA8-8B3E-1B2D17C1E117}" Bitness="always64" Condition="DESKTOP_SHORTCUT=1">
+      <!-- Transitive: a repair evaluates the condition again, so it does not
+           bring back a shortcut the user deleted. -->
+      <Component Id="DesktopShortcut" Guid="{816C5662-8421-4DA8-8B3E-1B2D17C1E117}" Bitness="always64" Transitive="yes"
+                 Condition="DESKTOP_SHORTCUT=1 OR REMOVE=&quot;ALL&quot;">
         <Shortcut Id="DesktopFuzeVpn" Name="FuzeVPN" Target="[INSTALLFOLDER]fuzevpn_windows.exe" WorkingDirectory="INSTALLFOLDER" Icon="FuzeVpnIcon" />
         <RegistryValue Root="HKLM" Key="Software\FuzeVPN\Installer" Name="Desktop" Value="1" Type="integer" KeyPath="yes" />
       </Component>

@@ -24,6 +24,16 @@
     "0005-dco-win-add-diagnostic-hooks-to-the-ovpn-dco-win-tra.patch",
     "0006-vcpkg-pin-the-dependency-graph-and-FuzeVPN-overlay-p.patch",
     "0007-win-exempt-the-domain-resolver-from-the-loopback-dns-block.patch",
-    "0008-tun-win-leave-with-the-tunnel-and-ignore-pushed-proxies.patch"
+    "0008-tun-win-leave-with-the-tunnel-and-ignore-pushed-proxies.patch",
+    "0009-tun-win-choose-the-gateway-by-metric-on-a-connected-adapter.patch",
+    "0010-tun-win-create-no-NRPT-rule-from-the-local-network.patch",
+    "0011-tun-win-keep-the-network-configuration-of-Windows-under-block-local.patch",
+    "0012-tun-win-never-let-the-DNS-client-block-the-removal.patch",
+    "0013-win-own-the-route-of-a-stopped-command.patch",
+    "0014-tun-win-keep-the-tunnel-when-a-delayed-command-fails.patch",
+    "0015-tun-win-complete-a-failed-removal-before-reopening.patch",
+    "0016-tun-win-leave-the-dns-block-to-the-service.patch",
+    "0017-tun-win-require-a-dns-rule-for-every-name.patch",
+    "0018-tun-win-open-the-FuzeVPN-adapter-first.patch"
   ]
 }

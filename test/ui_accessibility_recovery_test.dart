@@ -162,6 +162,11 @@ void main() {
       await tester.pumpWidget(FuzeVpnApp(controller: app));
       await tester.pumpAndSettle();
       expect(app.amneziaWgAvailable, isFalse);
+      // AUDIT8516-239: the engine is missing, not a compatible location.
+      expect(
+        find.text('AmneziaWG est indisponible sur cet ordinateur.'),
+        findsOneWidget,
+      );
       final action = find.byKey(const ValueKey('location-select-country-FR'));
       expect(action, findsOneWidget);
       expect(
@@ -258,6 +263,8 @@ void main() {
         await tester.tap(retry);
         expect(app.sessionRetries, 1);
 
+        // Not the second press of a double one.
+        await tester.pump(const Duration(milliseconds: 600));
         final primary = find.byKey(const ValueKey('connection-primary-action'));
         await tester.ensureVisible(primary);
         await tester.pumpAndSettle();

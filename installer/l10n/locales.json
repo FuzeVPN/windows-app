@@ -3,7 +3,8 @@
     "code": "en",
     "culture": "en-US",
     "lcids": [
-      1033
+      1033,
+      9
     ]
   },
   {
@@ -11,7 +12,8 @@
     "culture": "es-ES",
     "lcids": [
       3082,
-      1034
+      1034,
+      10
     ]
   },
   {
@@ -26,21 +28,24 @@
     "code": "de",
     "culture": "de-DE",
     "lcids": [
-      1031
+      1031,
+      7
     ]
   },
   {
     "code": "fr",
     "culture": "fr-FR",
     "lcids": [
-      1036
+      1036,
+      12
     ]
   },
   {
     "code": "ar",
     "culture": "ar-SA",
     "lcids": [
-      1025
+      1025,
+      1
     ],
     "rtl": true
   },
@@ -69,14 +74,16 @@
     "code": "ru",
     "culture": "ru-RU",
     "lcids": [
-      1049
+      1049,
+      25
     ]
   },
   {
     "code": "it",
     "culture": "it-IT",
     "lcids": [
-      1040
+      1040,
+      16
     ]
   },
   {
@@ -97,7 +104,8 @@
     "code": "nl",
     "culture": "nl-NL",
     "lcids": [
-      1043
+      1043,
+      19
     ]
   },
   {
@@ -151,7 +159,8 @@
     "code": "fa",
     "culture": "fa-IR",
     "lcids": [
-      1065
+      1065,
+      41
     ],
     "rtl": true
   },
@@ -159,7 +168,8 @@
     "code": "ur",
     "culture": "ur-PK",
     "lcids": [
-      1056
+      1056,
+      32
     ],
     "rtl": true
   },
@@ -174,14 +184,16 @@
     "code": "ms",
     "culture": "ms-MY",
     "lcids": [
-      1086
+      1086,
+      62
     ]
   },
   {
     "code": "ro",
     "culture": "ro-RO",
     "lcids": [
-      1048
+      1048,
+      24
     ]
   },
   {
@@ -195,7 +207,8 @@
     "code": "sv",
     "culture": "sv-SE",
     "lcids": [
-      1053
+      1053,
+      29
     ]
   },
   {

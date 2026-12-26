@@ -24,7 +24,7 @@ $module = Join-Path $root 'windows/amneziawg'
 
 if ($Initialize) {
   $goZip = Get-FuzePinnedDownload -Pin $pins.go -Offline:$Offline -DownloadSeeds $DownloadSeeds
-  if (-not (Test-Path -LiteralPath $go -PathType Leaf)) {
+  Initialize-FuzeExtractedTool -Hash $pins.go.hash -Destination $goRoot -Extract {
     Expand-FuzeZip -Archive $goZip -Destination $goRoot -Prefix 'go/'
   }
   $wintunZip = Get-FuzePinnedDownload -Pin $pins.wintun -Offline:$Offline -DownloadSeeds $DownloadSeeds
@@ -81,6 +81,9 @@ try {
   Assert-FuzeHash -Path (Join-Path $source 'app/proxyman/inbound/worker.go') -Hash '111c19dfda5e299a091f0c66380a5d84a250c2cee1849a5636ae1795f016ca44'
   Assert-FuzeHash -Path (Join-Path $source 'transport/internet/reality/reality.go') -Hash '5e71e68a5bc8ec366f9b9da48499aab04f23dd5a982f0300fcbb3129bf68e3f8'
   Assert-FuzeHash -Path (Join-Path $source 'common/platform/platform.go') -Hash '6132f452cb905065675e7c5bcb5de1a99cf39f3ac03f34bfe36d7c6a586828c5'
+  Assert-FuzeHash -Path (Join-Path $source 'transport/internet/udp/hub_other.go') -Hash '9ef593a07a06386af688eeb721ec63003131a8c99d41fcd8ec53dcd427234eb2'
+  Assert-FuzeHash -Path (Join-Path $source 'transport/internet/splithttp/client.go') -Hash '0afd6b50a3863bd9d098399b4287aad87de4d369ed8ce79404c20dee209017b1'
+  Assert-FuzeHash -Path (Join-Path $source 'transport/internet/splithttp/connection.go') -Hash 'fcd5838d6409e533148aff54393e0467b6a5ba884606f77dbb51e3bc1bbfd388'
   Copy-Item -Path '*.go','go.mod','go.sum' -Destination $stage
   Set-Location -LiteralPath $stage
   Invoke-FuzeChecked $go @('mod', 'edit', '-replace=github.com/xtls/xray-core=./xray')
@@ -136,7 +139,7 @@ try {
   Copy-Item -LiteralPath $wintunReadme -Destination (Join-Path $licenses 'Wintun-README.md') -Force
   Invoke-FuzeChecked $go @('build', '-trimpath', '-buildvcs=false', '-mod=readonly', "-ldflags=-H=windowsgui $stamp", '-o', (Join-Path $bundle 'fuzevpn-amneziawg.exe'), '.')
 } finally {
-  foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+  Restore-FuzeEnvironment $saved
   Pop-Location
   if ($stage -and (Test-Path -LiteralPath $stage) -and
       [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($stage)) -eq $toolchain -and

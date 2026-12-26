@@ -496,6 +496,7 @@ void main() {
       findsOneWidget,
     );
 
+    await tester.pump(const Duration(seconds: 1));
     await tester.tap(_quit);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
@@ -582,6 +583,7 @@ void main() {
     await _advance(tester);
     expect(quitCalls, 0);
 
+    await tester.pump(const Duration(seconds: 1));
     await tester.tap(_quit);
     await _advance(tester);
 
@@ -592,6 +594,82 @@ void main() {
     controller.stopSucceeds();
     await tester.pumpAndSettle();
     expect(quitCalls, 1);
+    await _close(tester, controller);
+  });
+
+  testWidgets('AUDIT8516-206 the stop, its failure and what stays blocked '
+      'are read aloud', (tester) async {
+    const warning =
+        'If you quit now, the kill switch may keep blocking the Internet after FuzeVPN closes. Restart FuzeVPN and choose Disconnect to remove it.';
+    List<String> spoken() => [
+      for (final announcement in tester.takeAnnouncements())
+        announcement.message,
+    ];
+    final controller = _Controller(portable: true)..block();
+    await _open(tester, controller);
+    expect(spoken(), isEmpty);
+
+    await tester.tap(_quit);
+    await _advance(tester);
+    // Windows keeps only the last announcement: both texts share one.
+    expect(spoken(), ['$_stoppingText\n$warning']);
+
+    controller.stopFails();
+    await tester.pumpAndSettle();
+    expect(spoken(), ['$_stillBlockedText\n$warning']);
+    await _close(tester, controller);
+  });
+
+  testWidgets('AUDIT8516-211 portable: a double click on Quit never closes '
+      'before the stop, even when it fails at once', (tester) async {
+    final controller = _Controller(portable: true)..block();
+    await _open(tester, controller);
+    await tester.tap(_quit);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(_quit);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(quitCalls, 0);
+    controller.stopFails();
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(_quit);
+    await _advance(tester);
+
+    // The warning is on screen and nothing has closed.
+    expect(quitCalls, 0);
+    expect(controller.stopRequests, 1);
+    expect(
+      find.byKey(const ValueKey('exit-protection-persists')),
+      findsOneWidget,
+    );
+    await _close(tester, controller);
+  });
+
+  testWidgets('AUDIT8516-211 portable: Enter pressed twice or held on Quit '
+      'only starts the stop', (tester) async {
+    final controller = _Controller(portable: true)..block();
+    await _open(tester, controller);
+    Focus.of(tester.element(find.text('Quit FuzeVPN'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(controller.stopRequests, 1);
+
+    // Held down, Windows repeats the key for as long as it stays pressed.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 33));
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(quitCalls, 0);
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    // A new press, once the warning could be read, is a decision.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _advance(tester);
+    expect(quitCalls, 1);
+    expect(controller.stopRequests, 1);
     await _close(tester, controller);
   });
 

@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Faili zinatumika" />
   <String Id="HelpCloseButton" Value="Funga" />
   <String Id="HelpHeader" Value="Msaada" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: sakinisha, rekebisha, ondoa. /quiet: hali ya kimya. /norestart: usianzishe upya. DesktopShortcut=1: njia ya mkato kwenye eneo-kazi. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: folda ya awali. Masasisho huhifadhi folda iliyosakinishwa." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: sakinisha, rekebisha, ondoa. /quiet: hali ya kimya. /norestart: usianzishe upya. DesktopShortcut=1: njia ya mkato kwenye eneo-kazi. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: folda ya awali, ambayo msimamizi pekee anaweza kuibadilisha. Masasisho huhifadhi folda iliyosakinishwa." />
   <String Id="InstallAcceptCheckbox" Value="Ninak&amp;ubali masharti ya leseni" />
   <String Id="InstallCancelButton" Value="Ghairi" />
   <String Id="InstallHeader" Value="Karibu" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Toleo [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Ghairi" />
   <String Id="ModifyHeader" Value="Matengenezo" />
+  <String Id="ModifyKeepsDataText" Value="Kuondoa FuzeVPN huacha kipindi chako, mipangilio yako na kumbukumbu zako kwenye akaunti yako ya Windows. Ili kuondoa pia kompyuta hii kwenye akaunti yako ya FuzeVPN, fungua programu kwanza na uchague “Ondoka na usahau kifaa hiki”." />
   <String Id="ModifyRepairButton" Value="Rekebisha" />
   <String Id="ModifyUninstallButton" Value="Ondoa" />
   <String Id="OptionsBrowseButton" Value="Vinjari" />

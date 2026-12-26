@@ -64,11 +64,11 @@ void main() {
 
   test('selective protection descriptions preserve their limits in every language', () {
     // While connected, all UDP and TCP and all DNS outside the tunnel are
-    // blocked whatever these settings; the DNS one still drives OpenVPN.
+    // blocked whatever these settings.
     const webRtc =
         'Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.';
     const dns =
-        'Connecté, le DNS hors du tunnel est toujours bloqué. Ce réglage demande aussi aux serveurs OpenVPN de bloquer le DNS hors du tunnel.';
+        'Connecté, le DNS hors du tunnel est toujours bloqué, que ce réglage soit activé ou non.';
     for (final language in AppLanguage.values.where(
       (language) => language != AppLanguage.system,
     )) {
@@ -78,9 +78,7 @@ void main() {
       for (final token in ['UDP', 'TCP', 'WebRTC']) {
         expect(translatedWeb, contains(token), reason: language.name);
       }
-      for (final token in ['DNS', 'OpenVPN']) {
-        expect(translatedDns, contains(token), reason: language.name);
-      }
+      expect(translatedDns, contains('DNS'), reason: language.name);
       if (language != AppLanguage.french) {
         expect(translatedWeb, isNot(webRtc), reason: language.name);
         expect(translatedDns, isNot(dns), reason: language.name);
@@ -93,7 +91,7 @@ void main() {
     );
     expect(
       english.text(dns),
-      'While connected, DNS outside the tunnel is always blocked. This setting also asks OpenVPN servers to block DNS outside the tunnel.',
+      'While connected, DNS outside the tunnel is always blocked, whether this setting is on or off.',
     );
   });
   for (final scenario in [

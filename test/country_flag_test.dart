@@ -247,6 +247,8 @@ void main() {
       _expectFlagBox(tester, 'QA', const Size(36, 24), cacheWidth: 96);
       await tester.tap(find.byKey(const ValueKey('location-open-country-RU')));
       await tester.pumpAndSettle();
+      // Not the second press of a double one.
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(
         find.byKey(const ValueKey('location-open-city-RU-moscow')),
       );

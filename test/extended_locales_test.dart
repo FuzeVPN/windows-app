@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_theme.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
@@ -43,7 +44,7 @@ void main() {
         const Locale.fromSubtags(languageCode: 'sr', scriptCode: 'Latn'),
         const Locale('pa', 'PK'),
       ]) {
-        expect(AppStrings.resolveLocale(locale), const Locale('fr'));
+        expect(AppStrings.resolveLocale(locale), const Locale('en'));
       }
       for (final language in AppLanguage.values.where(
         (l) => l.locale != null,
@@ -115,7 +116,6 @@ void main() {
             builder: (context) {
               built = true;
               final material = MaterialLocalizations.of(context);
-              expect(AppStrings.hasCompleteCatalog(language), isTrue);
               final cupertino = CupertinoLocalizations.of(context);
               expect(Localizations.localeOf(context), language.locale);
               expect(
@@ -130,26 +130,12 @@ void main() {
               expect(cupertino.cancelButtonLabel, isNotEmpty);
               final editing =
                   frameworkEditingLabels[language.locale!.languageCode];
-              if (editing != null &&
-                  const {
-                    'ha',
-                    'mg',
-                    'so',
-                    'yo',
-                    'ig',
-                    'rw',
-                  }.contains(language.storageValue)) {
+              if (editing != null) {
                 expect(material.copyButtonLabel, editing[1]);
                 expect(cupertino.copyButtonLabel, editing[1]);
                 expect(
                   material.cancelButtonLabel,
                   AppStrings.forLanguage(language).text('Annuler'),
-                );
-              }
-              if (language == AppLanguage.pashto) {
-                expect(
-                  cupertino.copyButtonLabel,
-                  frameworkEditingLabels['ps']![1],
                 );
               }
               return const Scaffold(body: TextField());
@@ -161,5 +147,71 @@ void main() {
       expect(built, isTrue, reason: language.storageValue);
       expect(tester.takeException(), isNull, reason: language.storageValue);
     }
+  });
+
+  testWidgets('AUDIT8516-367 no Flutter control stays in English', (
+    tester,
+  ) async {
+    // The controls this application can show or announce on Windows.
+    Map<String, String> controls(MaterialLocalizations labels) => {
+      'openAppDrawerTooltip': labels.openAppDrawerTooltip,
+      'drawerLabel': labels.drawerLabel,
+      'popupMenuLabel': labels.popupMenuLabel,
+      'dialogLabel': labels.dialogLabel,
+      'alertDialogLabel': labels.alertDialogLabel,
+      'expansionTileCollapsedTapHint': labels.expansionTileCollapsedTapHint,
+      'expansionTileExpandedTapHint': labels.expansionTileExpandedTapHint,
+      'expandedHint': labels.expandedHint,
+      'collapsedHint': labels.collapsedHint,
+      'cutButtonLabel': labels.cutButtonLabel,
+      'copyButtonLabel': labels.copyButtonLabel,
+      'pasteButtonLabel': labels.pasteButtonLabel,
+      'selectAllButtonLabel': labels.selectAllButtonLabel,
+      'closeButtonTooltip': labels.closeButtonTooltip,
+      'modalBarrierDismissLabel': labels.modalBarrierDismissLabel,
+    };
+    // Words these languages share with English.
+    const shared = {
+      'pl': {'alertDialogLabel'},
+      'id': {'dialogLabel'},
+      'ms': {'dialogLabel'},
+      'fil': {'dialogLabel'},
+    };
+    final english = controls(const DefaultMaterialLocalizations());
+    final faults = <String>[];
+    for (final language in AppLanguage.values.where(
+      (l) => l != AppLanguage.system && l != AppLanguage.english,
+    )) {
+      final code = language.storageValue;
+      final labels = controls(
+        await appFrameworkLocalizationsDelegates
+            .whereType<LocalizationsDelegate<MaterialLocalizations>>()
+            .single
+            .load(language.locale!),
+      );
+      for (final MapEntry(key: name, value: label) in labels.entries) {
+        if (label.trim().isEmpty ||
+            label == english[name] &&
+                !(shared[code]?.contains(name) ?? false)) {
+          faults.add('$code: $name: "$label"');
+        }
+      }
+    }
+    expect(faults, isEmpty, reason: faults.join('\n'));
+  });
+
+  testWidgets('Pashto keeps its own dates and text geometry', (tester) async {
+    final date = DateTime(2026, 10, 28);
+    final standard = await GlobalMaterialLocalizations.delegate.load(
+      const Locale('ps'),
+    );
+    final labels = await appFrameworkLocalizationsDelegates
+        .whereType<LocalizationsDelegate<MaterialLocalizations>>()
+        .single
+        .load(const Locale('ps'));
+    expect(labels.formatFullDate(date), standard.formatFullDate(date));
+    expect(labels.formatMonthYear(date), standard.formatMonthYear(date));
+    expect(labels.formatDecimal(12345), standard.formatDecimal(12345));
+    expect(labels.scriptCategory, standard.scriptCategory);
   });
 }

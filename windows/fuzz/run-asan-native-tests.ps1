@@ -97,8 +97,6 @@ try {
   Invoke-FuzeChecked $tools.CTest $ctestArguments
   Write-Output "AddressSanitizer native tests passed: $buildRoot"
 } finally {
-  foreach ($name in $saved.Keys) {
-    [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
-  }
+  Restore-FuzeEnvironment $saved
   Pop-Location
 }

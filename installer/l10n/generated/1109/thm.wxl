@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="အသုံးပြုနေသော ဖိုင်များ" />
   <String Id="HelpCloseButton" Value="ပိတ်ရန်" />
   <String Id="HelpHeader" Value="အကူအညီ" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ထည့်သွင်းရန်၊ ပြုပြင်ရန်၊ ဖြုတ်ရန်။ /quiet: အသံတိတ်မုဒ်။ /norestart: ပြန်မစရန်။ DesktopShortcut=1: ဒက်စ်တော့ ဖြတ်လမ်း။ InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: မူလဖိုင်တွဲ။ အပ်ဒိတ်လုပ်သည့်အခါ ထည့်သွင်းထားသော ဖိုင်တွဲကို ဆက်လက်အသုံးပြုမည်။" />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ထည့်သွင်းရန်၊ ပြုပြင်ရန်၊ ဖြုတ်ရန်။ /quiet: အသံတိတ်မုဒ်။ /norestart: ပြန်မစရန်။ DesktopShortcut=1: ဒက်စ်တော့ ဖြတ်လမ်း။ InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: မူလဖိုင်တွဲ၊ ၎င်းကို စီမံခန့်ခွဲသူသာ ပြင်ဆင်နိုင်သည်။ အပ်ဒိတ်လုပ်သည့်အခါ ထည့်သွင်းထားသော ဖိုင်တွဲကို ဆက်လက်အသုံးပြုမည်။" />
   <String Id="InstallAcceptCheckbox" Value="လိုင်စင်စည်းကမ်းချက်များကို &amp;သဘောတူပါသည်" />
   <String Id="InstallCancelButton" Value="ပယ်ဖျက်ရန်" />
   <String Id="InstallHeader" Value="ကြိုဆိုပါသည်" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="ဗားရှင်း [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="ပယ်ဖျက်ရန်" />
   <String Id="ModifyHeader" Value="ထိန်းသိမ်းပြုပြင်ခြင်း" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN ကို ဖြုတ်သော်လည်း သင့် session၊ ဆက်တင်များနှင့် မှတ်တမ်းများသည် သင့် Windows အကောင့်တွင် ကျန်ရှိမည်။ ဤ PC ကို သင့် FuzeVPN အကောင့်မှပါ ဖယ်ရှားရန် အက်ပ်ကို ဦးစွာဖွင့်ပြီး “ထွက်ပြီး ဤစက်ကို မေ့ရန်” ကို ရွေးပါ။" />
   <String Id="ModifyRepairButton" Value="ပြုပြင်ရန်" />
   <String Id="ModifyUninstallButton" Value="ဖြုတ်ရန်" />
   <String Id="OptionsBrowseButton" Value="ရှာဖွေရန်" />

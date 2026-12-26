@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
+import 'dart:ffi' show DynamicLibrary, DynamicLibraryExtension, Int32, Uint32;
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 
 import 'split_tunnel.dart';
 
-enum WindowsConnectivityEvent { networkAvailable, systemResumed }
+/// [systemResumed] is sent at every wake-up of the PC. [userResumed] follows
+/// it once a person is back, sometimes hours later.
+/// [standbyEnded] replaces both on a PC with modern standby, which begins each
+/// time the screen turns off. Unlike a sleep, it often leaves the tunnel up.
+enum WindowsConnectivityEvent {
+  networkAvailable,
+  systemResumed,
+  userResumed,
+  standbyEnded,
+}
 
 /// Outcome of [RuntimeReleaseBridge.releaseRuntimeAsAdministrator].
 enum RuntimeReleaseStatus {
@@ -163,6 +173,23 @@ class WindowBridge {
         false;
   }
 
+  /// Whether the launch asked for above was turned off in Windows itself
+  /// (Settings, Task Manager). Windows keeps that choice apart and ignores
+  /// ours: only the person can lift it, there.
+  Future<bool> isLaunchAtStartupBlocked() async {
+    if (!Platform.isWindows) return false;
+    return await _channel.invokeMethod<bool>('isLaunchAtStartupBlocked') ??
+        false;
+  }
+
+  /// Whether signing in to Windows starts another copy of FuzeVPN, portable
+  /// or installed, instead of this one.
+  Future<bool> isOtherCopyLaunchedAtStartup() async {
+    if (!Platform.isWindows) return false;
+    return await _channel.invokeMethod<bool>('isOtherCopyLaunchedAtStartup') ??
+        false;
+  }
+
   Future<void> setTrayAvailable(bool available) async {
     if (!Platform.isWindows) return;
     try {
@@ -171,6 +198,17 @@ class WindowBridge {
       });
     } catch (_) {
       if (!available) await show();
+    }
+  }
+
+  /// The title bar follows the theme chosen here ([theme]: light, dark or
+  /// system), which can differ from the one of Windows.
+  Future<void> setTheme(String theme) async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('setTheme', {'theme': theme});
+    } catch (_) {
+      // Appearance only: the title bar keeps the theme of Windows.
     }
   }
 
@@ -223,6 +261,10 @@ class WindowBridge {
         await _connectivityHandler?.call(
           WindowsConnectivityEvent.systemResumed,
         );
+      case 'userResumed':
+        await _connectivityHandler?.call(WindowsConnectivityEvent.userResumed);
+      case 'standbyEnded':
+        await _connectivityHandler?.call(WindowsConnectivityEvent.standbyEnded);
       case 'closeRequested':
         final handler = _closeRequestHandler;
         if (handler == null) return;
@@ -264,6 +306,26 @@ class WindowBridge {
       // Without a block reason the cleanup still runs, best effort.
     }
   }
+
+  /// Whether Windows is ending this session. It no longer is once a shutdown
+  /// was cancelled, even after [setSessionEndingHandler]'s handler ran.
+  bool get isSessionEnding =>
+      Platform.isWindows && _systemMetric(_smShuttingDown) != 0;
+
+  // Windows SDK, winuser.h.
+  static const _smShuttingDown = 0x2000;
+  static final _systemMetric = DynamicLibrary.open('user32.dll')
+      .lookupFunction<Int32 Function(Int32), int Function(int)>(
+        'GetSystemMetrics',
+      );
+
+  /// The longest time between the two clicks of a double click, as set in
+  /// Windows: 200 to 900 ms in its settings, 500 ms unless changed there.
+  Duration get doubleClickTime =>
+      Duration(milliseconds: Platform.isWindows ? _doubleClickTime() : 500);
+
+  static final _doubleClickTime = DynamicLibrary.open('user32.dll')
+      .lookupFunction<Uint32 Function(), int Function()>('GetDoubleClickTime');
 
   Future<void> endSessionEndCleanup() async {
     if (!Platform.isWindows) return;

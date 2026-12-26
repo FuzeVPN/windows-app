@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: leave the DNS block to the service
+
+Core blocks DNS outside the tunnel in a sublayer of its own as soon as the
+tunnel has DNS servers, whatever the block-outside-dns option says. The
+service already blocks it, and lets the applications excluded from the VPN
+through; Core's block stopped them. Let the service keep Core from adding its
+block. Without the new flag nothing changes.
+
+diff --git a/openvpn/tun/win/client/tunsetup.hpp b/openvpn/tun/win/client/tunsetup.hpp
+index 6e18b7a..d4b9126 100644
+--- a/openvpn/tun/win/client/tunsetup.hpp
++++ b/openvpn/tun/win/client/tunsetup.hpp
+@@ -962,6 +962,8 @@ class Setup : public SetupBase
+         // Block traffic on all interfaces but VPN and loopback
+         const bool use_wfp = IsWindows8OrGreater();
+         const bool block_local_traffic = (pull.reroute_gw.flags & RedirectGatewayFlags::RG_BLOCK_LOCAL) != 0;
++        const bool block_dns = use_wfp && !block_local_traffic
++                               && !(Win::command_control && Win::command_control->service_blocks_dns);
+         if (use_wfp && block_local_traffic && !openvpn_app_path.empty())
+         {
+             WFP::Block block_type = (allow_local_dns_resolvers ? WFP::Block::AllButLocalDns : WFP::Block::All);
+@@ -1053,7 +1055,7 @@ class Setup : public SetupBase
+ 
+                 // Use WFP for DNS leak protection unless local traffic is blocked already.
+                 // Block DNS on all interfaces except the TAP adapter.
+-                if (use_wfp && pull.block_outside_dns && !block_local_traffic && !openvpn_app_path.empty())
++                if (block_dns && pull.block_outside_dns && !openvpn_app_path.empty())
+                 {
+                     WFP::Block block_type = (allow_local_dns_resolvers ? WFP::Block::DnsButAllowLocal : WFP::Block::Dns);
+                     create.add(new WFP::ActionBlock(openvpn_app_path, tap.index, block_type, wfp));
+@@ -1147,7 +1149,7 @@ class Setup : public SetupBase
+ 
+                 // Use WFP for DNS leak protection unless local traffic is blocked already.
+                 // Block DNS on all interfaces except the TAP adapter.
+-                if (use_wfp && !split_dns && !block_local_traffic
++                if (block_dns && !split_dns
+                     && !openvpn_app_path.empty() && (dns.ipv4() || dns.ipv6()))
+                 {
+                     WFP::Block block_type = (allow_local_dns_resolvers ? WFP::Block::DnsButAllowLocal : WFP::Block::Dns);
+diff --git a/openvpn/win/command_context.hpp b/openvpn/win/command_context.hpp
+index b064fdd..dc633d3 100644
+--- a/openvpn/win/command_context.hpp
++++ b/openvpn/win/command_context.hpp
+@@ -71,6 +71,9 @@ struct CommandControl {
+     // Host-order address of the active policy's local split DNS resolver.
+     // Zero retains the unmodified OpenVPN loopback DNS block.
+     std::uint32_t split_dns_loopback_ipv4 = 0;
++    // The service alone blocks DNS outside the tunnel. Its sublayer lets the
++    // excluded applications through; a block in Core's own would stop them.
++    bool service_blocks_dns = false;
+     std::atomic<bool> cancelled{false};
+     std::atomic<bool> command_failed{false};
+     std::atomic<DiagnosticAction> first_failed_action{DiagnosticAction::none};

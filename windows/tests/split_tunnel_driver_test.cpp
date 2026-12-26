@@ -1,20 +1,30 @@
 // SPDX-License-Identifier: MPL-2.0
-// Excluded applications without a driver: path validation, the driver's
-// binary protocol, conflict detection and the controller's sequencing
+// Excluded applications without a driver: path validation and resolution, the
+// driver's binary protocol, conflict detection and the controller's sequencing
 // against a scripted driver. Loads nothing and changes nothing on the host.
-#include "split_tunnel_apps.h"
-#include "split_tunnel_driver.h"
-#include "split_tunnel_driver_package.h"
-#include "split_tunnel_policy.h"
+#include "../runner/split_tunnel_driver.cpp"
 
+#include <sddl.h>
+
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <future>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
+
+// The account of the request, as the service's client scope gives it.
+bool caller_known = true;
+HANDLE caller = nullptr;
+bool DuplicateProtectedStoreUser(void** token) {
+  *token = nullptr;
+  return caller_known && (!caller || DuplicateHandle(GetCurrentProcess(), caller, GetCurrentProcess(), token, 0,
+                                                     FALSE, DUPLICATE_SAME_ACCESS));
+}
 
 namespace {
 void Check(bool condition, const std::string& message) {
@@ -74,9 +84,9 @@ void ApplicationPaths() {
   many.pop_back();
   Check(fuzevpn::DecodeSplitTunnelApps(many, &apps) && apps.size() == fuzevpn::kMaxSplitTunnelApps,
         "the limit itself is accepted");
-  Check(fuzevpn::SameSplitTunnelApps({L"C:\\A\\a.exe"}, {L"c:\\a\\A.EXE"}) &&
-            !fuzevpn::SameSplitTunnelApps({L"C:\\A\\a.exe"}, {L"C:\\A\\b.exe"}),
-        "lists compare without regard to letter case");
+  Check(fuzevpn::SameSplitTunnelAppPath(L"C:\\A\\a.exe", L"c:\\a\\A.EXE") &&
+            !fuzevpn::SameSplitTunnelAppPath(L"C:\\A\\a.exe", L"C:\\A\\b.exe"),
+        "paths compare without regard to letter case");
 }
 
 void Policy() {
@@ -243,6 +253,116 @@ void Package() {
         "stable availability codes");
 }
 
+// AUDIT8516-267: an application on a stalled volume costs its own exclusion,
+// not the others', and a single connection waits for it.
+void StalledApplicationPath() {
+  using std::chrono::milliseconds;
+  std::promise<void> wake;
+  const auto awake = wake.get_future().share();
+  std::atomic<int> attempts{0};
+  const AppResolver resolve = [&attempts, awake](const std::wstring& app) -> std::optional<std::wstring> {
+    if (app.front() == L's') {
+      ++attempts;
+      awake.wait();
+    }
+    if (app == L"absent") return std::nullopt;
+    return L"\\Device\\" + app;
+  };
+  const std::vector<std::wstring> apps{L"stalled", L"first", L"absent", L"last"};
+  std::vector<std::optional<std::wstring>> expected{std::nullopt, L"\\Device\\first", std::nullopt, L"\\Device\\last"};
+  Check(ResolveEach(apps, milliseconds(1000), resolve) == expected,
+        "AUDIT8516-267: the applications already resolved stay excluded");
+  const auto start = GetTickCount64();
+  Check(ResolveEach(apps, milliseconds(8000), resolve) == expected && GetTickCount64() - start < 4000 && attempts == 1,
+        "AUDIT8516-267: a path still blocked is neither tried nor waited for again");
+  // Blocked threads never pile up, whatever the paths asked for.
+  for (std::size_t round = 0; round < 6; ++round) {
+    std::vector<std::wstring> others;
+    for (std::size_t index = 0; index < fuzevpn::kMaxSplitTunnelApps; ++index)
+      others.push_back(L"s" + std::to_wstring(round) + L"-" + std::to_wstring(index));
+    ResolveEach(others, milliseconds(20), resolve);
+  }
+  Check(attempts <= static_cast<int>(kMaxStalledApps + fuzevpn::kMaxSplitTunnelApps),
+        "AUDIT8516-267: the number of blocked threads is bounded");
+  wake.set_value();
+  expected[0] = L"\\Device\\stalled";
+  bool recovered = false;
+  for (int tick = 0; tick < 100 && !recovered; ++tick) {
+    recovered = ResolveEach(apps, milliseconds(2000), resolve) == expected;
+    if (!recovered) Sleep(20);
+  }
+  Check(recovered, "AUDIT8516-267: once the volume answers, its application is excluded again");
+  Check(ResolveEach({}, milliseconds(8000), resolve).empty(), "AUDIT8516-267: no application, no wait");
+}
+
+// AUDIT151-3: a link in the list may lead to a share. The service opens the
+// paths as the account that listed them, never as the computer.
+void ApplicationPathsOpenedAsTheCaller() {
+  HANDLE process = nullptr;
+  std::vector<BYTE> storage(1024);
+  DWORD size = static_cast<DWORD>(storage.size());
+  LPWSTR sid = nullptr;
+  Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, &process) &&
+            GetTokenInformation(process, TokenUser, storage.data(), size, &size) &&
+            ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(storage.data())->User.Sid, &sid),
+        "AUDIT151-3: this account");
+  // The same account without its own identifier: a file that only this
+  // identifier may see tells which identity opens it.
+  SID_AND_ATTRIBUTES self{reinterpret_cast<TOKEN_USER*>(storage.data())->User.Sid, 0};
+  HANDLE restricted = nullptr, own = nullptr, other = nullptr;
+  Check(CreateRestrictedToken(process, 0, 1, &self, 0, nullptr, 0, nullptr, &restricted) &&
+            DuplicateTokenEx(process, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                             TokenImpersonation, &own) &&
+            DuplicateTokenEx(restricted, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                             TokenImpersonation, &other),
+        "AUDIT151-3: two identities");
+  wchar_t temporary[MAX_PATH]{};
+  GetTempPathW(MAX_PATH, temporary);
+  const std::wstring directory = std::wstring(temporary) + L"fuzevpn-apps-" + std::to_wstring(GetCurrentProcessId());
+  const std::wstring app = directory + L"\\app.exe";
+  SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, FALSE};
+  const std::wstring private_access = L"D:P(A;OICI;FA;;;" + std::wstring(sid) + L")";
+  Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(private_access.c_str(), SDDL_REVISION_1,
+                                                             &attributes.lpSecurityDescriptor, nullptr) &&
+            CreateDirectoryW(directory.c_str(), &attributes),
+        "AUDIT151-3: a private directory");
+  CloseHandle(CreateFileW(app.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+
+  std::size_t alone = 0, asked = 0, refused = 1, unknown = 1;
+  const auto devices = fuzevpn::ResolveSplitTunnelAppDevices({app}, &alone);
+  caller = own;
+  const auto same = fuzevpn::ResolveSplitTunnelAppDevices({app}, &asked);
+  caller = other;
+  const auto hidden = fuzevpn::ResolveSplitTunnelAppDevices({app}, &refused);
+  caller = nullptr;
+  caller_known = false;
+  const auto nobody = fuzevpn::ResolveSplitTunnelAppDevices({app}, &unknown);
+  caller_known = true;
+  DeleteFileW(app.c_str());
+  RemoveDirectoryW(directory.c_str());
+  LocalFree(attributes.lpSecurityDescriptor);
+  LocalFree(sid);
+  for (const HANDLE handle : {process, restricted, own, other}) CloseHandle(handle);
+
+  Check(alone == 1 && devices.size() == 1 && devices.front().rfind(L"\\Device\\", 0) == 0,
+        "AUDIT151-3: a process that acts for itself resolves its file");
+  Check(asked == 1 && same == devices, "AUDIT151-3: the caller's own file is resolved");
+  Check(refused == 0 && hidden.empty(), "AUDIT151-3: the service never opens what the caller cannot");
+  Check(unknown == 0 && nobody.empty(), "AUDIT151-3: without a known caller, nothing is opened");
+  HANDLE left = nullptr;
+  Check(!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &left) && GetLastError() == ERROR_NO_TOKEN,
+        "AUDIT151-3: the request's own thread keeps its identity");
+
+  // As that account, its drive letters exist: one that leads to a share is
+  // told by its target, without waiting for the server.
+  for (const wchar_t* target : {L"\\Device\\LanmanRedirector\\;Z:000000000003e7aa\\server\\share",
+                                L"\\Device\\Mup\\;LanmanRedirector\\;Z:000000000003e7aa\\server\\share",
+                                L"\\Device\\RdpDr\\;Z:2\\tsclient\\C", L"\\??\\UNC\\server\\share"})
+    Check(IsNetworkDriveTarget(target), "AUDIT151-3: the drive letter of a share");
+  for (const wchar_t* target : {L"\\Device\\HarddiskVolume3", L"\\??\\D:\\Games", L"\\Device\\CdRom0"})
+    Check(!IsNetworkDriveTarget(target), "AUDIT151-3: a local drive letter");
+}
+
 // The driver, scripted: every request is logged, and requests can fail.
 struct Script {
   std::vector<std::string> log;
@@ -255,6 +375,8 @@ struct Script {
   GUID sublayer{};
   std::size_t configured = 0;
   std::array<std::uint8_t, 4> internet_ipv4{192, 168, 1, 20};
+  std::array<std::uint8_t, 4> tunnel_ipv4{10, 64, 0, 2};
+  std::array<std::uint8_t, 16> tunnel_ipv6{};
   std::function<void()> changed;
   bool watching = false;
   int watch_failures = 0;
@@ -339,8 +461,9 @@ class ScriptedIo final : public fuzevpn::SplitTunnelDriverIo {
     return true;
   }
   bool TunnelAddresses(std::uint64_t, driver::IpAddresses* addresses) override {
-    addresses->tunnel_ipv4 = {10, 64, 0, 2};
-    return true;
+    addresses->tunnel_ipv4 = script_->tunnel_ipv4;
+    addresses->tunnel_ipv6 = script_->tunnel_ipv6;
+    return !driver::IsZeroAddress(script_->tunnel_ipv4) || !driver::IsZeroAddress(script_->tunnel_ipv6);
   }
   bool InternetAddresses(std::uint64_t, driver::IpAddresses* addresses) override {
     addresses->internet_ipv4 = script_->internet_ipv4;
@@ -424,6 +547,39 @@ void ControllerSequencing() {
   Check(controller->Engage({}, 7, true) && !controller->held() &&
             (script.log == std::vector<std::string>{"reset", "close", "unload"}),
         "no application left releases the driver");
+}
+
+// AUDIT151-35: an adapter that is still there but lost its addresses (a
+// connection that drops, before the tunnel is declared lost) must not put the
+// excluded applications back under the kill switch.
+void TunnelWithoutAddress() {
+  Script script;
+  auto controller = Controller(&script);
+  const auto tunnel_ipv4 = script.tunnel_ipv4;
+  Check(controller->Engage(kPaths, 7, true) && controller->engaged(), "AUDIT151-35: an established tunnel");
+  script.tunnel_ipv4 = {};
+  Check(controller->Refresh() && controller->engaged() && script.state == driver::State::engaged &&
+            script.registered.tunnel_ipv4 == driver::kPreparedTunnelIpv4,
+        "AUDIT151-35: the exclusions hold while the adapter has no address");
+  script.tunnel_ipv4 = tunnel_ipv4;
+  Check(controller->Refresh() && controller->engaged() && script.registered.tunnel_ipv4 == tunnel_ipv4,
+        "AUDIT151-35: the tunnel's own address comes back");
+  // An address the policy does not pass on is none.
+  script.tunnel_ipv4 = {};
+  script.tunnel_ipv6[0] = 0xfd;
+  Check(controller->Engage(kPaths, 7, false) && controller->engaged() &&
+            script.registered.tunnel_ipv4 == driver::kPreparedTunnelIpv4 &&
+            driver::IsZeroAddress(script.registered.tunnel_ipv6),
+        "AUDIT151-35: IPv4 only, an IPv6 address does not stand for the tunnel");
+  Check(controller->Engage(kPaths, 7, true) && driver::IsZeroAddress(script.registered.tunnel_ipv4) &&
+            script.registered.tunnel_ipv6 == script.tunnel_ipv6,
+        "AUDIT151-35: a tunnel that has an address needs no other");
+  // Nothing to stand in for without a way out.
+  script.tunnel_ipv6 = {};
+  script.internet_ipv4 = {};
+  Check(controller->Refresh() && !controller->engaged() && script.state == driver::State::ready,
+        "AUDIT151-35: offline, the driver waits");
+  Check(controller->Release(), "AUDIT151-35: release");
 }
 
 void ControllerFailures() {
@@ -516,7 +672,10 @@ int main() {
   Policy();
   ProtocolLayout();
   Package();
+  StalledApplicationPath();
+  ApplicationPathsOpenedAsTheCaller();
   ControllerSequencing();
+  TunnelWithoutAddress();
   ControllerFailures();
   std::cout << "Split tunnel driver tests passed (no driver loaded)\n";
   return EXIT_SUCCESS;

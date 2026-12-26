@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: keep the tunnel when a delayed command fails
+
+Five seconds after the setup, a timer deletes the useless default route of the
+adapter and lowers its metric. A failure of either command, or a timeout on a
+busy computer, left the event loop as an exception and ended an established
+session. Log it instead: the tunnel works without both commands.
+
+diff --git a/openvpn/tun/win/client/tunsetup.hpp b/openvpn/tun/win/client/tunsetup.hpp
+index b03dc1b..089ee84 100644
+--- a/openvpn/tun/win/client/tunsetup.hpp
++++ b/openvpn/tun/win/client/tunsetup.hpp
+@@ -767,9 +767,19 @@ class Setup : public SetupBase
+                                               {
+                         if (!error)
+                         {
+-                            std::ostringstream os;
+-                            cmd_delroute->execute(os);
+-                            cmd_setmetric->execute(os);
++                            // The tunnel works without these, and a failure
++                            // that left the event loop would end the session.
++                            // The metric stays high while the route may exist.
++                            try
++                            {
++                                std::ostringstream os;
++                                cmd_delroute->execute(os);
++                                cmd_setmetric->execute(os);
++                            }
++                            catch (const std::exception &e)
++                            {
++                                OPENVPN_LOG("delayed adapter configuration skipped: " << e.what());
++                            }
+                         } });
+             }
+         }

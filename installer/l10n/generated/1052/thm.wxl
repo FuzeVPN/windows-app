@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Skedarë në përdorim" />
   <String Id="HelpCloseButton" Value="Mbyll" />
   <String Id="HelpHeader" Value="Ndihmë" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: instalo, riparo, çinstalo. /quiet: mënyra e heshtur. /norestart: mos rinis. DesktopShortcut=1: shkurtore në desktop. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: dosja fillestare. Përditësimet ruajnë dosjen e instalimit." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: instalo, riparo, çinstalo. /quiet: mënyra e heshtur. /norestart: mos rinis. DesktopShortcut=1: shkurtore në desktop. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: dosja fillestare, që mund ta ndryshojë vetëm një administrator. Përditësimet ruajnë dosjen e instalimit." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Pranoj kushtet e licencës" />
   <String Id="InstallCancelButton" Value="Anulo" />
   <String Id="InstallHeader" Value="Mirë se vini" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versioni [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Anulo" />
   <String Id="ModifyHeader" Value="Mirëmbajtja" />
+  <String Id="ModifyKeepsDataText" Value="Pas çinstalimit të FuzeVPN, sesioni, cilësimet dhe regjistrat tuaj mbeten në llogarinë tuaj të Windows. Për ta hequr edhe këtë PC nga llogaria juaj FuzeVPN, hapni më parë aplikacionin dhe zgjidhni “Dil dhe harroje këtë pajisje”." />
   <String Id="ModifyRepairButton" Value="Riparo" />
   <String Id="ModifyUninstallButton" Value="Çinstalo" />
   <String Id="OptionsBrowseButton" Value="Shfleto" />

@@ -52,11 +52,6 @@ void ParseOne(fuzevpn_fuzz::Input* input, const std::vector<uint8_t>& packet) {
       FUZEVPN_FUZZ_CHECK(addresses.empty(), "alias reported alongside final addresses");
     }
   }
-  if (public_only && host == fuzevpn::bootstrap::kHost && !ipv6 && !with_alias) {
-    std::vector<Address> fixed;
-    FUZEVPN_FUZZ_CHECK(fuzevpn::bootstrap::Parse(packet, id, false, &fixed) == parsed && fixed == addresses,
-                       "fixed API parser differs from the generic parser");
-  }
 }
 
 void Lookup(fuzevpn_fuzz::Input* input, std::vector<std::vector<uint8_t>> packets) {

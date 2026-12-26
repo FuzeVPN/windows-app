@@ -15,13 +15,20 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "network_protection_persistence.h"
+#include "protected_store.h"
 #include "split_tunnel_apps.h"
 #include "split_tunnel_driver_package.h"
 
@@ -398,6 +405,124 @@ bool FinalPaths(const std::wstring& path, std::wstring* device, std::wstring* do
   return ok;
 }
 
+// A drive letter mapped to a share, whatever its network provider: Windows
+// marks it with "\;" (\Device\Mup\;LanmanRedirector\;Z:...\server\share).
+bool IsNetworkDriveTarget(std::wstring_view target) {
+  return target.find(L"\\;") != std::wstring_view::npos || package::Fold(target).rfind(L"\\??\\unc\\", 0) == 0;
+}
+
+// Until the end of the scope, this thread opens files as `user`. Null: as the
+// process itself.
+class ScopedCaller {
+ public:
+  explicit ScopedCaller(HANDLE user) : active_(user && ImpersonateLoggedOnUser(user)), valid_(!user || active_) {}
+  ~ScopedCaller() {
+    if (active_) RevertToSelf();
+  }
+  ScopedCaller(const ScopedCaller&) = delete;
+  ScopedCaller& operator=(const ScopedCaller&) = delete;
+  bool valid() const { return valid_; }
+
+ private:
+  bool active_;
+  bool valid_;
+};
+
+// The device path of one application, opened as the account that listed it: a
+// link may lead to a share, where the service would sign in as the computer.
+// Nothing if it cannot be excluded.
+std::optional<std::wstring> AppDevice(const std::wstring& app, HANDLE user, const std::wstring& installation) {
+  std::wstring device, dos;
+  {
+    const ScopedCaller caller(user);
+    if (!caller.valid()) return std::nullopt;
+    // This account's own drive letters exist here. A share is refused below,
+    // but without waiting for its server when its letter already tells.
+    std::vector<wchar_t> target(32768);
+    if (QueryDosDeviceW(app.substr(0, 2).c_str(), target.data(), static_cast<DWORD>(target.size())) == 0 ||
+        IsNetworkDriveTarget(target.data())) return std::nullopt;
+    if (!FinalPaths(app, &device, &dos)) return std::nullopt;  // Absent, or a volume not mounted now.
+  }
+  // Network files have no stable local image identity.
+  if (package::Fold(device).rfind(L"\\device\\mup\\", 0) == 0) return std::nullopt;
+  // A link may lead to an executable that may never leave the tunnel.
+  if (fuzevpn::IsForbiddenSplitTunnelApp(dos) || !fuzevpn::IsCanonicalSplitTunnelAppPath(dos))
+    return std::nullopt;
+  if (!installation.empty() && package::Fold(dos).rfind(installation + L"\\", 0) == 0) return std::nullopt;
+  return device;
+}
+
+constexpr std::chrono::milliseconds kAppResolutionLimit{10000};
+// Threads left blocked on a stalled volume, over every connection.
+constexpr std::size_t kMaxStalledApps = 64;
+
+struct StalledApps {
+  std::mutex mutex;
+  std::multiset<std::wstring> paths;
+};
+StalledApps& TheStalledApps() {
+  // Never destroyed: a blocked thread may outlive everything else.
+  static auto* stalled = new StalledApps();
+  return *stalled;
+}
+
+using AppResolver = std::function<std::optional<std::wstring>(const std::wstring&)>;
+
+// Resolves each path on a thread of its own, so that one leading to a stalled
+// volume only costs its own application, and returns in order what is known
+// after `limit`. A path whose thread is still blocked by then is neither tried
+// nor waited for again until that thread ends.
+std::vector<std::optional<std::wstring>> ResolveEach(const std::vector<std::wstring>& apps,
+                                                     std::chrono::milliseconds limit,
+                                                     const AppResolver& resolve) {
+  struct State {
+    std::mutex mutex;
+    std::condition_variable done_signal;
+    std::vector<std::optional<std::wstring>> results;
+    std::set<std::size_t> pending;
+    bool expired = false;
+  };
+  auto& stalled = TheStalledApps();
+  auto state = std::make_shared<State>();
+  std::unique_lock<std::mutex> lock(state->mutex);
+  state->results.resize(apps.size());
+  for (std::size_t index = 0; index < apps.size(); ++index) {
+    {
+      std::lock_guard<std::mutex> stalled_lock(stalled.mutex);
+      if (stalled.paths.count(apps[index]) != 0 || stalled.paths.size() >= kMaxStalledApps) continue;
+    }
+    state->pending.insert(index);
+    try {
+      std::thread([&stalled, state, resolve, index, app = apps[index]] {
+        std::optional<std::wstring> device;
+        try {
+          device = resolve(app);
+        } catch (...) {
+          // Out of memory: unresolved.
+        }
+        std::lock_guard<std::mutex> state_lock(state->mutex);
+        state->pending.erase(index);
+        if (state->expired) {
+          std::lock_guard<std::mutex> stalled_lock(stalled.mutex);
+          const auto path = stalled.paths.find(app);
+          if (path != stalled.paths.end()) stalled.paths.erase(path);
+          return;
+        }
+        state->results[index] = std::move(device);
+        state->done_signal.notify_all();
+      }).detach();
+    } catch (const std::system_error&) {
+      state->pending.erase(index);
+    }
+  }
+  if (!state->done_signal.wait_for(lock, limit, [&] { return state->pending.empty(); })) {
+    state->expired = true;
+    std::lock_guard<std::mutex> stalled_lock(stalled.mutex);
+    for (const auto index : state->pending) stalled.paths.insert(apps[index]);
+  }
+  return state->results;
+}
+
 }  // namespace
 
 namespace fuzevpn {
@@ -415,43 +540,21 @@ SplitTunnelDriver& SplitTunnelDriverForNetworkProtection() {
 std::vector<std::wstring> ResolveSplitTunnelAppDevices(const std::vector<std::wstring>& apps,
                                                        std::size_t* resolved) {
   if (resolved) *resolved = 0;
-  if (apps.empty()) return {};
-  // A path can lead to a stalled volume or file system filter: resolve on a
-  // separate thread and give up after a bounded wait, outside every lock.
-  struct State {
-    std::mutex mutex;
-    std::condition_variable done_signal;
-    bool done = false;
-    std::vector<std::wstring> devices;
-    std::size_t resolved = 0;
-  };
-  auto state = std::make_shared<State>();
+  void* token = nullptr;
+  if (apps.empty() || !DuplicateProtectedStoreUser(&token)) return {};
+  const std::shared_ptr<void> user(token, [](void* handle) {
+    if (handle) CloseHandle(handle);
+  });
   const auto installation = package::Fold(ExecutableDirectory());
-  std::thread([state, apps, installation] {
-    std::vector<std::wstring> devices;
-    std::size_t resolved = 0;
-    for (const auto& app : apps) {
-      std::wstring device, dos;
-      if (!FinalPaths(app, &device, &dos)) continue;  // Absent, or a volume not mounted now.
-      const auto folded = package::Fold(device);
-      // Network files have no stable local image identity.
-      if (folded.rfind(L"\\device\\mup\\", 0) == 0) continue;
-      // A link may lead to an executable that may never leave the tunnel.
-      if (IsForbiddenSplitTunnelApp(dos) || !IsCanonicalSplitTunnelAppPath(dos)) continue;
-      if (!installation.empty() && package::Fold(dos).rfind(installation + L"\\", 0) == 0) continue;
-      ++resolved;
-      if (std::find(devices.begin(), devices.end(), device) == devices.end()) devices.push_back(device);
-    }
-    std::lock_guard<std::mutex> lock(state->mutex);
-    state->devices = std::move(devices);
-    state->resolved = resolved;
-    state->done = true;
-    state->done_signal.notify_all();
-  }).detach();
-  std::unique_lock<std::mutex> lock(state->mutex);
-  if (!state->done_signal.wait_for(lock, std::chrono::seconds(10), [&] { return state->done; })) return {};
-  if (resolved) *resolved = state->resolved;
-  return state->devices;
+  std::vector<std::wstring> devices;
+  for (const auto& device : ResolveEach(apps, kAppResolutionLimit, [user, installation](const std::wstring& app) {
+         return AppDevice(app, user.get(), installation);
+       })) {
+    if (!device) continue;
+    if (resolved) ++*resolved;
+    if (std::find(devices.begin(), devices.end(), *device) == devices.end()) devices.push_back(*device);
+  }
+  return devices;
 }
 
 bool ResolveSplitTunnelApps(SplitTunnelPolicy* policy) {

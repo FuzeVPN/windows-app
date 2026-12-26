@@ -87,7 +87,10 @@ inline ProcessResult RunBoundedProcess(const std::wstring& executable,
     CloseHandle(writer.release());
     ProcessResult result;
     for (;;) {
-        if (GetTickCount64() >= deadline || (cancelled && cancelled())) {
+        // A child that has already ended did its work: report its result, not
+        // an interruption that would leave this work in doubt.
+        if ((GetTickCount64() >= deadline || (cancelled && cancelled())) &&
+            WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0) {
             TerminateJobObject(job.get(), ERROR_TIMEOUT);
             WaitForSingleObject(process.get(), 2000);
             throw std::runtime_error("child process cancelled or timed out");

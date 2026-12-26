@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Fișiere utilizate" />
   <String Id="HelpCloseButton" Value="Închideți" />
   <String Id="HelpHeader" Value="Ajutor" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: instalare, reparare, dezinstalare. /quiet: modul silențios. /norestart: nu reporniți. DesktopShortcut=1: comandă rapidă pe desktop. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: folder inițial. Actualizările păstrează folderul instalat." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: instalare, reparare, dezinstalare. /quiet: modul silențios. /norestart: fără repornire. DesktopShortcut=1: comandă rapidă pe desktop. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: folder inițial, pe care doar un administrator îl poate modifica. Actualizările păstrează folderul instalat." />
   <String Id="InstallAcceptCheckbox" Value="Sunt de acord cu termenii și condițiile licenței" />
   <String Id="InstallCancelButton" Value="Anulați" />
   <String Id="InstallHeader" Value="Bun venit" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versiunea [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Anulați" />
   <String Id="ModifyHeader" Value="Întreținere" />
+  <String Id="ModifyKeepsDataText" Value="După dezinstalarea FuzeVPN, sesiunea, setările și jurnalele dvs. rămân în contul dvs. Windows. Pentru a elimina și acest PC din contul dvs. FuzeVPN, deschideți mai întâi aplicația și alegeți „Deconectați-vă și uitați acest dispozitiv”." />
   <String Id="ModifyRepairButton" Value="Reparați" />
   <String Id="ModifyUninstallButton" Value="Dezinstalați" />
   <String Id="OptionsBrowseButton" Value="Răsfoiți" />

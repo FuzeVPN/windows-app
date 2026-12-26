@@ -34,14 +34,16 @@ struct alignas(8) Peer {
   DWORD padding_at_end;
 };
 // Follows each peer in a configuration buffer. Domain-based inclusion only
-// adds host prefixes to the existing peer (UPDATE_ONLY, no REPLACE flag):
-// keys, endpoint and the configured allowed IPs are left untouched.
+// adds host prefixes to the existing peer, or removes those it added
+// (UPDATE_ONLY, no REPLACE flag): keys, endpoint and the configured allowed
+// IPs are left untouched.
 struct alignas(8) AllowedIp {
   BYTE address[16];
   ADDRESS_FAMILY family;
   BYTE cidr;
   DWORD flags;
 };
+constexpr DWORD kAllowedIpRemove = 1u << 0;
 constexpr DWORD kPeerHasPublicKey = 1u << 0;
 constexpr DWORD kPeerUpdateOnly = 1u << 7;
 static_assert(sizeof(Interface) == 80);

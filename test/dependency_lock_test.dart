@@ -152,6 +152,16 @@ void main() {
     expect(overlay, contains('SHA512 d44b35d9'));
   });
 
+  // The archive of corresponding sources ships this file with every package.
+  test('AUDIT151-65 la provenance OpenVPN ne renvoie pas à une ancienne version', () {
+    final provenance = File(
+      'third_party/openvpn3-core/FUZEVPN-PINNED-VERSION.txt',
+    ).readAsStringSync();
+    expect(provenance, isNot(matches(RegExp(r'FuzeVPN \d+\.\d+'))));
+    expect(provenance, isNot(contains('build/release-')));
+    expect(provenance, contains('arm64-windows'));
+  });
+
   // CI sets FUZEVPN_REQUIRE_NATIVE_DEPENDENCIES to the triplet its native job
   // just built (x64-windows or arm64-windows): the check then never skips and
   // a missing tree fails. Without it (Flutter-only checkouts) the check runs
@@ -214,6 +224,142 @@ void main() {
       contains('GET "\${FUZEVPN_DEPENDENCY_PINS}" openvpn_dco directory'),
     );
     expect(runner, isNot(contains('third_party/openvpn-dco/2.')));
+    // The uninstaller keeps a newer driver package: it is not FuzeVPN's.
+    final version = (dco['version'] as String).split('.');
+    expect(
+      File(
+        'windows/runner/openvpn_driver_version.h',
+      ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' '),
+      contains(
+        'kBundledOpenVpnDriverVersion = '
+        '(std::uint64_t{${version[0]}} << 48) | '
+        '(std::uint64_t{${version[1]}} << 32) | '
+        '(std::uint64_t{${version[2]}} << 16);',
+      ),
+    );
+  });
+
+  test('AUDIT151-73 aucun script de test n’est oublié', () {
+    // The packaging test of the built MSI existed without any caller.
+    final callers = [
+      for (final file in Directory('.github/workflows').listSync())
+        if (file is File) file.readAsStringSync(),
+      File('installer/CMakeLists.txt').readAsStringSync(),
+      File('windows/runner/CMakeLists.txt').readAsStringSync(),
+      File('docs/releasing.md').readAsStringSync(),
+    ].join('\n');
+    final scripts = [
+      for (final directory in const ['installer/tests', 'tools/tests'])
+        for (final file in Directory(directory).listSync())
+          if (RegExp(r'[-_]test\.ps1$').hasMatch(file.path))
+            file.uri.pathSegments.last,
+    ];
+    expect(scripts, contains('installer_msi_platform_test.ps1'));
+    expect([
+      for (final script in scripts)
+        if (!callers.contains(script)) script,
+    ], isEmpty);
+  });
+
+  test('AUDIT8516-361 : le cache natif de la CI suit les triplets vcpkg', () {
+    // bootstrap-windows.ps1 builds every library with these triplets. A cache
+    // key that ignores them restores an outdated cache and never saves the
+    // rebuilt libraries.
+    expect(
+      File('tools/bootstrap-windows.ps1').readAsStringSync(),
+      contains("--overlay-triplets=\$(Join-Path \$root 'tools/vcpkg-triplets')"),
+    );
+    final keys = [
+      for (final name in const ['ci', 'fuzz', 'installer-lifecycle'])
+        ...RegExp(r'^\s*key:.*hashFiles\((.*)\).*$', multiLine: true)
+            .allMatches(File('.github/workflows/$name.yml').readAsStringSync())
+            .map((match) => match.group(1)!),
+    ];
+    expect(keys, hasLength(4));
+    for (final key in keys) {
+      expect(key, contains("'tools/vcpkg-triplets/**'"));
+      expect(key, keys.first, reason: 'the native cache keys must not diverge');
+    }
+  });
+
+  test('AUDIT8516-357 : le paquet portable passe le contrôle de l\'éditeur', () {
+    const program = 'fuzevpn_portable_production_test';
+    expect(
+      File('windows/runner/CMakeLists.txt').readAsStringSync(),
+      contains('fuzevpn_add_native_test(portable_runtime_production $program'),
+    );
+    final ci = File('.github/workflows/ci.yml').readAsStringSync();
+    expect(ci, contains('native-tests/Release/$program.exe'));
+    expect(ci, contains(r"& $check --reject-unsigned-bundle"));
+    final verifier = File(
+      'tools/verify-windows-release.ps1',
+    ).readAsStringSync();
+    expect(verifier, contains('native-tests/Release/$program.exe'));
+    expect(verifier, contains(r'& $publisherCheck --bundle $taskStaging'));
+    expect(
+      File('docs/releasing.md').readAsStringSync(),
+      contains("'--target', '$program'"),
+    );
+  });
+
+  test('AUDIT8516-356 : chaque analyseur écrit à la main est fuzzé en CI', () {
+    final harnesses = {
+      for (final match in RegExp(
+        r'fuzevpn_add_fuzzer\((\w+)\s+SOURCES "(\w+_fuzzer\.cpp)"',
+      ).allMatches(File('windows/fuzz/CMakeLists.txt').readAsStringSync()))
+        match.group(1)!: match.group(2)!,
+    };
+    final matrix = RegExp(r'^          - (\w+)\s*$', multiLine: true)
+        .allMatches(File('.github/workflows/fuzz.yml').readAsStringSync())
+        .map((match) => match.group(1)!)
+        .toList();
+    // A harness missing from the matrix only gets the 60 s of the smoke run.
+    expect(matrix, unorderedEquals(harnesses.keys));
+    final sources = [
+      for (final file in harnesses.values)
+        File('windows/fuzz/$file').readAsStringSync(),
+    ].join();
+    // Headers of the privileged code that parse a text or a message received
+    // from the interface, from a local program, from a helper or from the
+    // network.
+    for (final header in const [
+      'amneziawg_process.h',
+      'broker_protocol.h',
+      'direct_dns_lookup.h',
+      'portable_update.h',
+      'server_authorization.h',
+      'split_tunnel_apps.h',
+      'split_tunnel_dns.h',
+      'split_tunnel_policy.h',
+      'stealth_profile.h',
+      'tls_trust.h',
+      'wireguard_endpoint.h',
+    ]) {
+      expect(sources, contains('#include "$header"'), reason: header);
+    }
+  });
+
+  test('AUDIT8516-360 : CodeQL analyse le moteur Go avec le SDK figé', () {
+    final workflow = File('.github/workflows/codeql.yml')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
+    final languages = {
+      for (final entry in RegExp(
+        r'- language: (\S+)\n\s+build-mode: (\S+)\n\s+runner: (\S+)\n',
+      ).allMatches(workflow))
+        entry.group(1)!: (entry.group(2)!, entry.group(3)!),
+    };
+    expect(languages['c-cpp'], ('none', 'windows-latest'));
+    expect(languages['actions'], ('none', 'ubuntu-latest'));
+    // Go cannot be analysed without a build, and every file of the module is
+    // Windows-only: on another runner nothing would be analysed.
+    expect(languages['go'], ('autobuild', 'windows-latest'));
+    expect(workflow, contains(r'build-mode: ${{ matrix.build-mode }}'));
+    final pins = jsonDecode(
+      File('tools/dependency-pins.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final go = (pins['go'] as Map<String, dynamic>)['version'];
+    expect(workflow, contains('GOTOOLCHAIN: go$go\n'));
   });
 
   test('épingle les actions GitHub par SHA, suivies par Dependabot', () {

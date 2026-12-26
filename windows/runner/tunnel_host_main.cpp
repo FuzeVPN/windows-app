@@ -6,6 +6,7 @@
 // store, Flutter code or network policy; the broker keeps all of that.
 #include <windows.h>
 
+#include "crash_reports.h"
 #include "runtime_architecture.h"
 #include "wireguard_tunnel_host.h"
 
@@ -32,6 +33,7 @@ void HardenTunnelHostProcess() {
 
 int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ wchar_t*, _In_ int) {
   HardenTunnelHostProcess();
+  ExcludeHeapFromCrashReports();
   if (!fuzevpn_architecture::NativeSystemMatchesBuild()) return ERROR_BAD_EXE_FORMAT;
   const auto configuration =
       fuzevpn_tunnel_host::ServiceConfigurationFromCommandLine(GetCommandLineW());

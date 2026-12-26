@@ -136,6 +136,65 @@ void main() {
     expect(fixture.requests(), 3);
   });
 
+  for (final kept in [2, 3]) {
+    test('AUDIT8516-172 a read survives $kept dead kept connections', () async {
+      final fixture = await _closingServer(simultaneous: kept);
+      addTearDown(fixture.close);
+      await Future.wait([
+        for (var i = 0; i < kept; i++) fixture.api.locations(),
+      ]);
+      expect(fixture.connections(), kept);
+      expect(await fixture.api.locations(), isEmpty);
+      // One dead connection was tried, then a new one.
+      expect(fixture.connections(), kept + 1);
+      expect(fixture.requests(), kept + 2);
+    });
+  }
+
+  test('AUDIT8516-172 a tunnel change leaves the kept connections', () async {
+    for (final renew in <void Function(ApiClient)>[
+      (api) => api.renewConnections(),
+      (api) => api.invalidateBootstrapCache(),
+    ]) {
+      final fixture = await _closingServer(simultaneous: 2);
+      addTearDown(fixture.close);
+      await Future.wait([fixture.api.locations(), fixture.api.locations()]);
+      renew(fixture.api);
+      // Never sent twice, so never risked on a connection that may be dead.
+      await fixture.api.revokeDevice(token: 'synthetic', deviceId: 'device-1');
+      expect(fixture.connections(), 3);
+      expect(fixture.requests(), 3);
+      await fixture.closed(2).timeout(const Duration(seconds: 15));
+    }
+  });
+
+  test('AUDIT8516-172 a tunnel change leaves requests in progress', () async {
+    final fixture = await _closingServer(simultaneous: 2);
+    addTearDown(fixture.close);
+    // The server answers once both are there: the first is still waiting.
+    final first = fixture.api.locations();
+    await fixture.received(1);
+    fixture.api.renewConnections();
+    final second = fixture.api.locations();
+    expect(await first, isEmpty);
+    expect(await second, isEmpty);
+    expect(fixture.connections(), 2);
+  });
+
+  test('AUDIT8516-172 closing the API ends requests of every client', () async {
+    final fixture = await _closingServer(simultaneous: 3);
+    addTearDown(fixture.close);
+    final failures = [expectLater(fixture.api.locations(), throwsA(anything))];
+    await fixture.received(1);
+    fixture.api.renewConnections();
+    failures.add(expectLater(fixture.api.locations(), throwsA(anything)));
+    await fixture.received(2);
+    fixture.api.close();
+    await Future.wait(failures).timeout(const Duration(seconds: 15));
+    fixture.api.renewConnections();
+    expect(() => fixture.api.locations(), throwsStateError);
+  });
+
   test('a request that changes state is never sent twice', () async {
     final fixture = await _closingServer();
     addTearDown(fixture.close);
@@ -150,49 +209,72 @@ void main() {
 }
 
 /// Every connection answers its first request and keeps the connection, then
-/// closes it without a reply when a second request arrives on it.
+/// closes it without a reply when a second request arrives on it. The first
+/// answers wait for [simultaneous] requests, so that as many connections open.
 Future<
   ({
     ApiClient api,
     int Function() connections,
     int Function() requests,
+    Future<void> Function(int) received,
+    Future<void> Function(int) closed,
     Future<void> Function() close,
   })
 >
-_closingServer() async {
+_closingServer({int simultaneous = 1}) async {
   final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   final sockets = <Socket>[];
+  final ready = Completer<void>();
   var connections = 0;
   var requests = 0;
+  var closed = 0;
+  Future<void> reached(int Function() counter, int count) async {
+    while (counter() < count) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
   server.listen((socket) {
     sockets.add(socket);
     connections++;
     var answered = false;
     final pending = BytesBuilder(copy: false);
-    socket.listen((data) {
-      pending.add(data);
-      final text = latin1.decode(pending.toBytes());
-      final end = text.indexOf('\r\n\r\n');
-      if (end < 0) return;
-      final length = RegExp(
-        r'content-length: (\d+)',
-        caseSensitive: false,
-      ).firstMatch(text.substring(0, end));
-      final bodyLength = length == null ? 0 : int.parse(length.group(1)!);
-      if (pending.length < end + 4 + bodyLength) return;
-      pending.clear();
-      requests++;
-      if (answered) {
-        socket.destroy();
-        return;
-      }
-      answered = true;
-      const body = '{"locations":[]}';
-      socket.write(
-        'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
-        'Content-Length: ${body.length}\r\n\r\n$body',
-      );
-    }, onError: (Object _) {});
+    socket.listen(
+      (data) {
+        pending.add(data);
+        final text = latin1.decode(pending.toBytes());
+        final end = text.indexOf('\r\n\r\n');
+        if (end < 0) return;
+        final length = RegExp(
+          r'content-length: (\d+)',
+          caseSensitive: false,
+        ).firstMatch(text.substring(0, end));
+        final bodyLength = length == null ? 0 : int.parse(length.group(1)!);
+        if (pending.length < end + 4 + bodyLength) return;
+        pending.clear();
+        requests++;
+        if (answered) {
+          socket.destroy();
+          return;
+        }
+        answered = true;
+        final removal = text.startsWith('DELETE ');
+        if (requests >= simultaneous && !ready.isCompleted) ready.complete();
+        unawaited(
+          ready.future.then((_) {
+            const body = '{"locations":[]}';
+            socket.write(
+              removal
+                  ? 'HTTP/1.1 204 No Content\r\n\r\n'
+                  : 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                        'Content-Length: ${body.length}\r\n\r\n$body',
+            );
+          }),
+        );
+      },
+      onError: (Object _) {},
+      onDone: () => closed++,
+    );
   });
   final api = ApiClient(
     baseUri: Uri.parse('http://127.0.0.1:${server.port}'),
@@ -202,6 +284,8 @@ _closingServer() async {
     api: api,
     connections: () => connections,
     requests: () => requests,
+    received: (count) => reached(() => requests, count),
+    closed: (count) => reached(() => closed, count),
     close: () async {
       api.close();
       for (final socket in sockets) {

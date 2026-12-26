@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:intl/intl.dart' as intl;
 
 import 'app_localizations.dart';
 import 'framework_editing_labels.dart';
@@ -21,20 +22,83 @@ class _MaterialDelegate extends LocalizationsDelegate<MaterialLocalizations> {
   bool isSupported(Locale locale) =>
       AppLocalizations.delegate.isSupported(locale);
   @override
-  Future<MaterialLocalizations> load(Locale locale) =>
-      GlobalMaterialLocalizations.delegate.isSupported(locale)
-      ? GlobalMaterialLocalizations.delegate.load(locale)
-      : SynchronousFuture(_AppMaterialLocalizations(locale));
+  Future<MaterialLocalizations> load(Locale locale) {
+    if (!GlobalMaterialLocalizations.delegate.isSupported(locale)) {
+      return SynchronousFuture(_AppMaterialLocalizations(locale));
+    }
+    final standard = GlobalMaterialLocalizations.delegate.load(locale);
+    // Loading the standard catalog also loads the date symbols used here.
+    return locale.languageCode == 'ps'
+        ? standard.then((_) => _PashtoMaterialLocalizations())
+        : standard;
+  }
+
   @override
   bool shouldReload(_MaterialDelegate old) => false;
 }
 
-class _AppMaterialLocalizations extends DefaultMaterialLocalizations {
+class _AppMaterialLocalizations extends DefaultMaterialLocalizations
+    with _MaterialLabels {
   _AppMaterialLocalizations(Locale locale)
     : strings = AppStrings.forLanguage(AppLanguageLocale.fromLocale(locale)),
-      editing = frameworkEditingLabels[locale.languageCode]!;
+      editing = frameworkEditingLabels[locale.languageCode]!,
+      controls = frameworkControlLabels[locale.languageCode]!;
+  @override
   final AppStrings strings;
+  @override
   final List<String> editing;
+  @override
+  final List<String> controls;
+}
+
+/// Flutter's Pashto catalog leaves many controls in English, or translates
+/// them wrongly. Its dates, numbers and text geometry are still used.
+class _PashtoMaterialLocalizations extends MaterialLocalizationPs
+    with _MaterialLabels {
+  _PashtoMaterialLocalizations()
+    : super(
+        fullYearFormat: intl.DateFormat.y('ps'),
+        compactDateFormat: intl.DateFormat.yMd('ps'),
+        shortDateFormat: intl.DateFormat.yMMMd('ps'),
+        mediumDateFormat: intl.DateFormat.MMMEd('ps'),
+        longDateFormat: intl.DateFormat.yMMMMEEEEd('ps'),
+        yearMonthFormat: intl.DateFormat.yMMMM('ps'),
+        shortMonthDayFormat: intl.DateFormat.MMMd('ps'),
+        decimalFormat: intl.NumberFormat.decimalPattern('ps'),
+        twoDigitZeroPaddedFormat: intl.NumberFormat('00', 'ps'),
+      );
+  @override
+  AppStrings get strings => AppStrings.forLanguage(AppLanguage.pashto);
+  @override
+  List<String> get editing => frameworkEditingLabels['ps']!;
+  @override
+  List<String> get controls => frameworkControlLabels['ps']!;
+}
+
+/// The controls this application can show or announce on Windows.
+mixin _MaterialLabels on MaterialLocalizations {
+  AppStrings get strings;
+  List<String> get editing;
+  List<String> get controls;
+  @override
+  String get openAppDrawerTooltip => controls[0];
+  @override
+  String get drawerLabel => controls[1];
+  @override
+  String get popupMenuLabel => controls[2];
+  @override
+  String get dialogLabel => controls[3];
+  @override
+  String get alertDialogLabel => controls[4];
+  @override
+  String get expansionTileCollapsedTapHint => controls[5];
+  @override
+  String get expansionTileExpandedTapHint => controls[6];
+  // Flutter names these hints after the state the next tap leads to.
+  @override
+  String get collapsedHint => controls[7];
+  @override
+  String get expandedHint => controls[8];
   @override
   String get cutButtonLabel => editing[0];
   @override

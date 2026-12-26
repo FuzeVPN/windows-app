@@ -12,7 +12,7 @@
   <String Id="ConfirmCancelMessage" Value="Voulez-vous annuler ?" />
   <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Version précédente" />
   <String Id="HelpHeader" Value="Aide" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall : installer, réparer, désinstaller. /quiet : mode silencieux. /norestart : ne pas redémarrer. DesktopShortcut=1 : raccourci bureau. InstallFolder=&quot;D:\Applications\FuzeVPN&quot; : dossier initial. Les mises à jour conservent le dossier installé." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall : installer, réparer, désinstaller. /quiet : mode silencieux. /norestart : ne pas redémarrer. DesktopShortcut=1 : raccourci bureau. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot; : dossier initial, modifiable uniquement par un administrateur. Les mises à jour conservent le dossier installé." />
   <String Id="HelpCloseButton" Value="Fermer" />
   <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;license terms&lt;/a&gt;." />
   <String Id="InstallAcceptCheckbox" Value="I &amp;agree to the license terms and conditions" />
@@ -33,6 +33,7 @@
   <String Id="ModifyHeader" Value="Maintenance" />
   <String Id="ModifyRepairButton" Value="Réparer" />
   <String Id="ModifyUninstallButton" Value="Désinstaller" />
+  <String Id="ModifyKeepsDataText" Value="Désinstaller FuzeVPN laisse votre session, vos réglages et vos journaux dans votre compte Windows. Pour retirer aussi ce PC de votre compte FuzeVPN, ouvrez d’abord l’application et choisissez « Se déconnecter et oublier cet appareil »." />
   <String Id="ModifyCancelButton" Value="Annuler" />
   <String Id="SuccessHeader" Value="Opération terminée" />
   <String Id="SuccessCacheHeader" Value="Fichiers prêts" />

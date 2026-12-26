@@ -4,20 +4,30 @@
     <PayloadGroup Id="InstallerLocalizations">
       <Payload Id="Localization_1033_thm_wxl" Name="1033\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1033\thm.wxl" />
       <Payload Id="Localization_1033_thm_xml" Name="1033\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1033\thm.xml" />
+      <Payload Id="Localization_9_thm_wxl" Name="9\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\9\thm.wxl" />
+      <Payload Id="Localization_9_thm_xml" Name="9\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\9\thm.xml" />
       <Payload Id="Localization_3082_thm_wxl" Name="3082\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\3082\thm.wxl" />
       <Payload Id="Localization_3082_thm_xml" Name="3082\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\3082\thm.xml" />
       <Payload Id="Localization_1034_thm_wxl" Name="1034\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1034\thm.wxl" />
       <Payload Id="Localization_1034_thm_xml" Name="1034\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1034\thm.xml" />
+      <Payload Id="Localization_10_thm_wxl" Name="10\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\10\thm.wxl" />
+      <Payload Id="Localization_10_thm_xml" Name="10\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\10\thm.xml" />
       <Payload Id="Localization_1046_thm_wxl" Name="1046\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1046\thm.wxl" />
       <Payload Id="Localization_1046_thm_xml" Name="1046\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1046\thm.xml" />
       <Payload Id="Localization_2070_thm_wxl" Name="2070\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\2070\thm.wxl" />
       <Payload Id="Localization_2070_thm_xml" Name="2070\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\2070\thm.xml" />
       <Payload Id="Localization_1031_thm_wxl" Name="1031\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1031\thm.wxl" />
       <Payload Id="Localization_1031_thm_xml" Name="1031\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1031\thm.xml" />
+      <Payload Id="Localization_7_thm_wxl" Name="7\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\7\thm.wxl" />
+      <Payload Id="Localization_7_thm_xml" Name="7\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\7\thm.xml" />
       <Payload Id="Localization_1036_thm_wxl" Name="1036\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1036\thm.wxl" />
       <Payload Id="Localization_1036_thm_xml" Name="1036\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1036\thm.xml" />
+      <Payload Id="Localization_12_thm_wxl" Name="12\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\12\thm.wxl" />
+      <Payload Id="Localization_12_thm_xml" Name="12\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\12\thm.xml" />
       <Payload Id="Localization_1025_thm_wxl" Name="1025\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1025\thm.wxl" />
       <Payload Id="Localization_1025_thm_xml" Name="1025\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1025\thm.xml" />
+      <Payload Id="Localization_1_thm_wxl" Name="1\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1\thm.wxl" />
+      <Payload Id="Localization_1_thm_xml" Name="1\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1\thm.xml" />
       <Payload Id="Localization_1055_thm_wxl" Name="1055\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1055\thm.wxl" />
       <Payload Id="Localization_1055_thm_xml" Name="1055\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1055\thm.xml" />
       <Payload Id="Localization_1041_thm_wxl" Name="1041\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1041\thm.wxl" />
@@ -26,14 +36,20 @@
       <Payload Id="Localization_1057_thm_xml" Name="1057\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1057\thm.xml" />
       <Payload Id="Localization_1049_thm_wxl" Name="1049\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1049\thm.wxl" />
       <Payload Id="Localization_1049_thm_xml" Name="1049\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1049\thm.xml" />
+      <Payload Id="Localization_25_thm_wxl" Name="25\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\25\thm.wxl" />
+      <Payload Id="Localization_25_thm_xml" Name="25\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\25\thm.xml" />
       <Payload Id="Localization_1040_thm_wxl" Name="1040\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1040\thm.wxl" />
       <Payload Id="Localization_1040_thm_xml" Name="1040\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1040\thm.xml" />
+      <Payload Id="Localization_16_thm_wxl" Name="16\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\16\thm.wxl" />
+      <Payload Id="Localization_16_thm_xml" Name="16\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\16\thm.xml" />
       <Payload Id="Localization_1042_thm_wxl" Name="1042\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1042\thm.wxl" />
       <Payload Id="Localization_1042_thm_xml" Name="1042\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1042\thm.xml" />
       <Payload Id="Localization_1045_thm_wxl" Name="1045\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1045\thm.wxl" />
       <Payload Id="Localization_1045_thm_xml" Name="1045\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1045\thm.xml" />
       <Payload Id="Localization_1043_thm_wxl" Name="1043\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1043\thm.wxl" />
       <Payload Id="Localization_1043_thm_xml" Name="1043\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1043\thm.xml" />
+      <Payload Id="Localization_19_thm_wxl" Name="19\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\19\thm.wxl" />
+      <Payload Id="Localization_19_thm_xml" Name="19\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\19\thm.xml" />
       <Payload Id="Localization_1081_thm_wxl" Name="1081\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1081\thm.wxl" />
       <Payload Id="Localization_1081_thm_xml" Name="1081\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1081\thm.xml" />
       <Payload Id="Localization_1066_thm_wxl" Name="1066\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1066\thm.wxl" />
@@ -58,18 +74,28 @@
       <Payload Id="Localization_31748_thm_xml" Name="31748\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\31748\thm.xml" />
       <Payload Id="Localization_1065_thm_wxl" Name="1065\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1065\thm.wxl" />
       <Payload Id="Localization_1065_thm_xml" Name="1065\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1065\thm.xml" />
+      <Payload Id="Localization_41_thm_wxl" Name="41\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\41\thm.wxl" />
+      <Payload Id="Localization_41_thm_xml" Name="41\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\41\thm.xml" />
       <Payload Id="Localization_1056_thm_wxl" Name="1056\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1056\thm.wxl" />
       <Payload Id="Localization_1056_thm_xml" Name="1056\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1056\thm.xml" />
+      <Payload Id="Localization_32_thm_wxl" Name="32\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\32\thm.wxl" />
+      <Payload Id="Localization_32_thm_xml" Name="32\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\32\thm.xml" />
       <Payload Id="Localization_1124_thm_wxl" Name="1124\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1124\thm.wxl" />
       <Payload Id="Localization_1124_thm_xml" Name="1124\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1124\thm.xml" />
       <Payload Id="Localization_1086_thm_wxl" Name="1086\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1086\thm.wxl" />
       <Payload Id="Localization_1086_thm_xml" Name="1086\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1086\thm.xml" />
+      <Payload Id="Localization_62_thm_wxl" Name="62\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\62\thm.wxl" />
+      <Payload Id="Localization_62_thm_xml" Name="62\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\62\thm.xml" />
       <Payload Id="Localization_1048_thm_wxl" Name="1048\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1048\thm.wxl" />
       <Payload Id="Localization_1048_thm_xml" Name="1048\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1048\thm.xml" />
+      <Payload Id="Localization_24_thm_wxl" Name="24\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\24\thm.wxl" />
+      <Payload Id="Localization_24_thm_xml" Name="24\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\24\thm.xml" />
       <Payload Id="Localization_1029_thm_wxl" Name="1029\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1029\thm.wxl" />
       <Payload Id="Localization_1029_thm_xml" Name="1029\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1029\thm.xml" />
       <Payload Id="Localization_1053_thm_wxl" Name="1053\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1053\thm.wxl" />
       <Payload Id="Localization_1053_thm_xml" Name="1053\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1053\thm.xml" />
+      <Payload Id="Localization_29_thm_wxl" Name="29\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\29\thm.wxl" />
+      <Payload Id="Localization_29_thm_xml" Name="29\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\29\thm.xml" />
       <Payload Id="Localization_1030_thm_wxl" Name="1030\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1030\thm.wxl" />
       <Payload Id="Localization_1030_thm_xml" Name="1030\thm.xml" SourceFile="$(var.InstallerDir)\l10n\generated\1030\thm.xml" />
       <Payload Id="Localization_1044_thm_wxl" Name="1044\thm.wxl" SourceFile="$(var.InstallerDir)\l10n\generated\1044\thm.wxl" />

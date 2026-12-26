@@ -32,6 +32,17 @@ function Invoke-FuzeChecked {
   if ($LASTEXITCODE -ne 0) { throw "Build tool failed with exit code ${LASTEXITCODE}: $FilePath" }
 }
 
+function Restore-FuzeEnvironment {
+  param([Parameter(Mandatory)][Collections.IDictionary]$Saved, [string[]]$Names = @($Saved.Keys))
+  # PowerShell passes $null to a .NET string as an empty string, and newer .NET
+  # runtimes then keep the variable, empty. A variable that was absent must be
+  # absent again: pub reads an empty PUB_CACHE as the current directory.
+  foreach ($name in $Names) {
+    if ($null -eq $Saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+    else { [Environment]::SetEnvironmentVariable($name, $Saved[$name], 'Process') }
+  }
+}
+
 function Assert-FuzeHash {
   param([Parameter(Mandatory)][string]$Path, [ValidateSet('SHA256','SHA512')][string]$Algorithm = 'SHA256', [Parameter(Mandatory)][string]$Hash)
   $length = if ($Algorithm -eq 'SHA256') {64} else {128}
@@ -592,6 +603,26 @@ function Expand-FuzeZip {
   if (-not $count) { throw 'No matching files were extracted from the pinned dependency archive.' }
 }
 
+function Test-FuzeExtractedTool {
+  param([Parameter(Mandatory)][string]$Hash, [Parameter(Mandatory)][string]$Destination)
+  $marker = Join-Path $Destination '.fuze-archive-hash'
+  return (Test-Path -LiteralPath $marker -PathType Leaf) -and ([string](Get-Content -LiteralPath $marker -Raw)).Trim() -ieq $Hash
+}
+
+function Initialize-FuzeExtractedTool {
+  param([Parameter(Mandatory)][string]$Hash, [Parameter(Mandatory)][string]$Destination, [Parameter(Mandatory)][scriptblock]$Extract)
+  # An interrupted extraction already holds the executables. The marker is
+  # written last: without it, or for another archive, the tree is replaced.
+  $checkout = [IO.Path]::GetFullPath((Get-FuzeProjectRoot)) + [IO.Path]::DirectorySeparatorChar
+  $destinationRoot = [IO.Path]::GetFullPath($Destination)
+  if (-not $destinationRoot.StartsWith($checkout, [StringComparison]::OrdinalIgnoreCase)) { throw 'An extracted tool must stay inside this checkout.' }
+  if (Test-FuzeExtractedTool -Hash $Hash -Destination $destinationRoot) { return }
+  # Directory.Delete removes links without following them.
+  if (Test-Path -LiteralPath $destinationRoot) { [IO.Directory]::Delete($destinationRoot, $true) }
+  & $Extract | Out-Null
+  [IO.File]::WriteAllText((Join-Path $destinationRoot '.fuze-archive-hash'), $Hash.ToLowerInvariant())
+}
+
 function Initialize-FuzeGitDependency {
   param([Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string]$Directory, [string]$Tag, [switch]$Offline)
   $git = (Get-Command git.exe -ErrorAction Stop).Source
@@ -722,4 +753,4 @@ function Initialize-FuzeWixSource {
   return $true
 }
 
-Export-ModuleMember -Function Get-FuzeProjectRoot,Get-FuzeDependencyPins,Get-FuzeBuildPlan,Invoke-FuzeChecked,Assert-FuzeHash,Assert-FuzeDcoDependency,Assert-FuzeSplitTunnelDependency,Get-FuzePinnedDownload,Expand-FuzeZip,Initialize-FuzeGitDependency,Get-FuzeVisualStudioTools,Publish-FuzeNativeTriplet,Initialize-FuzeWixSource,Get-FuzeWireGuardPins,Assert-FuzeWireGuardSignature,Assert-FuzeWireGuardDependency,Assert-FuzeVcpkgTool,Initialize-FuzeVcpkgTool,Get-FuzeArtifactTreeFiles,Get-FuzeArtifactTreeDigest,Get-FuzeArtifactTreeProblem,Get-FuzePinnedArtifactGroupDigest,Sync-FuzePinnedArtifactTrees,Get-FuzeFlutterArtifactPins,Initialize-FuzePinnedDartSdk,Sync-FuzeFlutterArtifacts,Get-FuzeNuGetPackageFileName,Initialize-FuzeNuGetPinnedFeed,Assert-FuzeNuGetPackageCache
+Export-ModuleMember -Function Get-FuzeProjectRoot,Get-FuzeDependencyPins,Get-FuzeBuildPlan,Invoke-FuzeChecked,Restore-FuzeEnvironment,Assert-FuzeHash,Assert-FuzeDcoDependency,Assert-FuzeSplitTunnelDependency,Get-FuzePinnedDownload,Expand-FuzeZip,Test-FuzeExtractedTool,Initialize-FuzeExtractedTool,Initialize-FuzeGitDependency,Get-FuzeVisualStudioTools,Publish-FuzeNativeTriplet,Initialize-FuzeWixSource,Get-FuzeWireGuardPins,Assert-FuzeWireGuardSignature,Assert-FuzeWireGuardDependency,Assert-FuzeVcpkgTool,Initialize-FuzeVcpkgTool,Get-FuzeArtifactTreeFiles,Get-FuzeArtifactTreeDigest,Get-FuzeArtifactTreeProblem,Remove-FuzeDirectoryTree,Get-FuzePinnedArtifactGroupDigest,Sync-FuzePinnedArtifactTrees,Get-FuzeFlutterArtifactPins,Initialize-FuzePinnedDartSdk,Sync-FuzeFlutterArtifacts,Get-FuzeNuGetPackageFileName,Initialize-FuzeNuGetPinnedFeed,Assert-FuzeNuGetPackageCache

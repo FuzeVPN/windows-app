@@ -7,8 +7,20 @@ mixin NativeProtectionStatusFixture {
   // Only fixtures exercising the transport expose the embedded engine.
   Future<String?> stealthEngineVersion() async => null;
 
+  // Every tunnel found up asks for it. Null: a service that does not say.
+  Future<VpnProtocol?> activeProtocol() async => null;
+
+  // Every removal of this PC asks for it, whatever the engines present.
+  Future<void> resetAmneziaWgIdentity({String? accountId}) async {}
+
+  // A connection that needs the API first stops the tunnel these doubles
+  // report as lost. The service has nothing to do when none runs any more.
+  Future<void> suspendForMigration() async {}
+
   bool appliedKillSwitch = true;
   bool ownedByAnotherUser = false;
+  // Null: a service that does not list them in the state it reports.
+  List<String>? unroutedRangesInStatus;
   Future<bool> isNetworkProtectionActive();
 
   Future<NetworkProtectionStatus> networkProtectionStatus() async {
@@ -18,6 +30,7 @@ mixin NativeProtectionStatusFixture {
       killSwitch: appliedKillSwitch,
       phase: active ? 'tunnel' : 'inactive',
       ownedByAnotherUser: ownedByAnotherUser,
+      unroutedRanges: active ? unroutedRangesInStatus : null,
     );
   }
 }

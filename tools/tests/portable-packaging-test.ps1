@@ -67,6 +67,8 @@ $exclusions='exclude=fuzevpn-runtime.exe;portable-runtime.manifest;fuzevpn.porta
 Check ($inventoryText.StartsWith("FUZEVPN_PORTABLE_V1`nversion=1.2.3`n$exclusions`n")) 'The complete inventory has a versioned, exact exclusion policy.'
 $nativeHeader = [IO.File]::ReadAllText((Join-Path $projectRoot 'windows/runner/portable_update.h'))
 Check ($nativeHeader.Contains($exclusions) -and $nativeHeader.Contains('kInventoryResourceId = 301')) 'Native resource and exclusion contract matches packaging.'
+$packaging = [IO.File]::ReadAllText((Join-Path $projectRoot 'tools/build-windows-portable.ps1'))
+Check ($nativeHeader.Contains('kMaximumBundlePath = 64;') -and $packaging.Contains('$_.Path.Length -gt 64')) 'Packaging keeps the paths within what the updater accepts.'
 $reverseComplete = @($fullFixture); [Array]::Reverse($reverseComplete)
 Check ([Convert]::ToBase64String($inventory) -ceq [Convert]::ToBase64String((ConvertTo-PortableInventory '1.2.3' @(Get-PortableInventoryPaths $reverseComplete)))) 'Complete inventory ordering is deterministic.'
 MustReject { Get-PortableInventoryPaths @($fullFixture + $fullFixture[0]) } 'Complete inventory rejects duplicate paths.'

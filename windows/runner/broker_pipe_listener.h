@@ -118,7 +118,6 @@ class PipeListener final {
       const DWORD backoff = (std::min)(kListenRetryInitialMs << exponent,
                                        kListenRetryMaximumMs);
       const DWORD delay = (std::min)(backoff, timeout_ms);
-      last_backoff_ = delay;
       DWORD waited = WAIT_TIMEOUT;
       if (count == 0) Api::Sleep(delay);
       else waited = Api::Wait(count, handles, delay);
@@ -159,7 +158,6 @@ class PipeListener final {
   bool connected() const { return state_ == State::connected; }
   DWORD last_error() const { return error_; }
   unsigned consecutive_failures() const { return failures_; }
-  DWORD last_backoff() const { return last_backoff_; }
 
  private:
   enum class State { idle, pending, connected, failed };
@@ -199,7 +197,6 @@ class PipeListener final {
   State state_ = State::idle;
   DWORD error_ = ERROR_SUCCESS;
   unsigned failures_ = 0;
-  DWORD last_backoff_ = 0;
 };
 
 }  // namespace fuzevpn_ipc

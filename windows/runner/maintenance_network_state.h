@@ -11,5 +11,9 @@ namespace fuzevpn_maintenance {
 // An inaccessible resource or any surviving VPN state is blocking.
 bool ConfirmStoppedNetworkState(const std::wstring& installation_directory,
                                 DWORD* error);
+// ERROR_SUCCESS while Windows' filtering engine (the BFE service) answers.
+// Without it nothing above can be proved, and FuzeVPN can neither protect a
+// connection nor remove its persistent filters.
+DWORD FilteringEngineStatus();
 }  // namespace fuzevpn_maintenance
 #endif

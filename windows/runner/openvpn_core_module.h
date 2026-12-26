@@ -28,24 +28,27 @@ struct OpenVpnActivationInput {
 
 // This module has no Flutter dependency. It owns the OpenVPN 3 Core client,
 // the DPAPI-protected P-256 identity and all sensitive profile material.
+// On failure, `unreadable` tells an identity lost for good, which only a
+// renewal replaces, from a failure worth another try.
 bool OpenVpnCoreGetCsr(const std::string& account_id, const std::string& device_id,
-                       bool renew, std::string* csr);
+                       bool renew, std::string* csr, bool* unreadable = nullptr);
 bool OpenVpnCoreAvailable();
-bool OpenVpnCoreConnect(const OpenVpnActivationInput& activation);
+// `unrouted` receives the listed ranges that this tunnel has no route for.
+bool OpenVpnCoreConnect(const OpenVpnActivationInput& activation,
+                        std::vector<fuzevpn::IpPrefix>* unrouted = nullptr);
 // false with cache_available=false means there is no matching local session.
-// A caller that omits ipv4_only resumes the cached network policy.
+// Protections the caller omits keep their cached value.
 bool OpenVpnCoreReconnect(bool* cache_available,
-                         std::optional<bool> ipv4_only = std::nullopt,
+                         const ReconnectProtection& requested = {},
                          std::vector<fuzevpn::IpPrefix>* unrouted = nullptr);
 
-inline std::vector<fuzevpn::IpPrefix> OpenVpnUnrouted(const OpenVpnActivationInput& input) {
-  std::vector<std::string> routes{"0.0.0.0/0"};
-  if (input.ipv6_enabled && !input.protection.ipv4_only) routes.emplace_back("::/0");
-  return fuzevpn::SplitTunnelUnroutedPrefixes(routes, input.protection.split);
-}
 // Returns only a bounded category. It never contains profile material, keys,
 // certificates, endpoints, or server-provided error text.
 std::string OpenVpnCoreFailureCode();
+// What the last failure owes to this PC, or an empty string:
+// "other_vpn_active" when the server did not answer and its route entered the
+// tunnel of another VPN.
+std::string OpenVpnCoreFailureStage();
 bool OpenVpnCoreConnected();
 // Transport bytes of the connected client. false when no verified tunnel is up.
 bool OpenVpnCoreTrafficStatistics(std::uint64_t* received, std::uint64_t* sent);

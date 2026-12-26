@@ -31,15 +31,11 @@ inline constexpr DWORD Code(DWORD function, DWORD method) {
   return CTL_CODE(kDeviceType, function, method, FILE_ANY_ACCESS);
 }
 inline constexpr DWORD kInitialize = Code(1, METHOD_BUFFERED);
-inline constexpr DWORD kDequeueEvent = Code(2, METHOD_BUFFERED);
 inline constexpr DWORD kRegisterProcesses = Code(3, METHOD_BUFFERED);
 inline constexpr DWORD kRegisterIpAddresses = Code(4, METHOD_BUFFERED);
-inline constexpr DWORD kGetIpAddresses = Code(5, METHOD_BUFFERED);
 inline constexpr DWORD kSetConfiguration = Code(6, METHOD_BUFFERED);
-inline constexpr DWORD kGetConfiguration = Code(7, METHOD_BUFFERED);
 inline constexpr DWORD kClearConfiguration = Code(8, METHOD_NEITHER);
 inline constexpr DWORD kGetState = Code(9, METHOD_BUFFERED);
-inline constexpr DWORD kQueryProcess = Code(10, METHOD_BUFFERED);
 inline constexpr DWORD kReset = Code(11, METHOD_NEITHER);
 
 // ST_DRIVER_STATE. RESET returns the driver to `started` on success and
@@ -114,10 +110,10 @@ inline bool TunnelActive(const IpAddresses& addresses) {
   return !IsZeroAddress(addresses.tunnel_ipv4) || !IsZeroAddress(addresses.tunnel_ipv6);
 }
 
-// Stands for the tunnel while a connection is prepared (RFC 5737
-// TEST-NET-1, never assigned to an interface): the driver engages, so the
-// excluded applications already bypass the kill switch, and nothing is ever
-// bound to this address.
+// Stands for the tunnel while a connection is prepared or its adapter has no
+// address (RFC 5737 TEST-NET-1, never assigned to an interface): the driver
+// engages, so the excluded applications already bypass the kill switch, and
+// nothing is ever bound to this address.
 inline constexpr std::array<std::uint8_t, 4> kPreparedTunnelIpv4 = {192, 0, 2, 123};
 
 // The addresses to register. A family with a tunnel address but no internet

@@ -25,7 +25,7 @@ foreach ($arch in $architectures) { [void](Get-FuzeVisualStudioTools -Architectu
 $toolchain = Join-Path $root '.toolchain'
 [void][IO.Directory]::CreateDirectory($toolchain)
 $saved = @{}
-foreach ($name in @('PUB_CACHE','CI','FLUTTER_SUPPRESS_ANALYTICS','DART_SUPPRESS_ANALYTICS','GIT_TERMINAL_PROMPT','VCPKG_DOWNLOADS','VCPKG_DEFAULT_BINARY_CACHE','VCPKG_MAX_CONCURRENCY','DOTNET_CLI_HOME','NUGET_PACKAGES','DOTNET_CLI_TELEMETRY_OPTOUT','RestoreConfigFile','FLUTTER_STORAGE_BASE_URL','FLUTTER_PREBUILT_ENGINE_VERSION','FLUTTER_REALM')) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
+foreach ($name in @('PUB_CACHE','CI','FLUTTER_SUPPRESS_ANALYTICS','DART_SUPPRESS_ANALYTICS','GIT_TERMINAL_PROMPT','VCPKG_DOWNLOADS','VCPKG_DEFAULT_BINARY_CACHE','VCPKG_MAX_CONCURRENCY','VCPKG_OVERLAY_PORTS','VCPKG_OVERLAY_TRIPLETS','VCPKG_BINARY_SOURCES','X_VCPKG_ASSET_SOURCES','VCPKG_KEEP_ENV_VARS','VCPKG_FEATURE_FLAGS','DOTNET_CLI_HOME','NUGET_PACKAGES','DOTNET_CLI_TELEMETRY_OPTOUT','RestoreConfigFile','FLUTTER_STORAGE_BASE_URL','FLUTTER_PREBUILT_ENGINE_VERSION','FLUTTER_REALM')) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 Push-Location $root
 try {
   $env:PUB_CACHE = Join-Path $toolchain 'pub-cache'
@@ -70,13 +70,17 @@ try {
   $env:VCPKG_DOWNLOADS = Join-Path $toolchain 'downloads'
   $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $toolchain 'vcpkg-binary-cache'
   $env:VCPKG_MAX_CONCURRENCY = "$Parallel"
+  # vcpkg adds these to its arguments: recipes, triplets or binaries meant for
+  # another project would end up in the libraries the service loads.
+  foreach ($name in @('VCPKG_OVERLAY_PORTS','VCPKG_OVERLAY_TRIPLETS','VCPKG_BINARY_SOURCES','X_VCPKG_ASSET_SOURCES','VCPKG_KEEP_ENV_VARS','VCPKG_FEATURE_FLAGS')) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
   [void][IO.Directory]::CreateDirectory($env:VCPKG_DEFAULT_BINARY_CACHE)
   if ('arm64' -in $architectures) {
     # vcpkg extracts this NSIS archive as data; no LLVM installer is launched.
     $llvmArchive = Get-FuzePinnedDownload -Pin $pins.llvm -Offline:$Offline -DownloadSeeds $DownloadSeeds
     $llvmDirectory = Join-Path $env:VCPKG_DOWNLOADS 'tools/clang-21.1.8-windows'
     $clang = Join-Path $llvmDirectory 'bin/clang.exe'
-    if (-not (Test-Path -LiteralPath $clang)) {
+    # The extractor is found before an unproven tree is deleted.
+    if (-not (Test-FuzeExtractedTool -Hash $pins.llvm.hash -Destination $llvmDirectory)) {
       $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
       if ($sevenZip) { $extractor = $sevenZip.Source }
       else {
@@ -84,7 +88,9 @@ try {
         $extractor = @(& $vcpkg fetch 7zip --x-stderr-status) | Select-Object -Last 1
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $extractor)) { throw 'vcpkg could not acquire 7-Zip; install 7-Zip on PATH and retry.' }
       }
-      Invoke-FuzeChecked $extractor @('x',$llvmArchive,"-o$llvmDirectory",'-y','-bso0','-bsp0')
+      Initialize-FuzeExtractedTool -Hash $pins.llvm.hash -Destination $llvmDirectory -Extract {
+        Invoke-FuzeChecked $extractor @('x',$llvmArchive,"-o$llvmDirectory",'-y','-bso0','-bsp0')
+      }
     }
     $clangVersion = @(& $clang --version) -join "`n"
     if ($LASTEXITCODE -ne 0 -or $clangVersion -notmatch ('(?m)^clang version ' + [regex]::Escape($pins.llvm.version) + '(?:\s|$)')) { throw 'The pinned LLVM ARM64 assembler was not extracted correctly.' }
@@ -102,7 +108,7 @@ try {
   if ($IncludeInstaller) {
     $dotnetArchive = Get-FuzePinnedDownload -Pin $pins.dotnet -Offline:$Offline -DownloadSeeds $DownloadSeeds
     $dotnetRoot = Join-Path $toolchain ('dotnet-sdk-' + $pins.dotnet.version)
-    if (-not (Test-Path -LiteralPath (Join-Path $dotnetRoot ('sdk/' + $pins.dotnet.version)))) { Expand-FuzeZip -Archive $dotnetArchive -Destination $dotnetRoot }
+    Initialize-FuzeExtractedTool -Hash $pins.dotnet.hash -Destination $dotnetRoot -Extract { Expand-FuzeZip -Archive $dotnetArchive -Destination $dotnetRoot }
     $dotnet = Join-Path $dotnetRoot 'dotnet.exe'
     $env:DOTNET_CLI_HOME = Join-Path $toolchain 'installer-runtime/dotnet'
     $env:NUGET_PACKAGES = Join-Path $toolchain 'installer-runtime/nuget'
@@ -143,9 +149,6 @@ try {
   }
   Write-Host "Pinned bootstrap complete for $($architectures -join ', '). No application, VPN or installer was executed."
 } finally {
-  foreach ($name in $saved.Keys) {
-    if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
-    else { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
-  }
+  Restore-FuzeEnvironment $saved
   Pop-Location
 }

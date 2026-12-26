@@ -333,6 +333,8 @@ void main() {
     controller.finish(success: true);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
+    // AUDIT8516-164: closed by the sign-in itself, which says so.
+    expect(find.text('Vous êtes connecté à FuzeVPN.'), findsOneWidget);
     expect(controller.profile, fixture.account);
     expect(controller.emailSubmissions, 0);
     expect(controller.cancellations, 0);

@@ -12,14 +12,15 @@ release.
 
 - Visual Studio 2026 (18.x) Build Tools, x64, with **C++ AddressSanitizer**
   (`Microsoft.VisualStudio.Component.VC.ASAN`, which also ships libFuzzer).
-- For `broker_codec` and `diagnostics_snapshot`: Flutter's C++ client wrapper.
+- For `broker_codec`, `connection_request` and `diagnostics_snapshot`:
+  Flutter's C++ client wrapper.
   It is found automatically in `windows/flutter/ephemeral/cpp_client_wrapper`,
   or in the pinned SDK cache after `tools/bootstrap-windows.ps1` (or
   `.\windows\fuzz\prepare-flutter-wrapper.ps1`, which fetches only the
   pinned SDK and verifies its framework commit, Dart version and engine
   revision before `flutter precache --windows`). Set
   `-DFUZEVPN_FLUTTER_WRAPPER_DIR=...` to point elsewhere. Without the wrapper,
-  these two harnesses are skipped with a warning, unless you pass
+  these three harnesses are skipped with a warning, unless you pass
   `-DFUZEVPN_FUZZ_REQUIRE_FLUTTER=ON` (CI does).
 
 OpenSSL, OpenVPN 3 Core and vcpkg are **not** needed for the fuzz project.
@@ -89,9 +90,11 @@ are reported by ASan.
 
 | Harness | Code under test | Main invariants |
 | --- | --- | --- |
-| `broker_protocol` | `broker_protocol.h`: `ValidateMethodRequest`, `IsTrafficStatisticsRequest`, `ValidateResponseEnvelope` (privileged pipe) | No out-of-bounds read. Exact framing: no prefix or extension of a valid frame is also valid. The quiet traffic path accepts only valid requests. |
+| `broker_protocol` | `broker_protocol.h`: `ValidateMethodRequest`, `IsRuntimeStatusRequest`, `ValidateResponseEnvelope` (privileged pipe) | No out-of-bounds read. Exact framing: no prefix or extension of a valid frame is also valid. The quiet status path accepts only valid requests. |
 | `broker_codec` | The validator against Flutter `StandardMethodCodec` (`DecodeMethodCall`, `DecodeAndProcessResponseEnvelope`) | A frame the validator accepts decodes in bounds, with no unknown type. Arguments have only the types the handlers read with `std::get`. A response produces exactly one result. |
 | `dns_response` | `api_bootstrap_dns.h` `ParseForHost`/`Parse` and the `direct_dns_lookup.h` `LookupServer` state machine | At most 8 addresses, all of the requested family and policy (public-only for the API), no duplicates. A CNAME target is canonical. The lookup ends within its hop budget. |
+| `split_dns` | `split_tunnel_dns.h`: `ParseQuery`, `BuildReply`, `ParseResponse`, `ForwardQuestion`, `SteerableSplitTunnelAddresses` (split-tunnel resolver of the privileged engine) | At most 32 addresses, all single hosts, no duplicates, none from a truncated answer. The parser reads back the resolver's own reply. An answer never moves a VPN DNS server or endpoint, nor a reserved range, and never opens a closed local network. Each server gets at most one UDP and one TCP exchange. |
+| `connection_request` | `server_authorization.h` `AuthorizeServer`, `stealth_profile.h` `Decode`/`Encode`, `split_tunnel_apps.h` `DecodeSplitTunnelApps`, `amneziawg_process.h` `ReadEngineRecord`/`ReadStealthRecord` | No local endpoint or resolver, no partial tunnel and no unsigned server passes when a signature is required. A relay profile cannot add a member to the JSON sent to the helper. No protected program and no path Windows would rewrite is excluded from the tunnel. The helper cannot change its adapter or port, nor report a status before `READY`. |
 | `zip_archive` | `portable_update.cpp` `ExtractArchive`, with the bundled miniz inflater | A hash mismatch writes nothing. Output stays below the destination, with no reparse point, within the entry, depth and size limits. Every rejection has a stable failure code. |
 | `portable_manifest` | `ParseManifest` (resource 300), `ParseInventory` (resource 301), `ParseVersion`, `ReadPeMachine` (run on extracted files before Authenticode) | Paths are relative, cannot escape and have no case duplicates. Size budgets are respected. The cache path comes from the version and digest only. Version text is canonical. An accepted PE header is complete and for x64/ARM64 only. |
 | `persisted_records` | OpenVPN identity record, WFP kill-switch intent (`network_protection_persistence.h`), diagnostics queue (`diagnostics_store.cpp`), ovpn-dco version | An accepted record re-encodes to the same bytes. A vulnerable driver version is never compatible. `Purge` keeps the queue encodable. |
@@ -135,6 +138,15 @@ The dictionaries are in `dictionaries/`.
   `VerQueryValueW`), so the parsing is done by the OS, not by FuzeVPN code.
   The FuzeVPN parsers for the resource bytes (`ParseManifest`,
   `ParseInventory`) and `ReadPeMachine` are fuzzed.
+- **Records that only administrators can write** (portable service lease
+  journal, service pipe record). They are fixed-size structures, read after
+  the owner and access rights of their file or registry key were checked. The
+  readers are tied to these locations. The unit tests cover their checks.
+
+A new parser of text or messages from the interface, a local program, a
+helper or the network needs a harness in the same change. Add its header to
+the list of fuzzed parsers in `test/dependency_lock_test.dart`, which also
+checks that the nightly matrix of `fuzz.yml` lists every harness.
 
 ## AddressSanitizer native test suite
 

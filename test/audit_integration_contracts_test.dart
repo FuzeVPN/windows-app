@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/diagnostics_support.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
 import 'package:fuzevpn_windows/core/openvpn_bridge.dart';
 import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/wireguard_bridge.dart';
@@ -94,6 +95,18 @@ void main() {
   });
 
   group('M9 unrouted split-tunnel ranges', () {
+    test('AUDIT8516-117 the notice never blames the server', () {
+      // The computer or the IPv4-only setting can be the reason too.
+      for (final message in [
+        wireGuardPlatformErrorMessage(splitTunnelRangesUnroutedCode),
+        openVpnPlatformErrorMessage(splitTunnelRangesUnroutedCode),
+      ]) {
+        expect(message, splitTunnelRangesUnroutedMessage);
+        expect(message, startsWith('Cette connexion VPN ne transporte pas'));
+        expect(message, isNot(matches(RegExp('serveur|emplacement|lieu'))));
+      }
+    });
+
     test('only the stable code with a list of ranges is read', () {
       expect(unroutedSplitTunnelRangesFromReply(null), isEmpty);
       expect(unroutedSplitTunnelRangesFromReply(true), isEmpty);

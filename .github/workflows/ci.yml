@@ -118,7 +118,7 @@ jobs:
             .toolchain/downloads
             .toolchain/vcpkg-binary-cache
             .toolchain/pub-cache
-          key: native-${{ runner.os }}-${{ matrix.architecture }}-${{ hashFiles('tools/dependency-pins.json', 'third_party/openvpn3-core/vcpkg.json', 'third_party/openvpn3-core/vcpkg-configuration.json', 'third_party/openvpn3-core/fuzevpn-vcpkg-overlays/**', 'pubspec.lock') }}
+          key: native-${{ runner.os }}-${{ matrix.architecture }}-${{ hashFiles('tools/dependency-pins.json', 'third_party/openvpn3-core/vcpkg.json', 'third_party/openvpn3-core/vcpkg-configuration.json', 'third_party/openvpn3-core/fuzevpn-vcpkg-overlays/**', 'tools/vcpkg-triplets/**', 'pubspec.lock') }}
 
       - name: Prepare pinned public dependencies
         shell: pwsh
@@ -150,6 +150,19 @@ jobs:
             $manifest | Set-Content -LiteralPath (Join-Path $build 'native-tests.json') -Encoding utf8
             $env:GITHUB_WORKSPACE | Set-Content -LiteralPath (Join-Path $build 'source-workspace.txt') -Encoding utf8
           }
+
+      # The package is complete and consistent, but unsigned: only the publisher
+      # check of released builds can refuse it. Nothing in it is executed.
+      - name: Refuse the unsigned portable package with the production policy
+        if: matrix.architecture == 'x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:GITHUB_WORKSPACE 'build/ci-portable'
+          .\tools\build-windows-portable.ps1 -Architecture x64 -DevTest -OutputDirectory $output
+          $check = Join-Path $env:GITHUB_WORKSPACE 'build/windows/x64/native-tests/Release/fuzevpn_portable_production_test.exe'
+          & $check --reject-unsigned-bundle (Join-Path $output 'FuzeVPN')
+          if ($LASTEXITCODE -ne 0) { throw 'The production policy did not refuse the unsigned portable package.' }
 
       - name: Verify the built native dependency versions
         shell: pwsh
@@ -320,7 +333,7 @@ jobs:
             .toolchain/downloads
             .toolchain/vcpkg-binary-cache
             .toolchain/pub-cache
-          key: native-${{ runner.os }}-x64-${{ hashFiles('tools/dependency-pins.json', 'third_party/openvpn3-core/vcpkg.json', 'third_party/openvpn3-core/vcpkg-configuration.json', 'third_party/openvpn3-core/fuzevpn-vcpkg-overlays/**', 'pubspec.lock') }}
+          key: native-${{ runner.os }}-x64-${{ hashFiles('tools/dependency-pins.json', 'third_party/openvpn3-core/vcpkg.json', 'third_party/openvpn3-core/vcpkg-configuration.json', 'third_party/openvpn3-core/fuzevpn-vcpkg-overlays/**', 'tools/vcpkg-triplets/**', 'pubspec.lock') }}
 
       - name: Prepare pinned public dependencies
         shell: pwsh

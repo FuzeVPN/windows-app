@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Қолданылып жатқан файлдар" />
   <String Id="HelpCloseButton" Value="Жабу" />
   <String Id="HelpHeader" Value="Көмек" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: орнату, жөндеу, жою. /quiet: үнсіз режим. /norestart: қайта іске қоспау. DesktopShortcut=1: жұмыс үстеліндегі жарлық. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: бастапқы қалта. Жаңарту кезінде орнатылған қалта сақталады." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: орнату, жөндеу, жою. /quiet: үнсіз режим. /norestart: қайта іске қоспау. DesktopShortcut=1: жұмыс үстеліндегі жарлық. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: бастапқы қалта, оны тек әкімші өзгерте алады. Жаңарту кезінде орнатылған қалта сақталады." />
   <String Id="InstallAcceptCheckbox" Value="Лицензия шарттарымен &amp;келісемін" />
   <String Id="InstallCancelButton" Value="Болдырмау" />
   <String Id="InstallHeader" Value="Қош келдіңіз" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="[WixBundleVersion] [BuildNotice] нұсқасы" />
   <String Id="ModifyCancelButton" Value="Болдырмау" />
   <String Id="ModifyHeader" Value="Қызмет көрсету" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN жойылғанда, сеансыңыз, параметрлеріңіз және журналдарыңыз Windows есептік жазбаңызда қалады. Бұл компьютерді FuzeVPN есептік жазбаңыздан да алып тастау үшін алдымен қолданбаны ашып, «Шығу және бұл құрылғыны ұмыту» пәрменін таңдаңыз." />
   <String Id="ModifyRepairButton" Value="Жөндеу" />
   <String Id="ModifyUninstallButton" Value="Жою" />
   <String Id="OptionsBrowseButton" Value="Шолу" />

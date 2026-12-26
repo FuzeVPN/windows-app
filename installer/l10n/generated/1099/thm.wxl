@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ಬಳಕೆಯಲ್ಲಿರುವ ಫೈಲ್‌ಗಳು" />
   <String Id="HelpCloseButton" Value="ಮುಚ್ಚಿ" />
   <String Id="HelpHeader" Value="ಸಹಾಯ" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ಸ್ಥಾಪಿಸಿ, ದುರಸ್ತಿ ಮಾಡಿ, ಅಸ್ಥಾಪಿಸಿ. /quiet: ಮೌನ ಮೋಡ್. /norestart: ಮರುಪ್ರಾರಂಭಿಸಬೇಡಿ. DesktopShortcut=1: ಡೆಸ್ಕ್‌ಟಾಪ್ ಶಾರ್ಟ್‌ಕಟ್. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: ಆರಂಭಿಕ ಫೋಲ್ಡರ್. ನವೀಕರಣಗಳು ಸ್ಥಾಪಿತ ಫೋಲ್ಡರ್ ಅನ್ನು ಉಳಿಸುತ್ತವೆ." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ಸ್ಥಾಪಿಸಿ, ದುರಸ್ತಿ ಮಾಡಿ, ಅಸ್ಥಾಪಿಸಿ. /quiet: ಮೌನ ಮೋಡ್. /norestart: ಮರುಪ್ರಾರಂಭಿಸಬೇಡಿ. DesktopShortcut=1: ಡೆಸ್ಕ್‌ಟಾಪ್ ಶಾರ್ಟ್‌ಕಟ್. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: ನಿರ್ವಾಹಕರು ಮಾತ್ರ ಮಾರ್ಪಡಿಸಬಹುದಾದ ಆರಂಭಿಕ ಫೋಲ್ಡರ್. ನವೀಕರಣಗಳು ಸ್ಥಾಪಿತ ಫೋಲ್ಡರ್ ಅನ್ನು ಉಳಿಸುತ್ತವೆ." />
   <String Id="InstallAcceptCheckbox" Value="ಪರವಾನಗಿ ನಿಯಮಗಳು ಮತ್ತು ಷರತ್ತುಗಳಿಗೆ ನಾನು &amp;ಒಪ್ಪುತ್ತೇನೆ" />
   <String Id="InstallCancelButton" Value="ರದ್ದುಮಾಡಿ" />
   <String Id="InstallHeader" Value="ಸ್ವಾಗತ" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="ಆವೃತ್ತಿ [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="ರದ್ದುಮಾಡಿ" />
   <String Id="ModifyHeader" Value="ನಿರ್ವಹಣೆ" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN ಅಸ್ಥಾಪಿಸಿದರೂ ನಿಮ್ಮ ಸೆಷನ್, ಸೆಟ್ಟಿಂಗ್‌ಗಳು ಮತ್ತು ಲಾಗ್‌ಗಳು ನಿಮ್ಮ Windows ಖಾತೆಯಲ್ಲಿ ಉಳಿಯುತ್ತವೆ. ಈ PC ಅನ್ನು ನಿಮ್ಮ FuzeVPN ಖಾತೆಯಿಂದಲೂ ತೆಗೆದುಹಾಕಲು, ಮೊದಲು ಅಪ್ಲಿಕೇಶನ್ ತೆರೆದು “ಸೈನ್ ಔಟ್ ಮಾಡಿ ಮತ್ತು ಈ ಸಾಧನವನ್ನು ಮರೆತುಬಿಡಿ” ಆಯ್ಕೆಮಾಡಿ." />
   <String Id="ModifyRepairButton" Value="ದುರಸ್ತಿ ಮಾಡಿ" />
   <String Id="ModifyUninstallButton" Value="ಅಸ್ಥಾಪಿಸಿ" />
   <String Id="OptionsBrowseButton" Value="ಬ್ರೌಸ್ ಮಾಡಿ" />

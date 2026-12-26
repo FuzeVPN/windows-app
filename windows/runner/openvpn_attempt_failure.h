@@ -70,7 +70,7 @@ inline const char* ClassifyOpenVpnCoreEvent(std::string_view name,
 // specific Core error. Failed cleanup is handled by the caller before this.
 inline const char* ClassifyOpenVpnAttemptFailure(
     std::string_view progress, openvpn::Win::DiagnosticAction first_action,
-    bool command_failed, unsigned postcondition_failures) {
+    bool command_failed, unsigned postcondition_failures, bool server_answered) {
   using openvpn::Win::DiagnosticAction;
   switch (first_action) {
     case DiagnosticAction::command_dns_set:
@@ -92,6 +92,7 @@ inline const char* ClassifyOpenVpnAttemptFailure(
     return "openvpn_dns_configuration_failed";
   if (command_failed || postcondition_failures != 0)
     return "openvpn_network_configuration_failed";
+  if (progress == "openvpn_transport_started" && server_answered) return "openvpn_connection_timeout";
   if (progress == "openvpn_transport_started") return "openvpn_no_server_response";
   if (progress == "openvpn_adapter_opened") return "openvpn_dco_peer_failed";
   if (progress == "openvpn_connection_failed") return "openvpn_core_stalled";

@@ -42,6 +42,10 @@ for signed packages. Each release provides x64 and ARM64 installers (`.exe` and
 installation. Keep the portable folder intact, including its notices, licences
 and driver files. Verify downloads against the checksums provided with the release.
 
+Update an installed copy with the same type of package, `.exe` or `.msi`.
+[Mixing them](docs/distribution.md#updates) can leave two FuzeVPN entries in the
+list of installed apps.
+
 > **Upgrading a portable copy from 1.4.4 or an unknown version?**
 > Disconnect and quit, back up personal files outside the application folder,
 > then extract the verified ZIP into a new, empty folder. Keep the old copy.

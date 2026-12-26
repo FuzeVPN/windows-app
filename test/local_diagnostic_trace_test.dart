@@ -9,6 +9,13 @@ String line(int second, {String event = 'started', String fields = ''}) =>
     '2026-10-05T20:34:${second.toString().padLeft(2, '0')}.001Z '
     'area=api_request event=$event${fields.isEmpty ? '' : ' $fields'}';
 
+// A junction, unlike a symbolic link, needs no privilege.
+void _junction(String link, String target) {
+  final result = Process.runSync('cmd', ['/c', 'mklink', '/J', link, target]);
+  expect(result.exitCode, 0, reason: '${result.stderr}');
+  addTearDown(() => Link(link).deleteSync());
+}
+
 void main() {
   late Directory directory;
   late String path;
@@ -232,6 +239,37 @@ void main() {
       expect(result['status'], 'rejected');
       expect(result['events'], isEmpty);
     },
+  );
+
+  test(
+    'AUDIT8516-192 the trace of a profile reached through a junction is read',
+    () async {
+      final separator = Platform.pathSeparator;
+      final local = '${directory.path}${separator}moved${separator}Local';
+      await Directory('$local${separator}FuzeVPN').create(recursive: true);
+      await File(
+        '$local${separator}FuzeVPN${separator}diagnostic.log',
+      ).writeAsString('${line(1)}\n');
+      final profile = '${directory.path}${separator}user';
+      _junction(profile, '${directory.path}${separator}moved');
+      final read = await LocalDiagnosticTrace.collect(
+        path:
+            '$profile${separator}Local${separator}FuzeVPN'
+            '${separator}diagnostic.log',
+      );
+      expect(read['status'], 'ok');
+      expect(read['events'], hasLength(1));
+
+      // The folder of the application itself is still never followed.
+      final redirected = '${directory.path}${separator}redirected';
+      _junction(redirected, '$local${separator}FuzeVPN');
+      final refused = await LocalDiagnosticTrace.collect(
+        path: '$redirected${separator}diagnostic.log',
+      );
+      expect(refused['status'], 'rejected');
+      expect(refused['events'], isEmpty);
+    },
+    skip: Platform.isWindows ? false : 'Junctions exist on Windows only.',
   );
 
   test(

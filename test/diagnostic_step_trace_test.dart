@@ -10,6 +10,8 @@ import 'package:fuzevpn_windows/core/diagnostics_models.dart';
 import 'package:fuzevpn_windows/core/local_diagnostic_trace.dart';
 import 'package:fuzevpn_windows/core/runtime_storage_diagnostics.dart';
 
+import 'support/backend_support_vocabulary.dart';
+
 const _fixture = 'test/fixtures/api-bootstrap';
 
 Future<HttpServer> _server() => HttpServer.bindSecure(
@@ -588,4 +590,124 @@ void main() {
       ),
     );
   });
+
+  // AUDIT151-56. Every step the application itself writes must reach the
+  // support report, whatever closed v1 value it is converted to.
+  Future<({String status, int discarded, List<Map<String, Object?>> support})>
+  supportChain(
+    String area,
+    String event,
+    PlatformException error, {
+    String? stage,
+  }) async {
+    final position = DiagnosticLog.recentLines.length;
+    await DiagnosticLog.recordFailure(
+      area: area,
+      event: event,
+      stage: stage,
+      error: error,
+    );
+    final collected = await _collect(_since(position));
+    return (
+      status: collected['status']! as String,
+      discarded: collected['discarded_lines']! as int,
+      support: [
+        for (final item in collected['events']! as List)
+          if (LocalDiagnosticTrace.supportEvent(item as Map)
+              case final Map<String, Object?> kept)
+            kept,
+      ],
+    );
+  }
+
+  for (final (name, area, event, stage, error, windowsError) in [
+    for (final step in ['wfp_filter_add', 'wfp_engine_open', 'wfp_app_id'])
+      (
+        step,
+        'wireguard',
+        'network_protection_prepare_failed',
+        'network_protection_prepare',
+        PlatformException(
+          code: 'network_protection_failed',
+          details: {'stage': step, 'win32_error': 0x80320009},
+        ),
+        0x80320009,
+      ),
+    (
+      'server_authorization',
+      'wireguard',
+      'native_connect_failed',
+      null,
+      PlatformException(
+        code: 'invalid_configuration',
+        details: {
+          'stage': 'server_authorization',
+          'reason': 'attestation_expired',
+        },
+      ),
+      null,
+    ),
+    (
+      'openvpn_native_exception',
+      'openvpn',
+      'native_connect_failed',
+      null,
+      PlatformException(
+        code: 'openvpn_connection_failed',
+        details: {'stage': 'openvpn_native_exception'},
+      ),
+      null,
+    ),
+    (
+      'tunnel_active',
+      'account',
+      'failed',
+      'local_identity',
+      PlatformException(code: 'tunnel_active'),
+      null,
+    ),
+    // Witness: same call, native step outside the closed list.
+    (
+      'temoin network_protection_prepare',
+      'wireguard',
+      'network_protection_prepare_failed',
+      'network_protection_prepare',
+      PlatformException(
+        code: 'network_protection_failed',
+        details: {'stage': 'unlisted_native_step', 'win32_error': 0x80320009},
+      ),
+      0x80320009,
+    ),
+  ]) {
+    test('AUDIT151-56 the support report keeps the failure: $name', () async {
+      // Witness: the same area, event and caller stage reach the report when
+      // the native failure carries no specific step.
+      final neutral = await supportChain(
+        area,
+        event,
+        PlatformException(code: 'network_error'),
+        stage: stage,
+      );
+      expect(neutral.support, hasLength(1), reason: 'témoin');
+      expect(neutral.status, 'absent', reason: 'témoin');
+      final chain = await supportChain(area, event, error, stage: stage);
+      expect(
+        chain.support,
+        hasLength(1),
+        reason:
+            'source status=${chain.status}, '
+            'discarded_lines=${chain.discarded}',
+      );
+      expect(chain.support.single['windows_error'], windowsError);
+      expect(chain.status, isNot('rejected'));
+      expect(chain.discarded, 0);
+      expect(
+        backendSupportViolations({
+          'source': 'application',
+          ...chain.support.single,
+        }),
+        isEmpty,
+      );
+    });
+  }
 }

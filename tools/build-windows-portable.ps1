@@ -68,6 +68,8 @@ FuzeVPN $publicVersion - Windows 10/11 $Architecture portable
 Extract the complete FuzeVPN folder before starting fuzevpn_windows.exe.
 Keep all files together. Close FuzeVPN and wait for VPN cleanup before moving
 or deleting this folder. User settings remain in the Windows user profile.
+Keep the folder directly on a local disk of this PC: the VPN cannot start from
+a network drive, a SUBST drive or a folder reached through a junction.
 
 The frontend can be moved. Connecting requires administrator approval (UAC).
 The verified VPN engine is copied into a protected, versioned cache under
@@ -85,12 +87,19 @@ files before deleting a backup manually. Windows user-profile settings are kept.
 If the new app exits before its first frame, the helper attempts to restore
 and restart the old folder. If startup cannot be confirmed while the app is
 still running, both folders are kept. Close FuzeVPN before recovering files.
+If the PC loses power during the replacement, the FuzeVPN folder can be missing.
+Nothing is lost: rename the most recent .FuzeVPN-backup-<id> folder to FuzeVPN,
+start it, delete the .FuzeVPN-update-<id> folder and update again.
+Beside a FuzeVPN folder that is still there, a .FuzeVPN-update-<id> folder comes
+from an interrupted update. A later update removes it, and you can delete it
+when no update is running.
 Open files can prevent replacement. Cache generations are retained. Do not delete an
 active cache. A portable version older than 1.0.2 requires one manual update
 to gain this ZIP update flow.
 Automatic folder replacement requires a local volume with persistent ACLs,
 such as NTFS or ReFS. On FAT/exFAT, close FuzeVPN and manually extract the
-complete new package instead.
+complete new package instead. It also requires FuzeVPN to be started without
+administrator rights, and a parent folder whose path has at most 145 characters.
 
 Upgrading from an earlier portable release that may delete the old folder?
 The helper in your old copy controls this upgrade. Close that copy, save
@@ -103,6 +112,10 @@ Third-party notices and corresponding source are included in this folder.
 "@
 [IO.File]::WriteAllText((Join-Path $staging 'README-PORTABLE.txt'), $readme, [Text.UTF8Encoding]::new($false))
 $inventory = @(Get-ReleaseInventory $staging $projectRoot)
+# kMaximumBundlePath in portable_update.h: a longer path would fail at the end
+# of an update that the application had accepted.
+$tooLong = @($inventory | Where-Object { $_.Path.Length -gt 64 })
+if ($tooLong.Count) { throw "Portable paths must not exceed 64 characters: $($tooLong.Path -join ', ')" }
 $zipPath = Join-Path $OutputDirectory "FuzeVPN-$publicVersion-windows-$Architecture-portable-$mode.zip"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($staging, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $true)

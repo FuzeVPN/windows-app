@@ -6,6 +6,7 @@
 #include "broker_security.h"
 #include "maintenance_network_state.h"
 #include "network_protection_persistence.h"
+#include "orphaned_dns_rules.h"
 #include "split_tunnel_driver_package.h"
 #include "update_security.h"
 
@@ -47,6 +48,10 @@ DWORD RecoverStoppedNetworkFromRuntime() {
 
   fuzevpn_ipc::ExclusiveRuntimeLock runtime_lock;
   if (!runtime_lock.AcquireMachineRuntime()) return GetLastError();
+  // The proof below only reads, and takes any FuzeVPN DNS rule for a running
+  // engine. Remove those of an engine that crashed first. Best effort: a rule
+  // that stays is judged by the proof.
+  fuzevpn_dns_rules::RemoveOrphaned();
   DWORD error = ERROR_SUCCESS;
   if (!fuzevpn_maintenance::ConfirmStoppedNetworkState(executable.parent_path().wstring(), &error)) return error;
   // Every FuzeVPN process is stopped: a split tunnel driver still loaded is

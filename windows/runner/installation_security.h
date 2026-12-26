@@ -158,6 +158,19 @@ inline bool IsPrivateRuntimeFileDescriptor(PSECURITY_DESCRIPTOR descriptor) {
   return true;
 }
 
+// What the packages put directly in the installation folder: these directories,
+// and FuzeVPN's programs with the libraries beside them, which they may load.
+inline bool IsInstalledObject(const std::wstring& name, bool directory) {
+  if (directory) {
+    for (const wchar_t* known : {L"data", L"licenses", L"openvpn-dco", L"split-tunnel", L"installer-licenses"})
+      if (SamePath(name, known)) return true;
+    return false;
+  }
+  const auto extension = std::filesystem::path(name).extension().wstring();
+  return SamePath(extension, L".dll") ||
+      (SamePath(extension, L".exe") && SamePath(name.substr(0, 7), L"fuzevpn"));
+}
+
 // Keep every checked object open without write/delete sharing until service
 // registration finishes. No install-time check changes an ACL or a file.
 class ProtectedInstallation final {
@@ -180,8 +193,11 @@ class ProtectedInstallation final {
 
   // New installation targets may be created only below an already-protected
   // direct parent. Checking by handle also rejects aliases and reparse paths.
-  bool ValidateTarget(const std::filesystem::path& directory) {
+  // An uninstallation neither runs nor deletes a foreign object of the folder:
+  // it only needs FuzeVPN's own ones to be protected.
+  bool ValidateTarget(const std::filesystem::path& directory, bool uninstalling = false) {
     if (!handles_.empty() || !IsLocalFixedVolume(directory)) return false;
+    installed_objects_only_ = uninstalling;
     const DWORD attributes = GetFileAttributesW(directory.c_str());
     if (attributes != INVALID_FILE_ATTRIBUTES)
       return ValidateFiles(directory / L"fuzevpn-service.exe", false, false);
@@ -190,6 +206,10 @@ class ProtectedInstallation final {
     const auto parent = directory.parent_path();
     return PinAncestors(parent) && Pin(parent, true);
   }
+
+  // The first object refused by the last validation. Empty when the path
+  // itself or its volume was refused.
+  const std::filesystem::path& rejected() const { return rejected_; }
 
  private:
   bool PinAncestors(const std::filesystem::path& directory) {
@@ -221,6 +241,15 @@ class ProtectedInstallation final {
 
   bool Pin(const std::filesystem::path& path, bool directory,
            bool containing_ancestor = false) {
+    return PinObject(path, directory, containing_ancestor) || Reject(path);
+  }
+
+  bool Reject(const std::filesystem::path& path) {
+    rejected_ = path;
+    return false;
+  }
+
+  bool PinObject(const std::filesystem::path& path, bool directory, bool containing_ancestor) {
     if (handles_.size() >= 8192) return false;
     HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -260,18 +289,19 @@ class ProtectedInstallation final {
   }
 
   bool PinTree(const std::filesystem::path& directory, unsigned depth) {
-    if (depth > 16) return false;
+    if (depth > 16) return Reject(directory);
     WIN32_FIND_DATAW entry{};
     const auto pattern = directory / L"*";
     HANDLE enumeration = FindFirstFileW(pattern.c_str(), &entry);
     if (enumeration == INVALID_HANDLE_VALUE)
-      return GetLastError() == ERROR_FILE_NOT_FOUND;
+      return GetLastError() == ERROR_FILE_NOT_FOUND || Reject(directory);
     bool valid = true;
     do {
       if (wcscmp(entry.cFileName, L".") == 0 || wcscmp(entry.cFileName, L"..") == 0)
         continue;
       const auto path = directory / entry.cFileName;
       const bool is_directory = (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+      if (installed_objects_only_ && depth == 0 && !IsInstalledObject(entry.cFileName, is_directory)) continue;
       if (!Pin(path, is_directory) || (is_directory && !PinTree(path, depth + 1))) {
         valid = false;
         break;
@@ -281,19 +311,24 @@ class ProtectedInstallation final {
         saw_ui_ |= SamePath(entry.cFileName, L"fuzevpn_windows.exe");
       }
     } while (FindNextFileW(enumeration, &entry));
-    if (valid && GetLastError() != ERROR_NO_MORE_FILES) valid = false;
+    if (valid && GetLastError() != ERROR_NO_MORE_FILES) valid = Reject(directory);
     FindClose(enumeration);
     return valid;
   }
 
   std::vector<HANDLE> handles_;
+  std::filesystem::path rejected_;
+  bool installed_objects_only_ = false;
   bool saw_service_ = false;
   bool saw_ui_ = false;
 };
 
-inline bool ValidateInstallationTarget(const std::filesystem::path& directory) {
+inline bool ValidateInstallationTarget(const std::filesystem::path& directory,
+                                       bool uninstalling = false, std::wstring* rejected = nullptr) {
   ProtectedInstallation target;
-  return target.ValidateTarget(directory);
+  const bool valid = target.ValidateTarget(directory, uninstalling);
+  if (rejected) *rejected = valid ? std::wstring() : target.rejected().wstring();
+  return valid;
 }
 
 namespace repair_detail {

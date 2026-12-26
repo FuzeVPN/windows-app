@@ -6,7 +6,7 @@ import 'package:fuzevpn_windows/core/secure_store.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 
 void main() {
-  test('résout les langues avec français comme repli', () {
+  test('résout les langues avec anglais comme repli', () {
     expect(AppStrings.resolveLocale(const Locale('fr')), const Locale('fr'));
     expect(
       AppStrings.resolveLocale(const Locale('en', 'US')),
@@ -28,7 +28,7 @@ void main() {
     expect(AppStrings.resolveLocale(const Locale('sv')), const Locale('sv'));
     expect(AppStrings.resolveLocale(const Locale('da')), const Locale('da'));
     expect(AppStrings.resolveLocale(const Locale('ja')), const Locale('ja'));
-    expect(AppStrings.resolveLocale(const Locale('zz')), const Locale('fr'));
+    expect(AppStrings.resolveLocale(const Locale('zz')), const Locale('en'));
   });
 
   test('traduit les libellés de navigation et du menu Windows', () {
@@ -73,7 +73,7 @@ void main() {
 
   test('traduit le réglage de protection WebRTC', () {
     const description =
-        'Bloque les communications WebRTC qui tentent de sortir en dehors du tunnel VPN.';
+        'Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.';
 
     expect(
       AppStrings.forLanguage(AppLanguage.english).text('Protection WebRTC'),
@@ -81,31 +81,16 @@ void main() {
     );
     expect(
       AppStrings.forLanguage(AppLanguage.spanish).text(description),
-      'Bloquea las comunicaciones WebRTC que intenten salir fuera del túnel VPN.',
+      'Mientras estás conectado, todo el tráfico UDP y TCP fuera del túnel está bloqueado, WebRTC incluido, esté este ajuste activado o no.',
     );
     expect(
       AppStrings.forLanguage(AppLanguage.german).text(description),
-      'Blockiert WebRTC-Verbindungen, die versuchen, den VPN-Tunnel zu umgehen.',
+      'Während der Verbindung ist der gesamte UDP- und TCP-Verkehr außerhalb des Tunnels blockiert, WebRTC eingeschlossen, ob diese Einstellung aktiviert ist oder nicht.',
     );
     expect(
       AppStrings.forLanguage(AppLanguage.dutch).text(description),
-      'Blokkeert WebRTC-verkeer dat buiten de VPN-tunnel probeert te gaan.',
+      'Als u verbonden bent, is al het UDP- en TCP-verkeer buiten de tunnel geblokkeerd, inclusief WebRTC, of deze instelling nu aan of uit staat.',
     );
-  });
-
-  test('associe un repère visuel à chaque langue', () {
-    final strings = AppStrings.forLanguage(AppLanguage.french);
-    expect(strings.languageFlag(AppLanguage.system), '🌐');
-    expect(strings.languageFlag(AppLanguage.french), '🇫🇷');
-    expect(strings.languageFlag(AppLanguage.english), '🇬🇧');
-    expect(strings.languageFlag(AppLanguage.spanish), '🇪🇸');
-    expect(strings.languageFlag(AppLanguage.german), '🇩🇪');
-    expect(strings.languageFlag(AppLanguage.brazilianPortuguese), '🇧🇷');
-    expect(strings.languageFlag(AppLanguage.italian), '🇮🇹');
-    expect(strings.languageFlag(AppLanguage.dutch), '🇳🇱');
-    expect(strings.languageFlag(AppLanguage.polish), '🇵🇱');
-    expect(strings.languageFlag(AppLanguage.swedish), '🇸🇪');
-    expect(strings.languageFlag(AppLanguage.danish), '🇩🇰');
   });
 
   test('le sélecteur commence par système et trie les noms affichés', () {
@@ -126,16 +111,6 @@ void main() {
       languages.indexOf(AppLanguage.czech),
       greaterThan(languages.indexOf(AppLanguage.indonesian)),
     );
-  });
-
-  test('chaque langue dispose de tout le catalogue', () {
-    for (final language in AppLanguage.values) {
-      expect(
-        AppStrings.hasCompleteCatalog(language),
-        isTrue,
-        reason: language.name,
-      );
-    }
   });
 
   test('mémorise le choix manuel de langue', () async {

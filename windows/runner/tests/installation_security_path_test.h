@@ -152,5 +152,41 @@ inline void TestInstallationPathSecurity() {
   Reset();
   check(!fuzevpn_installation_fixture::ValidateInstallationTarget(L"D:\\Missing\\NewVPN"),
       "missing direct parent is not trusted implicitly");
+  // An administrator can move a personal file into the folder: it keeps its
+  // owner. The service must not run beside it, but it can be uninstalled.
+  const auto target = [&](bool uninstalling, std::wstring* rejected) {
+    return fuzevpn_installation_fixture::ValidateInstallationTarget(Root(), uninstalling, rejected);
+  };
+  std::wstring rejected = L"unset";
+  Reset(); nodes[Root() + L"\\data"] = {}; nodes[Root() + L"\\data\\app.so"] = {false};
+  check(target(false, &rejected) && rejected.empty() && target(true, &rejected) && rejected.empty(),
+      "a protected installation is accepted by setup and by an uninstallation");
+  for (const wchar_t* foreign : {L"\\notes.txt", L"\\outil.exe", L"\\Photos"}) {
+    const auto path = Root() + foreign;
+    Reset(); nodes[path] = {std::wstring_view(foreign) == L"\\Photos", false, true};
+    check(!target(false, &rejected) && rejected == path,
+        "AUDIT8516-344 setup names the object that is not protected");
+    check(target(true, &rejected) && rejected.empty(),
+        "AUDIT8516-344 a foreign object does not block an uninstallation");
+  }
+  for (const wchar_t* own : {L"\\FuzeVPN-Service.exe", L"\\fuzevpn_windows.exe", L"\\version.dll",
+                             L"\\data", L"\\data\\flutter_assets", L"\\openvpn-dco"}) {
+    const auto path = Root() + own;
+    const auto name = std::wstring_view(own);
+    Reset(); nodes.erase(Root() + L"\\fuzevpn-service.exe");
+    if (name.starts_with(L"\\data")) nodes[Root() + L"\\data"] = {};
+    nodes[path] = {!name.ends_with(L".exe") && !name.ends_with(L".dll"), false, true};
+    for (const bool uninstalling : {false, true})
+      check(!target(uninstalling, &rejected) && rejected == path,
+          "AUDIT8516-344 an uninstallation still refuses an unprotected FuzeVPN object");
+  }
+  for (const auto& path : {Root(), std::wstring(L"D:\\Protected")}) {
+    Reset(); nodes[path].writable = true;
+    for (const bool uninstalling : {false, true})
+      check(!target(uninstalling, &rejected) && rejected == path,
+          "AUDIT8516-344 the folder and its parents are checked in every case");
+  }
+  Reset(); nodes[Root() + L"\\data"] = {true, true};
+  check(!target(true, &rejected), "AUDIT8516-344 a junction in place of a FuzeVPN directory is refused");
   check(opened.empty(), "all checked objects are released after validation");
 }

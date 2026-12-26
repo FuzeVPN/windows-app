@@ -54,7 +54,7 @@ not depend on modifications to a generated symlink or a downloaded package cache
 - Dart: listeners are notified from a copy of the listener list, so a listener
   that adds or removes listeners during a callback no longer throws a
   concurrent modification error.
-- Audit 1.3.1 (icon recovery): keep an icon whose first addition failed and
+- Icon recovery: keep an icon whose first addition failed and
   retry it with a timer (1, 2, 4, 8, 16, then every 30 seconds) and on
   TaskbarCreated or resume, instead of discarding it and never restoring it.
   A failed add is followed by a modify (an add that timed out may have
@@ -65,13 +65,13 @@ not depend on modifications to a generated symlink or a downloaded package cache
   `onTrayIconAvailable` once per change of availability. Helpers:
   `UpdateIcon`, `RetryDelayMs` (tested by the repository's
   `windows/tests/tray_icon_recovery_test.cpp`).
-- Audit 1.3.1 (state badge): new `setIconBadge` method (`none`, `protected`,
+- State badge: new `setIconBadge` method (`none`, `protected`,
   `pending`, `blocked`, `alert`) drawing a coloured disc over the icon set by
   `setIcon`, kept across restorations. Helpers: `ParseBadge`, `BadgeColor`,
   `PaintBadge`. `destroy` also releases the base icon, so a badge update
   that races with the removal only records the badge and never re-adds the
   icon; only `setIcon` shows it again.
-- Audit 1.3.1 (elevated UI, back-port of upstream #110): the manifest asks for
+- Elevated UI (back-port of upstream #110): the manifest asks for
   `asInvoker`, but nothing stops a user from choosing "Run as administrator".
   User Interface Privilege Isolation then drops what Explorer, at a lower
   integrity level, sends to the UI window: the icon ignores clicks and is
@@ -81,23 +81,36 @@ not depend on modifications to a generated symlink or a downloaded package cache
   if registration fails), and when the process token is elevated
   `ChangeWindowMessageFilterEx` allows exactly that message and
   `TaskbarCreated`, on the window that owns the icon only. The filter is per
-  window and per message: menu commands (`WM_COMMAND`), the `WM_USER`/`WM_APP`
-  messages that other FuzeVPN code handles on the same window, and every
-  other message stay filtered. Nothing changes for a process that is not
-  elevated. Helper: `AllowRegisteredMessage`, which refuses any message
-  outside the `RegisterWindowMessage` range (tested by the repository's
+  window and per message: the `WM_USER`/`WM_APP` messages that other FuzeVPN
+  code handles on the same window, and every other message stay filtered.
+  Nothing changes for a process that is not elevated. Helper:
+  `AllowRegisteredMessage`, which refuses any message outside the
+  `RegisterWindowMessage` range (tested by the repository's
   `windows/tests/tray_icon_recovery_test.cpp`).
   Accepted residual: in an elevated session, a lower-integrity process of the
   same user can post these two messages too. The worst it can do is show the
-  main window (left click), open the tray menu at the cursor (right click) or
-  have the icon re-added; it cannot choose a menu item, because menu input
-  and `WM_COMMAND` from a lower-integrity process remain blocked. A
-  non-elevated UI, the supported case, is exposed to the same messages from
-  every process of the user already. Other UIPI effects of an elevated UI
-  outside this plugin (for example the single-instance activation message)
-  are not handled here.
+  main window (left click), open the tray menu (right click) or have the icon
+  re-added; it cannot choose a menu item, because menu input from a
+  lower-integrity process remains blocked. A non-elevated UI, the supported
+  case, is exposed to the same messages from every process of the user
+  already. Other UIPI effects of an elevated UI are not handled by this
+  plugin; the runner lets the single-instance activation message through
+  itself (`windows/runner/single_instance.h`).
+- Tray menu (audits 1.5.1 and 8516a4c): a hidden window of the plugin owns the
+  menu and is brought to the foreground first, so that the menu takes the
+  keyboard and closes on a click elsewhere without bringing the main window
+  up. The choice is returned by `TrackPopupMenuEx` (`TPM_RETURNCMD`): the
+  plugin no longer reads `WM_COMMAND`. `setContextMenu` takes `rightToLeft`,
+  which mirrors the menu. Opened with the keyboard while the pointer is
+  elsewhere, the menu appears at the icon. Helpers: `RunMenu`, `MenuAnchor`.
+- Icon and window: the icon is loaded again at the right size
+  when the scale of the taskbar's screen changes; the window shown when the
+  icon is lost keeps its maximized state; a click on a notification shown by
+  the icon counts as a left click on it. Helpers: `IconSize`, `ShowCommand`,
+  `ActionFor`. All these helpers are tested by the repository's
+  `windows/tests/tray_icon_recovery_test.cpp`.
 
-## Upstream review (audit 1.3.1, December 2026)
+## Upstream review (December 2026)
 
 The newest upstream release usable with the pinned Flutter 3.47.9 / Dart
 3.13.7 is 0.8.3 (November 2026; it requires Flutter 3.47 and Dart 3.13).
@@ -144,8 +157,9 @@ Upstream changes since 0.5.3, reviewed one by one for a back-port:
 - PNG icons, several icons, double clicks, menu icons, radio items and
   accelerators: not used by FuzeVPN.
 - Upstream's menu always calls `SetForegroundWindow` before `TrackPopupMenu`;
-  0.5.3 does so only with `popUpContextMenu(bringAppToFront: true)`. This is
-  the app's choice (`lib/core/tray_controller.dart`) and is unchanged here.
+  0.5.3 does so only with `popUpContextMenu(bringAppToFront: true)`, on the
+  main window. This fork always does it on its own hidden window (see
+  "Changes"); the option still brings the main window up as well.
 
 Rebase again when an upstream release brings a fix that FuzeVPN needs, or
 when the 0.5.x line no longer builds with the pinned Flutter. Download the

@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] win: own the route of a stopped command
+
+Cancelling a connection just after netsh had added a route left this route
+unowned: the removal refused to touch it and stayed incomplete for as long as
+the route existed. Report the result of a child that has already ended, even
+once cancelled. If the command really was stopped, own the route, which did
+not exist just before, and journal it, so that the removal deletes it.
+
+diff --git a/openvpn/win/bounded_process.hpp b/openvpn/win/bounded_process.hpp
+index 7301aa9..0b9a69a 100644
+--- a/openvpn/win/bounded_process.hpp
++++ b/openvpn/win/bounded_process.hpp
+@@ -87,7 +87,10 @@ inline ProcessResult RunBoundedProcess(const std::wstring& executable,
+     CloseHandle(writer.release());
+     ProcessResult result;
+     for (;;) {
+-        if (GetTickCount64() >= deadline || (cancelled && cancelled())) {
++        // A child that has already ended did its work: report its result, not
++        // an interruption that would leave this work in doubt.
++        if ((GetTickCount64() >= deadline || (cancelled && cancelled())) &&
++            WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0) {
+             TerminateJobObject(job.get(), ERROR_TIMEOUT);
+             WaitForSingleObject(process.get(), 2000);
+             throw std::runtime_error("child process cancelled or timed out");
+diff --git a/openvpn/win/owned_route.hpp b/openvpn/win/owned_route.hpp
+index 4fb43bf..6700d9e 100644
+--- a/openvpn/win/owned_route.hpp
++++ b/openvpn/win/owned_route.hpp
+@@ -43,9 +43,11 @@ public:
+                 RecordCommandFailure(DiagnosticAction::command_route_add, failure.code());
+                 throw;
+             } catch (...) {
++                // A stopped command may have added the route, which did not
++                // exist just before. Only our removal can take it away.
+                 RecordCommandFailure(DiagnosticAction::command_route_add);
+-                route_->ownership.MarkUncertain();
+-                route_->ownership.ReconcileUncertain(Lookup());
++                route_->ownership.MarkCreated();
++                JournalOwnedRoute(route_->row, true);
+                 throw;
+             }
+             route_->ownership.MarkCreated();
+@@ -56,9 +58,7 @@ public:
+             if (status == ERROR_SUCCESS && route_->ownership.owned()) JournalOwnedRoute(route_->row, true);
+         } else {
+             const bool owned = route_->ownership.owned();
+-            if (route_->ownership.uncertain()) status = route_->ownership.ReconcileUncertain(Lookup());
+-            if (status == ERROR_SUCCESS)
+-                status = route_->ownership.RemoveRoute([&] { return DeleteIpForwardEntry2(&route_->row); });
++            status = route_->ownership.RemoveRoute([&] { return DeleteIpForwardEntry2(&route_->row); });
+             if (status == ERROR_SUCCESS && owned) JournalOwnedRoute(route_->row, false);
+         }
+         output << to_string() << '\n';
+diff --git a/openvpn/win/owned_route_state.hpp b/openvpn/win/owned_route_state.hpp
+index ec8fbc1..3c64872 100644
+--- a/openvpn/win/owned_route_state.hpp
++++ b/openvpn/win/owned_route_state.hpp
+@@ -26,21 +26,8 @@ public:
+         return status;
+     }
+     bool owned() const { return owned_; }
+-    void MarkCreated() { owned_ = true; uncertain_ = false; }
+-    void MarkUncertain() { uncertain_ = true; }
+-    bool uncertain() const { return uncertain_; }
+-    DWORD ReconcileUncertain(DWORD lookup_status) {
+-        if (!uncertain_) return ERROR_SUCCESS;
+-        if (lookup_status == ERROR_NOT_FOUND || lookup_status == ERROR_FILE_NOT_FOUND) {
+-            uncertain_ = false;
+-            return ERROR_SUCCESS;
+-        }
+-        // A timed-out CLI does not prove who created a now-present tuple.
+-        // Preserve it and expose incomplete cleanup instead of deleting it.
+-        return lookup_status == ERROR_SUCCESS ? ERROR_RETRY : lookup_status;
+-    }
++    void MarkCreated() { owned_ = true; }
+ private:
+     bool owned_ = false;
+-    bool uncertain_ = false;
+ };
+ } // namespace openvpn::Win

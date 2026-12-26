@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Αρχεία σε χρήση" />
   <String Id="HelpCloseButton" Value="Κλείσιμο" />
   <String Id="HelpHeader" Value="Βοήθεια" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: εγκατάσταση, επιδιόρθωση, απεγκατάσταση. /quiet: αθόρυβη λειτουργία. /norestart: χωρίς επανεκκίνηση. DesktopShortcut=1: συντόμευση επιφάνειας εργασίας. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: αρχικός φάκελος. Οι ενημερώσεις διατηρούν τον εγκατεστημένο φάκελο." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: εγκατάσταση, επιδιόρθωση, απεγκατάσταση. /quiet: αθόρυβη λειτουργία. /norestart: χωρίς επανεκκίνηση. DesktopShortcut=1: συντόμευση επιφάνειας εργασίας. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: αρχικός φάκελος, που μόνο ένας διαχειριστής μπορεί να τροποποιήσει. Οι ενημερώσεις διατηρούν τον εγκατεστημένο φάκελο." />
   <String Id="InstallAcceptCheckbox" Value="Συμφωνώ με τους όρους και τις προϋποθέσεις της άδειας χρήσης" />
   <String Id="InstallCancelButton" Value="Ακύρωση" />
   <String Id="InstallHeader" Value="Καλώς ορίσατε" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Έκδοση [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Ακύρωση" />
   <String Id="ModifyHeader" Value="Συντήρηση" />
+  <String Id="ModifyKeepsDataText" Value="Μετά την απεγκατάσταση του FuzeVPN, η συνεδρία, οι ρυθμίσεις και τα αρχεία καταγραφής σας παραμένουν στον λογαριασμό σας στα Windows. Για να αφαιρέσετε και αυτόν τον υπολογιστή από τον λογαριασμό σας FuzeVPN, ανοίξτε πρώτα την εφαρμογή και επιλέξτε «Αποσύνδεση και διαγραφή αυτής της συσκευής»." />
   <String Id="ModifyRepairButton" Value="Επιδιόρθωση" />
   <String Id="ModifyUninstallButton" Value="Απεγκατάσταση" />
   <String Id="OptionsBrowseButton" Value="Αναζήτηση" />

@@ -148,6 +148,17 @@ const nativeMessageKeys = <String, String>{
   'error_code': "Code d’erreur",
   'windows_error': "Code Windows : {code}",
   'close': "Fermer",
+  'other_rights_failure':
+      "FuzeVPN est déjà ouvert avec d’autres droits, par exemple en tant qu’administrateur. Ouvrez-le avec son icône près de l’horloge, ou quittez-le depuis cette icône, puis réessayez.",
+  'window_failure':
+      "FuzeVPN n’a pas pu ouvrir sa fenêtre. Un de ses fichiers est peut-être absent ou abîmé.\n\nVérifiez la quarantaine de votre antivirus, puis réinstallez FuzeVPN. Pour la version portable, extrayez de nouveau toute l’archive ZIP.",
+};
+
+/// The service has one name and one description, whether the installer or the
+/// application creates it: the ones translated for the installer.
+const nativeInstallerKeys = <String, String>{
+  'service_display_name': 'msi.ServiceDisplayName',
+  'service_description': 'msi.ServiceDescription',
 };
 
 String nativeCatalogHeader(Map<String, Map<String, String>> catalogs) {
@@ -159,14 +170,19 @@ String nativeCatalogHeader(Map<String, Map<String, String>> catalogs) {
     'struct NativeCatalog {\n'
     '  const wchar_t* code;\n',
   );
-  for (final field in nativeMessageKeys.keys) {
+  for (final field in [
+    ...nativeMessageKeys.keys,
+    ...nativeInstallerKeys.keys,
+  ]) {
     output.writeln('  const wchar_t* $field;');
   }
   output.writeln('};\n\ninline constexpr NativeCatalog native_catalogs[] = {');
   for (final entry in catalogs.entries) {
+    final installer = readCatalog(entry.key, 'installer/l10n/catalogs');
     final values = [
       entry.key,
       for (final key in nativeMessageKeys.values) entry.value[key]!,
+      for (final key in nativeInstallerKeys.values) installer[key]!,
     ];
     output.writeln('  {${values.map(cppWideString).join(', ')}},');
   }
@@ -188,10 +204,11 @@ String cppWideString(String value) {
   return output.toString();
 }
 
-Map<String, String> readCatalog(String name) {
-  final decoded = jsonDecode(
-    File('lib/l10n/catalogs/$name.json').readAsStringSync(),
-  );
+Map<String, String> readCatalog(
+  String name, [
+  String folder = 'lib/l10n/catalogs',
+]) {
+  final decoded = jsonDecode(File('$folder/$name.json').readAsStringSync());
   if (decoded is! Map<String, dynamic> ||
       decoded.values.any((value) => value is! String)) {
     throw FormatException('$name must be a JSON object of string translations');

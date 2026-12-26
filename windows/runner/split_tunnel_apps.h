@@ -127,14 +127,6 @@ inline bool DecodeSplitTunnelApps(const std::vector<std::string>& entries,
   return true;
 }
 
-inline bool SameSplitTunnelApps(const std::vector<std::wstring>& left,
-                                const std::vector<std::wstring>& right) {
-  if (left.size() != right.size()) return false;
-  for (std::size_t index = 0; index < left.size(); ++index)
-    if (!SameSplitTunnelAppPath(left[index], right[index])) return false;
-  return true;
-}
-
 }  // namespace fuzevpn
 
 #endif  // RUNNER_SPLIT_TUNNEL_APPS_H_

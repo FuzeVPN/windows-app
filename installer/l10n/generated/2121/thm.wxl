@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="பயன்பாட்டில் உள்ள கோப்புகள்" />
   <String Id="HelpCloseButton" Value="மூடு" />
   <String Id="HelpHeader" Value="உதவி" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: நிறுவுதல், பழுதுநீக்குதல், நிறுவலை நீக்குதல். /quiet: அமைதியான முறை. /norestart: மறுதொடக்கம் செய்ய வேண்டாம். DesktopShortcut=1: பணிமேடை குறுக்குவழி. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: ஆரம்பக் கோப்புறை. புதுப்பிப்புகள் நிறுவப்பட்ட கோப்புறையைப் பாதுகாக்கும்." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: நிறுவுதல், பழுதுநீக்குதல், நிறுவலை நீக்குதல். /quiet: அமைதியான முறை. /norestart: மறுதொடக்கம் செய்ய வேண்டாம். DesktopShortcut=1: பணிமேடை குறுக்குவழி. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: நிர்வாகி மட்டுமே மாற்றக்கூடிய ஆரம்பக் கோப்புறை. புதுப்பிப்புகள் நிறுவப்பட்ட கோப்புறையைப் பாதுகாக்கும்." />
   <String Id="InstallAcceptCheckbox" Value="உரிம விதிமுறைகளையும் நிபந்தனைகளையும் &amp;ஏற்கிறேன்" />
   <String Id="InstallCancelButton" Value="ரத்துசெய்" />
   <String Id="InstallHeader" Value="வரவேற்கிறோம்" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="பதிப்பு [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="ரத்துசெய்" />
   <String Id="ModifyHeader" Value="பராமரிப்பு" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN நிறுவலை நீக்கினாலும், உங்கள் அமர்வு, அமைப்புகள் மற்றும் பதிவுகள் உங்கள் Windows கணக்கில் இருக்கும். உங்கள் FuzeVPN கணக்கிலிருந்தும் இந்த PC-ஐ அகற்ற, முதலில் பயன்பாட்டைத் திறந்து “வெளியேறி இந்தச் சாதனத்தை மறந்துவிடு” என்பதைத் தேர்ந்தெடுக்கவும்." />
   <String Id="ModifyRepairButton" Value="பழுதுநீக்கு" />
   <String Id="ModifyUninstallButton" Value="நிறுவலை நீக்கு" />
   <String Id="OptionsBrowseButton" Value="உலாவு" />

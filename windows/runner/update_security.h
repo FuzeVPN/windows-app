@@ -10,7 +10,9 @@
 
 namespace fuzevpn_update {
 constexpr uint64_t kMaximumDownloadBytes = 512ull * 1024 * 1024;
-constexpr DWORD kDownloadDeadlineMs = 300000;
+// A lasting silence ends a download long before this limit, which only has to
+// leave enough time to a slow connection.
+constexpr DWORD kDownloadDeadlineMs = 30 * 60 * 1000;
 // Only fixed stage names and numeric OS/HTTP status values cross the bridge.
 // Raw Windows messages, URLs, filesystem paths and certificate data do not.
 struct Failure {
@@ -32,9 +34,14 @@ bool ValidToken(const std::string& value);
 std::string NewToken();
 std::wstring Wide(const std::string& value);
 std::filesystem::path CurrentExecutable();
+using RemoveTree = bool (*)(const std::filesystem::path& root);
 // Best-effort cleanup inside the application's own staging root. Only known
-// inactive files in old random generations are eligible.
-void PurgeOldPackages(const std::filesystem::path& root, bool machine);
+// inactive files in old random generations are eligible, and the `portable`
+// folder an interrupted update extracted there when remove_extraction is
+// given: never with elevated rights, which must not follow the changes an
+// ordinary account can make to this folder meanwhile.
+void PurgeOldPackages(const std::filesystem::path& root, bool machine,
+                      RemoveTree remove_extraction = nullptr);
 
 class PinnedFile final {
  public:
@@ -47,6 +54,8 @@ class PinnedFile final {
   // or replaced while pinned. Read/write sharing stays allowed, so creating,
   // renaming or hard-linking other entries inside them (Downloads, Desktop,
   // the profile) keeps working for every other process.
+  // A folder that leads elsewhere (network or SUBST drive, junction) is
+  // refused with ERROR_REPARSE_POINT_ENCOUNTERED as the last error.
   bool Open(const std::filesystem::path& path, bool strict_ancestors = false);
   HANDLE get() const { return file_; }
   const std::filesystem::path& path() const { return path_; }
@@ -60,13 +69,16 @@ class PinnedFile final {
 // directory is private to the user or (machine=true) administrators/SYSTEM.
 // On the elevated machine path, a FuzeVPN-Updates root pre-created by an
 // ordinary account is repaired (renamed aside or re-owned) before use.
+// A profile moved with a junction is used at its real path. One that has no
+// other path (a volume mounted in a folder) is refused, with
+// ERROR_REPARSE_POINT_ENCOUNTERED as the last error.
 class PrivateDirectory final {
  public:
   PrivateDirectory() = default;
   ~PrivateDirectory();
   PrivateDirectory(const PrivateDirectory&) = delete;
   PrivateDirectory& operator=(const PrivateDirectory&) = delete;
-  bool Create(bool machine);
+  bool Create(bool machine, RemoveTree remove_extraction = nullptr);
   const std::filesystem::path& path() const { return path_; }
   void Keep() { keep_ = true; }
  private:
@@ -101,7 +113,7 @@ bool RevocationStatusKnown(DWORD chain_error_status);
 // require_revocation_status is for authorizing a downloaded update: the
 // signer chain must have a definitive revocation answer (cached or fetched
 // online); offline/unknown fails with CERT_E_REVOCATION_FAILURE so the update
-// is retried later instead of being installed unchecked.
+// is refused, until the user starts it again, rather than installed unchecked.
 bool TrustedPublisher(const PinnedFile& file, std::vector<BYTE>* publisher,
                       LONG* trust_status = nullptr,
                       bool allow_chain_retrieval = true,

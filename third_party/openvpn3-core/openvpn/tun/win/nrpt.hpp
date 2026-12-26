@@ -482,7 +482,8 @@ class Nrpt
          *
          * In case a --dns server has no domains, we fall back to resolving
          * "all domains" with it and install rules excluding the domains
-         * found on the system, so local domain names keep working.
+         * found on the system, so local domain names keep working. The
+         * FuzeVPN build installs no such rule.
          *
          * @param log   where the rules will be logged to
          */
@@ -496,7 +497,11 @@ class Nrpt
                 domains = L".";
                 domains.push_back(L'\0');
                 domains.push_back(L'\0');
+#ifndef FUZEVPN_ENABLE_OPENVPN3_CORE
+                // FuzeVPN: the local network would choose names, even "com",
+                // that go to a resolver of its own.
                 create_exclude_rules(process_id_, search_domains_);
+#endif
             }
             else
             {

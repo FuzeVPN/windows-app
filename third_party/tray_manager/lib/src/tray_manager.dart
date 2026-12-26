@@ -37,6 +37,7 @@ class TrayManager {
   }
 
   Menu? _menu;
+  bool _rightToLeft = false;
 
   Future<void> _methodCallHandler(MethodCall call) async {
     for (final TrayListener listener in List<TrayListener>.of(_listeners)) {
@@ -71,7 +72,7 @@ class TrayManager {
 
             bool? newChecked = menuItem.checked;
             if (oldChecked != newChecked) {
-              await setContextMenu(_menu!);
+              await setContextMenu(_menu!, rightToLeft: _rightToLeft);
             }
           }
           break;
@@ -194,10 +195,15 @@ class TrayManager {
   }
 
   /// Sets the context menu for this icon.
-  Future<void> setContextMenu(Menu menu) async {
+  ///
+  /// FuzeVPN (Windows): [rightToLeft] mirrors the menu, for labels in a
+  /// language written from right to left.
+  Future<void> setContextMenu(Menu menu, {bool rightToLeft = false}) async {
     _menu = menu;
+    _rightToLeft = rightToLeft;
     final Map<String, dynamic> arguments = {
       'menu': menu.toJson(),
+      'rightToLeft': rightToLeft,
     };
     await _channel.invokeMethod('setContextMenu', arguments);
   }

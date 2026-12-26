@@ -20,7 +20,8 @@ bool ValidateInstalledService(SC_HANDLE service, const fuzevpn_update::PinnedFil
 
 // The elevated, authenticated portable bootstrap retains this lease until its
 // engine exits. A separate machine mutex prevents two helpers adopting the
-// same service stop. Destruction restores only a service this helper yielded.
+// same service stop. Destruction restores only a service this helper yielded,
+// or one that found the runtime taken when it started.
 class InstalledServiceLease final {
  public:
   explicit InstalledServiceLease(ValidateService validate = ValidateInstalledService,
@@ -32,16 +33,20 @@ class InstalledServiceLease final {
   bool TrackEngine(HANDLE engine, DWORD* error);
   bool Restore(DWORD* error);
  private:
+  bool AcquireService(const fuzevpn_update::PinnedFile& helper, HANDLE parent, DWORD* error);
   bool Query(SERVICE_STATUS_PROCESS* state, DWORD* error);
   bool SameConfiguration(DWORD* error);
+  bool ProcessesEnded(DWORD* error);
   bool Recover(DWORD* error);
   bool ClearRecord(DWORD* error);
   bool StartAndComplete(DWORD* error);
+  bool StartDeferred(DWORD* error);
   ValidateService validate_;
   ProtectedLeaseJournal protected_journal_;
   LeaseJournal* journal_;
   std::optional<LeaseRecord> record_;
   Reservation reservation_;
+  DeferredServiceStart deferred_start_;
   fuzevpn_update::PinnedFile installed_;
   fuzevpn_installation::ProtectedInstallation tree_;
   std::wstring command_;
@@ -51,6 +56,7 @@ class InstalledServiceLease final {
   HANDLE engine_ = nullptr;
   ULONGLONG deadline_ = 0;
   bool requested_ = false;
+  bool start_refused_ = false;
 };
 }  // namespace fuzevpn_handoff
 #endif

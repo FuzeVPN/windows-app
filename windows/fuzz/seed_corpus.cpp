@@ -272,6 +272,59 @@ void DnsSeeds() {
   // then host pick 1 ("vpn.example.net").
   controls.insert(controls.end(), {0, 1, 0, 0, 0, 0, 0, 0});
   Seed("dns_response", "lookup-cname", WithControls(lookup, controls));
+
+  // Split-tunnel resolver. Controls for a query: mode 0, reply code.
+  const auto query = Response("vpn.example.net", false, 0x1234, 0x0100, {});
+  auto edns = query;
+  edns[11] = 1;  // One additional record: OPT, 1232-byte UDP payload.
+  edns.insert(edns.end(), {0, 0, 41, 0x04, 0xd0, 0, 0, 0, 0, 0, 0});
+  Seed("split_dns", "query", WithControls(query, {0, 2}));
+  Seed("split_dns", "query-edns", WithControls(edns, {0, 5}));
+  // Controls for a reply: mode 1, forged(7), inclusion, IPv6 allowed.
+  const auto addresses = Response("vpn.example.net", false, 7, 0x8180,
+      {cname_answer, Answer(1, v4_public, static_cast<uint16_t>(0xc000 | alias_offset)), Answer(28, v6)});
+  Seed("split_dns", "reply-exclude", WithControls(addresses, {1, 0, 0, 1}));
+  Seed("split_dns", "reply-include", WithControls(addresses, {1, 0, 1, 0}));
+  Seed("split_dns", "reply-forged", WithControls(addresses, {1, 7, 0, 1}));
+  // HTTPS record: priority 1, target ".", ipv4hint and ipv6hint.
+  Bytes hints{0, 1, 0, 0, 4, 0, 4, 93, 184, 216, 34, 0, 6, 0, 16};
+  hints.insert(hints.end(), v6.begin(), v6.end());
+  Seed("split_dns", "reply-https-hints",
+       WithControls(Response("vpn.example.net", false, 7, 0x8180, {Answer(65, hints)}), {1, 0, 0, 1}));
+  // Forwarding: mode 2, server count (4 bytes), then the size of each packet.
+  const auto failure = Response("example.com", false, 0, 0x8182, {});
+  const auto truncated = Response("example.com", false, 0, 0x8380, {});
+  const auto resolved = Response("example.com", false, 0, 0x8180, {Answer(1, v4_public)});
+  Bytes exchanges, forward{2, 2, 0, 0, 0};
+  for (const auto& packet : {failure, truncated, resolved}) {
+    exchanges.insert(exchanges.end(), packet.begin(), packet.end());
+    forward.push_back(static_cast<uint8_t>(packet.size()));
+    forward.push_back(static_cast<uint8_t>(packet.size() >> 8));
+  }
+  Seed("split_dns", "forward-failure-then-tcp", WithControls(exchanges, forward));
+}
+
+// --- Connection request (texts the broker reads before a connection) --------
+void ConnectionRequestSeeds() {
+  const auto seed = [](const char* name, const std::string& text, const Bytes& controls) {
+    Seed("connection_request", name, WithControls(Text(text), controls));
+  };
+  // Controls in read order: part, its options, then one byte per field. 3
+  // replaces the valid value by a "\\n"-terminated text from the front.
+  seed("server-wireguard", "", {0, 0, 0});
+  seed("server-openvpn", "", {0, 0, 1});
+  seed("server-attested", "", {0, 1, 0});
+  seed("server-local-endpoint", "127.0.0.1:51820\\n", {0, 0, 0, 3});
+  seed("relay-raw", "", {1, 0});
+  seed("relay-xhttp", "", {1, 1});
+  seed("relay-ipv6", "2001:db8::7\\n", {1, 0, 0, 0, 3});
+  seed("relay-quote", "www.example.net\",\"x\":\"\\n", {1, 0, 0, 0, 0, 0, 3});
+  // The number of applications takes 4 bytes.
+  seed("apps", "Browser\\nBROWSER\\nmail\\n", {2, 3, 0, 0, 0});
+  seed("apps-protected", "C:\\\\Windows\\\\explorer.exe\\n", {2, 1, 0, 0, 0, 3});
+  seed("helper-amneziawg", "READY 42\nPROBE\nSTATS 1767225600 10 20\n", {3, 0});
+  seed("helper-amneziawg-error", "READY 42\nERROR engine_stopped\n", {3, 0});
+  seed("helper-stealth", "READY 51820\nERROR network\n", {3, 1});
 }
 
 // --- ZIP (same layout as windows/tests/portable_update_test.cpp) ------------
@@ -407,6 +460,9 @@ void RecordSeeds() {
   fuzevpn_network_persistence::Intent intent;
   intent.user = "S-1-5-21-1004336348-1177238915-682003330-1001";
   Seed("persisted_records", "intent", Prefixed(1, fuzevpn_network_persistence::Encode(intent)));
+  intent.session_user = "S-1-5-21-1004336348-1177238915-682003330-1002";
+  Seed("persisted_records", "intent-session", Prefixed(1, fuzevpn_network_persistence::Encode(intent)));
+  intent.session_user.clear();
   intent.wireguard = false;
   intent.dns = false;
   Seed("persisted_records", "intent-openvpn", Prefixed(1, fuzevpn_network_persistence::Encode(intent)));
@@ -581,13 +637,14 @@ int wmain(int argc, wchar_t** argv) {
   std::error_code error;
   for (const char* corpus : {"broker_protocol", "broker_codec", "dns_response", "zip_archive", "portable_manifest",
                              "persisted_records", "network_text", "tls_certificate", "diagnostics_snapshot",
-                             "pem_armor"}) {
+                             "pem_armor", "split_dns", "connection_request"}) {
     fs::remove_all(g_output / corpus, error);
     fs::create_directories(g_output / corpus, error);
     if (error) Fail(std::string("cannot create corpus directory ") + corpus);
   }
   BrokerSeeds(fixtures);
   DnsSeeds();
+  ConnectionRequestSeeds();
   ZipSeeds();
   ManifestSeeds();
   RecordSeeds();

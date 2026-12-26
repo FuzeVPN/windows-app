@@ -136,7 +136,15 @@ checkout (its PowerShell module and dependency pins).
    `third_party/wix/wix-build-artifacts.csv`.
 5. Run `tools/wix/archive-wix-source.ps1`. It regenerates the patch from the
    clone, archives the tag with `git archive`, and adds the modified, generated
-   and FuzeVPN files listed above.
+   and FuzeVPN files listed above. It refuses a `.toolchain/wix-source` that is
+   not a clone at the rendered commit, such as the tree the bootstrap extracts,
+   and replaces the patch and the archive only when both are complete.
+
+When only FuzeVPN's own files change (the scripts, this document, the theme or
+the redistribution notes), `tools/wix/archive-wix-source.ps1 -ProjectFilesOnly`
+replaces them in the pinned archive. It needs neither a clone nor a network
+connection, and keeps the archived WiX sources and patch. Then set `wix.hash` in
+`tools/dependency-pins.json` to the SHA-256 it prints.
 
 The archive itself is not byte-for-byte reproducible (ZIP entries carry file
 times), but its `.toolchain/wix-source/` content is: compare it with

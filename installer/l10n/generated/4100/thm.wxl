@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="正在使用的文件" />
   <String Id="HelpCloseButton" Value="关闭" />
   <String Id="HelpHeader" Value="帮助" />
-  <String Id="HelpText" Value="/install、/repair、/uninstall：安装、修复、卸载。/quiet：静默模式。/norestart：不重启。DesktopShortcut=1：桌面快捷方式。InstallFolder=&quot;D:\Applications\FuzeVPN&quot;：初始文件夹。更新会保留已安装的文件夹。" />
+  <String Id="HelpText" Value="/install、/repair、/uninstall：安装、修复、卸载。/quiet：静默模式。/norestart：不重启。DesktopShortcut=1：桌面快捷方式。InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;：初始文件夹（仅管理员可修改的文件夹）。更新会保留已安装的文件夹。" />
   <String Id="InstallAcceptCheckbox" Value="我同意许可条款和条件" />
   <String Id="InstallCancelButton" Value="取消" />
   <String Id="InstallHeader" Value="欢迎" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="版本 [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="取消" />
   <String Id="ModifyHeader" Value="维护" />
+  <String Id="ModifyKeepsDataText" Value="卸载 FuzeVPN 后，您的会话、设置和日志仍会保留在您的 Windows 帐户中。如需同时将此电脑从您的 FuzeVPN 帐户中移除，请先打开应用并选择“退出登录并忘记此设备”。" />
   <String Id="ModifyRepairButton" Value="修复" />
   <String Id="ModifyUninstallButton" Value="卸载" />
   <String Id="OptionsBrowseButton" Value="浏览" />

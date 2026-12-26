@@ -35,9 +35,20 @@ jobs:
           # without a build: the vendored OpenVPN 3, OpenSSL and Flutter
           # toolchains are not needed for source extraction.
           - language: c-cpp
+            build-mode: none
             runner: windows-latest
           - language: actions
+            build-mode: none
             runner: ubuntu-latest
+          # The AmneziaWG and Stealth helper (windows/amneziawg, the only Go
+          # module). CodeQL needs a build for Go, and every file of the module
+          # is Windows-only: it must run on Windows.
+          - language: go
+            build-mode: autobuild
+            runner: windows-latest
+    env:
+      # The SDK pinned in tools/dependency-pins.json, not the runner's.
+      GOTOOLCHAIN: go1.27.4
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,7 +59,7 @@ jobs:
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
-          build-mode: none
+          build-mode: ${{ matrix.build-mode }}
           queries: security-extended
           config: |
             paths-ignore:

@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: complete a failed removal before reopening
+
+When a session lost its server, a removal that failed (netsh timing out on a
+busy or sleeping computer) waited for the end of that session. The reconnection
+then found its own address on the adapter, refused the adapter and ended the
+session. Retry the removal first, with a time budget of its own. What still
+fails stays queued for the end of the session.
+
+diff --git a/openvpn/tun/win/client/tunsetup.hpp b/openvpn/tun/win/client/tunsetup.hpp
+index 089ee84..6e18b7a 100644
+--- a/openvpn/tun/win/client/tunsetup.hpp
++++ b/openvpn/tun/win/client/tunsetup.hpp
+@@ -105,6 +105,12 @@ class Setup : public SetupBase
+             // tap has already been opened
+             return INVALID_HANDLE_VALUE;
+ 
++        // FuzeVPN: a session that reconnects may still hold a failed removal.
++        // An address left on the adapter would make tap_open() refuse it, and
++        // that error ends the session.
++        if (Win::command_control && !Win::CommandCancelled())
++            Win::RetryCommandCleanup(Win::command_control);
++
+         // enumerate available TAP adapters
+         Util::TapNameGuidPairList guids(tun_type_);
+         os << "TAP ADAPTERS:\n"
+diff --git a/openvpn/win/command_context.hpp b/openvpn/win/command_context.hpp
+index 7c7beb8..b064fdd 100644
+--- a/openvpn/win/command_context.hpp
++++ b/openvpn/win/command_context.hpp
+@@ -89,7 +89,8 @@ struct CommandControl {
+     // Set before the worker starts. Called each time Core is about to remove
+     // the tunnel's addresses and routes, before any event reports it.
+     std::function<void()> tunnel_closing;
+-    // Populated only on the worker, then retried after that worker is joined.
++    // Populated only on the worker. It retries them before it opens the adapter
++    // again; what remains is retried after that worker is joined.
+     std::vector<std::function<bool()>> cleanup_actions;
+     // The DNS client was not told about removed settings. Worker only.
+     bool dns_refresh_failed = false;

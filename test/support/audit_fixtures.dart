@@ -113,6 +113,7 @@ class ProbeStore extends SecureStore {
   Future<String?> openVpnRenewalCsrSha256() async => null;
   bool autoConnect = false;
   bool killSwitchSetting = true;
+  bool automaticReconnectSetting = true;
   bool failClearDevice = false;
   bool selectionWriteStarted = false;
   Completer<void>? selectionGate;
@@ -131,7 +132,7 @@ class ProbeStore extends SecureStore {
     killSwitch: killSwitchSetting,
     dnsProtection: true,
     webRtcProtection: true,
-    automaticReconnect: true,
+    automaticReconnect: automaticReconnectSetting,
   );
   @override
   Future<SplitTunnelSettings> splitTunnelSettings() async =>
@@ -164,6 +165,9 @@ class ProbeStore extends SecureStore {
   }
 
   @override
+  Future<void> clearStealthCache() async {}
+
+  @override
   Future<StoredLocationMigration?> locationMigration() async => null;
   @override
   Future<void> clearLocationMigration() async {}
@@ -178,6 +182,8 @@ class ProbeWindow extends WindowBridge {
   Future<String> deviceName() async => 'Audit Windows';
   @override
   Future<bool> isLaunchAtStartupEnabled() async => false;
+  @override
+  Future<bool> isOtherCopyLaunchedAtStartup() async => false;
   @override
   void startConnectivityListener(
     Future<void> Function(WindowsConnectivityEvent event) handler,
@@ -194,6 +200,9 @@ class ProbeWindow extends WindowBridge {
 class ProbeWireGuard extends fixtures.AutomaticWireGuard {
   int prepareCalls = 0;
   int reconnectCalls = 0;
+  // The service keeps what [reconnect] needs in memory from a connection on,
+  // and an explicit disconnect erases it.
+  bool resumeCache = true;
   @override
   Future<void> prepareNetworkProtection() async {
     prepareCalls++;
@@ -203,8 +212,21 @@ class ProbeWireGuard extends fixtures.AutomaticWireGuard {
   @override
   Future<bool> reconnect() async {
     reconnectCalls++;
+    if (!resumeCache) return false;
     connected = true;
     return true;
+  }
+
+  @override
+  Future<void> connect(DeviceConfiguration configuration) async {
+    await super.connect(configuration);
+    resumeCache = true;
+  }
+
+  @override
+  Future<void> disconnect() async {
+    await super.disconnect();
+    resumeCache = false;
   }
 
   @override

@@ -18,6 +18,14 @@ const _source = Location(
   supportedProtocols: {VpnProtocol.wireGuard, VpnProtocol.openVpn},
 );
 
+const _target = Location(
+  id: 'target',
+  city: 'Target',
+  countryCode: 'DE',
+  displayName: 'Target',
+  supportedProtocols: {VpnProtocol.wireGuard, VpnProtocol.openVpn},
+);
+
 void main() {
   test('a previous account refusal cannot sign out a newer account or stop its loading indicator', () async {
     final older = Completer<DeviceList>();
@@ -343,17 +351,20 @@ void main() {
     final older = Completer<DeviceList>();
     final api = _Api()..deviceGates.add(older);
     final controller = _controller(api: api)
-      ..pendingTargetLocation = fixture.target;
+      ..openVpnRuntimeAvailable = true
+      ..protocolPreference = VpnProtocolPreference.openVpn
+      ..vpnProtocol = VpnProtocol.openVpn
+      ..selectedLocation = _target;
     addTearDown(controller.dispose);
     final refreshing = controller.refreshDevices();
     await _waitUntil(() => api.deviceCalls == 1);
-    await controller.startPreparedLocationMigration();
+    await controller.quickConnect();
     expect(controller.locationMigration?.migrationId, 'audit-migration');
     older.complete(const DeviceList(limit: 2, devices: []));
     await refreshing;
     expect(controller.currentDeviceId, fixture.device.deviceId);
     expect(controller.locationMigration?.migrationId, 'audit-migration');
-    expect(controller.pendingTargetLocation, fixture.target);
+    expect(controller.pendingTargetLocation, _target);
   });
 
   test(
@@ -363,9 +374,12 @@ void main() {
       final api = _Api()..migrationStatus = LocationMigrationStatus.ready;
       final store = _Store()..selectionGate = Completer<void>();
       final controller = _controller(api: api, store: store)
-        ..pendingTargetLocation = fixture.target;
+        ..openVpnRuntimeAvailable = true
+        ..protocolPreference = VpnProtocolPreference.openVpn
+        ..vpnProtocol = VpnProtocol.openVpn
+        ..selectedLocation = _target;
       addTearDown(controller.dispose);
-      final migrating = controller.startPreparedLocationMigration();
+      final migrating = controller.quickConnect();
       await _waitUntil(() => store.selectionWriteStarted);
       // The final location commit has not happened yet. This GET starts after
       // the migration's own refresh, so a request counter alone cannot reject it.
@@ -376,8 +390,8 @@ void main() {
       await migrating;
       older.complete(const DeviceList(limit: 2, devices: [fixture.device]));
       await refreshing;
-      expect(controller.realDeviceLocation, fixture.target);
-      expect(controller.selectedLocation, fixture.target);
+      expect(controller.realDeviceLocation, _target);
+      expect(controller.selectedLocation, _target);
       expect(controller.locationMigration, isNull);
       expect(controller.currentDeviceId, fixture.device.deviceId);
     },
@@ -455,7 +469,7 @@ AppController _controller({
       window: fixture.ProbeWindow(),
     )
     ..profile = fixture.account
-    ..locations = [_source, fixture.target]
+    ..locations = [_source, _target]
     ..selectedLocation = _source
     ..currentDeviceId = actualStore.binding
     ..devices = [...actualApi.accountDevices]
@@ -538,7 +552,7 @@ class _Api extends fixture.ProbeApi {
         VpnDevice(
           deviceId: deviceId,
           name: 'Audit',
-          location: fixture.target,
+          location: _target,
           createdAt: null,
         ),
       ];

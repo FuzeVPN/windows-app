@@ -19,6 +19,7 @@ import (
 	xlog "github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/transport/internet"
+	"github.com/xtls/xray-core/transport/internet/udp"
 )
 
 const stealthSwitch = "--fuzevpn-stealth-tunnel"
@@ -158,20 +159,62 @@ func runStealth(input io.Reader, output io.Writer) string {
 	internet.UseAlternativeSystemDialer(dialer)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	engine, port, err := startStealth(ctx, cfg)
+	sender := newLocalSender()
+	engine, port, err := startStealth(ctx, cfg, sender)
 	if err != nil {
 		return "network"
 	}
 	defer engine.Close()
 	if _, err := fmt.Fprintf(output, "READY %d\n", port); err == nil {
-		// EOF or an unexpected second command terminates this attempt.
-		_, _ = reader.ReadByte()
+		if source, err := readSource(reader); err == nil {
+			sender.admit(source)
+			// EOF or an unexpected third command terminates this attempt.
+			_, _ = reader.ReadByte()
+		}
 	}
 	cancel()
 	return ""
 }
 
-func startStealth(ctx context.Context, cfg *stealthConfig) (*core.Instance, uint16, error) {
+// The only local sender the relay serves: WireGuardNT, from the port that the
+// broker reads in the driver and the address Windows gives it to reach
+// 127.0.0.1. Any program can send to the loopback listener, even from the same
+// port of another loopback address, and each source would hold one of the few
+// connections the entry admits.
+type localSender struct {
+	port  int
+	known chan struct{}
+}
+
+func newLocalSender() *localSender { return &localSender{known: make(chan struct{})} }
+
+func (s *localSender) admit(port uint16) {
+	s.port = int(port)
+	close(s.known)
+}
+
+// WireGuard sends its first datagram before the broker can read its port.
+// Until then the datagrams wait in the socket.
+func (s *localSender) admits(source *net.UDPAddr) bool {
+	<-s.known
+	return source.Port == s.port && source.IP.Equal(net.IPv4(127, 0, 0, 1))
+}
+
+func readSource(reader *bufio.Reader) (uint16, error) {
+	line, err := reader.ReadSlice('\n')
+	if err != nil {
+		return 0, err
+	}
+	number, ok := strings.CutPrefix(string(line[:len(line)-1]), "SOURCE ")
+	port, err := strconv.ParseUint(number, 10, 16)
+	if !ok || err != nil || port == 0 {
+		return 0, errInvalidConfig
+	}
+	return uint16(port), nil
+}
+
+func startStealth(ctx context.Context, cfg *stealthConfig, sender *localSender) (*core.Instance, uint16, error) {
+	udp.AdmitSource = sender.admits
 	// Xray's inbound requires a concrete port. Announce only a successfully
 	// bound socket and retry if another process claimed our temporary port.
 	for range 3 {

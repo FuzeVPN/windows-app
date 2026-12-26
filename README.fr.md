@@ -45,6 +45,10 @@ ZIP portables. Choisissez l'architecture de votre installation Windows.
 Conservez le dossier portable complet, notamment ses notices, licences et
 pilotes. Vérifiez les téléchargements avec les empreintes fournies.
 
+Mettez à jour une version installée avec le même type de paquet, `.exe` ou
+`.msi`. [Les mélanger](docs/distribution.md#updates) peut laisser deux entrées
+FuzeVPN dans la liste des applications installées.
+
 > **Vous utilisez une copie portable 1.4.4 ou de version inconnue ?**
 > Déconnectez le VPN et quittez le client. Sauvegardez vos fichiers personnels
 > hors du dossier de l’application, puis extrayez le ZIP vérifié dans un

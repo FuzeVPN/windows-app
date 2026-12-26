@@ -409,6 +409,88 @@ void main() {
       });
     }
 
+    test('AUDIT8516-183 the diagnostic queue sends its codes unchanged', () {
+      final channel = _channels.singleWhere(
+        (channel) => channel['name'] == 'fuzevpn/diagnostics_store',
+      );
+      final literals = _literals(
+        _functionBody(
+          _source('windows/runner/diagnostics_store.cpp'),
+          'std::string ChannelError(const std::string& error)',
+        ),
+      );
+      // Only the storage family is folded into one code: another prefix here
+      // is a rewritten code, which neither this contract nor Dart knows.
+      expect(literals.where((value) => value.endsWith('_')), ['storage_']);
+      expect(
+        _strings(channel['errorCodes']),
+        containsAll(literals.where(_codeShape.hasMatch)),
+      );
+    });
+
+    // OpenVPN enrolls this PC with its WireGuard identity (getOrCreatePublicKey),
+    // so these codes of the other channel reach the OpenVPN texts too.
+    test('AUDIT8516-241 the OpenVPN texts cover the identity step', () {
+      final wireGuard = _channelCodes(
+        (_contract['channels']! as List)
+            .cast<Map<String, Object?>>()
+            .singleWhere(
+              (channel) => channel['dartErrorMapping'] == 'wireguard',
+            ),
+      );
+      const identityCodes = {
+        'key_unavailable',
+        'network_protection_failed',
+        'permission_denied',
+        'runtime_unavailable',
+        'storage_failure',
+        'tunnel_active',
+        'tunnel_failure',
+      };
+      expect(wireGuard, containsAll(identityCodes));
+      for (final code in identityCodes) {
+        expect(
+          openVpnPlatformErrorMessage(code),
+          allOf(
+            isNot(openVpnUnidentifiedErrorMessage),
+            isNot(contains('WireGuard')),
+          ),
+          reason: code,
+        );
+      }
+    });
+
+    // A service that is disabled, removed or quarantined never comes back by
+    // opening the window again, and a missing file never by trying again.
+    test('AUDIT151-79 a durable service failure says how to repair', () {
+      for (final code in [
+        'broker_unavailable',
+        'service_configuration_mismatch',
+        'service_install_failed',
+      ]) {
+        for (final message in [
+          wireGuardPlatformErrorMessage(code),
+          openVpnPlatformErrorMessage(code),
+        ]) {
+          expect(message, contains('réinstallez FuzeVPN'), reason: code);
+        }
+      }
+    });
+
+    test('AUDIT8516-238 a missing file is not something to retry', () {
+      for (final message in [
+        wireGuardPlatformErrorMessage('runtime_unavailable'),
+        openVpnPlatformErrorMessage('runtime_unavailable'),
+      ]) {
+        expect(message, contains('antivirus'));
+        expect(message, contains('réinstallez FuzeVPN'));
+        expect(message, isNot(contains('Réessayez')));
+      }
+      for (final passing in ['broker_busy', 'maintenance_in_progress']) {
+        expect(wireGuardPlatformErrorMessage(passing), contains('Réessayez'));
+      }
+    });
+
     for (final entry in _groups.entries) {
       test('the ${entry.key} error source returns exactly its codes', () {
         final group = entry.value! as Map;
@@ -432,6 +514,7 @@ void main() {
     final operations = _strings(trace['engineOperations']);
     final suffixes = _strings(trace['engineOperationSuffixes']);
     final localOnlyEvents = _reasons(trace['localOnlyEvents']);
+    final reportedEvents = _reasons(trace['reportedEvents']);
 
     test('the native event filter names exactly the contract vocabulary', () {
       final body = _functionBody(
@@ -478,10 +561,89 @@ void main() {
         final exported = DiagnosticSupport.sanitizeNativeEvent(raw);
         if (backendNativeEvents[area]?.contains(event) == true) {
           expect(exported, raw, reason: '$area/$event must survive in v1');
+        } else if (reportedEvents['$area/$event']?.split('/') case [
+          final reportedArea,
+          final reportedEvent,
+        ]) {
+          expect(backendNativeEvents[reportedArea], contains(reportedEvent));
+          expect(exported, {
+            ...raw,
+            'area': reportedArea,
+            'event': reportedEvent,
+          }, reason: '$area/$event is converted for v1');
+          // A queued report is validated again: a second pass changes nothing.
+          expect(DiagnosticSupport.sanitizeNativeEvent(exported), exported);
         } else {
           expect(exported, isNull, reason: '$area/$event is outside v1');
         }
       }
+    });
+
+    test('AUDIT151-4 AUDIT151-23 the service writes what the reader knows', () {
+      final source = _source('windows/runner/privileged_broker.cpp');
+      Set<String> traced(String signature) => {
+        for (final name in _literals(_functionBody(source, signature)))
+          if (RegExp(r'^(wireguard|openvpn)\..').hasMatch(name)) name,
+      };
+      final outcomes = traced(
+        'void WriteSafeOperation(const std::string& operation, const char* state)',
+      );
+      expect(
+        {for (final name in outcomes) name.split('.').last}
+            .difference(operations),
+        isEmpty,
+      );
+      // Every request that opens a tunnel leaves its outcome and its cause.
+      final connects = {
+        for (final name in _literals(
+          _functionBody(
+            source,
+            'bool IsCancellableConnectMethod(const std::string& name)',
+          ),
+        ))
+          if (name.contains('.')) name,
+      };
+      expect(connects, hasLength(6));
+      expect(outcomes, containsAll(connects));
+      final causes = traced(
+        'void WriteSafeDiagnostic(const std::string& operation,',
+      );
+      expect(causes, containsAll(connects));
+      expect(outcomes.difference(causes), {
+        'wireguard.disconnect',
+        'openvpn.disconnect',
+      });
+    });
+
+    test('AUDIT151-4 AUDIT151-23 new operations never reach the backend', () {
+      Map<String, Object?> line(String event, [String? code]) => {
+        'timestamp': '2026-12-23T10:00:00.000Z',
+        'area': 'wireguard',
+        'event': event,
+        'code': ?code,
+      };
+      for (final operation in const [
+        'connectAmneziaWg',
+        'prepareAmneziaWgConnection',
+        'getOrCreateAmneziaWgPublicKey',
+        'resetAmneziaWgIdentity',
+        'connectStealth',
+        'reconnect',
+      ]) {
+        for (final suffix in suffixes) {
+          final raw = line('${operation}_$suffix');
+          expect(DiagnosticSupport.sanitizeLocalNativeEvent(raw), raw);
+          expect(DiagnosticSupport.sanitizeNativeEvent(raw), isNull);
+        }
+      }
+      // The cause itself has a place in the report.
+      final cause = line('native_error', 'tunnel_failure');
+      final reported = DiagnosticSupport.sanitizeNativeEvent(cause);
+      expect(reported, cause);
+      expect(
+        backendSupportViolations({'source': 'native', ...reported!}),
+        isEmpty,
+      );
     });
 
     test('the native code filters name exactly the contract codes', () {
@@ -503,6 +665,50 @@ void main() {
         _strings(trace['openVpnFailureCodes']),
         'SafeOpenVpnFailure()',
       );
+    });
+
+    test('AUDIT8516-194 the native reader knows every code of an engine', () {
+      final known = {
+        ..._strings(trace['codes']),
+        ..._strings(trace['openVpnFailureCodes']),
+        // The writers use its support spelling, certificate_invalid.
+        'openvpn_client_certificate_rejected',
+      };
+      for (final name in const [
+        'com.fuzevpn/windows_wireguard',
+        'com.fuzevpn/windows_openvpn',
+      ]) {
+        final channel = _channels.singleWhere((c) => c['name'] == name);
+        expect(
+          _strings(channel['errorCodes'])
+              .difference(_reasons(channel['genericErrorCodes']).keys.toSet())
+              .difference(known),
+          isEmpty,
+          reason: '$name: ErrorCode() turns these into unknown_error',
+        );
+      }
+    });
+
+    test('AUDIT8516-193 a refused release keeps its cause in the report', () {
+      for (final (code, area) in [
+        ('tunnel_failure', 'wireguard'),
+        ('network_protection_release_failed', 'wireguard'),
+        ('openvpn_cleanup_failed', 'openvpn'),
+      ]) {
+        final raw = {
+          'timestamp': '2026-12-23T10:00:00.000Z',
+          'area': 'broker',
+          'event': 'native_error',
+          'code': code,
+        };
+        expect(DiagnosticSupport.sanitizeLocalNativeEvent(raw), raw);
+        final reported = DiagnosticSupport.sanitizeNativeEvent(raw)!;
+        expect(reported, {...raw, 'area': area, 'event': 'disconnect_failed'});
+        expect(
+          backendSupportViolations({'source': 'native', ...reported}),
+          isEmpty,
+        );
+      }
     });
 
     test('the support reader keeps every native code in a reportable form', () {

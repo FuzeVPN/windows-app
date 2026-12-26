@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="प्रयोगमा रहेका फाइलहरू" />
   <String Id="HelpCloseButton" Value="बन्द गर्नुहोस्" />
   <String Id="HelpHeader" Value="मद्दत" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: स्थापना, मर्मत, स्थापना हटाउने। /quiet: शान्त मोड। /norestart: पुनः सुरु नगर्ने। DesktopShortcut=1: डेस्कटप सर्टकट। InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: प्रारम्भिक फोल्डर। अद्यावधिक गर्दा स्थापना गरिएको फोल्डर कायम रहन्छ।" />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: स्थापना, मर्मत, स्थापना हटाउने। /quiet: शान्त मोड। /norestart: पुनः सुरु नगर्ने। DesktopShortcut=1: डेस्कटप सर्टकट। InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: प्रारम्भिक फोल्डर, जसमा प्रशासकले मात्र परिवर्तन गर्न सक्छ। अद्यावधिक गर्दा स्थापना गरिएको फोल्डर कायम रहन्छ।" />
   <String Id="InstallAcceptCheckbox" Value="म इजाजतपत्रका सर्तहरूमा &amp;सहमत छु" />
   <String Id="InstallCancelButton" Value="रद्द गर्नुहोस्" />
   <String Id="InstallHeader" Value="स्वागत छ" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="संस्करण [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="रद्द गर्नुहोस्" />
   <String Id="ModifyHeader" Value="मर्मतसम्भार" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN को स्थापना हटाउँदा तपाईंको सत्र, सेटिङ र लगहरू तपाईंको Windows खातामा रहन्छन्। यो PC लाई आफ्नो FuzeVPN खाताबाट पनि हटाउन, पहिले अनुप्रयोग खोल्नुहोस् र “साइन आउट गर्नुहोस् र यो यन्त्र बिर्सनुहोस्” रोज्नुहोस्।" />
   <String Id="ModifyRepairButton" Value="मर्मत गर्नुहोस्" />
   <String Id="ModifyUninstallButton" Value="स्थापना हटाउनुहोस्" />
   <String Id="OptionsBrowseButton" Value="ब्राउज गर्नुहोस्" />

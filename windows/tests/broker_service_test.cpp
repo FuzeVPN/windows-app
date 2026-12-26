@@ -10,12 +10,14 @@
 #include "broker_pipe_server.h"
 #include "connect_cancellation.h"
 #include "server_authorization.h"
+#include "profile_access.h"
 #include "service_session_policy.h"
 
 #include <array>
 #include <atomic>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -280,9 +282,11 @@ void TestSessionPolicy() {
   using fuzevpn_session::OwnerPresence;
   Check(fuzevpn_session::DecideOwnerLogoff(false, OwnerPresence::absent) == LogoffAction::none &&
         fuzevpn_session::DecideOwnerLogoff(true, OwnerPresence::present) == LogoffAction::none &&
-        fuzevpn_session::DecideOwnerLogoff(true, OwnerPresence::absent) == LogoffAction::release &&
+        fuzevpn_session::DecideOwnerLogoff(true, OwnerPresence::absent) == LogoffAction::none &&
+        fuzevpn_session::DecideOwnerLogoff(false, OwnerPresence::replaced) == LogoffAction::none &&
+        fuzevpn_session::DecideOwnerLogoff(true, OwnerPresence::replaced) == LogoffAction::release &&
         fuzevpn_session::DecideOwnerLogoff(true, OwnerPresence::unknown) == LogoffAction::retry,
-        "only a confirmed absent owner is released; unknown is retried");
+        "only an absent owner replaced by another account is released; unknown is retried");
 
   fuzevpn_session::LogoffQueue queue;
   std::vector<DWORD> logged_off;
@@ -308,18 +312,23 @@ void TestSessionPolicy() {
   queue.Retry(1000);
   Check(queue.NextTimeout(1000) == INFINITE && !queue.TakeDue(~0ULL / 2, &logged_off),
         "a suspend cancels pending releases and queues nothing while suspended");
-  queue.Resume();
-  Check(queue.NextTimeout(1000) == INFINITE && !queue.TakeDue(~0ULL / 2, &logged_off),
-        "a resume never restores the cancelled releases");
+  queue.Resume(1000);
+  Check(queue.NextTimeout(1000) == fuzevpn_session::kLogonCheckDelayMs &&
+            queue.TakeDue(1000 + fuzevpn_session::kLogonCheckDelayMs, &logged_off) &&
+            logged_off == std::vector<DWORD>{3, 8} && queue.NextTimeout(1000) == INFINITE,
+        "AUDIT8516-290 a resume replaces the cancelled releases by one check of who is there");
   queue.Logoff(11, 2000);
   Check(queue.TakeDue(2000 + fuzevpn_session::kOwnerLogoffGraceMs, &logged_off),
         "logoffs after a resume are queued again");
   // Unbiased 30 s elapsed, biased 1 h: the machine slept during the grace.
   queue.Logoff(12, 5000, 5000);
-  Check(!queue.TakeDue(5000 + fuzevpn_session::kOwnerLogoffGraceMs, &logged_off,
-                       5000 + fuzevpn_session::kOwnerLogoffGraceMs + 3600000) &&
+  const ULONGLONG woken = 5000 + fuzevpn_session::kOwnerLogoffGraceMs;
+  Check(!queue.TakeDue(woken, &logged_off, woken + 3600000) &&
+            queue.NextTimeout(woken) == fuzevpn_session::kLogonCheckDelayMs &&
+            queue.TakeDue(woken + fuzevpn_session::kLogonCheckDelayMs, &logged_off,
+                          woken + fuzevpn_session::kLogonCheckDelayMs + 3600000) &&
             queue.NextTimeout(0) == INFINITE,
-        "a grace that spans a sleep is dropped without a decision");
+        "AUDIT8516-290 a grace that spans a sleep is not decided: a new check follows the wake");
   queue.Logoff(12, 5000, 5000);
   Check(queue.TakeDue(5000 + fuzevpn_session::kOwnerLogoffGraceMs, &logged_off,
                       5000 + fuzevpn_session::kOwnerLogoffGraceMs +
@@ -335,10 +344,26 @@ void TestSessionPolicy() {
   queue.Retry(0);
   Check(!queue.TakeDue(~0ULL / 2, &logged_off) && queue.NextTimeout(0) == INFINITE,
         "a shutdown cancels and refuses every release: the boot policy is kept");
+  queue.Resume(0);
+  Check(queue.NextTimeout(0) == INFINITE, "a resume during a shutdown checks nobody");
   queue.Clear();
   queue.Retry(10);
   Check(queue.NextTimeout(10) == fuzevpn_session::kOwnerPresenceRetryMs,
         "an unknown presence is checked again later");
+  queue.Check(10);
+  queue.Retry(10);
+  Check(queue.NextTimeout(10) == fuzevpn_session::kLogonCheckDelayMs,
+        "a retry never postpones the check of an account that has just come back");
+  queue.Clear();
+  queue.Logoff(3, 10);
+  queue.Check(10);
+  Check(queue.TakeDue(10 + fuzevpn_session::kLogonCheckDelayMs, &logged_off) &&
+            logged_off == std::vector<DWORD>{3} &&
+            queue.NextTimeout(10) == fuzevpn_session::kOwnerLogoffGraceMs,
+        "a check keeps the pending logoff, its session excluded");
+  queue.Shutdown();
+  queue.Check(10);
+  Check(queue.NextTimeout(10) == INFINITE, "a shutdown refuses the check of a session too");
 
   using fuzevpn_session::SessionUser;
   const std::string owner = "S-1-5-21-1-2-3-1001";
@@ -347,14 +372,85 @@ void TestSessionPolicy() {
   Check(fuzevpn_session::EvaluateOwnerPresence(owner, true, sessions, {}) == OwnerPresence::present,
         "another live session of the owner keeps it present");
   Check(fuzevpn_session::EvaluateOwnerPresence(owner, true, sessions, {2}) == OwnerPresence::absent,
-        "the session that logged off does not count");
+        "AUDIT8516-105 a session another account merely left open does not replace the owner");
+  const std::vector<SessionUser> occupied{
+      {1, false, "S-1-5-21-1-2-3-1002", true}, {2, false, owner}, {3, false, "", true}};
+  Check(fuzevpn_session::EvaluateOwnerPresence(owner, true, occupied, {}) == OwnerPresence::present &&
+            fuzevpn_session::EvaluateOwnerPresence(owner, true, occupied, {2}) == OwnerPresence::replaced,
+        "AUDIT8516-105 the session that logged off does not count: the other active account replaces it");
+  Check(fuzevpn_session::EvaluateOwnerPresence(owner, true, occupied, {1, 2}) == OwnerPresence::absent,
+        "AUDIT8516-105 once every account has logged off, as in a shutdown, nobody replaces the owner");
+  // The UI runs in the session of account 1002 with the owner's credentials.
+  const std::string host = "S-1-5-21-1-2-3-1002";
+  const std::vector<SessionUser> hosted{
+      {1, false, host, true}, {3, false, "S-1-5-21-1-2-3-1003", true}};
+  Check(fuzevpn_session::EvaluateOwnerPresence(owner, true, hosted, {}, host) == OwnerPresence::present,
+        "AUDIT8516-294 an owner is present in the session of another account that shows its window");
+  Check(fuzevpn_session::EvaluateOwnerPresence(owner, true, hosted, {1}, host) == OwnerPresence::replaced &&
+            fuzevpn_session::EvaluateOwnerPresence(owner, true, hosted, {1, 3}, host) == OwnerPresence::absent &&
+            fuzevpn_session::EvaluateOwnerPresence(owner, true, hosted, {}) == OwnerPresence::replaced,
+        "once that session is closed, the owner has left like any other");
   Check(fuzevpn_session::EvaluateOwnerPresence(owner, false, sessions, {}) == OwnerPresence::unknown,
         "a failed enumeration is unknown");
-  const std::vector<SessionUser> uncertain{{1, true, ""}, {2, false, ""}};
+  const std::vector<SessionUser> uncertain{
+      {1, true, ""}, {2, false, ""}, {3, false, "S-1-5-21-1-2-3-1002", true}};
   Check(fuzevpn_session::EvaluateOwnerPresence(owner, true, uncertain, {}) == OwnerPresence::unknown,
         "a session whose user cannot be read is never assumed to be someone else");
   Check(fuzevpn_session::EvaluateOwnerPresence(owner, true, {{2, false, ""}}, {}) ==
             OwnerPresence::absent, "an empty session holds nobody");
+}
+
+// AUDIT8516-122: no account keeps the engine waiting for its own profile.
+void TestBoundedProfileAccess() {
+  // Never destroyed, like the production ones: a stuck work may outlive it.
+  auto& access = *new fuzevpn::BoundedProfileAccess(500);
+  std::atomic<int> completed{0};
+  Check(access.Run("a", [&] { ++completed; }) && completed == 1, "ordinary work completes");
+  Check(!access.Run("a", [] { throw std::runtime_error("work"); }) &&
+            access.Run("a", [&] { ++completed; }) && completed == 2,
+        "work that throws fails alone");
+
+  // Waiting for an event is no file operation: Windows cannot cancel it.
+  static HANDLE release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  static std::atomic<int> abandoned{-1};
+  ULONGLONG started = GetTickCount64();
+  Check(!fuzevpn::BoundedProfileAccess::Abandoned() &&
+            !access.Run("a", [] {
+              WaitForSingleObject(release, 10000);
+              abandoned = fuzevpn::BoundedProfileAccess::Abandoned() ? 1 : 0;
+            }) && GetTickCount64() - started < 3000,
+        "AUDIT8516-122 work that never ends is given up");
+  started = GetTickCount64();
+  Check(!access.Run("a", [&] { ++completed; }) && completed == 2 && GetTickCount64() - started < 200,
+        "AUDIT8516-122 nothing more is started for that account while its work is stuck");
+  Check(access.Run("b", [&] { ++completed; }) && completed == 3,
+        "AUDIT8516-122 another account is served meanwhile");
+  SetEvent(release);
+  bool served = false;
+  for (int waited = 0; waited < 200 && !served; ++waited) {
+    served = access.Run("a", [&] { ++completed; });
+    if (!served) Sleep(10);
+  }
+  Check(served && abandoned == 1, "the account is served again once its stuck work has ended");
+
+  // A server end that nobody writes to: a synchronous read Windows can cancel.
+  const std::wstring name = L"\\\\.\\pipe\\FuzeProfileAccessTest-" + std::to_wstring(GetCurrentProcessId());
+  HANDLE server = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 64, 64, 0, nullptr);
+  HANDLE client = CreateFileW(name.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  Check(server != INVALID_HANDLE_VALUE && client != INVALID_HANDLE_VALUE, "create a silent peer");
+  DWORD error = ERROR_SUCCESS;
+  const auto read = [client, &error] {
+    char byte = 0;
+    DWORD size = 0;
+    if (!ReadFile(client, &byte, 1, &size, nullptr)) error = GetLastError();
+  };
+  Check(access.Run("c", read) && error == ERROR_OPERATION_ABORTED,
+        "AUDIT8516-122 a blocked file operation is cancelled and reports its failure");
+  started = GetTickCount64();
+  Check(access.Run("c", read) && GetTickCount64() - started < 400,
+        "AUDIT8516-122 an account known to be slow no longer obtains the full delay");
+  if (client != INVALID_HANDLE_VALUE) CloseHandle(client);
+  if (server != INVALID_HANDLE_VALUE) CloseHandle(server);
 }
 
 // ---------------------------------------------------------------- M4 ----
@@ -624,6 +720,7 @@ int main() {
   TestListenerRealPipe();
   TestConcurrentInstancesRealPipe();
   TestSessionPolicy();
+  TestBoundedProfileAccess();
   TestServerAuthorizationPolicy();
   TestConnectCancellation();
   std::cout << (failures == 0 ? "PASS" : "FAIL")

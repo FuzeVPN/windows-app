@@ -562,9 +562,8 @@ void main() {
         BrowserAuthException.denied,
         BrowserAuthException.callbackUnavailable,
         BrowserAuthException.launchFailed,
-        BrowserAuthException.invalidResponse,
       ];
-      expect(failures.map((error) => error.code).toSet().length, 6);
+      expect(failures.map((error) => error.code).toSet().length, 5);
       for (final error in failures) {
         expect(error.diagnosticFailureCode, error.code);
         expect(error.diagnosticWindowsError, isNull);

@@ -12,6 +12,9 @@ constexpr DWORD kYieldIdleControl = 129;
 constexpr ULONGLONG kRequestLifetimeMs = 8000;
 constexpr ULONGLONG kHelperWaitMs = 12000;
 constexpr wchar_t kHelperMutex[] = L"Global\\FuzeVPN-Service-PortableHandoff-v1";
+// The helper's answer when the service keeps the VPN for another account than
+// the one of the portable copy. ERROR_SERVICE_ALREADY_RUNNING otherwise.
+constexpr DWORD kHeldByAnotherAccount = ERROR_NOT_OWNER;
 
 // SCM's handler only queues a request. The serialized service worker makes
 // the ownership/network decision before dispatching any further mutation.

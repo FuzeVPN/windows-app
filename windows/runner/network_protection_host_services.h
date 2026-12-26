@@ -9,10 +9,10 @@
 #include <vector>
 
 // Host-local services that internal virtual networks need from this host
-// while the confinement blocks everything else outside the tunnel (audit M1
-// regression): the DHCP server and the DNS proxy that Internet Connection
-// Sharing and the Host Network Service run for the Hyper-V "Default Switch",
-// WSL2 in NAT mode, other internal/NAT switches and the mobile hotspot.
+// while the confinement blocks everything else outside the tunnel: the DHCP
+// server and the DNS proxy that Internet Connection Sharing and the Host
+// Network Service run for the Hyper-V "Default Switch", WSL2 in NAT mode, other
+// internal/NAT switches and the mobile hotspot.
 //
 // The permits apply only to interfaces chosen here, never to the physical
 // network: an interface qualifies when it is up, is neither loopback nor the

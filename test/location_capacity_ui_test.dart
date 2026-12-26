@@ -59,6 +59,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(choose);
         await tester.pumpAndSettle();
+        // Not the second press of a double one.
+        await tester.pump(const Duration(milliseconds: 600));
         expect(controller.section, AppSection.locations);
         final country = find.byKey(const ValueKey('location-open-country-DE'));
         await tester.ensureVisible(country);

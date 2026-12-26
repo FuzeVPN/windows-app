@@ -22,9 +22,6 @@ class BrowserAuthException implements Exception, DiagnosticFailureDetails {
   static const launchFailed = BrowserAuthException._(
     'browser_auth_launch_failed',
   );
-  static const invalidResponse = BrowserAuthException._(
-    'browser_auth_invalid_response',
-  );
 
   final String code;
 
@@ -62,8 +59,7 @@ class BrowserAuthPageTexts {
     deniedTitle: 'Autorisation refusée',
     deniedMessage: 'La connexion a été annulée dans le navigateur.',
     invalidTitle: 'Demande invalide',
-    invalidMessage:
-        'La réponse de connexion du navigateur est invalide. Recommencez depuis FuzeVPN.',
+    invalidMessage: 'La réponse de connexion du navigateur est invalide. Recommencez depuis FuzeVPN.',
   );
 
   final String languageTag;
@@ -135,7 +131,7 @@ class BrowserAuth {
       state = _randomSecret(random);
       verifier = _randomSecret(random);
     } catch (_) {
-      throw const BrowserAuthException._('browser_auth_callback_unavailable');
+      throw BrowserAuthException.callbackUnavailable;
     }
     var expired = false;
     final binding = HttpServer.bind(
@@ -159,7 +155,7 @@ class BrowserAuth {
       }
       if (server.port < 1024 || server.port > 65535) {
         await server.close(force: true);
-        throw const BrowserAuthException._('browser_auth_callback_unavailable');
+        throw BrowserAuthException.callbackUnavailable;
       }
       return BrowserAuthAttempt._(
         server,
@@ -175,7 +171,7 @@ class BrowserAuth {
     } on BrowserAuthException {
       rethrow;
     } catch (_) {
-      throw const BrowserAuthException._('browser_auth_callback_unavailable');
+      throw BrowserAuthException.callbackUnavailable;
     }
   }
 
@@ -208,18 +204,11 @@ class BrowserAuthAttempt {
     );
     _subscription = _server.listen(
       (request) => unawaited(_handle(request)),
-      onError: (Object _, StackTrace _) => unawaited(
-        _fail(
-          const BrowserAuthException._('browser_auth_callback_unavailable'),
-        ),
-      ),
+      onError: (Object _, StackTrace _) =>
+          unawaited(_fail(BrowserAuthException.callbackUnavailable)),
       onDone: () {
         if (!_settled) {
-          unawaited(
-            _fail(
-              const BrowserAuthException._('browser_auth_callback_unavailable'),
-            ),
-          );
+          unawaited(_fail(BrowserAuthException.callbackUnavailable));
         }
       },
     );

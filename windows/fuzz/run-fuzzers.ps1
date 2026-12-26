@@ -88,5 +88,5 @@ try {
   if ($failures.Count) { throw "Fuzzing found failures in: $($failures -join ', ')" }
   Write-Host "Fuzzing completed without findings: $($selected -join ', ')"
 } finally {
-  [Environment]::SetEnvironmentVariable('FUZEVPN_FUZZ_WORKDIR', $savedWorkDirectory, 'Process')
+  Restore-FuzeEnvironment @{ FUZEVPN_FUZZ_WORKDIR = $savedWorkDirectory }
 }

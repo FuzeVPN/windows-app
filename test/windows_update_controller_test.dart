@@ -27,6 +27,23 @@ WindowsUpdateRelease _msiRelease(String version, {int? minWindowsBuild}) =>
       if (minWindowsBuild != null) 'min_windows_build': minWindowsBuild,
     });
 
+/// What an update check shows when it ends with [failure], after one that
+/// found a release.
+Future<({WindowsUpdateStatus status, bool kept})> updateCheckAfter(
+  Object failure,
+) async {
+  final api = _Api();
+  final controller = WindowsUpdateController(api: api, bridge: _Bridge());
+  await controller.checkForUpdates();
+  final found = controller.release;
+  api.failure = failure;
+  await controller.checkForUpdates();
+  final kept = found != null && identical(controller.release, found);
+  final status = controller.status;
+  controller.dispose();
+  return (status: status, kept: kept);
+}
+
 void main() {
   test(
     'AUDIT-V1 retry discovery after a temporary unavailable result',
@@ -286,7 +303,7 @@ void main() {
       expect(bridge.preparations, 1);
       expect(bridge.installs, 0);
       expect(stopCalls, 0);
-      await controller.discardPreparedUpdate();
+      await controller.checkForUpdates();
       expect(controller.status, WindowsUpdateStatus.unsupported);
       expect(controller.requiresManualInstallation, isTrue);
     },
@@ -600,7 +617,7 @@ void main() {
       expect(bridge.installs, 0);
       await controller.prepareUpdate();
       expect(controller.status, WindowsUpdateStatus.ready);
-      expect(controller.preparedVersion.toString(), '1.2.3');
+      expect(controller.release?.version.toString(), '1.2.3');
       expect(bridge.installs, 0);
       var stopped = false;
       expect(

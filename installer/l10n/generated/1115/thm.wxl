@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="භාවිතයේ ඇති ගොනු" />
   <String Id="HelpCloseButton" Value="වසන්න" />
   <String Id="HelpHeader" Value="උදවු" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ස්ථාපනය, අලුත්වැඩියාව, අස්ථාපනය. /quiet: නිහඬ ආකාරය. /norestart: නැවත ආරම්භ නොකරන්න. DesktopShortcut=1: වැඩතල කෙටිමඟ. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: ආරම්භක ෆෝල්ඩරය. යාවත්කාලීන කිරීම් වලදී ස්ථාපිත ෆෝල්ඩරය රැකේ." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ස්ථාපනය, අලුත්වැඩියාව, අස්ථාපනය. /quiet: නිහඬ ආකාරය. /norestart: නැවත ආරම්භ නොකරන්න. DesktopShortcut=1: වැඩතල කෙටිමඟ. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: පරිපාලකයෙකුට පමණක් වෙනස් කළ හැකි ආරම්භක ෆෝල්ඩරය. යාවත්කාලීන කිරීම් වලදී ස්ථාපිත ෆෝල්ඩරය රැකේ." />
   <String Id="InstallAcceptCheckbox" Value="බලපත්‍ර නියමයන් හා කොන්දේසිවලට මම &amp;එකඟ වෙමි" />
   <String Id="InstallCancelButton" Value="අවලංගු කරන්න" />
   <String Id="InstallHeader" Value="ආයුබෝවන්" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="අනුවාදය [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="අවලංගු කරන්න" />
   <String Id="ModifyHeader" Value="නඩත්තුව" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN අස්ථාපනය කළත් ඔබේ සැසිය, සැකසුම් සහ ලොග ඔබේ Windows ගිණුමේ ඉතිරි වේ. මෙම PC ඔබේ FuzeVPN ගිණුමෙන් ද ඉවත් කිරීමට, පළමුව යෙදුම විවෘත කර “වරනය වී මෙම උපාංගය අමතක කරන්න” තෝරන්න." />
   <String Id="ModifyRepairButton" Value="අලුත්වැඩියා කරන්න" />
   <String Id="ModifyUninstallButton" Value="අස්ථාපනය කරන්න" />
   <String Id="OptionsBrowseButton" Value="තෝරන්න" />

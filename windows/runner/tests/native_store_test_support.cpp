@@ -10,6 +10,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+// Before the spies below: it runs the accesses on real threads.
+#include "../profile_access.h"
 
 namespace {
 HANDLE observed_folder_token = nullptr;
@@ -55,8 +57,14 @@ const std::wstring& StoreFixtureRoot() {
   }();
   return root;
 }
-HANDLE WINAPI ObserveStoreFileOpen(LPCWSTR name, DWORD, DWORD share, LPSECURITY_ATTRIBUTES,
-                                  DWORD disposition, DWORD, HANDLE) {
+// Set while a test needs what Windows itself does with a file another program
+// holds: the store then works on real files of the fixture folder.
+bool store_real_files = false;
+HANDLE WINAPI ObserveStoreFileOpen(LPCWSTR name, DWORD access, DWORD share,
+                                  LPSECURITY_ATTRIBUTES attributes, DWORD disposition,
+                                  DWORD flags, HANDLE model) {
+  if (store_real_files)
+    return CreateFileW(name, access, share, attributes, disposition, flags, model);
   if (disposition == CREATE_NEW) {
     // Only WriteSecret creates: its encrypted temporary beside the value.
     store_temporary = name;
@@ -73,18 +81,21 @@ HANDLE WINAPI ObserveStoreFileOpen(LPCWSTR name, DWORD, DWORD share, LPSECURITY_
   }
   return store_file_handle;
 }
-BOOL WINAPI ObserveStoreFileSize(HANDLE, PLARGE_INTEGER size) {
+BOOL WINAPI ObserveStoreFileSize(HANDLE file, PLARGE_INTEGER size) {
+  if (store_real_files) return GetFileSizeEx(file, size);
   size->QuadPart = store_file_size;
   return TRUE;
 }
-BOOL WINAPI ObserveStoreRead(HANDLE, LPVOID bytes, DWORD size, LPDWORD read,
-                             LPOVERLAPPED) {
+BOOL WINAPI ObserveStoreRead(HANDLE file, LPVOID bytes, DWORD size, LPDWORD read,
+                             LPOVERLAPPED overlapped) {
+  if (store_real_files) return ReadFile(file, bytes, size, read, overlapped);
   ZeroMemory(bytes, size);
   *read = store_short_read ? 0 : size;
   return TRUE;
 }
-BOOL WINAPI ObserveStoreWrite(HANDLE, LPCVOID, DWORD size, LPDWORD written,
-                              LPOVERLAPPED) {
+BOOL WINAPI ObserveStoreWrite(HANDLE file, LPCVOID bytes, DWORD size, LPDWORD written,
+                              LPOVERLAPPED overlapped) {
+  if (store_real_files) return WriteFile(file, bytes, size, written, overlapped);
   if (store_write_error != ERROR_SUCCESS) {
     SetLastError(store_write_error);
     return FALSE;
@@ -92,13 +103,26 @@ BOOL WINAPI ObserveStoreWrite(HANDLE, LPCVOID, DWORD size, LPDWORD written,
   *written = store_short_write && size != 0 ? size - 1 : size;
   return TRUE;
 }
-BOOL WINAPI ObserveStoreFlush(HANDLE) {
+BOOL WINAPI ObserveStoreFlush(HANDLE file) {
+  if (store_real_files) return FlushFileBuffers(file);
   if (store_flush_error == ERROR_SUCCESS) return TRUE;
   SetLastError(store_flush_error);
   return FALSE;
 }
+// The tests select these two accounts by a number that is no real handle.
+bool SyntheticToken(HANDLE handle) {
+  return handle == reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(101)) ||
+         handle == reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(102));
+}
 BOOL WINAPI ObserveStoreClose(HANDLE handle) {
-  return handle == store_file_handle ? TRUE : CloseHandle(handle);
+  return handle == store_file_handle || SyntheticToken(handle) ? TRUE : CloseHandle(handle);
+}
+BOOL WINAPI ObserveStoreDuplicate(HANDLE source_process, HANDLE source, HANDLE target_process,
+                                  LPHANDLE target, DWORD access, BOOL inherit, DWORD options) {
+  if (!SyntheticToken(source))
+    return DuplicateHandle(source_process, source, target_process, target, access, inherit, options);
+  *target = source;
+  return TRUE;
 }
 BOOL WINAPI ObserveStoreProtect(DATA_BLOB*, LPCWSTR, DATA_BLOB*, PVOID,
                                 CRYPTPROTECT_PROMPTSTRUCT*, DWORD, DATA_BLOB* output) {
@@ -117,6 +141,7 @@ BOOL WINAPI ObserveStoreUnprotect(DATA_BLOB*, LPWSTR*, DATA_BLOB*, PVOID,
   return FALSE;
 }
 BOOL WINAPI ObserveStoreReplace(LPCWSTR source, LPCWSTR target, DWORD flags) {
+  if (store_real_files) return MoveFileExW(source, target, flags);
   store_replace_source = source;
   store_replace_target = target;
   store_replace_flags = flags;
@@ -126,6 +151,7 @@ BOOL WINAPI ObserveStoreReplace(LPCWSTR source, LPCWSTR target, DWORD flags) {
   return FALSE;
 }
 BOOL WINAPI ObserveStoreDelete(LPCWSTR name) {
+  if (store_real_files) return DeleteFileW(name);
   store_deleted.push_back(name);
   if (!store_temporary.empty() && store_temporary == name) {
     store_replaces_at_cleanup = store_replace_calls;
@@ -140,12 +166,14 @@ VOID WINAPI ObserveStoreSleep(DWORD milliseconds) {
   store_sleeps.push_back(milliseconds);
 }
 BOOL WINAPI ObserveStoreImpersonation(HANDLE token) {
+  if (store_real_files) return ImpersonateLoggedOnUser(token);
   observed_impersonation_token = token;
   if (!fail_store_impersonation) return TRUE;
   SetLastError(ERROR_CANNOT_IMPERSONATE);
   return FALSE;
 }
 BOOL WINAPI ObserveStoreRevert() {
+  if (store_real_files) return RevertToSelf();
   ++observed_store_reverts;
   return TRUE;
 }
@@ -178,6 +206,7 @@ void WINAPI ObserveStoreTaskFree(LPVOID memory) {
 #define WriteFile ObserveStoreWrite
 #define FlushFileBuffers ObserveStoreFlush
 #define CloseHandle ObserveStoreClose
+#define DuplicateHandle ObserveStoreDuplicate
 #define CryptProtectData ObserveStoreProtect
 #define CryptUnprotectData ObserveStoreUnprotect
 #define MoveFileExW ObserveStoreReplace
@@ -194,12 +223,27 @@ void WINAPI ObserveStoreTaskFree(LPVOID memory) {
 #undef WriteFile
 #undef FlushFileBuffers
 #undef CloseHandle
+#undef DuplicateHandle
 #undef CryptProtectData
 #undef CryptUnprotectData
 #undef MoveFileExW
 #undef DeleteFileW
 #undef Sleep
 #undef CoTaskMemFree
+
+bool BeginRealStoreFiles(std::filesystem::path* folder) {
+  *folder = std::filesystem::path(StoreFixtureRoot()) / L"FuzeVPN";
+  std::error_code error;
+  std::filesystem::create_directories(*folder, error);
+  known_folder_error = S_OK;
+  store_real_files = !error;
+  return store_real_files;
+}
+void EndRealStoreFiles() {
+  store_real_files = false;
+  std::error_code error;
+  std::filesystem::remove_all(StoreFixtureRoot(), error);
+}
 
 bool TestProtectedStoreReadFailures() {
   using Status = ProtectedValueReadStatus;
@@ -560,6 +604,26 @@ bool TestProtectedStoreTokenRouting() {
   return observed_folder_token == nullptr && PathFor("../escape").empty();
 }
 
+// AUDIT151-3: the threads that open the excluded applications' files follow no
+// scope of their own; they get the account of the request, or nothing.
+bool TestProtectedStoreUserForThreads() {
+  void* token = nullptr;
+  if (!DuplicateProtectedStoreUser(&token) || token != nullptr) return false;
+  const HANDLE user = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  bool duplicated = false;
+  {
+    ScopedProtectedStoreUser selected(user);
+    duplicated = DuplicateProtectedStoreUser(&token) && token != nullptr && token != user;
+  }
+  if (token != nullptr) CloseHandle(token);
+  CloseHandle(user);
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
+  token = user;
+  const bool refused = !DuplicateProtectedStoreUser(&token) && token == nullptr;
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
+  return duplicated && refused;
+}
+
 bool TestProtectedDiagnosticRouting() {
   const auto user = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(101));
   {
@@ -581,11 +645,15 @@ bool TestProtectedDiagnosticRouting() {
     fail_store_impersonation = false;
     if (!refused) return false;
   }
-  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::vpn_service);
-  observed_folder_token = user;
-  const bool refused_service_profile =
-      !WriteUserDiagnostic("native_stage.txt", "safe", false) &&
-      observed_folder_token == user;
+  bool refused_privileged_profile = true;
+  // AUDIT8516-298: like the service, the elevated release helper.
+  for (const auto kind : {PrivilegedRuntimeKind::vpn_service,
+                          PrivilegedRuntimeKind::release_helper}) {
+    SetPrivilegedRuntimeKind(kind);
+    observed_folder_token = user;
+    refused_privileged_profile &= !WriteUserDiagnostic("native_stage.txt", "safe", false) &&
+        observed_folder_token == user;
+  }
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
-  return refused_service_profile;
+  return refused_privileged_profile;
 }

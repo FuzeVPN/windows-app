@@ -3,6 +3,7 @@
 #define RUNNER_NETWORK_PROTECTION_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,13 +34,46 @@ struct NetworkProtectionOptions {
   bool stealth = false;
 };
 
+// What a reconnect request changes in the protections of its cached
+// connection. The settings can change between two attempts, so a current UI
+// sends all of them. An older one sends `ipv4_only` alone, or nothing: the
+// cached values then stay.
+struct ReconnectProtection {
+  std::optional<bool> kill_switch;
+  std::optional<bool> dns_protection;
+  std::optional<bool> web_rtc_protection;
+  std::optional<bool> ipv4_only;
+  // Its excluded applications are not resolved yet.
+  std::optional<fuzevpn::SplitTunnelPolicy> split;
+
+  void ApplyTo(NetworkProtectionOptions* options) const {
+    options->kill_switch = kill_switch.value_or(options->kill_switch);
+    options->dns_protection = dns_protection.value_or(options->dns_protection);
+    options->web_rtc_protection = web_rtc_protection.value_or(options->web_rtc_protection);
+    options->ipv4_only = ipv4_only.value_or(options->ipv4_only);
+    if (split) options->split = *split;
+  }
+};
+
 enum class NetworkProtectionOwner { wire_guard, open_vpn };
+
+// Whether the engine's bootstrap DNS permits name the account of the engine
+// (FWPM_CONDITION_ALE_USER_ID: SYSTEM, or an elevated administrator for a
+// portable copy), and not only the path of its executable, which any account
+// can run. The kill switch of WireGuard then does without the engine's own /0
+// firewall, a second barrier that also blocks the DHCP and DNS services of
+// this PC for its virtual machines and hotspot. It must be false again if they
+// ever stop: network_filter_test.cpp compares it with the installed permits.
+inline constexpr bool kEngineDnsPermitsBoundToAccount = true;
 
 struct NetworkProtectionStatus {
   bool active = false;
   bool kill_switch = false;
   enum class Phase { inactive, prepared, tunnel } phase = Phase::inactive;
   fuzevpn::SplitAppsState apps = fuzevpn::SplitAppsState::none;
+  // Tunnel phase only: the included ranges it has no route for, empty when
+  // there is none. Unset until the engine has said so.
+  std::optional<std::vector<fuzevpn::IpPrefix>> unrouted;
 };
 
 // Only the elevated portable broker may supply this path, after authenticating
@@ -51,19 +85,28 @@ void ClearAuthenticatedBrokerUiPath();
 // The broker supplies the already-authorized Windows SID, never frontend data.
 // Restore runs under the machine runtime lock before any status or request is
 // published and returns the persisted owner so IPC ownership survives a crash.
-// Audit M6: an account becomes the durable owner only once its tunnel is up
+// An account becomes the durable owner only once its tunnel is up
 // (PromoteNetworkProtection, after the tunnel's exceptions are committed; a
 // promotion that fails half-way keeps the record pending). A connection
 // attempt's persisted record names
 // no account, so Restore of a policy whose tunnel never came up keeps its
 // fail-closed block but returns an empty owner: no ownership lock survives a
 // restart without a tunnel.
-bool SetNetworkProtectionUser(const std::string& user);
-bool RestoreNetworkProtection(std::string* recovered_user);
+// `session_user` is the account whose Windows session shows the owner's UI
+// when it is not the owner (empty otherwise); it is persisted and restored
+// with the owner, so that a restart does not mistake that owner for absent.
+bool SetNetworkProtectionUser(const std::string& user, const std::string& session_user = {});
+bool RestoreNetworkProtection(std::string* recovered_user,
+                              std::string* recovered_session_user = nullptr);
 // True while the published policy is such a restored block of an attempt
 // that never reached its tunnel, and nothing has replaced it: no account owns
-// it, any account may stop it (Disconnect) or replace it (a new attempt).
+// it, any account may stop it (Disconnect) or replace it (a new attempt). An
+// attempt without the kill switch, IPv4-only and AmneziaWG included, keeps it,
+// unowned, until its tunnel is up.
 bool IsRetainedNetworkProtectionUnowned();
+// True while a policy is held for this account, restored or prepared by it.
+// The persisted record cannot answer: an attempt's own names no account.
+bool IsNetworkProtectionUser(const std::string& user);
 bool PrepareNetworkProtectionForInternalStop();
 class ScopedNetworkProtectionRetention final {
  public:
@@ -81,8 +124,12 @@ class ScopedNetworkProtectionRetention final {
 // blocked as well. The host's own DHCP server and DNS proxy stay reachable
 // from its internal virtual networks only (network_protection_host_services.h).
 // With the kill switch disabled, AmneziaWG prepares dynamic confinement before
-// its routes take effect. For other engines preparation installs
-// nothing and releases a dynamic policy this owner left for its previous tunnel.
+// its routes take effect. IPv4-only connections, AmneziaWG included, block just
+// IPv6 and the split-tunnel ranges reserved to the VPN. For other engines
+// preparation installs nothing and releases a dynamic policy this owner left
+// for its previous tunnel. Whatever the engine and the other settings, a
+// kill-switch block found in place is not released: it only admits the attempt
+// (its status then still reports the kill switch), and its tunnel replaces it.
 bool PrepareNetworkProtection(NetworkProtectionOwner owner,
                               const NetworkProtectionOptions& options);
 
@@ -95,7 +142,8 @@ bool PrepareNetworkProtection(NetworkProtectionOwner owner,
 // and is released by the service itself once the tunnel interface is removed
 // or its link stays down (a dropped tunnel, not only Disconnect). A failed
 // candidate installation leaves the active policy untouched (without the
-// kill switch, nothing is left).
+// kill switch, nothing is left). A kill-switch block kept for an attempt
+// without it is replaced here, without a gap, or stays if that fails.
 bool PromoteNetworkProtection(NetworkProtectionOwner owner,
                               std::uint64_t tunnel_interface_luid,
                               const NetworkProtectionOptions& options);
@@ -104,10 +152,11 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
                               const NetworkProtectionOptions& options,
                               bool establish);
 // Commit a provisionally allowed AmneziaWG interface after the authenticated
-// peer and routed HTTPS probe have succeeded.
+// peer and routed HTTPS probe have succeeded. Only then does it replace a
+// kill-switch block kept for its attempt.
 bool ConfirmAmneziaWgNetworkProtection(std::uint64_t tunnel_interface_luid);
 
-// W-EnginePermit: the VPN transport exception (the engine's UDP and, for
+// The VPN transport exception (the engine's UDP and, for
 // WireGuard, the tunnel service host's) admits only the endpoints of the
 // connection being established or kept. Each entry is "address:port",
 // "[ipv6]:port" or "host.name:port"; a host name admits its port at any
@@ -172,6 +221,9 @@ bool RecordNetworkProtectionApiAddresses(const std::vector<std::string>& address
 // released protection drops them. False leaves the active filters unchanged.
 bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
                                    const std::vector<fuzevpn::IpPrefix>& addresses);
+// Forgets some of them. False: nothing was removed.
+bool RemoveSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
+                                      const std::vector<fuzevpn::IpPrefix>& addresses);
 void ClearSplitTunnelDomainAddresses();
 
 // Excluded applications (options.split.app_devices, exclusion mode): the
@@ -180,6 +232,13 @@ void ClearSplitTunnelDomainAddresses();
 // connection until the policy is released. Report the effective state,
 // including changes since promotion. Do not expose paths.
 fuzevpn::SplitAppsState GetSplitTunnelAppsState();
+
+// The included ranges the tunnel that has just come up has no route for.
+// The reply to its connect names them once; the status repeats them, for an
+// interface that missed that reply or was opened since. They stay known while
+// the same tunnel comes and goes, until the next attempt of any protocol.
+void SetSplitTunnelUnroutedRanges(NetworkProtectionOwner owner,
+                                  std::vector<fuzevpn::IpPrefix> ranges);
 
 // Persistent WFP objects survive UI/runtime exit; startup restores their intent
 // and verifies enforcement. Boot/BFE continuity requires supported-Windows VM
@@ -226,7 +285,7 @@ enum class PersistedNetworkProtection { absent, present, unknown };
 // are written only for `present`. `user` receives the SID of the Windows
 // account allowed to release the policy: compare it, never display or log it.
 // That is the account that armed it once its tunnel came up; a block left by
-// an attempt that never reached its tunnel has no owner (audit M6), and `user`
+// an attempt that never reached its tunnel has no owner, and `user`
 // then receives the calling process's own account (unknown if unreadable).
 PersistedNetworkProtection ReadPersistedNetworkProtection(
     NetworkProtectionOwner* owner, bool* kill_switch,

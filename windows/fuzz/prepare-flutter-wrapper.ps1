@@ -62,7 +62,5 @@ try {
   }
   Write-Output "Flutter C++ client wrapper ready: $wrapper"
 } finally {
-  foreach ($name in $saved.Keys) {
-    [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
-  }
+  Restore-FuzeEnvironment $saved
 }

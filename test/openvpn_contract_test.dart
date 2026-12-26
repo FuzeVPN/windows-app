@@ -228,21 +228,27 @@ void main() {
   test('le serveur pousse la topologie et l adresse OpenVPN', () {
     final nativeSource = File(
       'windows/runner/openvpn_core_module.cpp',
-    ).readAsStringSync();
-    final profileLiteralStart = nativeSource.indexOf(
-      'std::string profile = "client',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final start = nativeSource.indexOf(
+      'void CoreConnectAttempt::BuildProfile() {',
     );
-    final profileLiteralEnd = nativeSource.indexOf(
-      'for (const auto& dns',
-      profileLiteralStart,
-    );
-    final profileBuilder = nativeSource.substring(
-      profileLiteralStart,
-      profileLiteralEnd,
-    );
+    expect(start, isNonNegative);
+    final end = nativeSource.indexOf('\n}\n', start);
+    // Every line of the profile starts in a string of its builder.
+    final directives = {
+      for (final literal in RegExp(r'"((?:[^"\\]|\\.)*)"').allMatches(
+        nativeSource
+            .substring(start, end)
+            .replaceAll(RegExp('^ *//.*\$', multiLine: true), ''),
+      ))
+        for (final line in literal[1]!.split(r'\n'))
+          line.trim().split(' ').first,
+    };
 
-    expect(profileBuilder, isNot(contains(r'\ntopology subnet\n')));
-    expect(profileBuilder, isNot(contains(r'\nifconfig ')));
+    expect(directives, containsAll(['client', 'dev', 'proto', 'pull-filter']));
+    for (final pushed in ['topology', 'ifconfig', 'ifconfig-ipv6']) {
+      expect(directives, isNot(contains(pushed)));
+    }
   });
 
   test('OpenVPN accepte IPv6 seulement pour un profil double pile', () {
@@ -252,7 +258,13 @@ void main() {
 
     expect(nativeSource, contains('proto udp4'));
     expect(nativeSource, contains('config.protoVersionOverride = 4'));
-    expect(nativeSource, contains('if (!a.ipv6_enabled)'));
+    expect(
+      nativeSource,
+      contains(
+        'SetTunnelNetwork(a.ipv6_enabled && !a.protection.ipv4_only)',
+      ),
+    );
+    expect(nativeSource, contains('if (!tunnel_ipv6_)'));
     expect(nativeSource, contains('pull-filter ignore \\"route-ipv6\\"'));
     expect(nativeSource, contains('pull-filter ignore \\"ifconfig-ipv6\\"'));
   });

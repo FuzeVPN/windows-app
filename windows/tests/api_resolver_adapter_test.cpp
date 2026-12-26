@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
 // Exercise the production adapter selection with synthetic adapter/DNS lists.
-// No real adapter query, DNS request, policy or service mutation is performed.
+// No real adapter query, policy or service mutation is performed; the only
+// sockets are a DNS server of this process on a loopback port and its client.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
+#include "../runner/api_bootstrap_dns.h"
+#include "../runner/network_protection.h"
 
 namespace {
 struct Fixture {
@@ -19,8 +25,9 @@ struct Fixture {
   std::vector<SOCKADDR_STORAGE> sockets;
 };
 std::vector<std::unique_ptr<Fixture>> fixtures;
-std::uint64_t fixture_preferred_luid = 0;
+std::atomic<std::uint64_t> fixture_preferred_luid{0};
 bool fixture_ipv4_only = false;
+bool fixture_protection_active = false;
 ULONG adapter_error = NO_ERROR;
 unsigned adapter_queries = 0;
 Fixture& Add(NET_IFINDEX index, std::uint64_t luid,
@@ -61,6 +68,7 @@ void Reset() {
   fixtures.clear();
   fixture_preferred_luid = 0;
   fixture_ipv4_only = false;
+  fixture_protection_active = false;
   adapter_error = NO_ERROR;
   adapter_queries = 0;
 }
@@ -79,9 +87,26 @@ std::uint64_t NetworkProtectionBootstrapTunnelLuid(bool* ipv4_only) {
   if (ipv4_only) *ipv4_only = fixture_ipv4_only;
   return fixture_preferred_luid;
 }
+bool IsNetworkProtectionActive(NetworkProtectionOwner owner) {
+  return owner == NetworkProtectionOwner::wire_guard && fixture_protection_active;
+}
+// The production port is fixed: a loopback server's traffic goes to the
+// fixture server below instead.
+u_short fixture_dns_port = 0;
+bool fixture_refuse_remote = false;
+int WSAAPI FixtureConnect(SOCKET socket, const sockaddr* address, int length) {
+  if (fixture_refuse_remote) { WSASetLastError(WSAENETUNREACH); return SOCKET_ERROR; }
+  SOCKADDR_STORAGE target{};
+  std::memcpy(&target, address, length);
+  if (fixture_dns_port != 0)
+    reinterpret_cast<SOCKADDR_IN*>(&target)->sin_port = htons(fixture_dns_port);
+  return connect(socket, reinterpret_cast<const sockaddr*>(&target), length);
+}
 #define GetAdaptersAddresses FixtureAdapters
+#define connect FixtureConnect
 #include "../runner/api_bootstrap_resolver.cpp"
 #undef GetAdaptersAddresses
+#undef connect
 
 namespace {
 unsigned failures = 0;
@@ -91,6 +116,159 @@ void Check(bool ok, const char* message) {
 void VirtualDefaults() {
   for (NET_IFINDEX index : {29U, 20U, 25U})
     Add(index, index, {"fec0:0:0:ffff::1", "fec0:0:0:ffff::2", "fec0:0:0:ffff::3"});
+}
+
+// A local resolver of this process, on a loopback port chosen by Windows.
+class LocalDnsServer {
+ public:
+  LocalDnsServer() {
+    WSADATA data{};
+    Check(WSAStartup(MAKEWORD(2, 2), &data) == 0, "start Winsock");
+    socket_ = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0,
+                         WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    SOCKADDR_IN address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int length = sizeof(address);
+    Check(bind(socket_, reinterpret_cast<SOCKADDR*>(&address), length) == 0 &&
+              getsockname(socket_, reinterpret_cast<SOCKADDR*>(&address), &length) == 0,
+          "bind the local DNS server");
+    fixture_dns_port = ntohs(address.sin_port);
+    thread_ = std::thread([this] { Run(); });
+  }
+  ~LocalDnsServer() {
+    closesocket(socket_);
+    thread_.join();
+    fixture_dns_port = 0;
+    WSACleanup();
+  }
+  // Without upstream it answers SERVFAIL, as a proxy whose own queries the
+  // kill switch blocks.
+  std::atomic<bool> upstream{true};
+  std::atomic<unsigned> questions{0};
+  std::atomic<bool> silent{false};
+  // The protected tunnel that comes up while it is asked, 0 for none.
+  std::atomic<std::uint64_t> tunnel_meanwhile{0};
+
+ private:
+  void Run() {
+    std::vector<std::uint8_t> message(512);
+    for (;;) {
+      SOCKADDR_STORAGE client{};
+      int length = sizeof(client);
+      const int size = recvfrom(socket_, reinterpret_cast<char*>(message.data()),
+          static_cast<int>(message.size()), 0, reinterpret_cast<SOCKADDR*>(&client), &length);
+      if (size < 16) return;
+      ++questions;
+      if (tunnel_meanwhile != 0) fixture_preferred_luid = tunnel_meanwhile.load();
+      if (silent) continue;
+      std::vector<std::uint8_t> reply(message.begin(), message.begin() + size);
+      reply[2] = 0x81;
+      reply[3] = upstream ? 0x80 : 0x82;
+      if (upstream && reply[size - 3] == 1) {
+        reply[7] = 1;
+        for (const int value : {0xc00c, 1, 1, 0, 60, 4})
+          fuzevpn::bootstrap::Put16(&reply, static_cast<std::uint16_t>(value));
+        reply.insert(reply.end(), {203, 0, 113, 9});
+      }
+      sendto(socket_, reinterpret_cast<const char*>(reply.data()), static_cast<int>(reply.size()),
+             0, reinterpret_cast<const SOCKADDR*>(&client), length);
+    }
+  }
+  SOCKET socket_ = INVALID_SOCKET;
+  std::thread thread_;
+};
+
+void LocalResolver() {
+  Reset();
+  Add(17, 17, {"127.0.0.1", "::1"});
+  Add(18, 18, {"127.0.0.1", "127.0.2.1"});
+  const auto servers = Servers();
+  Check(servers.size() == 3 && std::all_of(servers.begin(), servers.end(),
+            [](const Server& server) { return server.interface_index == 0; }),
+        "AUDIT8516-109 a local resolver belongs to no adapter and is listed once");
+
+  Reset();
+  Add(17, 17, {"127.0.0.1"});
+  LocalDnsServer dns;
+  std::vector<std::string> addresses;
+  Check(ResolveApiBootstrapAddresses(&addresses) &&
+            addresses == std::vector<std::string>{"203.0.113.9"} && dns.questions == 2,
+        "AUDIT8516-109 the API resolves through the local resolver of a physical adapter");
+  Check(ResolveWireGuardEndpointAddresses("wg.example.test", 0, false, &addresses) &&
+            addresses == std::vector<std::string>{"203.0.113.9"},
+        "AUDIT8516-109 a WireGuard host name resolves through the local resolver");
+
+  // A connect may run beside the API lookup.
+  dns.questions = 0;
+  dns.tunnel_meanwhile = 99;
+  ResolveApiBootstrapAddresses(&addresses);
+  Check(dns.questions == 1,
+        "AUDIT8516-300 no question goes to the previous DNS servers once a tunnel is up");
+  dns.tunnel_meanwhile = 0;
+  fixture_preferred_luid = 0;
+
+  // The prepared kill switch now blocks the local resolver's own questions.
+  dns.upstream = false;
+  Check(!ResolveApiBootstrapAddresses(&addresses) && addresses.empty(),
+        "without a protection, a resolver that fails is reported as it is");
+  fixture_protection_active = true;
+  Check(ResolveApiBootstrapAddresses(&addresses) &&
+            addresses == std::vector<std::string>{"203.0.113.9"},
+        "AUDIT8516-109 the last known API address replaces a local resolver blocked by the protection");
+  Check(ResolveWireGuardEndpointAddresses("WG.example.test.", 0, true, &addresses) &&
+            addresses == std::vector<std::string>{"203.0.113.9"},
+        "AUDIT8516-109 so does the last known address of a WireGuard host name");
+  Check(!ResolveWireGuardEndpointAddresses("other.example.test", 0, false, &addresses) &&
+            addresses.empty(), "a name that was never resolved stays unresolved");
+  // An adapter with its own DNS server is asked, never answered from memory.
+  Add(18, 18, {"192.0.2.53"});
+  fixture_refuse_remote = true;
+  Check(!ResolveApiBootstrapAddresses(&addresses) && addresses.empty(),
+        "a reachable DNS server's failure is never hidden by a last known address");
+  fixture_refuse_remote = false;
+
+  // Learning: once, before the protection, and only behind a local resolver.
+  known_hosts.clear();
+  Reset();
+  Add(17, 17, {"127.0.0.1"});
+  dns.upstream = true;
+  dns.questions = 0;
+  fixture_protection_active = true;
+  LearnApiBootstrapAddresses();
+  Check(dns.questions == 0, "nothing is learnt once a protection is armed");
+  fixture_protection_active = false;
+  LearnApiBootstrapAddresses();
+  LearnApiBootstrapAddresses();
+  Check(dns.questions == 2, "AUDIT8516-109 the API address is learnt once before the protection");
+  known_hosts.clear();
+  Add(18, 18, {"192.0.2.53"});
+  LearnApiBootstrapAddresses();
+  Check(dns.questions == 2, "a PC with an ordinary DNS server is never asked in advance");
+  // Every other request waits while a connection is prepared.
+  Reset();
+  Add(17, 17, {"127.0.0.1", "::1"});
+  dns.silent = true;
+  const ULONGLONG started = GetTickCount64();
+  LearnApiBootstrapAddresses();
+  Check(dns.questions > 2 && GetTickCount64() - started < 2000,
+        "AUDIT8516-109 a silent local resolver holds a preparation for a moment only");
+  dns.silent = false;
+  LearnApiBootstrapAddresses();
+  fixture_protection_active = true;
+  dns.upstream = false;
+  Check(ResolveApiBootstrapAddresses(&addresses) &&
+            addresses == std::vector<std::string>{"203.0.113.9"},
+        "a later preparation learns the address that was missed");
+
+  Reset();
+  Add(17, 17, {"::1", "fd00::53"});
+  fixture_ipv4_only = true;
+  const auto ipv6_loopback = Servers();
+  Check(ipv6_loopback.size() == 1 && IsLocalResolver(ipv6_loopback.front()),
+        "the IPv4-only mode keeps a local resolver configured as ::1");
+  known_hosts.clear();
+  Reset();
 }
 
 void EndpointLookup() {
@@ -138,21 +316,89 @@ void EndpointLookup() {
   Check(lookup(false, true, 6000) && questions == std::vector<unsigned>{101, 201} &&
             result.size() == 1 && !result[0].ipv6 && result[0].bytes[3] == 4,
         "an IPv6-only first resolver must not hide an IPv4 candidate on the second");
-  Check(lookup(false, false, 6000) && questions == std::vector<unsigned>{101, 128} &&
-            result.size() == 1 && result.front().ipv6,
-        "dual-stack endpoints still accept an AAAA answer from the first resolver");
+  Check(lookup(false, false, 6000) && questions == std::vector<unsigned>{101, 201, 228} &&
+            result.size() == 2 && !result.front().ipv6 && result.back().ipv6,
+        "AUDIT8516-299 a lost A question never leaves only the IPv6 address of the name");
   second_has_ipv4 = false;
-  Check(lookup(false, true, 6000) && questions == std::vector<unsigned>{101, 201, 128} &&
+  Check(lookup(false, true, 6000) && questions == std::vector<unsigned>{101, 201, 101, 201, 128} &&
             result.size() == 1 && result.front().ipv6,
         "AAAA-only diagnostic survives exhausting A queries");
   Check(!lookup(false, true, 750) && questions == std::vector<unsigned>{101} && result.empty(),
         "neither the next resolver nor a diagnostic may overrun the connection deadline");
-  Check(!lookup(true, true, 6000) && questions == std::vector<unsigned>{101, 201} && result.empty(),
+  Check(!lookup(true, true, 6000) && questions == std::vector<unsigned>{101, 201, 101, 201} &&
+            clock == 6000 && result.empty(),
         "IPv4-only API bootstrap never asks for AAAA records");
+}
+
+// What a scripted DNS server does with one question.
+enum class Reply { lost, refused, empty, address };
+
+void LostPackets() {
+  using namespace fuzevpn::bootstrap;
+  std::uint64_t clock = 0;
+  std::vector<unsigned> questions;  // server * 100 + record type
+  std::vector<Address> result;
+  const auto lookup = [&](std::vector<unsigned> servers, bool v4, auto reply) {
+    clock = 0;
+    questions.clear();
+    return LookupServers(servers, kHost, true, v4, 6000, [&] { return clock; },
+        [](std::uint16_t* id) { *id = 42; return true; },
+        [&](unsigned server, const std::vector<std::uint8_t>& query, bool,
+            std::uint64_t deadline, std::vector<std::uint8_t>* response) {
+          Check(deadline > clock && deadline <= 6000, "a question exceeded the lookup budget");
+          const unsigned type = query[query.size() - 3];
+          questions.push_back(server * 100 + type);
+          const auto answer = reply(server, type, deadline - clock);
+          if (answer == Reply::lost) clock = deadline;
+          if (answer == Reply::lost || answer == Reply::refused) return false;
+          *response = query;
+          (*response)[2] = 0x81;
+          (*response)[3] = 0x80;
+          if (answer == Reply::empty) return true;
+          (*response)[7] = 1;
+          for (const int value : {0xc00c, static_cast<int>(type), 1, 0, 60, type == 1 ? 4 : 16})
+            Put16(response, static_cast<std::uint16_t>(value));
+          if (type == 1) response->insert(response->end(), {203, 0, 113, 9});
+          else response->insert(response->end(), {0x20, 1, 0xd, 0xb8, 0, 0, 0, 0,
+                                                  0, 0, 0, 0, 0, 0, 0, 9});
+          return true;
+        }, &result);
+  };
+  const auto times = [&](unsigned question) {
+    return std::count(questions.begin(), questions.end(), question);
+  };
+
+  Check(lookup({1}, true, [&](unsigned, unsigned, std::uint64_t) {
+          return times(101) == 1 ? Reply::lost : Reply::address;
+        }) && result.size() == 1 && clock == 1000,
+        "AUDIT8516-299 the only DNS server is asked again after one lost packet");
+  Check(lookup({1}, true, [&](unsigned, unsigned, std::uint64_t wait) {
+          return wait < 1500 ? Reply::lost : Reply::address;
+        }) && result.size() == 1,
+        "AUDIT8516-299 a server that needs more than one second gets it when asked again");
+  Check(lookup({1}, false, [&](unsigned, unsigned type, std::uint64_t) {
+          return type == 1 && times(101) == 1 ? Reply::lost : Reply::address;
+        }) && questions == std::vector<unsigned>{101, 101, 128} && !result.front().ipv6,
+        "AUDIT8516-299 the A question is repeated before any AAAA answer is accepted");
+  Check(lookup({1, 2, 3, 4}, false, [](unsigned server, unsigned, std::uint64_t) {
+          return server < 4 ? Reply::lost : Reply::address;
+        }) && questions == std::vector<unsigned>{101, 201, 301, 401, 428} && clock == 3000,
+        "AUDIT8516-299 three silent servers no longer keep the fourth from being asked");
+  Check(!lookup({1}, false, [](unsigned, unsigned, std::uint64_t) { return Reply::lost; }) &&
+            clock == 6000 && result.empty(),
+        "a server that never answers ends the lookup at its deadline");
+  Check(!lookup({1, 2}, false, [](unsigned, unsigned, std::uint64_t) { return Reply::empty; }) &&
+            questions == std::vector<unsigned>{101, 128, 201, 228} && clock == 0,
+        "servers that all answered are not asked again");
+  Check(!lookup({1}, false, [](unsigned, unsigned, std::uint64_t) { return Reply::refused; }) &&
+            questions.size() <= 8 && clock == 0,
+        "a server that refuses at once is asked a bounded number of times");
 }
 }
 int main() {
+  LocalResolver();
   EndpointLookup();
+  LostPackets();
   Reset(); VirtualDefaults(); Add(17, 17, {"192.168.1.1", "192.168.1.2"});
   auto servers = Servers();
   Check(servers.size() == 2 && servers[0].interface_index == 17 &&

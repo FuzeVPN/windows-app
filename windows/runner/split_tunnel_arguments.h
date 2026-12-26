@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "network_protection.h"
 #include "split_tunnel_apps.h"
 #include "split_tunnel_policy.h"
 
@@ -73,9 +74,30 @@ inline bool DecodeSplitTunnelArguments(const flutter::EncodableMap& arguments,
   return DecodeSplitTunnelPolicy(mode, ranges, domains, allow_lan, std::move(apps), policy);
 }
 
+// The protections of a "reconnect" request. The UI omits the split-tunnel
+// keys when the setting is off: only a request that carries the kill switch
+// is complete, and may turn a cached policy off. False when malformed.
+inline bool DecodeReconnectProtection(const flutter::EncodableMap& arguments,
+                                      ReconnectProtection* requested) {
+  const auto flag = [&](const char* name, std::optional<bool>* value) {
+    const auto it = arguments.find(flutter::EncodableValue(name));
+    if (it == arguments.end()) return true;
+    const auto* received = std::get_if<bool>(&it->second);
+    if (received) *value = *received;
+    return received != nullptr;
+  };
+  if (!flag("killSwitch", &requested->kill_switch) ||
+      !flag("dnsProtection", &requested->dns_protection) ||
+      !flag("webRtcProtection", &requested->web_rtc_protection) ||
+      !flag("ipv4Only", &requested->ipv4_only)) return false;
+  if (!requested->kill_switch) return true;
+  requested->split.emplace();
+  return DecodeSplitTunnelArguments(arguments, &*requested->split);
+}
+
 // The reply to a successful connect. Null when there is nothing to report;
 // otherwise a map with, independently:
-// - code kSplitTunnelUnroutedRangesCode and splitTunnelUnroutedRanges (M9);
+// - code kSplitTunnelUnroutedRangesCode and splitTunnelUnroutedRanges;
 // - the effective app state and the legacy warning flag.
 // Reconnect keeps its boolean result when there is no split policy to report.
 inline flutter::EncodableValue SplitTunnelConnectReply(const std::vector<IpPrefix>& unrouted,
@@ -88,7 +110,7 @@ inline flutter::EncodableValue SplitTunnelConnectReply(const std::vector<IpPrefi
     for (const auto& prefix : unrouted) ranges.emplace_back(FormatIpPrefix(prefix));
     reply[flutter::EncodableValue("code")] =
         flutter::EncodableValue(std::string(kSplitTunnelUnroutedRangesCode));
-    reply[flutter::EncodableValue("splitTunnelUnroutedRanges")] = flutter::EncodableValue(std::move(ranges));
+    reply[flutter::EncodableValue(kSplitTunnelUnroutedRangesKey)] = flutter::EncodableValue(std::move(ranges));
   }
   if (apps != SplitAppsState::none)
     reply[flutter::EncodableValue("splitTunnelAppsState")] = flutter::EncodableValue(SplitAppsStateName(apps));

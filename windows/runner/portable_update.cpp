@@ -4,6 +4,7 @@
 #include "installation_security.h"
 #include "runtime_architecture.h"
 #include "../../third_party/miniz/miniz_tinfl.h"
+#include <aclapi.h>
 #include <algorithm>
 #include <array>
 #include <set>
@@ -136,8 +137,9 @@ bool EmptyDirectory(const std::filesystem::path& path) {
   FindClose(find);
   return empty;
 }
-bool Rename(const std::filesystem::path& source, const std::filesystem::path& destination) {
-  const ULONGLONG deadline = GetTickCount64() + 5000;
+bool Rename(const std::filesystem::path& source, const std::filesystem::path& destination,
+            DWORD timeout_ms = 5000) {
+  const ULONGLONG deadline = GetTickCount64() + timeout_ms;
   for (;;) {
     if (MoveFileExW(source.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH)) return true;
     const DWORD error = GetLastError();
@@ -214,15 +216,112 @@ bool Enumerate(const std::filesystem::path& root, const std::filesystem::path& d
   FindClose(find);
   return ok;
 }
+bool ReadAccess(const std::filesystem::path& path, std::vector<BYTE>* access) {
+  DWORD size = 0;
+  GetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION, nullptr, 0, &size);
+  access->resize(size);
+  return size && GetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION, access->data(), size, &size);
+}
+// The list an update candidate is created with (PrivateCandidate in
+// update_main.cpp): SYSTEM, administrators and the updating account. A folder
+// restricted by a person is marked auto-inherited by Windows; this one is not.
+bool PrivateCandidateAccess(std::vector<BYTE>* access) {
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  PACL list = nullptr;
+  BOOL present = FALSE, defaulted = FALSE;
+  if (!GetSecurityDescriptorControl(access->data(), &control, &revision) ||
+      (control & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED)) != SE_DACL_PROTECTED ||
+      !GetSecurityDescriptorDacl(access->data(), &present, &list, &defaulted) || !present || !list ||
+      list->AceCount != 3) return false;
+  constexpr WELL_KNOWN_SID_TYPE expected[] = {WinLocalSystemSid, WinBuiltinAdministratorsSid};
+  for (DWORD index = 0; index < 3; ++index) {
+    void* raw = nullptr;
+    if (!GetAce(list, index, &raw)) return false;
+    auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
+    if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE || ace->Mask != FILE_ALL_ACCESS ||
+        ace->Header.AceFlags != (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) ||
+        (index < 2 && !IsWellKnownSid(&ace->SidStart, expected[index]))) return false;
+  }
+  return true;
+}
+// The prefix and the random identifier of one update, nothing else.
+bool NamedByUpdate(std::wstring_view name, std::wstring_view prefix) {
+  if (name.substr(0, prefix.size()) != prefix) return false;
+  std::string token;
+  for (const wchar_t c : name.substr(prefix.size())) token += c < 128 ? static_cast<char>(c) : '?';
+  return fuzevpn_update::ValidToken(token);
+}
+// A copy that an older helper closed to the other accounts has its original
+// list on the backup this helper kept. Empty when no such backup is left.
+std::vector<BYTE> BackupAccess(const std::filesystem::path& folder) {
+  std::vector<BYTE> result;
+  LONGLONG newest = 0;
+  WIN32_FIND_DATAW item{};
+  HANDLE find = FindFirstFileW((folder.parent_path() / (std::wstring(kBackupPrefix) + L"*")).c_str(), &item);
+  if (find == INVALID_HANDLE_VALUE) return result;
+  do {
+    const auto backup = folder.parent_path() / item.cFileName;
+    std::vector<BYTE> access;
+    if (!NamedByUpdate(item.cFileName, kBackupPrefix) || !IsPortableTarget(backup) ||
+        !ReadAccess(backup, &access) || PrivateCandidateAccess(&access)) continue;
+    HANDLE handle = CreateFileW(backup.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) continue;
+    FILE_BASIC_INFO times{};
+    const bool read = GetFileInformationByHandleEx(handle, FileBasicInfo, &times, sizeof(times)) != FALSE;
+    CloseHandle(handle);
+    if (!read || times.ChangeTime.QuadPart <= newest) continue;
+    newest = times.ChangeTime.QuadPart;
+    result = std::move(access);
+  } while (FindNextFileW(find, &item));
+  FindClose(find);
+  return result;
+}
+// Only what the parent folder grants, as for a file created there.
+bool InheritAccess(const std::filesystem::path& path) {
+  ACL none{};
+  if (!InitializeAcl(&none, sizeof(none), ACL_REVISION)) return false;
+  const DWORD error = SetNamedSecurityInfoW(const_cast<wchar_t*>(path.c_str()), SE_FILE_OBJECT,
+      DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, &none, nullptr);
+  SetLastError(error);
+  return error == ERROR_SUCCESS;
+}
+bool InheritContents(const std::filesystem::path& directory, unsigned depth = 0) {
+  if (depth > 16) { SetLastError(ERROR_INVALID_DATA); return false; }
+  WIN32_FIND_DATAW item{};
+  HANDLE find = FindFirstFileW((directory / L"*").c_str(), &item);
+  if (find == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+  DWORD error = ERROR_SUCCESS;
+  do {
+    if (!wcscmp(item.cFileName, L".") || !wcscmp(item.cFileName, L"..") ||
+        (item.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+    const auto path = directory / item.cFileName;
+    if (!InheritAccess(path) || ((item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        !InheritContents(path, depth + 1))) { error = GetLastError(); break; }
+  } while (FindNextFileW(find, &item));
+  if (error == ERROR_SUCCESS && GetLastError() != ERROR_NO_MORE_FILES) error = GetLastError();
+  FindClose(find);
+  SetLastError(error);
+  return error == ERROR_SUCCESS;
+}
 struct Output {
+  decltype(&WriteFile) write_file = WriteFile;
   HANDLE handle = INVALID_HANDLE_VALUE;
   uint64_t written = 0, limit = 0;
   uint32_t crc = 0xffffffffu;
+  // Of a refused write, which says nothing about the archive.
+  DWORD error = ERROR_SUCCESS;
   ~Output() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
   bool Write(const BYTE* bytes, size_t length) {
     if (length > limit - written || length > MAXDWORD) return false;
     DWORD actual = 0;
-    if (!WriteFile(handle, bytes, static_cast<DWORD>(length), &actual, nullptr) || actual != length) return false;
+    if (!write_file(handle, bytes, static_cast<DWORD>(length), &actual, nullptr) || actual != length) {
+      error = actual == 0 ? GetLastError() : ERROR_WRITE_FAULT;
+      if (error == ERROR_SUCCESS) error = ERROR_WRITE_FAULT;
+      return false;
+    }
     written += length; crc = Crc(crc, bytes, length);
     return true;
   }
@@ -336,7 +435,8 @@ bool CopyHelperForAttempt(const PinnedFile& source, const std::filesystem::path&
 }
 
 bool ExtractArchive(const PinnedFile& archive, const std::string& sha256,
-                    const std::filesystem::path& destination, Failure* failure) {
+                    const std::filesystem::path& destination, Failure* failure,
+                    decltype(&WriteFile) write_file) {
   if (failure) *failure = {};
   if (!fuzevpn_update::MatchesHash(archive.get(), sha256))
     return Fail(failure, "update_hash_mismatch", "portable_hash");
@@ -468,6 +568,7 @@ bool ExtractArchive(const PinnedFile& archive, const std::string& sha256,
       return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
     const auto path = destination / fuzevpn_update::Wide(entry.relative);
     Output output;
+    output.write_file = write_file;
     output.limit = entry.expanded;
     output.handle = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -483,6 +584,8 @@ bool ExtractArchive(const PinnedFile& archive, const std::string& sha256,
       copied = tinfl_decompress_mem_to_callback(compressed.data(), &consumed,
           InflateOutput, &output, 0) != 0 && consumed == compressed.size();
     }
+    if (output.error != ERROR_SUCCESS)
+      return Fail(failure, "update_archive_extract_failed", "portable_extract", output.error);
     if (!copied || output.written != entry.expanded || (output.crc ^ 0xffffffffu) != entry.crc)
       return Fail(failure, "update_archive_invalid", "portable_extract");
     if (!FlushFileBuffers(output.handle))
@@ -524,8 +627,16 @@ bool IsPortableTarget(const std::filesystem::path& root, Failure* failure,
   if (valid && failure) *failure = {};
   return valid;
 }
+bool CanReplaceTarget(const std::filesystem::path& target, bool elevated, Failure* failure) {
+  if (elevated) return Fail(failure, "update_portable_manual", "environment", ERROR_ACCESS_DENIED);
+  constexpr size_t candidate = kCandidatePrefix.size() + 32;
+  if (target.parent_path().native().size() + 1 + candidate + 1 + kMaximumBundlePath >= MAX_PATH)
+    return Fail(failure, "update_portable_manual", "environment", ERROR_FILENAME_EXCED_RANGE);
+  return IsPortableTarget(target, failure);
+}
 bool ValidateBundle(const std::filesystem::path& root, const fuzevpn_update::Version& target,
-                    const std::vector<BYTE>& publisher, Failure* failure) {
+                    const std::vector<BYTE>& publisher, Failure* failure,
+                    const std::atomic<bool>* cancelled) {
   if (failure) *failure = {};
   if (!IsPortableTarget(root)) return Fail(failure, "update_portable_target_invalid", "portable_bundle");
   std::vector<std::filesystem::path> paths;
@@ -534,6 +645,8 @@ bool ValidateBundle(const std::filesystem::path& root, const fuzevpn_update::Ver
   uint64_t total = 0;
   std::set<std::string> names;
   for (const auto& path : paths) {
+    // Each signature can wait for the certificate services.
+    if (cancelled && *cancelled) return Fail(failure, "update_cancelled", "portable_bundle");
     auto file = std::make_unique<PinnedFile>();
     LARGE_INTEGER size{};
     if (!file->Open(path, true) || !GetFileSizeEx(file->get(), &size) || size.QuadPart <= 0 ||
@@ -608,6 +721,48 @@ bool RemoveStaging(const std::filesystem::path& root) {
   unsigned count = 0;
   return DeleteTree(root, 0, &count);
 }
+void RemoveOldCandidates(const std::filesystem::path& target) {
+  constexpr uint64_t age = 60ull * 60 * 10000000;
+  FILETIME current{};
+  GetSystemTimeAsFileTime(&current);
+  const uint64_t now = (static_cast<uint64_t>(current.dwHighDateTime) << 32) | current.dwLowDateTime;
+  std::vector<std::filesystem::path> old;
+  WIN32_FIND_DATAW item{};
+  HANDLE find = FindFirstFileW((target.parent_path() / (std::wstring(kCandidatePrefix) + L"*")).c_str(), &item);
+  if (find == INVALID_HANDLE_VALUE) return;
+  do {
+    const uint64_t created = (static_cast<uint64_t>(item.ftCreationTime.dwHighDateTime) << 32) |
+        item.ftCreationTime.dwLowDateTime;
+    const auto candidate = target.parent_path() / item.cFileName;
+    std::vector<BYTE> access;
+    if (NamedByUpdate(item.cFileName, kCandidatePrefix) && created < now && now - created >= age &&
+        Directory(candidate) && !fuzevpn_installation::SamePath(candidate.wstring(), target.wstring()) &&
+        ReadAccess(candidate, &access) && PrivateCandidateAccess(&access))
+      old.push_back(candidate);
+  } while (FindNextFileW(find, &item));
+  FindClose(find);
+  for (const auto& candidate : old) RemoveStaging(candidate);
+}
+bool RestoreFolderAccess(const std::filesystem::path& folder, const std::filesystem::path& previous) {
+  std::vector<BYTE> access;
+  if (!ReadAccess(previous, &access)) return false;
+  if (PrivateCandidateAccess(&access)) access = BackupAccess(previous);
+  if (access.empty()) return InheritAccess(folder) && InheritContents(folder);
+  // The exact list, inherited entries included: a folder moved here keeps the
+  // rights of the place it came from.
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  if (!GetSecurityDescriptorControl(access.data(), &control, &revision) ||
+      ((control & SE_DACL_AUTO_INHERITED) && !SetSecurityDescriptorControl(access.data(),
+          SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ))) return false;
+  return SetFileSecurityW(folder.c_str(), DACL_SECURITY_INFORMATION, access.data()) &&
+      InheritContents(folder);
+}
+bool RepairUpdatedFolderAccess(const std::filesystem::path& folder) {
+  std::vector<BYTE> access;
+  if (!ReadAccess(folder, &access)) return false;
+  return !PrivateCandidateAccess(&access) || RestoreFolderAccess(folder, folder);
+}
 bool ReplaceDirectory(const std::filesystem::path& target, const std::filesystem::path& candidate,
                       const std::filesystem::path& backup, Failure* failure) {
   if (failure) *failure = {};
@@ -617,7 +772,12 @@ bool ReplaceDirectory(const std::filesystem::path& target, const std::filesystem
       !IsPortableTarget(target) || !IsPortableTarget(candidate) ||
       GetFileAttributesW(backup.c_str()) != INVALID_FILE_ATTRIBUTES)
     return Fail(failure, "update_portable_target_invalid", "portable_target", ERROR_ACCESS_DENIED);
-  if (!Rename(target, backup))
+  // Before any rename: nothing has moved yet if this fails.
+  if (!RestoreFolderAccess(candidate, target))
+    return Fail(failure, "update_portable_replace_failed", "portable_replace", GetLastError());
+  // The elevated helper runs from this folder until the engine has closed the
+  // VPN and the installed service is back, some time after the interface left.
+  if (!Rename(target, backup, 60000))
     return Fail(failure, "update_portable_replace_failed", "portable_replace", GetLastError());
   if (Rename(candidate, target)) return true;
   const DWORD error = GetLastError();
@@ -698,6 +858,11 @@ bool SignalPortableFirstFrame(std::string_view argument) {
   const bool signalled = SetEvent(ready) != FALSE;
   CloseHandle(ready);
   return signalled;
+}
+void CompletePortableStart(const std::vector<std::string>& arguments, const std::filesystem::path& folder) {
+  for (const auto& argument : arguments)
+    if (SignalPortableFirstFrame(argument)) break;
+  if (IsPortableTarget(folder)) RepairUpdatedFolderAccess(folder);
 }
 
 bool ReplaceAndRestart(const std::filesystem::path& target, const std::filesystem::path& candidate,

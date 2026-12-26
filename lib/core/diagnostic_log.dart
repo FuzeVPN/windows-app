@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 import 'diagnostics_models.dart';
+import 'native_tunnel_errors.dart';
 import 'runtime_storage_diagnostics.dart';
 
 /// Structured failure metadata only; implementations must never expose bodies,
@@ -33,7 +34,9 @@ class DiagnosticLog {
   static int _nextRequestId = 0;
   static Future<void>? _writer;
   static final _observers = <void Function(String, String, String?)>{};
-  static const _networkProtectionStages = {
+
+  /// Windows filtering steps of a network_protection_failed error.
+  static const networkProtectionStages = {
     'wfp_engine_open',
     'wfp_transaction_begin',
     'wfp_provider_add',
@@ -261,20 +264,19 @@ class DiagnosticLog {
       // Expected native interruptions are control flow, not failed engine
       // operations. Preserve only the fixed references consumed by the
       // diagnostic observer so cancellation cannot create a false incident.
-      code =
-          _nativeInterruptionCodes.contains(error.code) ||
-              _knownFailureCode(error.code)
-          ? error.code
-          : 'native_operation_failed';
+      code = nativeFailureCode(error.code);
       kind = 'native_bridge';
       final details = error.details;
       final value = details is Map ? details['win32_error'] : null;
       if (value is int) windowsError = value;
-      // A pending adapter is the adapter creation stage, still under way.
       final reportedStage = details is Map ? details['stage'] : null;
-      final nativeStage = reportedStage == 'adapter_pending'
-          ? 'adapter_create'
-          : reportedStage;
+      final nativeStage = switch (reportedStage) {
+        // A pending adapter is the adapter creation stage, still under way.
+        'adapter_pending' => 'adapter_create',
+        'service_deleting' || 'service_name_in_use' => 'service_start',
+        'other_vpn_active' => 'handshake',
+        _ => reportedStage,
+      };
       if (area == 'amneziawg' &&
           const {
             'tunnel_failure',
@@ -293,12 +295,16 @@ class DiagnosticLog {
           }.contains(nativeStage)) {
         stage = nativeStage as String;
       }
+      if (error.code == 'tunnel_failure' &&
+          const {'adapter_create', 'service_start'}.contains(nativeStage)) {
+        stage = nativeStage as String;
+      }
       if (error.code == 'openvpn_connection_failed' &&
           nativeStage == 'openvpn_native_exception') {
         stage = 'openvpn_native_exception';
       }
       if (error.code == 'network_protection_failed' &&
-          _networkProtectionStages.contains(nativeStage)) {
+          networkProtectionStages.contains(nativeStage)) {
         stage = nativeStage as String;
       }
       if (error.code == 'invalid_configuration' &&
@@ -324,6 +330,8 @@ class DiagnosticLog {
         if (attempts is int) attempt ??= attempts;
       }
       if (const {
+            ...portableRefusalCodes,
+            'broker_busy',
             'broker_unavailable',
             'broker_write_failed',
             'broker_response_timeout',
@@ -373,18 +381,31 @@ class DiagnosticLog {
       browserAuthTraceCodes.contains(value) ||
       deviceEnrollmentTraceCodes.contains(value) ||
       openVpnClientCertificateTraceCodes.contains(value) ||
-      const {
-        'api_resolver_invalid_response',
-        'runtime_detection_failed',
-        'runtime_owned_by_another_user',
-        'maintenance_in_progress',
-        'invalid_argument',
-        // An identity change refused while a tunnel or protection is active.
-        'tunnel_active',
-        // A connect the service cancelled at the user's request (L-Cancel);
-        // the native local trace accepts it too (diagnostics_local.cpp).
-        'connection_cancelled',
-      }.contains(value);
+      nativeTunnelTraceCodes.contains(value) ||
+      localFailureCodes.contains(value);
+
+  /// Failure references outside the version-1 catalogue. The trace reader
+  /// accepts this same set and converts it for the support report.
+  static const localFailureCodes = {
+    ...portableRefusalCodes,
+    'api_resolver_invalid_response',
+    'runtime_detection_failed',
+    'runtime_owned_by_another_user',
+    'maintenance_in_progress',
+    'invalid_argument',
+    // An identity change refused while a tunnel or protection is active.
+    'tunnel_active',
+    // A connect the service cancelled at the user's request;
+    // the native local trace accepts it too (diagnostics_local.cpp).
+    'connection_cancelled',
+  };
+
+  /// The reference of a native [code] in the trace. The reader drops a whole
+  /// line for one code it does not know (local_diagnostic_trace.dart).
+  static String nativeFailureCode(String code) =>
+      _nativeInterruptionCodes.contains(code) || _knownFailureCode(code)
+      ? code
+      : 'native_operation_failed';
 
   /// Why the service refused a server configuration (stage
   /// server_authorization of invalid_configuration, docs/server-authorization.md).

@@ -89,20 +89,24 @@ void main() {
       await tester.pumpWidget(FuzeVpnApp(controller: controller));
       await tester.pumpAndSettle();
 
-      await _openAccount(tester);
-      expect(find.text(_firstProfile.email), findsOneWidget);
-      await _tap(tester, _signOut);
-      expect(find.text('Se déconnecter du compte ?'), findsOneWidget);
-      expect(
-        find.text('Cette action ferme votre session et demande l’arrêt du VPN.'),
-        findsOneWidget,
-      );
-      expect(controller.signOutCalls, 0);
-      await _tap(tester, find.text('Annuler'));
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(controller.signOutCalls, 0);
-      expect(controller.profile, same(_firstProfile));
-      expect(controller.vpnStatus, VpnStatus.connected);
+        await _openAccount(tester);
+        expect(find.text(_firstProfile.email), findsOneWidget);
+        await _tap(tester, _signOut);
+        expect(find.text('Se déconnecter du compte ?'), findsOneWidget);
+        expect(
+          find.text(
+            'Cette action ferme votre session et demande l’arrêt du VPN.',
+          ),
+          findsOneWidget,
+        );
+        expect(controller.signOutCalls, 0);
+        // Sooner, a finger this close to its first place taps twice.
+        await tester.pump(const Duration(milliseconds: 600));
+        await _tap(tester, find.text('Annuler'));
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(controller.signOutCalls, 0);
+        expect(controller.profile, same(_firstProfile));
+        expect(controller.vpnStatus, VpnStatus.connected);
 
       await _openAccount(tester);
       await _tap(tester, _signOut);
@@ -187,6 +191,76 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
+    });
+  }
+
+  // AUDIT151-50. The account dialog survives a resize: the action chosen in it
+  // must run even when the sidebar and the compact bar were swapped meanwhile.
+  for (final (name, from, to) in const [
+    ('sidebar to compact bar', Size(1080, 680), Size(960, 680)),
+    ('compact bar to sidebar', Size(960, 680), Size(1080, 680)),
+    ('temoin same layout', Size(1200, 680), Size(1080, 680)),
+  ]) {
+    Future<_Controller> openThenResize(WidgetTester tester) async {
+      _size(tester, from);
+      final controller = _Controller();
+      await tester.pumpWidget(FuzeVpnApp(controller: controller));
+      await tester.pumpAndSettle();
+      await _openAccount(tester);
+      tester.view.physicalSize = to;
+      await tester.pumpAndSettle();
+      expect(find.text(_firstProfile.email), findsOneWidget);
+      return controller;
+    }
+
+    testWidgets('AUDIT151-50 sign-out runs after a resize: $name', (
+      tester,
+    ) async {
+      final controller = await openThenResize(tester);
+      await _tap(tester, _signOut);
+      final dialogs = find.byType(AlertDialog).evaluate().length;
+      final messages = find.byType(SnackBar).evaluate().length;
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      expect(
+        controller.signOutCalls,
+        1,
+        reason:
+            'dialogues restants=$dialogs, messages=$messages, '
+            'session=${controller.profile?.userId}',
+      );
+    });
+
+    testWidgets('AUDIT151-50 forget and quit ask after a resize: $name', (
+      tester,
+    ) async {
+      final controller = await openThenResize(tester);
+      await _tap(
+        tester,
+        find.text('Se déconnecter et oublier cet appareil'),
+      );
+      final forgetAsked = find
+          .byKey(const ValueKey('account-forget-device-confirm'))
+          .evaluate()
+          .length;
+      if (forgetAsked != 0) await _tap(tester, find.text('Annuler'));
+
+      tester.view.physicalSize = from;
+      await tester.pumpAndSettle();
+      await _openAccount(tester);
+      tester.view.physicalSize = to;
+      await tester.pumpAndSettle();
+      await _tap(tester, find.widgetWithText(TextButton, 'Quitter FuzeVPN'));
+      final quitAsked = find.text('Quitter FuzeVPN ?').evaluate().length;
+      if (quitAsked != 0) await _tap(tester, find.text('Annuler'));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      expect((forgetAsked: forgetAsked, quitAsked: quitAsked), (
+        forgetAsked: 1,
+        quitAsked: 1,
+      ));
     });
   }
 }

@@ -44,6 +44,9 @@ class _TrayApp extends AppController {
   bool unknown = false;
   bool commandRunning = false;
   bool otherSession = false;
+  bool planned = false;
+  bool recovering = false;
+  bool sessionUnverified = false;
   @override
   bool canResumeOffline = false;
   final commands = <String>[];
@@ -52,6 +55,10 @@ class _TrayApp extends AppController {
   bool get isConnectionBusy => busy;
   @override
   bool get canCancelConnection => cancellable;
+  @override
+  bool get canCancelPlannedConnection => planned;
+  @override
+  bool get canCancelAutomaticConnection => recovering;
   @override
   bool get requiresExplicitDisconnect => requiresDisconnect;
   @override
@@ -65,9 +72,17 @@ class _TrayApp extends AppController {
       cancellable || (!busy && (requiresDisconnect || unknown));
 
   @override
+  bool get savedSessionVerificationPending => sessionUnverified;
+
+  @override
+  Future<void> retrySavedSessionVerification() async =>
+      commands.add('retrySavedSessionVerification');
+  @override
   Future<void> quickConnect() async => commands.add('quickConnect');
   @override
   Future<void> disconnectVpn() async => commands.add('disconnectVpn');
+  @override
+  Future<void> retryConnection() async => commands.add('retryConnection');
   @override
   Future<void> retryRuntimeVerification({bool automatic = false}) async =>
       commands.add('retryRuntimeVerification');
@@ -93,6 +108,7 @@ void main() {
 
   late List<_Menu> menus;
   late String tooltip;
+  Object? rightToLeft;
 
   Future<(_TrayApp, TrayController)> start(
     WidgetTester tester, {
@@ -108,7 +124,8 @@ void main() {
           tooltip = arguments!['toolTip']! as String;
         }
         if (call.method == 'setContextMenu') {
-          final menu = arguments!['menu']! as Map<Object?, Object?>;
+          rightToLeft = arguments!['rightToLeft'];
+          final menu = arguments['menu']! as Map<Object?, Object?>;
           menus.add(
             _Menu(tooltip, [
               for (final item in menu['items']! as List<Object?>)
@@ -145,6 +162,132 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('AUDIT8516-137 une connexion prévue après un changement de '
+      'serveur s’annule depuis le menu', (tester) async {
+    final (app, controller) = await start(
+      tester,
+      arrange: (app) => app.planned = true,
+    );
+    expect(menus.last.label('connection'), 'Annuler');
+    expect(menus.last.disabled('connection'), isFalse);
+    await click(tester, controller, 'connection');
+    expect(app.commands, ['disconnectVpn']);
+
+    app
+      ..planned = false
+      ..changed();
+    await tester.pump();
+    expect(menus.last.label('connection'), 'Connexion rapide');
+  });
+
+  testWidgets('AUDIT8516-370 a planned recovery is cancelled from the menu, '
+      'which still offers to connect', (tester) async {
+    if (!Platform.isWindows) return;
+    final (app, controller) = await start(
+      tester,
+      arrange: (app) => app.recovering = true,
+    );
+    expect(menus.last.label('connection'), 'Connexion rapide');
+    expect(menus.last.disabled('connection'), isFalse);
+    expect(menus.last.label('cancel-automatic'), 'Annuler');
+    expect(menus.last.disabled('cancel-automatic'), isFalse);
+    await click(tester, controller, 'cancel-automatic');
+    expect(app.commands, ['disconnectVpn']);
+
+    // The attempt began while the menu was open: it is cancelled likewise.
+    app
+      ..commands.clear()
+      ..recovering = false
+      ..busy = true
+      ..cancellable = true
+      ..vpnStatus = VpnStatus.preparing;
+    await click(tester, controller, 'cancel-automatic');
+    expect(app.commands, ['disconnectVpn']);
+
+    // It succeeded meanwhile: an older menu does not cut the tunnel.
+    app
+      ..commands.clear()
+      ..busy = false
+      ..cancellable = false
+      ..requiresDisconnect = true
+      ..vpnStatus = VpnStatus.connected;
+    await click(tester, controller, 'cancel-automatic');
+    expect(app.commands, isEmpty);
+    app.changed();
+    await tester.pump();
+    expect(menus.last.item('cancel-automatic'), isNull);
+    expect(menus.last.label('connection'), 'Déconnecter');
+  });
+
+  testWidgets('AUDIT8516-139 sous « trafic bloqué », le menu propose aussi '
+      'une nouvelle tentative', (tester) async {
+    final (app, controller) = await start(
+      tester,
+      arrange: (app) => app
+        ..requiresDisconnect = true
+        ..vpnStatus = VpnStatus.blocked,
+    );
+    expect(menus.last.status, 'VPN : trafic bloqué');
+    expect(menus.last.label('connection'), 'Déconnecter');
+    expect(menus.last.label('retry'), 'Réessayer');
+    expect(menus.last.disabled('retry'), isFalse);
+    await click(tester, controller, 'retry');
+    expect(app.commands, ['retryConnection']);
+
+    // The attempt runs: only its stop is left, also from an older menu.
+    app
+      ..busy = true
+      ..cancellable = true
+      ..vpnStatus = VpnStatus.preparing;
+    await click(tester, controller, 'retry');
+    expect(app.commands, ['retryConnection']);
+    app.changed();
+    await tester.pump();
+    expect(menus.last.item('retry'), isNull);
+    expect(menus.last.label('connection'), 'Déconnecter');
+
+    // Another account's block, or a PC the account no longer has.
+    app
+      ..busy = false
+      ..cancellable = false
+      ..otherSession = true
+      ..vpnStatus = VpnStatus.blocked
+      ..changed();
+    await tester.pump();
+    expect(menus.last.item('retry'), isNull);
+    app
+      ..otherSession = false
+      ..deviceEnrollmentIssue = const DeviceEnrollmentIssue(
+        kind: DeviceEnrollmentIssueKind.deviceRemoved,
+        title: 'Synthetic title',
+        message: 'Synthetic message',
+      )
+      ..changed();
+    await tester.pump();
+    expect(menus.last.item('retry'), isNull);
+    await click(tester, controller, 'retry');
+    expect(app.commands, ['retryConnection']);
+  });
+
+  testWidgets('AUDIT151-55 the menu is mirrored for a right-to-left language', (
+    tester,
+  ) async {
+    if (!Platform.isWindows) return;
+    final (app, _) = await start(tester);
+    expect(rightToLeft, isFalse);
+    for (final (language, expected) in [
+      (AppLanguage.arabic, true),
+      (AppLanguage.english, false),
+      (AppLanguage.hebrew, true),
+    ]) {
+      app
+        ..language = language
+        ..changed();
+      await tester.pump();
+      expect(rightToLeft, expected, reason: '$language');
+    }
+  });
+
   testWidgets('a cached session offers Quick Connect while offline', (
     tester,
   ) async {
@@ -158,6 +301,45 @@ void main() {
     expect(menus.last.label('connection'), 'Connexion rapide');
     await click(tester, controller, 'connection');
     expect(app.commands, ['quickConnect']);
+  });
+
+  testWidgets('AUDIT8516-201 a saved session that could not be verified is '
+      'verified again from the menu', (tester) async {
+    if (!Platform.isWindows) return;
+    final (app, controller) = await start(
+      tester,
+      arrange: (app) => app
+        ..profile = null
+        ..sessionUnverified = true,
+    );
+    // As the button of the window does.
+    expect(menus.last.label('connection'), 'Réessayer');
+    expect(menus.last.disabled('connection'), isFalse);
+    expect(menus.last.item('disconnect'), isNull);
+    await click(tester, controller, 'connection');
+    expect(app.commands, ['retrySavedSessionVerification']);
+
+    // A profile that can be used offline connects without it.
+    app
+      ..commands.clear()
+      ..canResumeOffline = true
+      ..changed();
+    await tester.pump();
+    expect(menus.last.label('connection'), 'Connexion rapide');
+    await click(tester, controller, 'connection');
+    expect(app.commands, ['quickConnect']);
+
+    // A tunnel or a retained protection can still be stopped.
+    app
+      ..commands.clear()
+      ..canResumeOffline = false
+      ..requiresDisconnect = true
+      ..vpnStatus = VpnStatus.blocked
+      ..changed();
+    await tester.pump();
+    expect(menus.last.label('connection'), 'Déconnecter');
+    await click(tester, controller, 'connection');
+    expect(app.commands, ['disconnectVpn']);
   });
 
   testWidgets('a running operation can be stopped from the menu', (

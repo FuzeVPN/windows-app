@@ -626,19 +626,17 @@ function Assert-MsiInspection {
     }
   }
   $sequence = @{}; foreach ($row in $Inspection.InstallExecuteSequence) { $sequence[$row.Action] = [int]$row.Sequence }
-  $modeAction = @($Inspection.CustomAction | Where-Object Action -eq 'SetDevTestUpgradeMode')
-  $modeStep = @($Inspection.InstallExecuteSequence | Where-Object Action -eq 'SetDevTestUpgradeMode')
-  if ($DevTest) {
-    if ($modeAction.Count -ne 1 -or [int]$modeAction[0].Type -ne 51 -or
-        $modeAction[0].Source -cne 'REINSTALLMODE' -or $modeAction[0].Target -cne 'amus' -or
-        $modeStep.Count -ne 1 -or $modeStep[0].Condition -cne 'NOT Installed AND WIX_UPGRADE_DETECTED' -or
-        -not $sequence.ContainsKey('FindRelatedProducts') -or -not $sequence.ContainsKey('CostInitialize') -or
-        $sequence['FindRelatedProducts'] -ge $sequence['SetDevTestUpgradeMode'] -or
-        $sequence['SetDevTestUpgradeMode'] -ge $sequence['CostInitialize']) {
-      throw 'DevTest upgrades must restore file replacement mode before MSI costing.'
-    }
-  } elseif ($modeAction.Count -or $modeStep.Count) {
-    throw 'The DevTest file replacement action cannot be shipped in production.'
+  # Without this mode, MSI keeps installed files of a higher version (OpenSSL
+  # 3.6 over 3.5 LTS) and the upgrade silently ships the old library.
+  $modeAction = @($Inspection.CustomAction | Where-Object Source -eq 'REINSTALLMODE')
+  $modeStep = @($Inspection.InstallExecuteSequence | Where-Object Action -eq 'SetUpgradeFileMode')
+  if ($modeAction.Count -ne 1 -or $modeAction[0].Action -cne 'SetUpgradeFileMode' -or
+      [int]$modeAction[0].Type -ne 51 -or $modeAction[0].Target -cne 'amus' -or
+      $modeStep.Count -ne 1 -or $modeStep[0].Condition -cne 'NOT Installed AND WIX_UPGRADE_DETECTED' -or
+      -not $sequence.ContainsKey('FindRelatedProducts') -or -not $sequence.ContainsKey('CostInitialize') -or
+      $sequence['FindRelatedProducts'] -ge $sequence['SetUpgradeFileMode'] -or
+      $sequence['SetUpgradeFileMode'] -ge $sequence['CostInitialize']) {
+    throw 'MSI upgrades must set the file replacement mode before costing.'
   }
   foreach ($action in @('InitializeMaintenance','RollbackMaintenance','BeginMaintenance','StopServices','InstallFiles','InstallExecute','RemoveExistingProducts','CommitMaintenance','InstallFinalize')) {
     if (-not $sequence.ContainsKey($action)) { throw "Missing MSI action: $action" }

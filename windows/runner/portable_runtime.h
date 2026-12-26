@@ -64,7 +64,14 @@ bool ValidatePublisherPair(const fuzevpn_update::PinnedFile& first,
                            const fuzevpn_update::PinnedFile& second,
                            const fuzevpn_update::Version& version,
                            DWORD* error = nullptr);
-// Elevated bootstrap only. Never overwrites an existing cache or repairs its ACL.
+// The refusal of a file that is not the expected one, kept apart from an
+// access refused by Windows: the person must get FuzeVPN again.
+inline DWORD WrongFileError(DWORD error) {
+  return error == ERROR_ACCESS_DENIED ? ERROR_INVALID_IMAGE_HASH : error;
+}
+// Elevated bootstrap only. Never overwrites an existing cache or repairs its
+// ACL: a damaged one is renamed aside, removed and copied again. A file still
+// held by another program is reported (ERROR_SHARING_VIOLATION), not replaced.
 bool PrepareRuntime(const std::filesystem::path& source_root, const Manifest& manifest,
                     std::filesystem::path* destination, DWORD* error = nullptr);
 std::wstring BootstrapPipeName(DWORD parent_pid, const std::string& nonce);

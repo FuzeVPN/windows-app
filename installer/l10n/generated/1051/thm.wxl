@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Používané súbory" />
   <String Id="HelpCloseButton" Value="Zavrieť" />
   <String Id="HelpHeader" Value="Pomocník" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: inštalácia, oprava, odinštalovanie. /quiet: tichý režim. /norestart: nereštartovať. DesktopShortcut=1: odkaz na pracovnej ploche. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: počiatočný priečinok. Aktualizácie zachovajú inštalačný priečinok." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: inštalácia, oprava, odinštalovanie. /quiet: tichý režim. /norestart: nereštartovať. DesktopShortcut=1: odkaz na pracovnej ploche. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: počiatočný priečinok, ktorý môže meniť iba správca. Aktualizácie zachovajú inštalačný priečinok." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Súhlasím s licenčnými podmienkami" />
   <String Id="InstallCancelButton" Value="Zrušiť" />
   <String Id="InstallHeader" Value="Vitajte" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Verzia [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Zrušiť" />
   <String Id="ModifyHeader" Value="Údržba" />
+  <String Id="ModifyKeepsDataText" Value="Po odinštalovaní FuzeVPN zostanú vaša relácia, nastavenia a denníky vo vašom účte Windows. Ak chcete zo svojho účtu FuzeVPN odstrániť aj tento počítač, najprv otvorte aplikáciu a vyberte „Odhlásiť sa a zabudnúť toto zariadenie“." />
   <String Id="ModifyRepairButton" Value="Opraviť" />
   <String Id="ModifyUninstallButton" Value="Odinštalovať" />
   <String Id="OptionsBrowseButton" Value="Prehľadávať" />

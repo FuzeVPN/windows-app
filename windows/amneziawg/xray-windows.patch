@@ -31,3 +31,49 @@
 +	if strings.HasPrefix(f.Name, "xray.") {
 +		return defaultValue()
 +	}
+--- a/transport/internet/udp/hub_other.go
++++ b/transport/internet/udp/hub_other.go
+@@ -6,0 +7,3 @@
++	"errors"
++	"syscall"
++
+@@ -13,0 +17,4 @@
++// FuzeVPN: the relay serves a single local sender. Any other program could
++// hold the few connections the entry admits. Set before the hub starts.
++var AdmitSource = func(*net.UDPAddr) bool { return false }
++
+@@ -15,2 +22,9 @@
+-	nBytes, addr, err := conn.ReadFromUDP(payload)
+-	return nBytes, 0, 0, addr, err
++	for {
++		nBytes, addr, err := conn.ReadFromUDP(payload)
++		// FuzeVPN: a datagram larger than the buffer (WSAEMSGSIZE) is dropped.
++		// Returned as an error, it would end the listener.
++		if errors.Is(err, syscall.Errno(10040)) || err == nil && !AdmitSource(addr) {
++			continue
++		}
++		return nBytes, 0, 0, addr, err
++	}
+--- a/transport/internet/splithttp/client.go
++++ b/transport/internet/splithttp/client.go
+@@ -18,0 +19 @@
++	"golang.org/x/net/http2"
+@@ -181 +182 @@
+-// HTTP/1.1 and HTTP/2 will close itself, we only handle HTTP/3 here
++// HTTP/1.1 will close itself, we only handle HTTP/3 and HTTP/2 here
+@@ -185,0 +187,5 @@
++	}
++	// FuzeVPN: a retired connection must not keep one of the few connection
++	// slots until its idle timeout, or its replacement would be refused.
++	if h2Transport, ok := transport.(*http2.Transport); ok {
++		h2Transport.CloseIdleConnections()
+--- a/transport/internet/splithttp/connection.go
++++ b/transport/internet/splithttp/connection.go
+@@ -25,0 +26,3 @@
++	err := c.writer.Close()
++	err2 := c.reader.Close()
++	// FuzeVPN: only once its stream has ended is a retired connection idle.
+@@ -29,3 +31,0 @@
+-
+-	err := c.writer.Close()
+-	err2 := c.reader.Close()

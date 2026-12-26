@@ -24,6 +24,25 @@ void main() {
     expect(server.requests, hasLength(3));
   });
 
+  test('AUDIT8516-171 every Cache-Control line counts', () async {
+    final server = await _Server.open();
+    addTearDown(server.close);
+    server.responses.addAll([
+      _Response(body: manifest(), cacheControl: 'public\nmax-age=12'),
+      _Response(body: manifest(), cacheControl: 'max-age=60\nno-store'),
+      _Response(body: manifest()),
+    ]);
+    await server.api.latestWindowsUpdate();
+    server.time = const Duration(seconds: 11);
+    await server.api.latestWindowsUpdate();
+    expect(server.requests, hasLength(1));
+    server.time = const Duration(seconds: 13);
+    await server.api.latestWindowsUpdate();
+    expect(server.requests, hasLength(2));
+    await server.api.latestWindowsUpdate();
+    expect(server.requests, hasLength(3));
+  });
+
   test(
     '304 can replace max-age and the next 304 reuses it with a new Age',
     () async {
@@ -591,10 +610,11 @@ class _Server {
         request.response.headers.set(HttpHeaders.etagHeader, reply.etag!);
       }
       if (reply.cacheControl != null) {
-        request.response.headers.set(
-          HttpHeaders.cacheControlHeader,
-          reply.cacheControl!,
-        );
+        const name = HttpHeaders.cacheControlHeader;
+        request.response.headers.noFolding(name);
+        for (final line in reply.cacheControl!.split('\n')) {
+          request.response.headers.add(name, line);
+        }
       }
       if (reply.age != null) {
         request.response.headers.set(HttpHeaders.ageHeader, reply.age!);

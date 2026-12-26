@@ -2,7 +2,7 @@
 #ifndef RUNNER_SERVER_AUTHORIZATION_H_
 #define RUNNER_SERVER_AUTHORIZATION_H_
 
-// Service-side gate in front of every tunnel connect request (audit M4).
+// Service-side gate in front of every tunnel connect request.
 //
 // The SYSTEM service cannot obtain an authoritative server list on its own:
 // the public /v1/locations catalog carries no endpoint, WireGuard key or CA,

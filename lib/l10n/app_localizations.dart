@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../core/browser_auth.dart' show BrowserAuthPageTexts;
 import 'generated_catalogs.dart';
 import 'date_time_format.dart';
+import 'text_folding.dart';
 
 /// Persist stable locale identifiers; `system` follows Windows.
 enum AppLanguage {
@@ -335,30 +336,7 @@ extension AppLanguageLocale on AppLanguage {
   };
 
   /// Latin accents do not move endonyms after Z; other scripts use Unicode order.
-  String get nativeSortKey {
-    var key = nativeName.toLowerCase();
-    const groups = {
-      'a': 'áàâäãåāăą',
-      'c': 'çćč',
-      'd': 'ďđ',
-      'e': 'éèêëēĕėęěếềểễệ',
-      'i': 'íìîïīĭįı',
-      'n': 'ñńň',
-      'o': 'óòôöõøōŏő',
-      'r': 'řŕ',
-      's': 'śšş',
-      't': 'ťţ',
-      'u': 'úùûüūŭůűų',
-      'y': 'ýÿ',
-      'z': 'źżž',
-    };
-    for (final group in groups.entries) {
-      for (final rune in group.value.runes) {
-        key = key.replaceAll(String.fromCharCode(rune), group.key);
-      }
-    }
-    return key;
-  }
+  String get nativeSortKey => foldText(nativeName);
 
   String? get flagCountryCode => switch (this) {
     AppLanguage.system => null,
@@ -471,8 +449,24 @@ extension AppLanguageLocale on AppLanguage {
     return AppLanguage.system;
   }
 
-  static AppLanguage fromLocale(Locale? locale) {
-    if (locale == null) return AppLanguage.french;
+  static AppLanguage fromLocale(Locale? locale) => fromLocales([?locale]);
+
+  /// The first language of [locales], the ones of Windows by preference, that
+  /// the application offers. Otherwise English, as in the installer.
+  static AppLanguage fromLocales(Iterable<Locale> locales) {
+    final refused = <String>{};
+    for (final locale in locales) {
+      // Windows lists the bare language after its variants: it only repeats
+      // the one whose writing was refused.
+      if (refused.contains(locale.toLanguageTag())) continue;
+      final language = _offered(locale);
+      if (language != null) return language;
+      refused.add(locale.languageCode);
+    }
+    return AppLanguage.english;
+  }
+
+  static AppLanguage? _offered(Locale locale) {
     final code = locale.languageCode.toLowerCase();
     if (code == 'zh') {
       final script = locale.scriptCode?.toLowerCase();
@@ -491,16 +485,16 @@ extension AppLanguageLocale on AppLanguage {
     if (requiredScript != null &&
         locale.scriptCode != null &&
         locale.scriptCode!.toLowerCase() != requiredScript.toLowerCase()) {
-      return AppLanguage.french;
+      return null;
     }
     if (locale.scriptCode == null &&
         ((selected == AppLanguage.punjabi && locale.countryCode == 'PK') ||
             (selected == AppLanguage.azerbaijani &&
                 locale.countryCode == 'IR') ||
             (selected == AppLanguage.uzbek && locale.countryCode == 'AF'))) {
-      return AppLanguage.french;
+      return null;
     }
-    return selected == AppLanguage.system ? AppLanguage.french : selected;
+    return selected == AppLanguage.system ? null : selected;
   }
 }
 
@@ -583,8 +577,10 @@ class AppStrings {
     Locale('rw'),
   ];
 
-  static Locale resolveLocale(Locale? locale) =>
-      AppLanguageLocale.fromLocale(locale).locale!;
+  static Locale resolveLocale(Locale? locale) => resolveLocales([?locale]);
+
+  static Locale resolveLocales(Iterable<Locale> locales) =>
+      AppLanguageLocale.fromLocales(locales).locale!;
 
   String get _catalogCode =>
       language == AppLanguage.system ? 'fr' : language.storageValue;
@@ -633,7 +629,9 @@ class AppStrings {
         );
       }
     }
-    return french;
+    // A message made of others has one of them on each line.
+    final lines = french.split('\n');
+    return lines.length == 1 ? french : lines.map(text).join('\n');
   }
 
   static final _retryPattern = RegExp(r'^Réessayez dans ([0-9]+) secondes\.$');
@@ -659,103 +657,44 @@ class AppStrings {
         normalized;
   }
 
-  bool countryMatches(String code, String query) {
+  static const _countryAbbreviations = {'AE': 'uae', 'GB': 'uk', 'US': 'usa'};
+  static final _countryNames = <String, Set<String>>{};
+
+  /// How well a country answers [query], from [foldText]: 0 for its code, its
+  /// usual abbreviation or its whole name, 1 for the start of a word of its
+  /// name, 2 for any other part, 3 for a name in a language that is neither
+  /// this one nor English, null for none.
+  int? countryRank(String code, String query) {
     final normalized = code.trim().toUpperCase();
-    final search = query.trim().toLowerCase();
-    return normalized.toLowerCase().contains(search) ||
-        translationCatalogs.values.any(
-          (catalog) =>
-              catalog['@country:$normalized']?.toLowerCase().contains(search) ??
-              false,
-        );
+    if (query == normalized.toLowerCase() ||
+        query == _countryAbbreviations[normalized]) {
+      return 0;
+    }
+    final ranks = [
+      for (final strings in [this, forLanguage(AppLanguage.english)])
+        ?matchRank(foldText(strings.countryName(normalized)), query),
+    ]..sort();
+    if (ranks.isNotEmpty) return ranks.first;
+    final names = _countryNames[normalized] ??= {
+      for (final catalog in translationCatalogs.values)
+        if (catalog['@country:$normalized'] case final name?) foldText(name),
+    };
+    // A piece of a word in a language that is not displayed looks unrelated.
+    final farthest = isShortQuery(query)
+        ? 0
+        : isLatinQuery(query)
+        ? 1
+        : 2;
+    return names.any((name) => (matchRank(name, query) ?? 3) <= farthest)
+        ? 3
+        : null;
   }
 
-  static bool hasCompleteCatalog(AppLanguage language) {
-    final code = language == AppLanguage.system ? 'fr' : language.storageValue;
-    final candidate = translationCatalogs[code];
-    return candidate != null &&
-        candidate.length == sourceCatalog.length &&
-        sourceCatalog.keys.every(
-          (key) => candidate[key]?.trim().isNotEmpty ?? false,
-        );
-  }
+  /// Sorts the names of countries and cities in the displayed language.
+  String sortKey(String name) => alphabeticalKey(name, _catalogCode);
 
   String languageName(AppLanguage value) =>
       value == AppLanguage.system ? text('Système') : value.nativeName;
-
-  String languageFlag(AppLanguage value) => switch (value) {
-    AppLanguage.system => '🌐',
-    AppLanguage.english => '🇬🇧',
-    AppLanguage.spanish => '🇪🇸',
-    AppLanguage.brazilianPortuguese => '🇧🇷',
-    AppLanguage.german => '🇩🇪',
-    AppLanguage.french => '🇫🇷',
-    AppLanguage.arabic => '🇸🇦',
-    AppLanguage.turkish => '🇹🇷',
-    AppLanguage.japanese => '🇯🇵',
-    AppLanguage.indonesian => '🇮🇩',
-    AppLanguage.russian => '🇷🇺',
-    AppLanguage.italian => '🇮🇹',
-    AppLanguage.korean => '🇰🇷',
-    AppLanguage.polish => '🇵🇱',
-    AppLanguage.dutch => '🇳🇱',
-    AppLanguage.hindi => '🇮🇳',
-    AppLanguage.vietnamese => '🇻🇳',
-    AppLanguage.ukrainian => '🇺🇦',
-    AppLanguage.thai => '🇹🇭',
-    AppLanguage.simplifiedChinese => '🇨🇳',
-    AppLanguage.traditionalChinese => '🇹🇼',
-    AppLanguage.persian => '🇮🇷',
-    AppLanguage.urdu => '🇵🇰',
-    AppLanguage.filipino => '🇵🇭',
-    AppLanguage.malay => '🇲🇾',
-    AppLanguage.romanian => '🇷🇴',
-    AppLanguage.czech => '🇨🇿',
-    AppLanguage.swedish => '🇸🇪',
-    AppLanguage.danish => '🇩🇰',
-    AppLanguage.norwegian => '🇳🇴',
-    AppLanguage.greek => '🇬🇷',
-    AppLanguage.bengali => '🇧🇩',
-    AppLanguage.swahili => '🇰🇪',
-    AppLanguage.burmese => '🇲🇲',
-    AppLanguage.khmer => '🇰🇭',
-    AppLanguage.uzbek => '🇺🇿',
-    AppLanguage.nepali => '🇳🇵',
-    AppLanguage.sinhala => '🇱🇰',
-    AppLanguage.tamil => '🇮🇳',
-    AppLanguage.telugu => '🇮🇳',
-    AppLanguage.marathi => '🇮🇳',
-    AppLanguage.gujarati => '🇮🇳',
-    AppLanguage.hausa => '🇳🇬',
-    AppLanguage.amharic => '🇪🇹',
-    AppLanguage.hungarian => '🇭🇺',
-    AppLanguage.bulgarian => '🇧🇬',
-    AppLanguage.finnish => '🇫🇮',
-    AppLanguage.slovak => '🇸🇰',
-    AppLanguage.croatian => '🇭🇷',
-    AppLanguage.serbian => '🇷🇸',
-    AppLanguage.hebrew => '🇮🇱',
-    AppLanguage.punjabi => '🇮🇳',
-    AppLanguage.kannada => '🇮🇳',
-    AppLanguage.malayalam => '🇮🇳',
-    AppLanguage.odia => '🇮🇳',
-    AppLanguage.pashto => '🇦🇫',
-    AppLanguage.lithuanian => '🇱🇹',
-    AppLanguage.latvian => '🇱🇻',
-    AppLanguage.estonian => '🇪🇪',
-    AppLanguage.slovenian => '🇸🇮',
-    AppLanguage.albanian => '🇦🇱',
-    AppLanguage.kazakh => '🇰🇿',
-    AppLanguage.azerbaijani => '🇦🇿',
-    AppLanguage.armenian => '🇦🇲',
-    AppLanguage.georgian => '🇬🇪',
-    AppLanguage.lao => '🇱🇦',
-    AppLanguage.malagasy => '🇲🇬',
-    AppLanguage.somali => '🇸🇴',
-    AppLanguage.yoruba => '🇳🇬',
-    AppLanguage.igbo => '🇳🇬',
-    AppLanguage.kinyarwanda => '🇷🇼',
-  };
 }
 
 class AppLocalizations {

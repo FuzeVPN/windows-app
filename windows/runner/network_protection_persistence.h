@@ -45,7 +45,7 @@ struct Intent {
   bool kill_switch = true;
   bool dns = true;
   bool web_rtc = true;
-  // Audit M6: whether the owner's tunnel came up under this policy. Only an
+  // Whether the owner's tunnel came up under this policy. Only an
   // established policy makes its owner durable: the persisted record of a
   // connection attempt that never reached its tunnel names no account, so a
   // restart restores its fail-closed block without an ownership lock.
@@ -58,14 +58,23 @@ struct Intent {
   bool amneziawg = false;
   // With the kill switch, retained IPv6 blocking also survives the runtime.
   bool ipv4_only = false;
+  // The account whose Windows session showed the owner's UI, when it is not
+  // the owner (runtime_ownership.h). Persisted with the owner only.
+  std::string session_user;
 };
 
+// Builds up to 1.3.1 do not know the first three bits below and treat a record
+// that carries one as damaged (unknown, fail closed). A downgrade meets it after
+// an interrupted connection attempt, and after an established AmneziaWG or
+// IPv4-only tunnel. A build that knows them reads the same record again.
 // Option bit of a policy whose tunnel never came up (no persisted owner).
-// Builds up to 1.3.1 do not know it and treat such a record as damaged
-// (unknown, fail closed): only a downgrade during a connection attempt meets it.
 inline constexpr UINT8 kPendingFlag = 8;
 inline constexpr UINT8 kAmneziaWgFlag = 16;
 inline constexpr UINT8 kIpv4OnlyFlag = 32;
+// The owner is followed by a length byte and `session_user`. Builds up to
+// 1.5.1 treat such a record as damaged too: only a UI run with another
+// account's credentials writes one.
+inline constexpr UINT8 kSessionUserFlag = 64;
 
 inline bool ValidUser(const std::string& user) {
   if (user.size() < 5 || user.size() > 184 || user.rfind("S-1-", 0) != 0) return false;
@@ -85,24 +94,34 @@ inline std::vector<UINT8> Encode(const Intent& intent) {
   if (intent.established ? !ValidUser(intent.user)
                          : !intent.user.empty() && !ValidUser(intent.user)) return {};
   const std::string owner = intent.established ? intent.user : std::string();
+  const bool with_session = intent.established && ValidUser(intent.session_user) &&
+      intent.session_user != intent.user;
   std::vector<UINT8> bytes{'F', 'Z', 'N', 'P', 1,
       static_cast<UINT8>(intent.wireguard ? 0 : 1),
       static_cast<UINT8>((intent.kill_switch ? 1 : 0) |
           (intent.dns ? 2 : 0) | (intent.web_rtc ? 4 : 0) |
           (intent.established ? 0 : kPendingFlag) |
           (intent.amneziawg ? kAmneziaWgFlag : 0) |
-          (intent.ipv4_only ? kIpv4OnlyFlag : 0)),
+          (intent.ipv4_only ? kIpv4OnlyFlag : 0) |
+          (with_session ? kSessionUserFlag : 0)),
       static_cast<UINT8>(owner.size())};
   bytes.insert(bytes.end(), owner.begin(), owner.end());
+  if (with_session) {
+    bytes.push_back(static_cast<UINT8>(intent.session_user.size()));
+    bytes.insert(bytes.end(), intent.session_user.begin(), intent.session_user.end());
+  }
   return bytes;
 }
 
 inline bool Decode(const FWP_BYTE_BLOB& blob, Intent* intent) {
-  if (!blob.data || blob.size < 8 || blob.size > 192 ||
+  if (!blob.data || blob.size < 8 || blob.size > 8 + 184 + 1 + 184 ||
       blob.data[0] != 'F' || blob.data[1] != 'Z' || blob.data[2] != 'N' ||
       blob.data[3] != 'P' || blob.data[4] != 1 || blob.data[5] > 1 ||
-      (blob.data[6] & ~(15U | kAmneziaWgFlag | kIpv4OnlyFlag)) ||
-      blob.size != 8U + blob.data[7]) return false;
+      (blob.data[6] & ~(15U | kAmneziaWgFlag | kIpv4OnlyFlag | kSessionUserFlag))) return false;
+  const UINT32 owner_end = 8U + blob.data[7];
+  const bool with_session = (blob.data[6] & kSessionUserFlag) != 0;
+  if (with_session ? blob.size <= owner_end || blob.size != owner_end + 1U + blob.data[owner_end]
+                   : blob.size != owner_end) return false;
   Intent candidate;
   candidate.wireguard = blob.data[5] == 0;
   candidate.kill_switch = (blob.data[6] & 1) != 0;
@@ -115,6 +134,13 @@ inline bool Decode(const FWP_BYTE_BLOB& blob, Intent* intent) {
   candidate.user.assign(reinterpret_cast<const char*>(blob.data + 8), blob.data[7]);
   // A pending record names nobody; an established one names a valid account.
   if (candidate.established ? !ValidUser(candidate.user) : !candidate.user.empty()) return false;
+  if (with_session) {
+    candidate.session_user.assign(reinterpret_cast<const char*>(blob.data + owner_end + 1),
+                                  blob.data[owner_end]);
+    // Encode never writes the owner twice: such a record is damaged.
+    if (!candidate.established || !ValidUser(candidate.session_user) ||
+        candidate.session_user == candidate.user) return false;
+  }
   *intent = std::move(candidate);
   return true;
 }
@@ -211,7 +237,7 @@ inline DWORD EnsureProvider(HANDLE engine) {
   FWPM_PROVIDER0 provider{};
   provider.providerKey = kProvider;
   provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
-  provider.displayData.name = const_cast<wchar_t*>(L"FuzeVPN — protection persistante");
+  provider.displayData.name = const_cast<wchar_t*>(L"FuzeVPN - persistent protection");
   const DWORD status = FwpmProviderAdd0(engine, &provider, security.value);
   return status == static_cast<DWORD>(FWP_E_ALREADY_EXISTS) ? ERROR_SUCCESS : status;
 }

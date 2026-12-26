@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ઉપયોગમાં રહેલી ફાઇલો" />
   <String Id="HelpCloseButton" Value="બંધ કરો" />
   <String Id="HelpHeader" Value="મદદ" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ઇન્સ્ટોલ કરો, સમારકામ કરો, અનઇન્સ્ટોલ કરો. /quiet: શાંત મોડ. /norestart: ફરી શરૂ ન કરો. DesktopShortcut=1: ડેસ્કટોપ શોર્ટકટ. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: પ્રારંભિક ફોલ્ડર. અપડેટ દરમિયાન ઇન્સ્ટોલ કરેલું ફોલ્ડર જળવાય છે." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ઇન્સ્ટોલ કરો, સમારકામ કરો, અનઇન્સ્ટોલ કરો. /quiet: શાંત મોડ. /norestart: ફરી શરૂ ન કરો. DesktopShortcut=1: ડેસ્કટોપ શોર્ટકટ. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: પ્રારંભિક ફોલ્ડર, જેમાં ફક્ત વ્યવસ્થાપક ફેરફાર કરી શકે છે. અપડેટ દરમિયાન ઇન્સ્ટોલ કરેલું ફોલ્ડર જળવાય છે." />
   <String Id="InstallAcceptCheckbox" Value="હું લાઇસન્સની શરતો સાથે &amp;સંમત છું" />
   <String Id="InstallCancelButton" Value="રદ કરો" />
   <String Id="InstallHeader" Value="સ્વાગત છે" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="સંસ્કરણ [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="રદ કરો" />
   <String Id="ModifyHeader" Value="જાળવણી" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN અનઇન્સ્ટોલ કર્યા પછી પણ તમારું સત્ર, સેટિંગ્સ અને લોગ તમારા Windows ખાતામાં રહે છે. આ PC ને તમારા FuzeVPN ખાતામાંથી પણ દૂર કરવા, પહેલાં એપ્લિકેશન ખોલો અને “સાઇન આઉટ કરો અને આ ઉપકરણ ભૂલી જાઓ” પસંદ કરો." />
   <String Id="ModifyRepairButton" Value="સમારકામ કરો" />
   <String Id="ModifyUninstallButton" Value="અનઇન્સ્ટોલ કરો" />
   <String Id="OptionsBrowseButton" Value="બ્રાઉઝ કરો" />

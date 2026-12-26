@@ -31,14 +31,38 @@ class AccountSession {
   /// The protected store could not read the saved session: it stays on
   /// disk and only a passive verification is offered.
   bool storageUnavailable = false;
+  int _failedReads = 0;
+
+  /// The saved session was still unreadable after every automatic retry.
+  /// Reading it again may never succeed, so a new sign-in is offered as well.
+  /// The value stays on disk until that sign-in replaces it.
+  bool get staysUnreadable =>
+      storageUnavailable && _failedReads > verificationDelays.length;
+  int _refusals = 0;
+
+  /// The service still refused the saved session after every automatic retry,
+  /// but never with the answer that ends one: it may come from the network in
+  /// between, or be final. The session is kept and a new sign-in is offered.
+  bool get staysRefused =>
+      validationPending &&
+      !storageUnavailable &&
+      _refusals > verificationDelays.length;
+
+  /// How many saved sessions the server ended: one then no longer has anything
+  /// to verify, whatever an older check answers.
+  int endedSessions = 0;
   String? verificationErrorMessage;
   bool recoveryInProgress = false;
+
+  /// An accepted sign-in stopped by a lost local VPN identity. Kept in memory
+  /// only, so that replacing the identity does not ask for the password or
+  /// the browser again.
+  AuthSession? awaitingIdentity;
   Timer? _verificationTimer;
   int verificationRetries = 0;
   static const verificationDelays = [500, 1500, 3000];
 
   bool get verificationPending => validationPending || storageUnavailable;
-  bool get hasScheduledVerification => _verificationTimer != null;
 
   /// Whether a result read under [readEpoch] for [userId] still belongs to
   /// this session.
@@ -53,10 +77,13 @@ class AccountSession {
   /// A failed protected-store read cannot establish that no account was
   /// saved: the value stays on disk and only passive verification runs.
   void markStorageUnreadable() {
+    _failedReads = storageUnavailable ? _failedReads + 1 : 1;
     storageUnavailable = true;
     validationPending = true;
     verificationErrorMessage = 'Votre session enregistrée ne peut pas être lue. Réessayez la vérification.';
   }
+
+  void markRefused() => _refusals++;
 
   void cancelVerificationRetry() {
     _verificationTimer?.cancel();

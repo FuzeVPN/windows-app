@@ -3,6 +3,7 @@
 // each owns one concern's state and local rules. Synthetic data only.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fuzevpn_windows/core/answers.dart';
 import 'package:fuzevpn_windows/controller/account_session.dart';
 import 'package:fuzevpn_windows/controller/app_preferences.dart';
 import 'package:fuzevpn_windows/controller/device_registry.dart';
@@ -99,6 +100,7 @@ void main() {
         AppPreferences(
           store: store,
           window: const _Window('pc'),
+          answers: Answers(),
           notify: () => notified?.add(1),
           isDisposed: () => false,
         );
@@ -180,13 +182,12 @@ void main() {
   });
 
   group('DeviceRegistry', () {
-    test('finds this PC and the device a limit dialog offers to replace', () {
+    test('finds this PC among the devices of the account', () {
       final registry = DeviceRegistry(window: const _Window('pc'))
         ..devices = [_device('c', 3), _device('a', 1), _device('b', 2)]
         ..bind('b');
       expect(registry.current?.deviceId, 'b');
       expect(registry.isCurrent(_device('b', 9)), isTrue);
-      expect(registry.penultimate?.deviceId, 'b');
       registry.removeLocally('b');
       expect(registry.current, isNull);
       expect(registry.devices.map((device) => device.deviceId), ['c', 'a']);
@@ -224,14 +225,14 @@ void main() {
     testWidgets('polls fast for two minutes, then slowly, until cancelled', (
       tester,
     ) async {
-      var now = DateTime.utc(2026, 12, 5, 10);
-      final tracker = LocationMigrationTracker(now: () => now);
+      var time = Duration.zero;
+      final tracker = LocationMigrationTracker(elapsed: () => time);
       var polls = 0;
       tracker.schedulePoll(5, () => polls++);
       await tester.pump(const Duration(seconds: 5));
       expect(polls, 1);
       // Past the fast window, a short delay is stretched to the slow pace.
-      now = now.add(const Duration(minutes: 3));
+      time += const Duration(minutes: 3);
       tracker.schedulePoll(5, () => polls++);
       await tester.pump(const Duration(seconds: 29));
       expect(polls, 1);
@@ -245,13 +246,12 @@ void main() {
     });
 
     test('clearing forgets the migration and its notices', () {
-      final tracker =
-          LocationMigrationTracker(now: () => DateTime.utc(2026, 12, 5))
-            ..pendingTargetLocation = _paris
-            ..message = 'message'
-            ..error = 'error'
-            ..reconnectProtocol = VpnProtocol.openVpn
-            ..isPolling = true;
+      final tracker = LocationMigrationTracker(elapsed: () => Duration.zero)
+        ..pendingTargetLocation = _paris
+        ..message = 'message'
+        ..error = 'error'
+        ..reconnectProtocol = VpnProtocol.openVpn
+        ..isPolling = true;
       final epoch = tracker.epoch;
       tracker.clear();
       expect(tracker.pendingTargetLocation, isNull);

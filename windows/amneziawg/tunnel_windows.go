@@ -8,10 +8,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -97,6 +99,11 @@ func serveTunnel(ctx context.Context, config *conf.Config, output io.Writer) str
 		}
 	}()
 
+	upkeep := tunnelUpkeep{
+		configureIPv6: func() (bool, error) { return tryIPv6(ctx, luid.IPInterface, applyIPv6, 0) },
+		refreshRoute:  bind.refreshRoute,
+		ipv6Pending:   ipv6Pending,
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -110,16 +117,11 @@ func serveTunnel(ctx context.Context, config *conf.Config, output io.Writer) str
 				return ""
 			}
 		case <-ticker.C:
-			if ipv6Pending {
-				ipv6Pending, err = tryIPv6(ctx, luid.IPInterface, applyIPv6, 0)
-				if ctx.Err() != nil {
-					return ""
-				}
-				if err != nil {
-					return "adapter_config"
-				}
+			usable := upkeep.tick()
+			if ctx.Err() != nil {
+				return ""
 			}
-			if bind.refreshRoute() != nil {
+			if !usable {
 				return "outer_route"
 			}
 			if code := writeStats(output, engine, peerKey); code != "" {
@@ -127,6 +129,33 @@ func serveTunnel(ctx context.Context, config *conf.Config, output io.Writer) str
 			}
 		}
 	}
+}
+
+// The changes of a running tunnel. Windows can refuse one while an interface
+// comes or goes: the state in force stays valid and the next tick tries again.
+type tunnelUpkeep struct {
+	configureIPv6 func() (pending bool, err error)
+	refreshRoute  func() error
+	ipv6Pending   bool
+	routeFailures int
+}
+
+const toleratedRouteFailures = 4
+
+// Reports whether the tunnel can go on.
+func (upkeep *tunnelUpkeep) tick() bool {
+	if upkeep.ipv6Pending {
+		// IPv4 does not depend on it: until IPv6 is configured, the broker's
+		// policy blocks that family outside the tunnel.
+		pending, err := upkeep.configureIPv6()
+		upkeep.ipv6Pending = pending || err != nil
+	}
+	if upkeep.refreshRoute() != nil {
+		upkeep.routeFailures++
+	} else {
+		upkeep.routeFailures = 0
+	}
+	return upkeep.routeFailures <= toleratedRouteFailures
 }
 
 func newConfiguredDevice(adapter tun.Device, bind conn.Bind, uapi string) (*device.Device, error) {
@@ -260,8 +289,10 @@ type familyTarget interface {
 	SetIPAddressesForFamily(family winipcfg.AddressFamily, addresses []net.IPNet) error
 }
 
-// Replaces the addresses and routes of one family with the profile's own.
-// Each route is the default route of its family, sent into the tunnel.
+// Replaces the addresses and routes of one family with the profile's own:
+// the default route of the family and one to each DNS server. Without its
+// own, a local network that contains the server's address would take the
+// queries, which are blocked outside the tunnel.
 func setFamily(target familyTarget, family winipcfg.AddressFamily, config *conf.Config) error {
 	bits, nextHop := uint8(32), net.IPv4zero
 	if family == windows.AF_INET6 {
@@ -270,6 +301,14 @@ func setFamily(target familyTarget, family winipcfg.AddressFamily, config *conf.
 	var routes []*winipcfg.RouteData
 	for _, route := range familyEntries(config.Peers[0].AllowedIPs, bits) {
 		routes = append(routes, &winipcfg.RouteData{Destination: route.IPNet(), NextHop: nextHop})
+	}
+	for index, server := range config.Interface.DNS {
+		if (server.To4() != nil) != (family == windows.AF_INET) ||
+			slices.ContainsFunc(config.Interface.DNS[:index], server.Equal) {
+			continue
+		}
+		routes = append(routes, &winipcfg.RouteData{
+			Destination: net.IPNet{IP: server, Mask: net.CIDRMask(int(bits), int(bits))}, NextHop: nextHop})
 	}
 	// Routes before addresses. Setting the routes deletes every route the
 	// interface has in this family, and that includes the local route Windows
@@ -310,9 +349,16 @@ type outboundBind struct {
 func (bind *outboundBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	bind.mu.Lock()
 	defer bind.mu.Unlock()
-	receive, port, err := bind.Bind.Open(port)
+	receive, selected, err := bind.Bind.Open(port)
 	if err != nil {
-		return nil, 0, err
+		// The engine's sockets need both families, and Windows refuses IPv6
+		// ones when that protocol is removed. The server is always reached
+		// over IPv4.
+		alone := new(ipv4Bind)
+		if receive, selected, _ = alone.Open(port); receive == nil {
+			return nil, 0, err
+		}
+		bind.Bind = alone
 	}
 	bind.index = ^uint32(0)
 	if err := bind.refreshRouteLocked(); err != nil {
@@ -320,7 +366,14 @@ func (bind *outboundBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) 
 		return nil, 0, err
 	}
 	bind.opened = true
-	return receive, port, nil
+	return receive, selected, nil
+}
+
+// Open can replace the sockets while the engine starts its routines.
+func (bind *outboundBind) BatchSize() int {
+	bind.mu.RLock()
+	defer bind.mu.RUnlock()
+	return bind.Bind.BatchSize()
 }
 
 func (bind *outboundBind) Close() error {
@@ -365,34 +418,128 @@ func (bind *outboundBind) refreshRouteLocked() error {
 	return nil
 }
 
+// A single IPv4 socket, for a PC without IPv6. outboundBind serializes the
+// changes and only sends to the server's address.
+type ipv4Bind struct {
+	socket    *net.UDPConn
+	blackhole bool
+}
+
+func (bind *ipv4Bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{Port: int(port)})
+	if err != nil {
+		return nil, 0, err
+	}
+	bind.socket, bind.blackhole = socket, false
+	receiveIPv4 := func(packets [][]byte, sizes []int, endpoints []conn.Endpoint) (int, error) {
+		for {
+			size, source, err := socket.ReadFromUDPAddrPort(packets[0])
+			if errors.Is(err, windows.WSAEMSGSIZE) {
+				continue // Like the engine's own sockets, drop what cannot be a packet.
+			}
+			sizes[0], endpoints[0] = size, &conn.StdNetEndpoint{AddrPort: source}
+			return 1, err
+		}
+	}
+	return []conn.ReceiveFunc{receiveIPv4}, socket.LocalAddr().(*net.UDPAddr).AddrPort().Port(), nil
+}
+
+func (bind *ipv4Bind) Close() error {
+	if bind.socket == nil {
+		return nil
+	}
+	err := bind.socket.Close()
+	bind.socket = nil
+	return err
+}
+
+func (bind *ipv4Bind) Send(packets [][]byte, endpoint conn.Endpoint) error {
+	if bind.blackhole {
+		return nil
+	}
+	// The endpoint may come from the sockets this one replaces.
+	server, err := netip.ParseAddrPort(endpoint.DstToString())
+	if err != nil {
+		return err
+	}
+	for _, packet := range packets {
+		if _, err := bind.socket.WriteToUDPAddrPort(packet, server); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (bind *ipv4Bind) BindSocketToInterface4(index uint32, blackhole bool) error {
+	socket, err := bind.socket.SyscallConn()
+	if err != nil {
+		return err
+	}
+	if err := bindToInterface(socket, true, index); err != nil {
+		return err
+	}
+	bind.blackhole = blackhole
+	return nil
+}
+
+func (*ipv4Bind) BindSocketToInterface6(uint32, bool) error { return nil }
+func (*ipv4Bind) SetMark(uint32) error                      { return nil }
+func (*ipv4Bind) BatchSize() int                            { return 1 }
+
+func (*ipv4Bind) ParseEndpoint(address string) (conn.Endpoint, error) {
+	server, err := netip.ParseAddrPort(address)
+	return &conn.StdNetEndpoint{AddrPort: server}, err
+}
+
 func outerRouteIndex(tunnel winipcfg.LUID, endpoint net.IP) (uint32, error) {
 	routes, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
 		return 0, err
 	}
-	var index uint32
+	index, _ := bestRoute(routes, endpoint, func(luid winipcfg.LUID) (uint32, bool) {
+		if luid == tunnel {
+			return 0, false
+		}
+		_, metric, up := activeInterface(luid, windows.AF_INET)
+		return metric, up
+	})
+	return index, nil
+}
+
+func activeInterface(luid winipcfg.LUID, family winipcfg.AddressFamily) (*winipcfg.MibIfRow2, uint32, bool) {
+	adapter, err := luid.Interface()
+	if err != nil || adapter.OperStatus != winipcfg.IfOperStatusUp {
+		return nil, 0, false
+	}
+	iface, err := luid.IPInterface(family)
+	if err != nil {
+		return nil, 0, false
+	}
+	return adapter, iface.Metric, true
+}
+
+// The interface of the best route to endpoint, zero without one. usable
+// returns the metric of an interface that may carry the connection.
+func bestRoute(routes []winipcfg.MibIPforwardRow2, endpoint net.IP,
+	usable func(winipcfg.LUID) (uint32, bool)) (index uint32, luid winipcfg.LUID) {
 	bestPrefixLength := -1
 	var bestMetric uint64
 	for _, route := range routes {
 		prefix := route.DestinationPrefix.IPNet()
-		if route.InterfaceLUID == tunnel || route.InterfaceIndex == 0 || !prefix.Contains(endpoint) {
+		if route.InterfaceIndex == 0 || !prefix.Contains(endpoint) {
 			continue
 		}
-		adapter, err := route.InterfaceLUID.Interface()
-		if err != nil || adapter.OperStatus != winipcfg.IfOperStatusUp {
-			continue
-		}
-		iface, err := route.InterfaceLUID.IPInterface(windows.AF_INET)
-		if err != nil {
+		interfaceMetric, ok := usable(route.InterfaceLUID)
+		if !ok {
 			continue
 		}
 		length := int(route.DestinationPrefix.PrefixLength)
-		metric := uint64(route.Metric) + uint64(iface.Metric)
+		metric := uint64(route.Metric) + uint64(interfaceMetric)
 		if length > bestPrefixLength || (length == bestPrefixLength && metric < bestMetric) {
-			index, bestPrefixLength, bestMetric = route.InterfaceIndex, length, metric
+			index, luid, bestPrefixLength, bestMetric = route.InterfaceIndex, route.InterfaceLUID, length, metric
 		}
 	}
-	return index, nil
+	return index, luid
 }
 
 // The engine's Get operation serializes its state in memory. Emit only the

@@ -8,6 +8,7 @@
 #include "update_security.h"
 #include "installation_security.h"
 #include "distribution_mode.h"
+#include "elevated_dll_search.h"
 #include "runtime_architecture.h"
 #include "native_dialog_localization.h"
 
@@ -119,8 +120,9 @@ int ApplyPortable(const std::filesystem::path& source, const std::string& hash,
   }
   const auto nonce = NewToken();
   if (nonce.empty()) return reject(ERROR_GEN_FAILURE);
-  const auto candidate = target.parent_path() / Wide(".FuzeVPN-update-" + nonce);
-  const auto backup = target.parent_path() / Wide(".FuzeVPN-backup-" + nonce);
+  RemoveOldCandidates(target);
+  const auto candidate = target.parent_path() / (std::wstring(kCandidatePrefix) + Wide(nonce));
+  const auto backup = target.parent_path() / (std::wstring(kBackupPrefix) + Wide(nonce));
   if (!PrivateCandidate(candidate)) return reject(GetLastError());
   Failure failure;
   {
@@ -203,6 +205,7 @@ int Apply(const std::filesystem::path& source, const std::string& hash,
 }
 }  // namespace
 int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
+  if (!RestrictDllSearchToSystem32()) return static_cast<int>(GetLastError());
   int count = 0;
   wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!arguments) return ERROR_INVALID_PARAMETER;
@@ -235,7 +238,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
         result = ApplyPortable(arguments[3], Ascii(arguments[5]), version, arguments[9],
             reinterpret_cast<HANDLE>(parent), reinterpret_cast<HANDLE>(ready), reinterpret_cast<HANDLE>(cancel),
             catalog != nullptr ? *catalog :
-                fuzevpn::l10n::NativeSystemCatalog(fuzevpn::l10n::NativeSystemLocaleName()));
+                fuzevpn::l10n::NativeSystemCatalog(fuzevpn::l10n::NativeSystemLocaleNames()));
         CoUninitialize();
       }
     }
