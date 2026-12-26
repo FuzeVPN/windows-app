@@ -310,7 +310,9 @@ func checkRetiredConnection(t *testing.T, fixture string) {
 	if err := relay.roundTrip(peer, 8*time.Second, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(3 * time.Second)
+	// The entry ends the stream after two seconds. The next datagrams, one per
+	// second, must open another one at once: on the old stream they are lost.
+	time.Sleep(2500 * time.Millisecond)
 	if len(relay.slots) != 1 {
 		t.Fatal("the entry closed the connection, not only the stream")
 	}

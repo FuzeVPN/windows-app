@@ -441,6 +441,8 @@ the helper (`SOURCE <port>` on the same pipe). The relay serves that port of
 those of any other local program are dropped, as are those that exceed its
 buffer: they can neither hold one of the few connections the entry admits nor
 stop the relay.
+When the entry ends the UDP session, the relay leaves it at once, even under
+constant traffic, and the next datagram opens another one.
 When XHTTP replaces a connection, the old one is closed as soon as it is idle,
 so that the replacement finds a free slot. Xray forwards the packets to the
 original WireGuard endpoint through the chosen entry. The broker runs the same

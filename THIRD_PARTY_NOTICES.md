@@ -45,8 +45,9 @@ and checksums are in `windows/amneziawg/go.mod` and `go.sum`.
 the upstream source. The patch increases the UDP queue capacity, closes
 failed REALITY handshakes without sending follow-up web requests, ignores
 environment overrides for `xray.*` settings, restricts the local UDP listener
-to one sender, drops its oversized datagrams and closes a replaced XHTTP
-connection as soon as it is idle.
+to one sender, drops its oversized datagrams, leaves a UDP session as soon as
+the entry has ended it and closes a replaced XHTTP connection as soon as it is
+idle.
 
 ## OpenVPN 3 source availability
 

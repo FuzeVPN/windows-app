@@ -141,7 +141,10 @@ namespace fuzevpn_distribution {
 Mode CurrentMode() { return channel_fixture::mode; }
 const char* ModeName(Mode) { return "fixture"; }
 }  // namespace fuzevpn_distribution
-namespace fuzevpn_maintenance { bool IsBlocked() { return false; } }
+namespace fuzevpn_maintenance {
+bool IsBlocked() { return false; }
+bool InstallerRunning() { return false; }
+}  // namespace fuzevpn_maintenance
 bool ReadProtectedValue(const std::string&, std::string*) { return false; }
 namespace fuzevpn_update {
 Failure Download(const std::string&, const std::filesystem::path& path, const std::atomic<bool>& cancelled) {

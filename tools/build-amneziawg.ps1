@@ -80,6 +80,7 @@ try {
   Invoke-FuzeChecked 'git.exe' @('-C', $root, '-c', 'core.autocrlf=false', 'apply', '--unidiff-zero', "--directory=$relative/xray", $patch)
   Assert-FuzeHash -Path (Join-Path $source 'app/proxyman/inbound/worker.go') -Hash '111c19dfda5e299a091f0c66380a5d84a250c2cee1849a5636ae1795f016ca44'
   Assert-FuzeHash -Path (Join-Path $source 'transport/internet/reality/reality.go') -Hash '5e71e68a5bc8ec366f9b9da48499aab04f23dd5a982f0300fcbb3129bf68e3f8'
+  Assert-FuzeHash -Path (Join-Path $source 'proxy/vless/outbound/outbound.go') -Hash '0586265ad8b7778864801330b28d392350fb7b2838e4bc75c0d1617624487c4d'
   Assert-FuzeHash -Path (Join-Path $source 'common/platform/platform.go') -Hash '6132f452cb905065675e7c5bcb5de1a99cf39f3ac03f34bfe36d7c6a586828c5'
   Assert-FuzeHash -Path (Join-Path $source 'transport/internet/udp/hub_other.go') -Hash '9ef593a07a06386af688eeb721ec63003131a8c99d41fcd8ec53dcd427234eb2'
   Assert-FuzeHash -Path (Join-Path $source 'transport/internet/splithttp/client.go') -Hash '0afd6b50a3863bd9d098399b4287aad87de4d369ed8ce79404c20dee209017b1'

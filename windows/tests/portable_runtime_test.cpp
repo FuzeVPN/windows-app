@@ -462,8 +462,12 @@ int main(int argc, char** argv) {
       Require(DeleteFileW(source_path.c_str()) != FALSE && DeleteFileW(empty_path.c_str()) != FALSE, "copy fixture cleanup");
     }
     {
+      // The preparation refuses a folder given by its short name (RUNNER~1).
+      std::wstring temporary(32768, L'\0');
+      temporary.resize(GetLongPathNameW(std::filesystem::temp_directory_path().c_str(), temporary.data(),
+          static_cast<DWORD>(temporary.size())));
       // The cache name is long: a short parent keeps its files below MAX_PATH.
-      const auto program_files = std::filesystem::temp_directory_path() / (L"fuzevpn-test-" + root.filename().wstring().substr(0, 12));
+      const auto program_files = std::filesystem::path(temporary) / (L"fuzevpn-test-" + root.filename().wstring().substr(0, 12));
       Require(std::filesystem::create_directory(program_files), "fresh cache fixture required");
       RunDamagedCacheCases(root, program_files);
       RunStagingCases(root, program_files);

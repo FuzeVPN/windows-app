@@ -23,6 +23,13 @@
 +	if !uConn.Verified && config.SpiderX == "" {
 +		return nil, errors.New("REALITY: processed invalid connection")
 +	}
+--- a/proxy/vless/outbound/outbound.go
++++ b/proxy/vless/outbound/outbound.go
+@@ -370 +370,3 @@
+-		defer timer.SetTimeout(sessionPolicy.Timeouts.UplinkOnly)
++		// FuzeVPN: the entry drops the datagrams of a UDP session it has ended.
++		// Do not wait for a pause in the traffic, which would keep it open.
++		defer timer.SetTimeout(0)
 --- a/common/platform/platform.go
 +++ b/common/platform/platform.go
 @@ -42,0 +43,5 @@
