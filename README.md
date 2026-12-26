@@ -57,7 +57,7 @@ list of installed apps.
 [FuzeVPN 1.5.1](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.1)
 adds application exclusions to the installed client. Check the
 [latest release](https://github.com/FuzeVPN/windows-app/releases/latest)
-for signed packages.
+for signed packages. This repository contains **1.5.2** in development.
 See the [support policy](SECURITY.md#supported-versions).
 
 ### Changes introduced in 1.4.6
@@ -66,6 +66,12 @@ The client preserves the selected location when the server list is temporarily
 unavailable. Signing back in to view the account no longer starts a VPN
 connection. Changing protocol cancels a pending retry. Portable updates
 started by 1.4.6 retain the entire previous folder until you remove it.
+
+### 1.5.2 source
+
+The next version corrects the defects found by a full review of 1.5.1: the
+kill switch and reconnection, several Windows accounts on one PC, captive
+portals, double clicks, keyboard and screen reader use, and the installer.
 
 ### Version 1.5.1
 

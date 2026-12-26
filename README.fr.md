@@ -62,6 +62,7 @@ FuzeVPN dans la liste des applications installées.
 ajoute l’exclusion d’applications à la version installée.
 Les paquets signés sont disponibles sur la page de la
 [dernière version](https://github.com/FuzeVPN/windows-app/releases/latest).
+La version **1.5.2** de ce dépôt est en développement.
 Consultez la [politique de prise en charge](SECURITY.md#supported-versions).
 
 ### Changements introduits en 1.4.6
@@ -71,6 +72,13 @@ temporairement indisponible. Se réidentifier pour consulter son compte ne
 déclenche plus de connexion VPN. Un changement de protocole annule la reprise
 en attente. Les mises à jour portables lancées depuis la 1.4.6 conservent
 l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
+
+### Sources 1.5.2
+
+La prochaine version corrige les défauts trouvés par une relecture complète de
+la 1.5.1 : kill switch et reconnexion, plusieurs comptes Windows sur un même
+PC, portails captifs, doubles clics, usage au clavier et au lecteur d’écran, et
+installeur.
 
 ### Version 1.5.1
 
