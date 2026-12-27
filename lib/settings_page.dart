@@ -888,6 +888,17 @@ class _SettingsSegmentedControl<T> extends StatelessWidget {
         showSelectedIcon: showSelectedIcon,
         direction: vertical ? Axis.vertical : Axis.horizontal,
         expandedInsets: vertical ? null : EdgeInsets.zero,
+        // The default half circles, meant for one row, would turn stacked
+        // choices into an oval that cuts the first and the last one.
+        style: vertical
+            ? const ButtonStyle(
+                shape: WidgetStatePropertyAll(
+                  RoundedRectangleBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(20)),
+                  ),
+                ),
+              )
+            : null,
         segments: [
           for (final segment in segments)
             ButtonSegment(

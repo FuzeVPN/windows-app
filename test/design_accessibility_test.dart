@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/app_exit.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/main.dart';
 
@@ -342,6 +343,77 @@ void main() {
           );
         }
       }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('the outline of stacked choices follows every one of them in '
+        '$theme', (tester) async {
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final app = _DesignController()
+        ..themeMode = theme
+        ..splitTunnel = SplitTunnelSettings.disabled.copyWith(enabled: true);
+      await mount(tester, app);
+      var selectors = 0;
+      for (final category in ['general', 'connection', 'privacy', null]) {
+        tester.platformDispatcher.textScaleFactorTestValue = 1;
+        tester.view.physicalSize = const Size(1280, 720);
+        await tester.pumpAndSettle();
+        if (category == null) {
+          app.selectSection(AppSection.locations);
+        } else {
+          await tester.tap(find.byKey(ValueKey('settings-category-$category')));
+        }
+        await tester.pumpAndSettle();
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        tester.view.physicalSize = const Size(640, 720);
+        await tester.pumpAndSettle();
+        final found = find.byWidgetPredicate(
+          (widget) =>
+              widget is SegmentedButton<Object?> &&
+              widget.direction == Axis.vertical,
+        );
+        // The page may build a selector again while it scrolls.
+        for (var index = 0; index < found.evaluate().length; index++) {
+          selectors++;
+          final selector = found.at(index);
+          final choices = find.descendant(
+            of: selector,
+            matching: find.byType(TextButton),
+          );
+          final count = choices.evaluate().length;
+          expect(count, greaterThan(1));
+          for (var choice = 0; choice < count; choice++) {
+            final button = choices.at(choice);
+            await tester.ensureVisible(button);
+            await tester.pumpAndSettle();
+            final pixels = await _pixels(tester);
+            final row = tester.getCenter(button).dy.floor();
+            final rect = tester.getRect(selector);
+            Color at(double x) {
+              final offset = 4 * (row * 640 + x.floor());
+              return Color.fromARGB(
+                255,
+                pixels.getUint8(offset),
+                pixels.getUint8(offset + 1),
+                pixels.getUint8(offset + 2),
+              );
+            }
+
+            for (final (edge, outside) in [
+              (rect.left, rect.left - 4),
+              (rect.right - 1, rect.right + 4),
+            ]) {
+              expect(
+                _contrast(at(edge), at(outside)),
+                greaterThanOrEqualTo(3),
+                reason: '${category ?? 'locations'}: choice $choice at $edge',
+              );
+            }
+          }
+        }
+      }
+      expect(selectors, 4);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });

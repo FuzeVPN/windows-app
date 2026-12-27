@@ -3355,10 +3355,19 @@ std::vector<uint8_t> NotCancelledResponse() {
 
 // Opens a pipe of the runtime this window uses without client_mutex, which the
 // request worker holds during a whole connect. A portable copy only ever
-// reaches the engine it launched, never the installed service.
+// reaches the engine it launched, never the installed service. An installed
+// unsigned test build, whose service refuses to run, falls back to the broker it
+// launched, as ConnectToBroker does; production compiles that branch out.
 HANDLE OpenPipeBesideRequests(const wchar_t* suffix) {
-  if (fuzevpn_distribution::CurrentMode() == fuzevpn_distribution::Mode::installed)
-    return OpenBrokerPipe(true, nullptr, {}, suffix);
+  if (fuzevpn_distribution::CurrentMode() == fuzevpn_distribution::Mode::installed) {
+    HANDLE pipe = OpenBrokerPipe(true, nullptr, {}, suffix);
+    const DWORD error = pipe == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    if (pipe != INVALID_HANDLE_VALUE || error == ERROR_ACCESS_DENIED ||
+        !IsUnsignedDevelopmentPair()) {
+      SetLastError(error);
+      return pipe;
+    }
+  }
   HANDLE launched = nullptr;
   std::filesystem::path engine;
   {
