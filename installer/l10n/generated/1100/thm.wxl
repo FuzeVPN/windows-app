@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ഉപയോഗത്തിലുള്ള ഫയലുകൾ" />
   <String Id="HelpCloseButton" Value="അടയ്ക്കുക" />
   <String Id="HelpHeader" Value="സഹായം" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ഇൻസ്റ്റാൾ ചെയ്യുക, നന്നാക്കുക, അൺഇൻസ്റ്റാൾ ചെയ്യുക. /quiet: നിശബ്ദ മോഡ്. /norestart: പുനരാരംഭിക്കരുത്. DesktopShortcut=1: ഡെസ്ക്ടോപ്പ് കുറുക്കുവഴി. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: പ്രാരംഭ ഫോൾഡർ. അപ്‌ഡേറ്റുകൾ ഇൻസ്റ്റാൾ ചെയ്ത ഫോൾഡർ നിലനിർത്തും." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ഇൻസ്റ്റാൾ ചെയ്യുക, നന്നാക്കുക, അൺഇൻസ്റ്റാൾ ചെയ്യുക. /quiet: നിശബ്ദ മോഡ്. /norestart: പുനരാരംഭിക്കരുത്. DesktopShortcut=1: ഡെസ്ക്ടോപ്പ് കുറുക്കുവഴി. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: അഡ്മിനിസ്ട്രേറ്റർക്ക് മാത്രം മാറ്റം വരുത്താവുന്ന പ്രാരംഭ ഫോൾഡർ. അപ്‌ഡേറ്റുകൾ ഇൻസ്റ്റാൾ ചെയ്ത ഫോൾഡർ നിലനിർത്തും." />
   <String Id="InstallAcceptCheckbox" Value="ലൈസൻസ് നിബന്ധനകളും വ്യവസ്ഥകളും ഞാൻ &amp;അംഗീകരിക്കുന്നു" />
   <String Id="InstallCancelButton" Value="റദ്ദാക്കുക" />
   <String Id="InstallHeader" Value="സ്വാഗതം" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="പതിപ്പ് [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="റദ്ദാക്കുക" />
   <String Id="ModifyHeader" Value="പരിപാലനം" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN അൺഇൻസ്റ്റാൾ ചെയ്താലും നിങ്ങളുടെ സെഷനും ക്രമീകരണങ്ങളും ലോഗുകളും നിങ്ങളുടെ Windows അക്കൗണ്ടിൽ നിലനിൽക്കും. ഈ PC നിങ്ങളുടെ FuzeVPN അക്കൗണ്ടിൽ നിന്നും നീക്കം ചെയ്യാൻ, ആദ്യം ആപ്പ് തുറന്ന് “സൈൻ ഔട്ട് ചെയ്ത് ഈ ഉപകരണം മറക്കുക” തിരഞ്ഞെടുക്കുക." />
   <String Id="ModifyRepairButton" Value="നന്നാക്കുക" />
   <String Id="ModifyUninstallButton" Value="അൺഇൻസ്റ്റാൾ" />
   <String Id="OptionsBrowseButton" Value="ബ്രൗസ് ചെയ്യുക" />

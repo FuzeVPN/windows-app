@@ -82,6 +82,38 @@ class _UserCancelledWireGuard extends fixtures.AutomaticWireGuard {
   }
 }
 
+/// The first requests reach the service before it has begun the connect
+/// (service starting, other request being served): nothing is in flight yet.
+class _EarlyCancelledWireGuard extends _UserCancelledWireGuard {
+  int early = 2;
+
+  @override
+  Future<bool> cancelConnect() async {
+    if (early == 0) return super.cancelConnect();
+    early--;
+    cancelCalls++;
+    return false;
+  }
+}
+
+/// An older service or a portable copy: no connect can be interrupted.
+class _UninterruptibleWireGuard extends fixtures.AutomaticWireGuard {
+  final connectReached = Completer<void>();
+  int cancelCalls = 0;
+
+  @override
+  Future<void> connect(DeviceConfiguration configuration) {
+    if (!connectReached.isCompleted) connectReached.complete();
+    return super.connect(configuration);
+  }
+
+  @override
+  Future<bool> cancelConnect() async {
+    cancelCalls++;
+    return false;
+  }
+}
+
 /// Connects normally until [cancelNext]: the next connect is then cancelled
 /// by the service.
 class _ReconnectCancelledWireGuard extends fixtures.AutomaticWireGuard {
@@ -324,6 +356,54 @@ void main() {
       expect(controller.requiresExplicitDisconnect, isFalse);
       expect(controller.isConnectionBusy, isFalse);
       expect(diagnostics.errors, isEmpty);
+    });
+
+    test('AUDIT8516-292 a Cancel sent before the service began the connect is '
+        'repeated until it interrupts it', () async {
+      final wireGuard = _EarlyCancelledWireGuard();
+      final controller = _controller(
+        wireGuard: wireGuard,
+        openVpn: fixtures.AutomaticOpenVpn(),
+      );
+      addTearDown(controller.dispose);
+
+      final connecting = controller.quickConnect();
+      await wireGuard.connectReached.future;
+      await controller.disconnectVpn().timeout(const Duration(seconds: 5));
+      await connecting;
+
+      expect(wireGuard.cancelCalls, 3, reason: 'not asked once cancelled');
+      expect(wireGuard.connectCalls, 1);
+      expect(wireGuard.disconnectCalls, 1);
+      expect(controller.vpnStatus, VpnStatus.disconnected);
+      expect(controller.isConnectionBusy, isFalse);
+    });
+
+    test('AUDIT8516-292 a connect that cannot be interrupted is asked again '
+        'only while it runs', () async {
+      final wireGuard = _UninterruptibleWireGuard();
+      final gate = wireGuard.connectGate = Completer<void>();
+      final controller = _controller(
+        wireGuard: wireGuard,
+        openVpn: fixtures.AutomaticOpenVpn(),
+      );
+      addTearDown(controller.dispose);
+
+      final connecting = controller.quickConnect();
+      await wireGuard.connectReached.future;
+      final stopping = controller.disconnectVpn();
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(controller.vpnStatus, VpnStatus.disconnecting);
+      expect(wireGuard.cancelCalls, inInclusiveRange(3, 5));
+      gate.complete();
+      await connecting;
+      await stopping;
+      final asked = wireGuard.cancelCalls;
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+
+      expect(wireGuard.cancelCalls, asked);
+      expect(wireGuard.disconnectCalls, 1);
+      expect(controller.vpnStatus, VpnStatus.disconnected);
     });
 
     testWidgets('an automatic reconnect whose full connect is cancelled ends '

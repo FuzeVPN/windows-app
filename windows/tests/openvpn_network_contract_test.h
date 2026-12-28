@@ -89,6 +89,26 @@ inline void OpenVpnNetworkContractTests() {
     included_push.routes.push_back("0.0.0.0/1");
     check(!ActivationNetworkContractFailures(included, included_push, {24, 64}),
         "extra pushed routes do not hide a satisfied inclusion contract");
+    // In split tunneling, a pushed subnet never reaches public addresses.
+    for (const auto& [host, shortest] : {std::pair{"10.20.0.2", 8u}, {"172.20.0.2", 12u}, {"192.168.7.2", 16u},
+             {"100.100.0.2", 10u}, {"198.51.100.2", 24u}}) {
+        ActivationNetworkContract subnet;
+        check(BuildActivationNetworkContract({std::string(host) + "/32"}, {"10.20.0.1"}, false, &subnet) &&
+            !ActivationNetworkContractFailures(subnet, subnet.expected, {1}),
+            "a full tunnel accepts any pushed subnet");
+        check(SetActivationContractRoutes({"203.0.113.0/24"}, false, &subnet) &&
+            !ActivationNetworkContractFailures(subnet, subnet.expected, {shortest}) &&
+            ActivationNetworkContractFailures(subnet, subnet.expected, {shortest - 1}) == 2,
+            "split tunneling refuses a pushed subnet wider than the private range of the host");
+    }
+    for (const auto& [host, shortest] : {std::pair{"fd42::2", 1u}, {"2001:db8::2", 64u}}) {
+        ActivationNetworkContract subnet;
+        check(BuildActivationNetworkContract({"10.20.0.2/32", std::string(host) + "/128"}, {"10.20.0.1"}, true, &subnet) &&
+            SetActivationContractRoutes({"203.0.113.0/24"}, false, &subnet) &&
+            !ActivationNetworkContractFailures(subnet, subnet.expected, {24, shortest}) &&
+            ActivationNetworkContractFailures(subnet, subnet.expected, {24, shortest - 1}) == 2,
+            "split tunneling refuses a pushed IPv6 subnet that reaches public addresses");
+    }
     ActivationNetworkContract disabled;
     check(!SetActivationContractRoutes({"198.51.100.0/33"}, false, &included) &&
         !SetActivationContractRoutes({"198.51.100.0/24"}, false, nullptr) &&

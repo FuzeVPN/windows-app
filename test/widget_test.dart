@@ -247,6 +247,44 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('AUDIT151-69 ne lit pas les compteurs quand la fenêtre est '
+      'masquée, puis les relit dès son retour', (tester) async {
+    final controller = TestController()
+      ..locations = locations
+      ..selectedLocation = locations.first
+      ..isLoadingLocations = false
+      ..vpnStatus = VpnStatus.connected
+      ..connectedAt = DateTime.now().subtract(const Duration(seconds: 8))
+      ..traffic = const TrafficStatistics(received: 2048, sent: 1024);
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    await pumpApp(tester, controller);
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.trafficReads, 1);
+
+    // Another window in front leaves this one visible.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 2));
+    expect(controller.trafficReads, 2);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(seconds: 10));
+    expect(controller.trafficReads, 2);
+
+    controller.traffic = const TrafficStatistics(received: 4096, sent: 1024);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    await tester.pump();
+    expect(controller.trafficReads, 3);
+    expect(find.text('Reçu : 4,0 Ko'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.trafficReads, 4);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('affiche le volume d’un tunnel trouvé déjà actif au démarrage', (
     tester,
   ) async {
@@ -282,7 +320,7 @@ void main() {
       ..deviceEnrollmentIssue = const DeviceEnrollmentIssue(
         kind: DeviceEnrollmentIssueKind.deviceLimit,
         title: 'Retirez un appareil existant',
-        message: 'Retirez un appareil existant avant de vous reconnecter.',
+        message: 'Retirez un appareil existant avant de relancer la connexion VPN.',
       );
     await pumpApp(tester, controller);
 
@@ -603,6 +641,8 @@ void main() {
     await tester.ensureVisible(retry);
     await tester.tap(retry);
     await tester.pumpAndSettle();
+    // Nothing asked for a change here: the retry reads the value again.
+    expect(controller.dnsFilterRetries, 1);
     expect(controller.dnsFilterReads, 2);
   });
 
@@ -678,6 +718,19 @@ void main() {
       ),
       findsOneWidget,
     );
+    // AUDIT8516-262: a domain alone does not open the local network.
+    final localDomainNote = find.text(
+      'Si un domaine de la liste mène à un appareil de votre réseau local, activez « Accès au réseau local » pour le joindre.',
+    );
+    final lanAccess = find.byKey(const ValueKey('split-tunnel-lan'));
+    expect(localDomainNote, findsOneWidget);
+    for (final allowed in [true, false]) {
+      await tester.ensureVisible(lanAccess);
+      await tester.tap(lanAccess);
+      await tester.pumpAndSettle();
+      expect(controller.splitTunnel.allowLocalNetwork, allowed);
+      expect(localDomainNote, allowed ? findsNothing : findsOneWidget);
+    }
     final removeDomain = find.descendant(
       of: domainTile,
       matching: find.byTooltip('Retirer'),
@@ -715,6 +768,86 @@ void main() {
     await tester.tap(find.byTooltip('Retirer'));
     await tester.pumpAndSettle();
     expect(controller.splitTunnel.excludedRanges, isEmpty);
+  });
+
+  testWidgets('exclut des applications et signale un pilote indisponible', (
+    tester,
+  ) async {
+    final controller = TestController()
+      ..locations = locations
+      ..isLoadingLocations = false
+      ..splitTunnel = SplitTunnelSettings.disabled.copyWith(enabled: true)
+      ..pickedApplications.addAll([
+        r'C:\Games\Steam\steam.exe',
+        null,
+        r'C:\Games\Steam\STEAM.EXE',
+      ]);
+    await pumpApp(tester, controller);
+    await tester.tap(find.byTooltip('Réglages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-category-privacy')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Applications exclues'), findsOneWidget);
+    expect(
+      find.text(
+        'Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé. '
+        'Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.',
+      ),
+      findsOneWidget,
+    );
+    final add = find.byKey(const ValueKey('split-tunnel-add-app'));
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(controller.splitTunnel.excludedApps.map((app) => app.path), [
+      r'C:\Games\Steam\steam.exe',
+    ]);
+    expect(controller.splitTunnel.effectiveMode, 'exclude');
+    final tile = find.byKey(
+      const ValueKey(r'split-tunnel-app-c:\games\steam\steam.exe'),
+    );
+    expect(tile, findsOneWidget);
+    expect(find.text('steam.exe'), findsOneWidget);
+
+    // Cancelling the picker changes nothing; the same file twice is refused.
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(controller.splitTunnel.excludedApps, hasLength(1));
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.text(SplitTunnelApp.duplicateError), findsOneWidget);
+    expect(controller.splitTunnel.excludedApps, hasLength(1));
+
+    final remove = find.descendant(
+      of: tile,
+      matching: find.byTooltip('Retirer'),
+    );
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(controller.splitTunnel.excludedApps, isEmpty);
+    expect(find.text(SplitTunnelApp.duplicateError), findsNothing);
+
+    // Another product holds the driver: the list stays, adding is disabled
+    // and the products to uninstall are named.
+    controller.appsAvailability = const SplitTunnelAppsAvailability(
+      SplitTunnelAppsStatus.conflict,
+      ['Mullvad VPN'],
+    );
+    await tester.tap(find.byKey(const ValueKey('settings-category-general')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-category-privacy')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('• Mullvad VPN'), findsOneWidget);
+    await tester.ensureVisible(add);
+    expect(tester.widget<OutlinedButton>(add).onPressed, isNull);
   });
 
   testWidgets(
@@ -849,6 +982,18 @@ class TestController extends AppController {
     notifyListeners();
   }
 
+  SplitTunnelAppsAvailability appsAvailability =
+      const SplitTunnelAppsAvailability(SplitTunnelAppsStatus.available);
+  final List<String?> pickedApplications = [];
+
+  @override
+  Future<SplitTunnelAppsAvailability> splitTunnelAppsAvailability() async =>
+      appsAvailability;
+
+  @override
+  Future<String?> pickSplitTunnelApplication({required String title}) async =>
+      pickedApplications.removeAt(0);
+
   TrafficStatistics? traffic;
   int trafficReads = 0;
 
@@ -869,15 +1014,6 @@ class TestController extends AppController {
   @override
   Future<void> setTheme(ThemeMode value) async {
     themeMode = value;
-    notifyListeners();
-  }
-
-  @override
-  Future<void> setVpnProtocol(VpnProtocol value) async {
-    vpnProtocol = value;
-    protocolPreference = value == VpnProtocol.openVpn
-        ? VpnProtocolPreference.openVpn
-        : VpnProtocolPreference.wireGuard;
     notifyListeners();
   }
 
@@ -931,7 +1067,14 @@ class TestController extends AppController {
   }
 
   int dnsFilterReads = 0;
+  int dnsFilterRetries = 0;
   final adBlockingWrites = <bool>[];
+
+  @override
+  Future<void> retryDnsFilter() {
+    dnsFilterRetries++;
+    return super.retryDnsFilter();
+  }
 
   @override
   Future<void> refreshDnsFilter() async {

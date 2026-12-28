@@ -71,6 +71,9 @@ struct CommandControl {
     // Host-order address of the active policy's local split DNS resolver.
     // Zero retains the unmodified OpenVPN loopback DNS block.
     std::uint32_t split_dns_loopback_ipv4 = 0;
+    // The service alone blocks DNS outside the tunnel. Its sublayer lets the
+    // excluded applications through; a block in Core's own would stop them.
+    bool service_blocks_dns = false;
     std::atomic<bool> cancelled{false};
     std::atomic<bool> command_failed{false};
     std::atomic<DiagnosticAction> first_failed_action{DiagnosticAction::none};
@@ -86,8 +89,14 @@ struct CommandControl {
     std::atomic<DWORD> last_cleanup_code{ERROR_SUCCESS};
     std::atomic<unsigned> cleanup_failure_count{0};
     std::uint64_t connection_deadline = 0;
-    // Populated only on the worker, then retried after that worker is joined.
+    // Set before the worker starts. Called each time Core is about to remove
+    // the tunnel's addresses and routes, before any event reports it.
+    std::function<void()> tunnel_closing;
+    // Populated only on the worker. It retries them before it opens the adapter
+    // again; what remains is retried after that worker is joined.
     std::vector<std::function<bool()>> cleanup_actions;
+    // The DNS client was not told about removed settings. Worker only.
+    bool dns_refresh_failed = false;
 };
 inline thread_local CommandControl* command_control = nullptr;
 inline thread_local std::uint64_t cleanup_deadline = 0;

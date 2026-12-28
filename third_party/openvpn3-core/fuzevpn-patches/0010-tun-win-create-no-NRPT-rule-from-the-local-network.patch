@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: create no NRPT rule from the local network
+
+The catch-all rule came with exclude rules made from the DNS suffix and
+resolver that DHCP gives each adapter. A hostile network could announce "com"
+with a resolver of its own and receive every such name. Create the catch-all
+rule alone: local names go to the DNS server of the VPN.
+
+diff --git a/openvpn/tun/win/nrpt.hpp b/openvpn/tun/win/nrpt.hpp
+index aaaa2ae..e003ee3 100644
+--- a/openvpn/tun/win/nrpt.hpp
++++ b/openvpn/tun/win/nrpt.hpp
+@@ -482,7 +482,8 @@ class Nrpt
+          *
+          * In case a --dns server has no domains, we fall back to resolving
+          * "all domains" with it and install rules excluding the domains
+-         * found on the system, so local domain names keep working.
++         * found on the system, so local domain names keep working. The
++         * FuzeVPN build installs no such rule.
+          *
+          * @param log   where the rules will be logged to
+          */
+@@ -496,7 +497,11 @@ class Nrpt
+                 domains = L".";
+                 domains.push_back(L'\0');
+                 domains.push_back(L'\0');
++#ifndef FUZEVPN_ENABLE_OPENVPN3_CORE
++                // FuzeVPN: the local network would choose names, even "com",
++                // that go to a resolver of its own.
+                 create_exclude_rules(process_id_, search_domains_);
++#endif
+             }
+             else
+             {

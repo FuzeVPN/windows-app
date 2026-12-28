@@ -16,6 +16,7 @@ import 'core/tray_controller.dart';
 import 'core/window_bridge.dart';
 import 'l10n/app_localizations.dart';
 import 'l10n/framework_localizations.dart';
+import 'press_guard.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -71,6 +72,61 @@ void installGlobalErrorHandlers() {
   };
 }
 
+Future<void> _waitBeforeSurvivalCheck() =>
+    Future<void>.delayed(const Duration(seconds: 3));
+
+AppStrings _shownStrings(AppController controller) => AppStrings.forLanguage(
+  controller.language == AppLanguage.system
+      ? AppLanguageLocale.fromLocales(PlatformDispatcher.instance.locales)
+      : controller.language,
+);
+
+/// Another program can still have the shutdown cancelled after the VPN was
+/// stopped for it. The user then goes on without any protection, and a stop
+/// on purpose is never notified: this says it once. Nothing reconnects alone.
+Future<void> _tellIfSessionGoesOn(
+  AppController controller,
+  WindowBridge window,
+  Future<void> Function() nextCheck,
+) async {
+  bool stopping() =>
+      controller.isStoppingVpn ||
+      controller.vpnStatus == VpnStatus.disconnecting;
+  var untouched = true;
+  void watch() {
+    // Turned on again, or not stopped after all, which is said elsewhere.
+    if (!stopping() && controller.vpnStatus != VpnStatus.disconnected) {
+      untouched = false;
+    }
+  }
+
+  controller.addListener(watch);
+  try {
+    watch();
+    while (untouched) {
+      await nextCheck();
+      if (!window.isSessionEnding && !stopping()) break;
+    }
+  } finally {
+    controller.removeListener(watch);
+  }
+  watch();
+  if (!untouched ||
+      controller.runtimeVerificationPending ||
+      !controller.windowsNotificationsEnabled) {
+    return;
+  }
+  final strings = _shownStrings(controller);
+  try {
+    await window.showNotification(
+      title: strings.text('VPN déconnecté'),
+      message: strings.text('VPN : non protégé'),
+    );
+  } catch (_) {
+    // Only informative: the window is closing after all.
+  }
+}
+
 /// Windows ends the session (sign-out, restart, shutdown). An installed copy
 /// leaves the VPN to its Windows service, as Quit does. A portable copy's
 /// engine stops with this process and would leave its kill switch blocking
@@ -80,7 +136,15 @@ Future<void> cleanUpForSessionEnd(
   AppController controller, {
   WindowBridge window = const WindowBridge(),
   Duration deadline = const Duration(seconds: 18),
+  Future<void> Function() nextSurvivalCheck = _waitBeforeSurvivalCheck,
 }) async {
+  // Startup may not have read the mode yet. Only a read that fails or stays
+  // silent leaves the copy treated as portable. Windows waits 3 s for the
+  // answer to this event.
+  await controller.updates.ensureInstallationMode().timeout(
+    const Duration(seconds: 1),
+    onTimeout: () {},
+  );
   final portable = !controller.updates.canUseInstaller;
   bool engaged() =>
       controller.isStoppingVpn ||
@@ -90,11 +154,8 @@ Future<void> cleanUpForSessionEnd(
       controller.retainsBlockingProtection ||
       controller.runtimeVerificationPending;
   if (!portable || !engaged()) return;
-  final language = controller.language == AppLanguage.system
-      ? AppLanguageLocale.fromLocale(PlatformDispatcher.instance.locale)
-      : controller.language;
   await window.beginSessionEndCleanup(
-    AppStrings.forLanguage(language).text(
+    _shownStrings(controller).text(
       'FuzeVPN arrête le VPN et retire ses protections avant la fin de la session.',
     ),
   );
@@ -103,6 +164,7 @@ Future<void> cleanUpForSessionEnd(
     // the explicit stop is still owed. Sign-out and installation likewise
     // take over the stop and make an immediate disconnectVpn() a no-op.
     final ready = Completer<void>();
+    var stoppedHere = false;
     void checkOwner() {
       if (ready.isCompleted) return;
       if (!engaged() ||
@@ -120,7 +182,12 @@ Future<void> cleanUpForSessionEnd(
       // disconnect. A disconnect already in flight returns its own future.
       await ready.future
           .then((_) async {
-            if (engaged()) await controller.disconnectVpn();
+            if (!engaged()) return;
+            // The user may have asked for this very stop already.
+            stoppedHere =
+                !controller.isStoppingVpn &&
+                controller.vpnStatus != VpnStatus.disconnecting;
+            await controller.disconnectVpn();
           })
           .timeout(deadline);
     } catch (_) {
@@ -128,6 +195,9 @@ Future<void> cleanUpForSessionEnd(
     } finally {
       controller.removeListener(checkOwner);
       await window.endSessionEndCleanup();
+    }
+    if (stoppedHere) {
+      await _tellIfSessionGoesOn(controller, window, nextSurvivalCheck);
     }
   }());
 }
@@ -144,17 +214,27 @@ class FuzeVpnApp extends StatefulWidget {
 
 class _FuzeVpnAppState extends State<FuzeVpnApp> with WidgetsBindingObserver {
   late final AppController _controller = widget.controller ?? AppController();
+  ThemeMode? _titleBarTheme;
+
+  void _syncTitleBarTheme() {
+    if (_titleBarTheme == _controller.themeMode) return;
+    _titleBarTheme = _controller.themeMode;
+    unawaited(const WindowBridge().setTheme(_controller.themeMode.name));
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _controller.addListener(_syncTitleBarTheme);
+    _syncTitleBarTheme();
     unawaited(_controller.initialize());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _controller.removeListener(_syncTitleBarTheme);
     if (widget.controller == null) {
       _controller.dispose();
     }
@@ -171,6 +251,12 @@ class _FuzeVpnAppState extends State<FuzeVpnApp> with WidgetsBindingObserver {
     if (_controller.language == AppLanguage.system) setState(() {});
   }
 
+  Locale get _themeLocale =>
+      _controller.language.locale ??
+      AppStrings.resolveLocales(
+        WidgetsBinding.instance.platformDispatcher.locales,
+      );
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _controller,
@@ -178,17 +264,16 @@ class _FuzeVpnAppState extends State<FuzeVpnApp> with WidgetsBindingObserver {
       navigatorKey: widget.navigatorKey,
       title: BrandConfig.appName,
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(
-        locale: AppStrings.resolveLocale(
-          _controller.language.locale ??
-              WidgetsBinding.instance.platformDispatcher.locale,
-        ),
+      theme: AppTheme.light(locale: _themeLocale),
+      darkTheme: AppTheme.dark(locale: _themeLocale),
+      // Here rather than in the shell, so that every dialog gets them.
+      highContrastTheme: AppTheme.light(
+        locale: _themeLocale,
+        highContrast: true,
       ),
-      darkTheme: AppTheme.dark(
-        locale: AppStrings.resolveLocale(
-          _controller.language.locale ??
-              WidgetsBinding.instance.platformDispatcher.locale,
-        ),
+      highContrastDarkTheme: AppTheme.dark(
+        locale: _themeLocale,
+        highContrast: true,
       ),
       themeMode: _controller.themeMode,
       locale: _controller.language.locale,
@@ -197,8 +282,10 @@ class _FuzeVpnAppState extends State<FuzeVpnApp> with WidgetsBindingObserver {
         AppLocalizations.delegate,
         ...appFrameworkLocalizationsDelegates,
       ],
-      localeResolutionCallback: (locale, supportedLocales) =>
-          AppStrings.resolveLocale(locale),
+      localeListResolutionCallback: (locales, supportedLocales) =>
+          AppStrings.resolveLocales(locales ?? const []),
+      builder: (context, child) =>
+          PressGuard(controller: _controller, child: child!),
       home: AppShell(controller: _controller),
     ),
   );

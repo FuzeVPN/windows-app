@@ -4,6 +4,7 @@
 #include <flutter_windows.h>
 
 #include "resource.h"
+#include "single_instance.h"
 #include "window_geometry.h"
 
 namespace {
@@ -247,6 +248,9 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_DESTROY:
+      // Before OnDestroy, which can wait for a request in progress and no
+      // longer knows this handle.
+      MarkFuzeVpnWindowClosing(hwnd);
       window_handle_ = nullptr;
       Destroy();
       if (quit_on_close_) {
@@ -386,17 +390,27 @@ void Win32Window::OnDestroy() {
   // No-op; provided for subclasses.
 }
 
-void Win32Window::UpdateTheme(HWND const window) {
-  DWORD light_mode;
-  DWORD light_mode_size = sizeof(light_mode);
-  LSTATUS result = RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
-                               kGetPreferredBrightnessRegValue,
-                               RRF_RT_REG_DWORD, nullptr, &light_mode,
-                               &light_mode_size);
+void Win32Window::SetFrameTheme(FrameTheme theme) {
+  frame_theme_ = theme;
+  if (window_handle_ == nullptr) return;
+  UpdateTheme(window_handle_);
+  // Windows 10 only repaints the title bar when its activation changes.
+  const BOOL active = GetActiveWindow() == window_handle_;
+  DefWindowProc(window_handle_, WM_NCACTIVATE, !active, 0);
+  DefWindowProc(window_handle_, WM_NCACTIVATE, active, 0);
+}
 
-  if (result == ERROR_SUCCESS) {
-    BOOL enable_dark_mode = light_mode == 0;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                          &enable_dark_mode, sizeof(enable_dark_mode));
+void Win32Window::UpdateTheme(HWND const window) {
+  BOOL enable_dark_mode = frame_theme_ == FrameTheme::dark;
+  if (frame_theme_ == FrameTheme::system) {
+    DWORD light_mode = 1;
+    DWORD light_mode_size = sizeof(light_mode);
+    enable_dark_mode =
+        RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
+                    kGetPreferredBrightnessRegValue, RRF_RT_REG_DWORD, nullptr,
+                    &light_mode, &light_mode_size) == ERROR_SUCCESS &&
+        light_mode == 0;
   }
+  DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &enable_dark_mode, sizeof(enable_dark_mode));
 }

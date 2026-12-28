@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/diagnostics_support.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
 import 'package:fuzevpn_windows/core/openvpn_bridge.dart';
 import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/wireguard_bridge.dart';
@@ -94,6 +95,18 @@ void main() {
   });
 
   group('M9 unrouted split-tunnel ranges', () {
+    test('AUDIT8516-117 the notice never blames the server', () {
+      // The computer or the IPv4-only setting can be the reason too.
+      for (final message in [
+        wireGuardPlatformErrorMessage(splitTunnelRangesUnroutedCode),
+        openVpnPlatformErrorMessage(splitTunnelRangesUnroutedCode),
+      ]) {
+        expect(message, splitTunnelRangesUnroutedMessage);
+        expect(message, startsWith('Cette connexion VPN ne transporte pas'));
+        expect(message, isNot(matches(RegExp('serveur|emplacement|lieu'))));
+      }
+    });
+
     test('only the stable code with a list of ranges is read', () {
       expect(unroutedSplitTunnelRangesFromReply(null), isEmpty);
       expect(unroutedSplitTunnelRangesFromReply(true), isEmpty);
@@ -112,6 +125,38 @@ void main() {
         ['2001:db8::/32'],
       );
     });
+
+    test(
+      'cached replies carry fresh notices and accept legacy booleans',
+      () async {
+        final wireGuard = WireGuardBridge();
+        final openVpn = OpenVpnBridge();
+        Object reply = {
+          'connected': true,
+          'splitTunnelAppsState': 'partial',
+          'code': splitTunnelRangesUnroutedCode,
+          'splitTunnelUnroutedRanges': ['2001:db8::/32'],
+        };
+        for (final channel in [wireGuardChannel, openVpnChannel]) {
+          messenger.setMockMethodCallHandler(channel, (call) async => reply);
+        }
+        expect(await wireGuard.reconnect(), isTrue);
+        expect(await openVpn.reconnect(), isTrue);
+        expect(wireGuard.unroutedSplitTunnelRanges, ['2001:db8::/32']);
+        expect(openVpn.unroutedSplitTunnelRanges, ['2001:db8::/32']);
+        expect(wireGuard.splitTunnelAppsUnavailable, isTrue);
+        expect(openVpn.splitTunnelAppsUnavailable, isTrue);
+        reply = true;
+        expect(await wireGuard.reconnect(), isTrue);
+        expect(await openVpn.reconnect(), isTrue);
+        expect(wireGuard.splitTunnelAppsUnavailable, isFalse);
+        expect(openVpn.splitTunnelAppsUnavailable, isFalse);
+        expect(openVpn.unroutedSplitTunnelRanges, isEmpty);
+        reply = {'connected': false};
+        expect(await wireGuard.reconnect(), isFalse);
+        expect(await openVpn.reconnect(), isFalse);
+      },
+    );
 
     test('both engines keep the ranges of their last connect reply', () async {
       messenger.setMockMethodCallHandler(
@@ -156,6 +201,24 @@ void main() {
         ),
       );
       expect(openVpn.unroutedSplitTunnelRanges, ['fd00::/8']);
+    });
+
+    test('both engines keep the excluded-apps notice of their last '
+        'connect', () async {
+      messenger.setMockMethodCallHandler(
+        wireGuardChannel,
+        (call) async => {'splitTunnelAppsUnavailable': true},
+      );
+      final wireGuard = WireGuardBridge();
+      await wireGuard.connect(DeviceConfiguration.fromJson(_wireGuard()));
+      expect(wireGuard.splitTunnelAppsUnavailable, isTrue);
+      expect(wireGuard.unroutedSplitTunnelRanges, isEmpty);
+      messenger.setMockMethodCallHandler(
+        wireGuardChannel,
+        (call) async => null,
+      );
+      await wireGuard.connect(DeviceConfiguration.fromJson(_wireGuard()));
+      expect(wireGuard.splitTunnelAppsUnavailable, isFalse);
     });
   });
 

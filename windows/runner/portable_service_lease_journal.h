@@ -7,6 +7,7 @@
 #include <aclapi.h>
 #include <sddl.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <array>
 #include <algorithm>
 #include <cstdint>
@@ -54,6 +55,9 @@ class LeaseJournal {
   virtual bool ProcessIdentity(HANDLE process, LeaseProcessIdentity* value, DWORD* error) = 0;
   virtual LeaseProcessState ProcessState(const LeaseProcessIdentity& value, DWORD* error) = 0;
   virtual bool FileIdentity(HANDLE file, LeaseFileIdentity* value, DWORD* error) = 0;
+  // Whether the helper of a portable copy runs in another Windows session. It
+  // keeps the reservation until that copy closes.
+  virtual bool HelperInOtherSession() = 0;
 };
 
 namespace lease_journal_detail {
@@ -237,6 +241,20 @@ class ProtectedLeaseJournal final : public LeaseJournal {
     *value = {info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow};
     return true;
   }
+  bool HelperInOtherSession() override {
+    DWORD own = 0;
+    lease_journal_detail::Handle snapshot;
+    snapshot.value = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot.value == INVALID_HANDLE_VALUE || !ProcessIdToSessionId(GetCurrentProcessId(), &own)) return false;
+    PROCESSENTRY32W process{};
+    process.dwSize = sizeof(process);
+    for (BOOL more = Process32FirstW(snapshot.value, &process); more; more = Process32NextW(snapshot.value, &process)) {
+      DWORD session = 0;
+      if (_wcsicmp(process.szExeFile, L"fuzevpn-runtime.exe") == 0 &&
+          ProcessIdToSessionId(process.th32ProcessID, &session) && session != own) return true;
+    }
+    return false;
+  }
  private:
   static constexpr wchar_t kFile[] = L"portable-service-lease.v1";
   static bool Fail(DWORD value, DWORD* error) { return lease_journal_detail::Fail(value, error); }
@@ -342,7 +360,61 @@ inline bool ConfirmInstalledServiceIdleYield(DWORD* error) {
       !file.Open(executable) || !journal.FileIdentity(file.get(), &identity, error) ||
       !(identity == record->service_file)) return lease_journal_detail::Fail(ERROR_BAD_CONFIGURATION, error);
   record->phase = LeasePhase::yielded;
+  record->engine = {};
   return journal.Advance(*record, LeasePhase::requested, error);
+}
+
+// A pending request names no engine yet. The service answers there: it names
+// the requester to refuse it on behalf of another account, or the helper to
+// make it wait. A helper that does not know these answers still reads a valid
+// pending request, and erases it at its deadline.
+inline bool RefusedForAnotherAccount(const LeaseRecord& record) {
+  return record.phase == LeasePhase::requested && record.engine.pid != 0 &&
+      record.engine == record.parent;
+}
+inline bool DeferredByService(const LeaseRecord& record) {
+  return record.phase == LeasePhase::requested && record.engine.pid != 0 &&
+      !(record.engine == record.parent);
+}
+
+inline bool ReadRequestToThisService(LeaseJournal* journal, std::optional<LeaseRecord>* record) {
+  LeaseProcessIdentity current;
+  DWORD ignored = ERROR_SUCCESS;
+  return journal->Read(record, &ignored) && *record && (*record)->phase == LeasePhase::requested &&
+      journal->ProcessIdentity(GetCurrentProcess(), &current, &ignored) &&
+      current == (*record)->service;
+}
+
+// The service refuses the request because it holds the VPN. Without its record
+// the helper stops waiting at once; an older one waits for its deadline.
+inline void DeclineIdleYield(LeaseJournal* journal, bool another_account) {
+  std::optional<LeaseRecord> record;
+  DWORD ignored = ERROR_SUCCESS;
+  if (!ReadRequestToThisService(journal, &record)) return;
+  if (!another_account) {
+    journal->Erase(record->token, &ignored);
+    return;
+  }
+  record->engine = record->parent;
+  journal->Advance(*record, LeasePhase::requested, &ignored);
+}
+inline void DeclineInstalledServiceIdleYield(bool another_account) {
+  ProtectedLeaseJournal journal;
+  DeclineIdleYield(&journal, another_account);
+}
+
+// The service cannot decide before the end of its driver check. The helper
+// goes on waiting: only a check longer than its deadline ends in this answer.
+inline void DeferIdleYield(LeaseJournal* journal) {
+  std::optional<LeaseRecord> record;
+  DWORD ignored = ERROR_SUCCESS;
+  if (!ReadRequestToThisService(journal, &record) || record->engine.pid != 0) return;
+  record->engine = record->helper;
+  journal->Advance(*record, LeasePhase::requested, &ignored);
+}
+inline void DeferInstalledServiceIdleYield() {
+  ProtectedLeaseJournal journal;
+  DeferIdleYield(&journal);
 }
 }  // namespace fuzevpn_handoff
 #endif  // RUNNER_PORTABLE_SERVICE_LEASE_JOURNAL_H_

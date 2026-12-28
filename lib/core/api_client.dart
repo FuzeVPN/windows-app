@@ -118,6 +118,21 @@ class ApiException implements Exception, DiagnosticFailureDetails {
     );
   }
 
+  /// Something else than the API answered: a filter, a captive portal or a
+  /// proxy, with a page of its own and any status. The API names each refusal
+  /// with a stable code, and its successes are read before they are believed.
+  bool get isForeign =>
+      observedHttpStatus != null &&
+      (errorCode == _noApiCode || observedHttpStatus != statusCode);
+
+  /// The status of the API itself, null when it did not answer. Whatever lasts
+  /// (a record erased, an operation given up, a pause, what is said of a device
+  /// or of a protocol) depends on this one, never on [observedHttpStatus].
+  int? get apiStatus => isForeign ? null : observedHttpStatus;
+
+  static const _noApiCode = 'api_error';
+  static const _longestForeignWaitSeconds = 60;
+
   /// An intermediary status or an inconsistent body cannot revoke a session.
   bool get isUnauthorized =>
       statusCode == HttpStatus.unauthorized && errorCode == 'unauthorized';
@@ -129,7 +144,7 @@ class ApiException implements Exception, DiagnosticFailureDetails {
     bool keepServerRequestId = false,
     DateTime? now,
   }) {
-    var errorCode = 'api_error';
+    var errorCode = _noApiCode;
     int? retryAfterSeconds = _retryAfter(retryAfterHeader, now: now);
     String? serverRequestId;
     try {
@@ -151,6 +166,13 @@ class ApiException implements Exception, DiagnosticFailureDetails {
       }
     } catch (_) {
       // A malformed error response is still represented without retaining it.
+    }
+    if (errorCode == _noApiCode && retryAfterSeconds != null) {
+      // Otherwise the wait a filter asks for, a day sometimes, would go on once
+      // this PC has left its network.
+      retryAfterSeconds = retryAfterSeconds < 1
+          ? null
+          : retryAfterSeconds.clamp(1, _longestForeignWaitSeconds);
     }
     return ApiException(
       statusCode: statusCode,
@@ -274,6 +296,7 @@ class _WindowsUpdateCache {
   String? etag;
   Duration? cachedAt;
   Duration freshness = const Duration(seconds: 60);
+  List<String> directives = const [];
   Future<WindowsUpdateRelease?>? request;
   bool requestRevalidates = false;
 }
@@ -293,8 +316,9 @@ class ApiClient {
   }) : assert(connectionTimeout > Duration.zero),
        assert(requestTimeout > Duration.zero),
        assert(maxResponseBytes > 0),
-       _client = client ?? HttpClient(context: securityContext),
+       _ownsClient = client == null,
        _baseUri = baseUri ?? Uri.parse(baseUrl),
+       _connectionTimeout = connectionTimeout,
        _requestTimeout = requestTimeout,
        _maxResponseBytes = maxResponseBytes,
        _retryAfterClock = retryAfterClock ?? DateTime.now,
@@ -306,12 +330,16 @@ class ApiClient {
                 securityContext == null
             ? WindowsTlsTrust().verifyApiCertificate
             : null);
-    _client.connectionTimeout = connectionTimeout;
     _resolveApiAddresses =
         resolveApiAddresses ??
         (Platform.isWindows && _baseUri.origin == Uri.parse(baseUrl).origin
             ? WireGuardBridge().resolveApiAddresses
             : null);
+    _client = _configured(client ?? HttpClient(context: securityContext));
+  }
+
+  HttpClient _configured(HttpClient client) {
+    client.connectionTimeout = _connectionTimeout;
     if (_resolveApiAddresses != null) {
       // HTTP(S)_PROXY and NO_PROXY are ignored for the API, as they already
       // are for update downloads: HttpClient's default findProxy reads them
@@ -321,12 +349,12 @@ class ApiClient {
       // tunnel-aware resolver and the network protection permits this
       // process, whereas a proxy (often on the local network) would sit
       // outside the tunnel and see every request's destination.
-      _client.findProxy = (_) => 'DIRECT';
+      client.findProxy = (_) => 'DIRECT';
       // HttpClient's custom connection factory owns TLS as well as TCP.
       // Connect to a native-resolved IP, then authenticate the ORIGINAL URI
       // hostname with RawSecureSocket.secure (including SNI). Never accept an
       // invalid certificate or fall back to the shared Windows DNS resolver.
-      _client.connectionFactory = (uri, proxyHost, proxyPort) async {
+      client.connectionFactory = (uri, proxyHost, proxyPort) async {
         if (uri.origin != _baseUri.origin ||
             uri.scheme != 'https' ||
             proxyHost != null ||
@@ -340,8 +368,8 @@ class ApiClient {
           uri: uri,
           resolve: _resolvedAddresses,
           context: _securityContext,
-          timeout: connectionTimeout,
-          onFailure: invalidateBootstrapCache,
+          timeout: _connectionTimeout,
+          onFailure: _forgetAddresses,
           recoverTlsTrust: _verifyApiCertificate == null
               ? null
               : (certificate) => _recoverApiTlsTrust(certificate, uri.host),
@@ -356,10 +384,17 @@ class ApiClient {
         return ConnectionTask.fromSocket(socket, attempt.cancel);
       };
     }
+    return client;
   }
+
   static const baseUrl = BrandConfig.apiBaseUrl;
-  final HttpClient _client;
+  late HttpClient _client;
+
+  /// A client given by the caller cannot be created again.
+  final bool _ownsClient;
+  final _retiredClients = <WeakReference<HttpClient>>[];
   final Uri _baseUri;
+  final Duration _connectionTimeout;
   final Duration _requestTimeout;
   final int _maxResponseBytes;
   final DateTime Function() _retryAfterClock;
@@ -445,6 +480,7 @@ class ApiClient {
   void _clearWindowsUpdateCache(_WindowsUpdateCache cache) {
     cache.release = null;
     cache.etag = null;
+    cache.directives = const [];
     cache.cachedAt = null;
     cache.freshness = const Duration(seconds: 60);
   }
@@ -498,16 +534,18 @@ class ApiClient {
         release = WindowsUpdateRelease.fromJson(decoded, package: package);
       }
       final cacheDirectives =
-          response.headers
-              .value(HttpHeaders.cacheControlHeader)
+          _cacheControl(response)
               ?.toLowerCase()
               .split(',')
               .map((value) => value.trim())
               .toList() ??
-          const <String>[];
+          (response.statusCode == HttpStatus.notModified
+              ? cache.directives
+              : const <String>[]);
       if (cacheDirectives.contains('no-store')) {
         _clearWindowsUpdateCache(cache);
       } else {
+        cache.directives = cacheDirectives;
         cache.release = release;
         cache.etag =
             etag ??
@@ -549,15 +587,39 @@ class ApiClient {
     }
   }
 
+  /// The network changed: neither its addresses nor its connections are used
+  /// again.
   void invalidateBootstrapCache() {
+    _forgetAddresses();
+    renewConnections();
+  }
+
+  void _forgetAddresses() {
     _addressGeneration++;
     _addressResolution = null;
     _addressAge = null;
   }
 
+  /// The next requests open their own connections. Those kept by earlier ones
+  /// can be dead without notice once a tunnel starts or stops. Requests in
+  /// progress go on.
+  void renewConnections() {
+    if (_closed || !_ownsClient) return;
+    final previous = _client;
+    _client = _configured(HttpClient(context: _securityContext));
+    // Kept connections close now, the others after their request.
+    previous.idleTimeout = Duration.zero;
+    _retiredClients
+      ..removeWhere((client) => client.target == null)
+      ..add(WeakReference(previous));
+  }
+
   void close() {
     _closed = true;
     _client.close(force: true);
+    for (final client in _retiredClients) {
+      client.target?.close(force: true);
+    }
   }
 
   Future<SecurityContext?> _recoverApiTlsTrust(
@@ -715,7 +777,7 @@ class ApiClient {
             durationMs: timer.elapsedMilliseconds,
           ),
         );
-        if (generation == _addressGeneration) invalidateBootstrapCache();
+        if (generation == _addressGeneration) _forgetAddresses();
         throw ApiException._resolverFailure(error);
       }
     }();
@@ -815,8 +877,34 @@ class ApiClient {
   Future<List<Location>> locations() async {
     final response = await _request('GET', '/v1/locations');
     final body = await _readJsonObject(response);
-    return (body['locations'] as List)
-        .map((item) => Location.fromJson(item as Map<String, dynamic>))
+    final locations = <Location>[];
+    var rejected = 0;
+    for (final item in body['locations'] as List) {
+      // One incomplete entry must not hide every other location.
+      try {
+        locations.add(Location.fromJson(item as Map<String, dynamic>));
+      } on FormatException {
+        rejected++;
+      } on TypeError {
+        rejected++;
+      }
+    }
+    if (rejected > 0) {
+      unawaited(
+        DiagnosticLog.record(
+          area: 'locations',
+          event: 'rejected',
+          code: 'invalid_response',
+          stage: 'decode_response',
+          requestId: _responseRequestIds[response],
+          count: rejected,
+        ),
+      );
+      if (locations.isEmpty) {
+        throw const FormatException('Liste des emplacements invalide.');
+      }
+    }
+    return locations
         .where((location) => location.supportedProtocols.isNotEmpty)
         .toList();
   }
@@ -950,8 +1038,7 @@ class ApiClient {
       token: token,
     );
     await _readResponseBody(response);
-    if (response.statusCode != HttpStatus.noContent ||
-        !_hasNoStore(response.headers.value(HttpHeaders.cacheControlHeader))) {
+    if (response.statusCode != HttpStatus.noContent || !_hasNoStore(response)) {
       throw _invalidProfileResponse(response, 'invalid_amneziawg_profile');
     }
   }
@@ -972,10 +1059,7 @@ class ApiClient {
           : const {HttpStatus.ok},
       errorCode: 'invalid_amneziawg_profile',
       decode: (body) {
-        final retryAfter = ApiException._retryAfter(
-          response.headers.value(HttpHeaders.retryAfterHeader),
-          now: _retryAfterClock(),
-        );
+        final retryAfter = _retryAfterSeconds(response);
         final profile = AmneziaWgProfile.fromJson(
           body,
           expectedDeviceId: expectedDeviceId,
@@ -1007,8 +1091,7 @@ class ApiClient {
   }) async {
     try {
       final body = await _readJsonObject(response);
-      if (statuses.contains(response.statusCode) &&
-          _hasNoStore(response.headers.value(HttpHeaders.cacheControlHeader))) {
+      if (statuses.contains(response.statusCode) && _hasNoStore(response)) {
         return decode(body);
       }
     } on FormatException {
@@ -1016,7 +1099,7 @@ class ApiClient {
     } on TypeError {
       // A response without a JSON object is equally invalid.
     } on HttpException {
-      // Multiple incompatible header values are malformed.
+      // Several Location lines, or a body cut short, are malformed.
     }
     throw _invalidProfileResponse(response, errorCode);
   }
@@ -1070,9 +1153,7 @@ class ApiClient {
     );
     if ((response.statusCode != HttpStatus.ok &&
             response.statusCode != HttpStatus.created) ||
-        !_hasNoStore(
-          response.headers[HttpHeaders.cacheControlHeader]?.join(','),
-        )) {
+        !_hasNoStore(response)) {
       await _readResponseBody(response);
       throw const ApiException(
         statusCode: HttpStatus.badGateway,
@@ -1091,9 +1172,10 @@ class ApiClient {
     List<IpFamily>? ipFamilies,
     String? expectedDeviceId,
   }) async {
-    final body = await _readJsonObject(response);
     try {
-      final configuration = DeviceConfiguration.fromJson(body);
+      final configuration = DeviceConfiguration.fromJson(
+        await _readJsonObject(response),
+      );
       if (expectedDeviceId != null &&
           configuration.deviceId != expectedDeviceId) {
         throw const FormatException('Appareil WireGuard inattendu.');
@@ -1131,7 +1213,7 @@ class ApiClient {
       '/v1/devices/${Uri.encodeComponent(deviceId)}',
       token: token,
     );
-    await _readResponseBody(response);
+    await _readConfirmation(response);
   }
 
   Future<LocationMigration> startLocationMigration({
@@ -1180,7 +1262,7 @@ class ApiClient {
     HttpClientResponse response, {
     required String expectedDeviceId,
   }) async {
-    if (!_hasNoStore(response.headers.value(HttpHeaders.cacheControlHeader))) {
+    if (!_hasNoStore(response)) {
       await _readResponseBody(response);
       throw const ApiException(
         statusCode: 502,
@@ -1195,10 +1277,7 @@ class ApiClient {
       return LocationMigration.fromJson(
         decoded,
         expectedDeviceId: expectedDeviceId,
-        retryAfterSeconds: ApiException._retryAfter(
-          response.headers.value(HttpHeaders.retryAfterHeader),
-          now: _retryAfterClock(),
-        ),
+        retryAfterSeconds: _retryAfterSeconds(response),
       );
     } on FormatException {
       throw const ApiException(
@@ -1211,19 +1290,6 @@ class ApiClient {
         errorCode: 'invalid_migration_response',
       );
     }
-  }
-
-  Future<DeviceProfiles> deviceProfiles({
-    required String token,
-    required String deviceId,
-  }) async {
-    final response = await _request(
-      'GET',
-      '/v1/devices/${Uri.encodeComponent(deviceId)}/profiles',
-      token: token,
-    );
-    final body = await _readJsonObject(response);
-    return DeviceProfiles.fromJson(body);
   }
 
   Future<OpenVpnActivation> createOpenVpnProfile({
@@ -1261,7 +1327,7 @@ class ApiClient {
       '/v1/devices/${Uri.encodeComponent(deviceId)}/profiles/openvpn',
       token: token,
     );
-    await _readResponseBody(response);
+    await _readConfirmation(response);
   }
 
   Future<OpenVpnActivation> _openVpnActivation({
@@ -1281,8 +1347,7 @@ class ApiClient {
           'ip_families': ipFamilies.map((family) => family.apiValue).toList(),
       },
     );
-    if (response.statusCode != HttpStatus.created ||
-        !_hasNoStore(response.headers.value(HttpHeaders.cacheControlHeader))) {
+    if (response.statusCode != HttpStatus.created || !_hasNoStore(response)) {
       await _readResponseBody(response);
       throw const ApiException(
         statusCode: 502,
@@ -1313,8 +1378,26 @@ class ApiClient {
     }
   }
 
-  static bool _hasNoStore(String? cacheControl) =>
-      cacheControl
+  /// An intermediary may add its own line, which HTTP reads as one list and
+  /// HttpHeaders.value refuses.
+  static String? _cacheControl(HttpClientResponse response) =>
+      response.headers[HttpHeaders.cacheControlHeader]?.join(',');
+
+  /// The longest wait asked, when an intermediary added its own line.
+  int? _retryAfterSeconds(HttpClientResponse response) {
+    int? longest;
+    for (final line
+        in response.headers[HttpHeaders.retryAfterHeader] ?? const <String>[]) {
+      final seconds = ApiException._retryAfter(line, now: _retryAfterClock());
+      if (seconds != null && (longest == null || seconds > longest)) {
+        longest = seconds;
+      }
+    }
+    return longest;
+  }
+
+  static bool _hasNoStore(HttpClientResponse response) =>
+      _cacheControl(response)
           ?.toLowerCase()
           .split(',')
           .map((directive) => directive.trim())
@@ -1339,17 +1422,9 @@ class ApiClient {
     try {
       return SessionTokens.fromJson(await _readJsonObject(response));
     } on FormatException {
-      throw ApiException(
-        statusCode: HttpStatus.badGateway,
-        errorCode: 'invalid_api_response',
-        observedHttpStatus: response.statusCode,
-      );
+      throw _invalidAnswer(response);
     } on TypeError {
-      throw ApiException(
-        statusCode: HttpStatus.badGateway,
-        errorCode: 'invalid_api_response',
-        observedHttpStatus: response.statusCode,
-      );
+      throw _invalidAnswer(response);
     }
   }
 
@@ -1361,7 +1436,7 @@ class ApiClient {
       token: refreshToken,
       retryUnauthorized: false,
     );
-    await _readResponseBody(response);
+    await _readConfirmation(response);
   }
 
   /// Sends a new confirmation e-mail. An already confirmed account also gets
@@ -1372,13 +1447,15 @@ class ApiClient {
       '/v1/auth/email/resend',
       token: token,
     );
-    await _readResponseBody(response);
+    await _readConfirmation(response);
   }
 
   Future<UserProfile> me(String token) async {
     final response = await _request('GET', '/v1/me', token: token);
-    final body = await _readJsonObject(response);
-    return UserProfile.fromJson(body);
+    final profile = UserProfile.fromJson(await _readJsonObject(response));
+    // Every record of this PC is kept for this account: none has no name.
+    if (profile.userId.isEmpty) throw _invalidAnswer(response);
+    return profile;
   }
 
   Future<DnsFilterSettings> dnsFilter(String token) async {
@@ -1513,6 +1590,8 @@ class ApiClient {
           // once. A request that changes state is never sent twice.
           if (method != 'GET') rethrow;
           cancellation?.check();
+          // The other kept connections are as old: the repeat opens its own.
+          renewConnections();
           unawaited(
             DiagnosticLog.recordFailure(
               area: 'api_request',
@@ -1685,7 +1764,10 @@ class ApiClient {
       ),
     );
     try {
-      final closing = activeRequest.close().timeout(remaining());
+      // Read first: once the time is up, nothing is sent and nobody would be
+      // left to receive the failure of the request.
+      final left = remaining();
+      final closing = activeRequest.close().timeout(left);
       response = await (cancellation?.wait(closing) ?? closing);
     } on TimeoutException {
       activeRequest.abort();
@@ -1716,22 +1798,23 @@ class ApiClient {
       String errorBody;
       try {
         errorBody = await (cancellation?.wait(reading) ?? reading);
-      } catch (_) {
+      } catch (error) {
         // These decisions depend on headers alone, even for an old API's
         // HTML error page or an oversized intermediary response.
-        if (!path.endsWith('/stealth') ||
-            (response.statusCode != HttpStatus.notFound &&
-                response.statusCode != HttpStatus.tooManyRequests)) {
-          rethrow;
-        }
+        final headersAlone =
+            path.endsWith('/stealth') &&
+            (response.statusCode == HttpStatus.notFound ||
+                response.statusCode == HttpStatus.tooManyRequests);
+        // A page in another encoding says no more than any other page.
+        final unreadable =
+            error is ApiException && error.errorCode == _invalidAnswerCode;
+        if (!headersAlone && !unreadable) rethrow;
         errorBody = '';
       }
       throw ApiException.fromResponse(
         statusCode: response.statusCode,
         body: errorBody,
-        retryAfterHeader: response.headers[HttpHeaders.retryAfterHeader]?.join(
-          ',',
-        ),
+        retryAfterHeader: _retryAfterSeconds(response)?.toString(),
         keepServerRequestId:
             path.endsWith('/amneziawg') ||
             (path == '/v1/devices' && body?['protocol'] == 'amneziawg'),
@@ -1783,6 +1866,23 @@ class ApiClient {
     }
   }
 
+  /// Reads the answer to a request that returns nothing: the API sends 204. The
+  /// page of a filter that answers in its place, as a success, confirms nothing.
+  Future<void> _readConfirmation(HttpClientResponse response) async {
+    await _readResponseBody(response);
+    if (response.statusCode != HttpStatus.noContent) {
+      throw _invalidAnswer(response);
+    }
+  }
+
+  static const _invalidAnswerCode = 'invalid_api_response';
+  static ApiException _invalidAnswer(HttpClientResponse response) =>
+      ApiException(
+        statusCode: HttpStatus.badGateway,
+        errorCode: _invalidAnswerCode,
+        observedHttpStatus: response.statusCode,
+      );
+
   Future<String> _readResponseBody(
     HttpClientResponse response, {
     DiagnosticRequestCancellation? cancellation,
@@ -1824,7 +1924,13 @@ class ApiClient {
         bytes.add(chunk);
       }
       final length = bytes.length;
-      final text = utf8.decode(bytes.takeBytes());
+      final String text;
+      try {
+        text = utf8.decode(bytes.takeBytes());
+      } on FormatException {
+        // The page of a filter, in another encoding.
+        throw _invalidAnswer(response);
+      }
       unawaited(
         DiagnosticLog.record(
           area: 'api_request',
@@ -1912,9 +2018,21 @@ class _ResolvedApiConnection {
     if (_cancelled) throw const SocketException('API connection cancelled.');
   }
 
+  static const _shortestAttempt = Duration(seconds: 2);
+
+  /// HttpClient leaves [timeout] to the whole connection, resolution included:
+  /// a silent address must leave time for the [others]. The last one may use
+  /// all that remains.
+  Duration _attemptTimeout(Duration elapsed, int others) {
+    if (others == 0) return timeout;
+    final share = (timeout - elapsed) ~/ (others + 1);
+    return share > _shortestAttempt ? share : _shortestAttempt;
+  }
+
   Future<Socket> connect() async {
     final traceId = Zone.current[_apiTraceZoneKey] as int?;
     final timer = Stopwatch()..start();
+    final opening = Stopwatch()..start();
     var stage = 'resolution';
     var attempt = 0;
     var recoveryAttempted = false;
@@ -1943,8 +2061,9 @@ class _ResolvedApiConnection {
       );
       _checkCancelled();
       Object? lastError;
-      for (final address
-          in addresses.isEmpty ? <Object>[uri.host] : addresses) {
+      final targets = addresses.isEmpty ? <Object>[uri.host] : addresses;
+      for (final (index, address) in targets.indexed) {
+        final others = targets.length - index - 1;
         var retryAddress = false;
         do {
           retryAddress = false;
@@ -1956,6 +2075,8 @@ class _ResolvedApiConnection {
           stage = address is InternetAddress
               ? 'tcp_connect'
               : 'system_dns_and_tcp';
+          final started = opening.elapsed;
+          final limit = _attemptTimeout(started, others);
           timer.reset();
           _checkCancelled();
           try {
@@ -1970,8 +2091,10 @@ class _ResolvedApiConnection {
               ),
             );
             _task = await RawSocket.startConnect(address, uri.port);
+            // Cancelled before it is awaited, its error belongs to no one.
+            _task!.socket.ignore();
             _checkCancelled();
-            _transport = await _task!.socket.timeout(timeout);
+            _transport = await _task!.socket.timeout(limit);
             unawaited(
               DiagnosticLog.record(
                 area: 'api_transport',
@@ -2026,7 +2149,9 @@ class _ResolvedApiConnection {
                 }
               }, onError: (Object _, StackTrace _) {}),
             );
-            final secure = await handshake.timeout(timeout);
+            final secure = await handshake.timeout(
+              others == 0 ? limit : limit - (opening.elapsed - started),
+            );
             unawaited(
               DiagnosticLog.record(
                 area: 'api_transport',

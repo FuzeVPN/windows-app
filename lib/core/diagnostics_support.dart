@@ -156,7 +156,10 @@ class DiagnosticSupport {
 
   static Map<String, Object?>? sanitizeNativeEvent(Object? value) {
     final event = sanitizeLocalNativeEvent(value);
-    if (event == null || (event['event'] as String).endsWith('_succeeded')) {
+    if (event == null) return null;
+    final name = event['event'] as String;
+    if (name.endsWith('_succeeded') ||
+        _localOperations.contains(name.split('_').first)) {
       return null;
     }
     if (event['area'] == 'wireguard' &&
@@ -172,9 +175,38 @@ class DiagnosticSupport {
       }
       event['event'] = 'connect_failed';
     }
+    if (event['area'] == 'broker') {
+      // v1 cannot name an administrator release. The service serves it as the
+      // disconnection of WireGuard, then of OpenVPN.
+      switch (event['event']) {
+        case 'releaseRuntime_started':
+          event['area'] = 'wireguard';
+          event['event'] = 'disconnect_started';
+        case 'native_error':
+          final code = event['code'];
+          event['area'] = code is String && code.startsWith('openvpn_')
+              ? 'openvpn'
+              : 'wireguard';
+          event['event'] = 'disconnect_failed';
+        case 'releaseRuntime_failed':
+          // The native_error line before it already reports the failure.
+          return null;
+      }
+    }
     event.removeWhere((key, _) => _localAttemptFields.contains(key));
     return event;
   }
+
+  /// Named by the local native log only: v1 refuses them. The cause of their
+  /// failure still reaches the report, as `native_error`.
+  static const _localOperations = {
+    'connectAmneziaWg',
+    'connectStealth',
+    'getOrCreateAmneziaWgPublicKey',
+    'prepareAmneziaWgConnection',
+    'reconnect',
+    'resetAmneziaWgIdentity',
+  };
 
   static const _localAttemptFields = {
     'candidates',
@@ -208,6 +240,7 @@ class DiagnosticSupport {
       // login_requires_disconnect category (see [diagnosticCode]).
       final value =
           openVpnClientCertificateTraceCodes.contains(entry.value) ||
+              nativeTunnelTraceCodes.contains(entry.value) ||
               entry.value == 'tunnel_active'
           ? diagnosticCode(entry.value as String)
           : entry.value;
@@ -364,6 +397,10 @@ class DiagnosticSupport {
         'request_write_failed',
         'response_unavailable',
         'response_ack_failed',
+        'native_error',
+        'releaseRuntime_started',
+        'releaseRuntime_succeeded',
+        'releaseRuntime_failed',
       }.contains(event);
     }
     if (area == 'runtime') {
@@ -388,6 +425,7 @@ class DiagnosticSupport {
       'resetIdentity',
       'importAndConnect',
       'suspendForMigration',
+      ..._localOperations,
     }) {
       for (final state in const {'started', 'succeeded', 'failed'}) {
         if (event == '${operation}_$state') return true;

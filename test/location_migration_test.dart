@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
@@ -47,7 +48,7 @@ void main() {
             ..vpnProtocol = VpnProtocol.openVpn;
       addTearDown(controller.dispose);
       await controller.prepareLocationChange(frankfurt2);
-      final connecting = controller.toggleConnection();
+      final connecting = controller.quickConnect();
       await api.sent.future.timeout(const Duration(seconds: 5));
       expect(controller.canCancelConnection, isTrue);
       final stopping = controller.disconnectVpn();
@@ -70,10 +71,11 @@ void main() {
       final controller =
           _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
             ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
             ..vpnProtocol = VpnProtocol.openVpn;
       addTearDown(controller.dispose);
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration(connectWhenReady: true);
+      await controller.quickConnect();
       expect(controller.pendingTargetLocation, frankfurt2);
       controller.locations = const [frankfurt1];
       api.device = _device(
@@ -98,14 +100,14 @@ void main() {
         ..startResult = _migration('draining')
         ..pollResults = [_migration('activating')];
       final store = MigrationStore()..failMigrationSave = true;
-      final controller = _controller(
-        api: api,
-        store: store,
-        device: _device(frankfurt1),
-      )..vpnProtocol = VpnProtocol.openVpn;
+      final controller =
+          _controller(api: api, store: store, device: _device(frankfurt1))
+            ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
+            ..vpnProtocol = VpnProtocol.openVpn;
       addTearDown(controller.dispose);
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration();
+      await controller.quickConnect();
       expect(controller.locationMigrationError, isNotNull);
       await controller.pollLocationMigrationNow();
       expect(controller.isLocationMigrationActive, isTrue);
@@ -143,7 +145,7 @@ void main() {
             ..vpnProtocol = VpnProtocol.openVpn;
       addTearDown(controller.dispose);
       await controller.prepareLocationChange(frankfurt2);
-      final connecting = controller.toggleConnection();
+      final connecting = controller.quickConnect();
       await store.markerSaveStarted.future;
       final stopping = controller.disconnectVpn();
       store.markerSaveGate!.complete();
@@ -162,14 +164,14 @@ void main() {
   test('un POST de la session précédente ne crée pas de marqueur', () async {
     final api = _AuditDelayedMigration();
     final store = MigrationStore();
-    final controller = _controller(
-      api: api,
-      store: store,
-      device: _device(frankfurt1),
-    )..vpnProtocol = VpnProtocol.openVpn;
+    final controller =
+        _controller(api: api, store: store, device: _device(frankfurt1))
+          ..openVpnRuntimeAvailable = true
+          ..protocolPreference = VpnProtocolPreference.openVpn
+          ..vpnProtocol = VpnProtocol.openVpn;
     addTearDown(controller.dispose);
     await controller.prepareLocationChange(frankfurt2);
-    final connecting = controller.startPreparedLocationMigration();
+    final connecting = controller.quickConnect();
     await api.sent.future;
     controller.profile = null;
     api.response.complete(_migration('draining'));
@@ -190,13 +192,13 @@ void main() {
             _migration('ready'),
           ];
         final store = MigrationStore();
-        final first = _controller(
-          api: api,
-          store: store,
-          device: _device(frankfurt1),
-        )..vpnProtocol = VpnProtocol.openVpn;
+        final first =
+            _controller(api: api, store: store, device: _device(frankfurt1))
+              ..openVpnRuntimeAvailable = true
+              ..protocolPreference = VpnProtocolPreference.openVpn
+              ..vpnProtocol = VpnProtocol.openVpn;
         await first.prepareLocationChange(frankfurt2);
-        await first.startPreparedLocationMigration();
+        await first.quickConnect();
         first.dispose();
         expect(store.marker?.targetProtocols, frankfurt2.supportedProtocols);
         final controller =
@@ -204,7 +206,8 @@ void main() {
               ..locations = const []
               ..vpnProtocol = VpnProtocol.openVpn;
         addTearDown(controller.dispose);
-        await controller.resumeLocationMigration();
+        api.catalogue = const [];
+        await signInAgain(controller);
         expect(
           controller.locationMigrationMessage,
           'Retrait de l’accès au serveur VPN…',
@@ -261,7 +264,7 @@ void main() {
         await controller.setIpv4Only(true);
         expect(controller.ipv4OnlyEnabled, isTrue);
         await controller.prepareLocationChange(frankfurt2);
-        await controller.toggleConnection();
+        await controller.quickConnect();
         if (delayed) {
           expect(openVpn.protectionActive, isTrue);
           expect(openVpn.disconnectCalls, 0);
@@ -287,10 +290,11 @@ void main() {
       final controller =
           _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
             ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
             ..vpnProtocol = VpnProtocol.openVpn;
       addTearDown(controller.dispose);
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration(connectWhenReady: true);
+      await controller.quickConnect();
       api.device = _device(
         Location.fromJson({
           'id': frankfurt2.id,
@@ -417,7 +421,7 @@ void main() {
         device: _device(frankfurt1),
       )..selectedLocation = frankfurt2;
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(controller.selectedLocation, frankfurt2);
       expect(controller.errorMessage, isNull);
@@ -503,11 +507,13 @@ void main() {
     final openVpn = MigrationOpenVpn()..connected = true;
     final controller =
         _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
+          ..openVpnRuntimeAvailable = true
+          ..protocolPreference = VpnProtocolPreference.openVpn
           ..vpnProtocol = VpnProtocol.openVpn
           ..vpnStatus = VpnStatus.connected
           ..activeProtocol = VpnProtocol.openVpn;
     await controller.prepareLocationChange(frankfurt2);
-    await controller.startPreparedLocationMigration();
+    await controller.confirmPreparedLocationChange();
     expect(openVpn.prepareCalls, 1);
     expect(openVpn.suspendCalls, 1);
     expect(openVpn.disconnectCalls, 0);
@@ -527,15 +533,16 @@ void main() {
       final controller =
           _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
             ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
             ..vpnProtocol = VpnProtocol.openVpn
             ..vpnStatus = VpnStatus.connected
             ..activeProtocol = VpnProtocol.openVpn;
 
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration();
+      await controller.confirmPreparedLocationChange();
       expect(controller.vpnStatus, VpnStatus.blocked);
 
-      await controller.toggleConnection();
+      await controller.disconnectVpn();
       expect(controller.vpnStatus, VpnStatus.disconnected);
       expect(openVpn.protectionActive, isFalse);
 
@@ -546,6 +553,58 @@ void main() {
       controller.dispose();
     },
   );
+
+  for (final entry in ['un changement de serveur', 'Connexion rapide']) {
+    test('AUDIT8516-137 sans kill switch, la reconnexion prévue après $entry '
+        's’annule', () async {
+      final fromTunnel = entry != 'Connexion rapide';
+      final api = MigrationApi(device: _device(frankfurt1))
+        ..startResult = _migration('draining')
+        ..pollResults = [_migration('ready')];
+      final openVpn = MigrationOpenVpn()..connected = fromTunnel;
+      final controller =
+          _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
+            ..killSwitchEnabled = false
+            ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
+            ..vpnProtocol = VpnProtocol.openVpn
+            ..vpnStatus = fromTunnel
+                ? VpnStatus.connected
+                : VpnStatus.disconnected
+            ..activeProtocol = fromTunnel ? VpnProtocol.openVpn : null;
+      addTearDown(controller.dispose);
+
+      await controller.prepareLocationChange(frankfurt2);
+      if (fromTunnel) {
+        await controller.confirmPreparedLocationChange();
+      } else {
+        await controller.quickConnect();
+      }
+      expect(controller.vpnStatus, VpnStatus.disconnected);
+      expect(controller.isLocationMigrationActive, isTrue);
+      expect(controller.requiresExplicitDisconnect, isFalse);
+      expect(controller.canCancelPlannedConnection, isTrue);
+      expect(controller.canDisconnectVpn, isTrue);
+
+      await controller.disconnectVpn();
+      expect(controller.canCancelPlannedConnection, isFalse);
+      expect(controller.canDisconnectVpn, isFalse);
+      // The change itself goes on.
+      expect(controller.isLocationMigrationActive, isTrue);
+
+      api.device = _device(frankfurt2);
+      await controller.pollLocationMigrationNow();
+      expect(controller.isLocationMigrationActive, isFalse);
+      expect(controller.selectedLocation, frankfurt2);
+      expect(openVpn.importCalls, 0);
+      expect(controller.vpnStatus, VpnStatus.disconnected);
+
+      // Only the user connects again.
+      await controller.quickConnect();
+      expect(openVpn.importCalls, 1);
+      expect(controller.vpnStatus, VpnStatus.connected);
+    });
+  }
 
   test(
     'OpenVPN déconnecté attend le bouton Connecter avant la migration',
@@ -565,7 +624,7 @@ void main() {
       expect(controller.selectedLocation, frankfurt2);
       expect(api.startCalls, 0);
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
       expect(api.startCalls, 1);
       expect(controller.isLocationMigrationActive, isTrue);
       expect(openVpn.importCalls, 0);
@@ -586,14 +645,14 @@ void main() {
       final api = MigrationApi(device: _device(frankfurt1))
         ..startResult = _migration('draining');
       final store = MigrationStore()..failMigrationSave = true;
-      final controller = _controller(
-        api: api,
-        store: store,
-        device: _device(frankfurt1),
-      )..vpnProtocol = VpnProtocol.openVpn;
+      final controller =
+          _controller(api: api, store: store, device: _device(frankfurt1))
+            ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
+            ..vpnProtocol = VpnProtocol.openVpn;
 
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration();
+      await controller.quickConnect();
 
       expect(api.startCalls, 1);
       expect(controller.isLocationMigrationActive, isTrue);
@@ -616,11 +675,12 @@ void main() {
       final controller =
           _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
             ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
             ..vpnProtocol = VpnProtocol.openVpn
             ..vpnStatus = VpnStatus.connected
             ..activeProtocol = VpnProtocol.openVpn;
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration();
+      await controller.confirmPreparedLocationChange();
       expect(controller.currentDeviceId, 'device-1');
       expect(controller.selectedLocation, frankfurt2);
       expect(controller.activeProtocol, VpnProtocol.openVpn);
@@ -646,11 +706,12 @@ void main() {
               device: _device(frankfurt1),
             )
             ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
             ..vpnProtocol = VpnProtocol.openVpn;
       addTearDown(controller.dispose);
 
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration(connectWhenReady: true);
+      await controller.quickConnect();
       expect(store.marker, isNotNull);
       expect(controller.pendingTargetLocation, frankfurt2);
 
@@ -700,7 +761,10 @@ void main() {
       addTearDown(controller.dispose);
       expect(controller.pendingTargetLocation, isNull);
 
-      await controller.resumeLocationMigration();
+      api.catalogue = const [frankfurt1];
+      await signInAgain(controller);
+      // Finished once the sign-in is over.
+      await controller.pollLocationMigrationNow();
 
       expect(api.startCalls, 0);
       expect(api.pollCalls, 1);
@@ -729,15 +793,15 @@ void main() {
         )
         ..pollResults = [_migration('ready')];
       final store = MigrationStore();
-      final controller = _controller(
-        api: api,
-        store: store,
-        device: _device(frankfurt1),
-      )..vpnProtocol = VpnProtocol.openVpn;
+      final controller =
+          _controller(api: api, store: store, device: _device(frankfurt1))
+            ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
+            ..vpnProtocol = VpnProtocol.openVpn;
       addTearDown(controller.dispose);
 
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration();
+      await controller.quickConnect();
       final marker = store.marker;
       expect(marker, isNotNull);
       await controller.pollLocationMigrationNow();
@@ -781,7 +845,7 @@ void main() {
         store: sameStore,
         device: _device(frankfurt1),
       );
-      await same.resumeLocationMigration();
+      await signInAgain(same);
       expect(sameAccountApi.pollCalls, 1);
       expect(
         same.locationMigration?.status,
@@ -790,23 +854,64 @@ void main() {
       same.dispose();
 
       final otherApi = MigrationApi(device: _device(frankfurt1));
+      final otherStore = MigrationStore(
+        marker: const StoredLocationMigration(
+          migrationId: 'migration-1',
+          deviceId: 'device-1',
+          targetLocationId: 'frankfurt-02',
+          userId: 'different-user',
+        ),
+      )..failMarkerClear = true;
       final other = _controller(
         api: otherApi,
-        store: MigrationStore(
-          marker: const StoredLocationMigration(
-            migrationId: 'migration-1',
-            deviceId: 'device-1',
-            targetLocationId: 'frankfurt-02',
-            userId: 'different-user',
-          ),
-        ),
+        store: otherStore,
         device: _device(frankfurt1),
       );
-      await other.resumeLocationMigration();
+      await signInAgain(other);
       expect(otherApi.pollCalls, 0);
+      // Even when the protected storage could not forget it.
+      expect(otherStore.marker, isNotNull);
       other.dispose();
     },
   );
+
+  test('AUDIT8516-544 la page d’un filtre ne fait pas passer un changement '
+      'suivi pour un changement refusé', () async {
+    final api = MigrationApi(device: _device(frankfurt1))
+      ..startResult = _migration('draining')
+      ..pollResults = [_migration('ready')];
+    final controller =
+        _controller(
+            api: api,
+            store: MigrationStore(),
+            device: _device(frankfurt1),
+          )
+          ..openVpnRuntimeAvailable = true
+          ..protocolPreference = VpnProtocolPreference.openVpn
+          ..vpnProtocol = VpnProtocol.openVpn;
+    addTearDown(controller.dispose);
+    await controller.prepareLocationChange(frankfurt2);
+    await controller.quickConnect();
+    for (final status in const [302, 400, 403, 404, 409]) {
+      api.migrationPollFailure = ApiException(
+        statusCode: status,
+        errorCode: 'api_error',
+        observedHttpStatus: status,
+      );
+      await controller.pollLocationMigrationNow();
+      expect(controller.isLocationMigrationActive, isTrue);
+      expect(
+        controller.locationMigrationError,
+        'La progression du changement de serveur est momentanément indisponible.',
+      );
+    }
+    api
+      ..migrationPollFailure = null
+      ..device = _device(frankfurt2);
+    await controller.pollLocationMigrationNow();
+    expect(controller.selectedLocation, frankfurt2);
+    expect(controller.locationMigrationError, isNull);
+  });
 
   test(
     'une erreur cible conserve le choix visuel et ne réinitialise rien',
@@ -817,13 +922,17 @@ void main() {
           errorCode: 'target_unavailable',
         );
       final wireguard = MigrationWireGuard();
-      final controller = _controller(
-        api: api,
-        wireguard: wireguard,
-        device: _device(frankfurt1),
-      )..vpnProtocol = VpnProtocol.openVpn;
+      final controller =
+          _controller(
+              api: api,
+              wireguard: wireguard,
+              device: _device(frankfurt1),
+            )
+            ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
+            ..vpnProtocol = VpnProtocol.openVpn;
       await controller.prepareLocationChange(frankfurt2);
-      await controller.startPreparedLocationMigration();
+      await controller.quickConnect();
       expect(controller.selectedLocation, frankfurt2);
       expect(controller.locationMigrationError, contains('indisponible'));
       expect(wireguard.resetCalls, 0);
@@ -831,6 +940,74 @@ void main() {
       controller.dispose();
     },
   );
+
+  test('AUDIT8516-179 un changement de serveur abandonné faute de session '
+      'lisible dit pourquoi', () async {
+    final api = MigrationApi(device: _device(frankfurt1));
+    final store = _UnreadableTokenStore();
+    final controller =
+        _controller(api: api, store: store, device: _device(frankfurt1))
+          ..openVpnRuntimeAvailable = true
+          ..protocolPreference = VpnProtocolPreference.openVpn
+          ..vpnProtocol = VpnProtocol.openVpn;
+    addTearDown(controller.dispose);
+    await controller.prepareLocationChange(frankfurt2);
+    await controller.quickConnect();
+    expect(api.startCalls, 0);
+    expect(controller.isConnectionBusy, isFalse);
+    expect(
+      controller.errorMessage,
+      'Votre session enregistrée ne peut pas être lue. Réessayez la vérification.',
+    );
+  });
+
+  group('AUDIT8516-165 un changement de serveur refusé', () {
+    Future<AppController> refused({MigrationOpenVpn? openVpn}) async {
+      final api = MigrationApi(device: _device(frankfurt1))
+        ..startError = const ApiException(
+          statusCode: 503,
+          errorCode: 'target_unavailable',
+        );
+      final controller =
+          _controller(
+              api: api,
+              openVpn: openVpn,
+              device: _device(frankfurt1),
+            )
+            ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
+            ..vpnProtocol = VpnProtocol.openVpn
+            ..killSwitchEnabled = false;
+      addTearDown(controller.dispose);
+      await controller.prepareLocationChange(frankfurt2);
+      await controller.quickConnect();
+      expect(controller.locationMigrationError, contains('indisponible'));
+      return controller;
+    }
+
+    test('n’est plus affiché après une connexion réussie', () async {
+      final openVpn = MigrationOpenVpn();
+      final controller = await refused(openVpn: openVpn);
+      controller.selectedLocation = frankfurt1;
+      await controller.quickConnect();
+      expect(openVpn.importCalls, 1);
+      expect(controller.vpnStatus, VpnStatus.connected);
+      expect(controller.locationMigrationError, isNull);
+    });
+
+    test('n’est plus affiché après un nouveau choix en WireGuard', () async {
+      final controller = await refused();
+      controller
+        ..protocolPreference = VpnProtocolPreference.wireGuard
+        ..vpnProtocol = VpnProtocol.wireGuard;
+      expect(
+        await controller.prepareLocationChange(frankfurt1),
+        LocationChangePreparation.selectedLocally,
+      );
+      expect(controller.selectedLocation, frankfurt1);
+      expect(controller.locationMigrationError, isNull);
+    });
+  });
 
   for (final rejection in [
     (
@@ -846,17 +1023,19 @@ void main() {
       removesTarget: false,
     ),
   ]) {
-    for (final wasConnected in [false, true]) {
+    for (final source in [null, VpnProtocol.openVpn, VpnProtocol.wireGuard]) {
       test('${rejection.code} refuse la migration sans attendre le catalogue '
-          '(OpenVPN connecté : $wasConnected)', () async {
+          '(tunnel en place : ${source?.name ?? 'aucun'})', () async {
         final api = _CapacityRejectionMigrationApi()
           ..startError = ApiException(
             statusCode: rejection.status,
             errorCode: rejection.code,
           );
         final store = MigrationStore();
-        final wireguard = _CapacityRejectionWireGuard();
-        final openVpn = MigrationOpenVpn()..connected = wasConnected;
+        final wireguard = _CapacityRejectionWireGuard()
+          ..connected = source == VpnProtocol.wireGuard;
+        final openVpn = MigrationOpenVpn()
+          ..connected = source == VpnProtocol.openVpn;
         final controller =
             _controller(
                 api: api,
@@ -865,11 +1044,13 @@ void main() {
                 openVpn: openVpn,
                 device: _device(frankfurt1),
               )
+              ..openVpnRuntimeAvailable = true
+              ..protocolPreference = VpnProtocolPreference.openVpn
               ..vpnProtocol = VpnProtocol.openVpn
-              ..vpnStatus = wasConnected
-                  ? VpnStatus.connected
-                  : VpnStatus.disconnected
-              ..activeProtocol = wasConnected ? VpnProtocol.openVpn : null;
+              ..vpnStatus = source == null
+                  ? VpnStatus.disconnected
+                  : VpnStatus.connected
+              ..activeProtocol = source;
         addTearDown(() {
           controller.dispose();
           if (!api.capacityCatalogueResponse.isCompleted) {
@@ -878,9 +1059,10 @@ void main() {
         });
 
         await controller.prepareLocationChange(frankfurt2);
-        await controller.startPreparedLocationMigration().timeout(
-          const Duration(seconds: 2),
-        );
+        final change = source == null
+            ? controller.quickConnect()
+            : controller.confirmPreparedLocationChange();
+        await change.timeout(const Duration(seconds: 2));
 
         // Cleanup must finish while the refreshed catalogue is still pending.
         expect(api.capacityCatalogueCalls, 1);
@@ -904,7 +1086,9 @@ void main() {
         expect(controller.profile, same(testProfile));
         expect(wireguard.resetCalls, 0);
         expect(wireguard.connectCalls, 0);
-        expect(openVpn.importCalls, 0);
+        // Only a former server of the chosen protocol is connected again.
+        final resumed = source == VpnProtocol.openVpn;
+        expect(openVpn.importCalls, resumed ? 1 : 0);
         expect(api.renewCalls, 0);
         expect(
           controller.locations.any((location) => location.id == frankfurt2.id),
@@ -912,21 +1096,25 @@ void main() {
         );
         expect(
           controller.selectedLocation,
-          wasConnected
+          source != null
               ? frankfurt1
               : rejection.removesTarget
               ? isNull
               : frankfurt2,
         );
+        // The press prepared the kill switch, which goes on blocking.
         expect(
           controller.vpnStatus,
-          wasConnected ? VpnStatus.blocked : VpnStatus.disconnected,
+          resumed ? VpnStatus.connected : VpnStatus.blocked,
         );
-        expect(openVpn.suspendCalls, wasConnected ? 1 : 0);
-        expect(openVpn.disconnectCalls, 0);
-        expect(openVpn.protectionActive, wasConnected);
-        expect(controller.requiresExplicitDisconnect, wasConnected);
-        if (wasConnected) {
+        final fromWireGuard = source == VpnProtocol.wireGuard;
+        expect(wireguard.suspendCalls, fromWireGuard ? 1 : 0);
+        expect(openVpn.suspendCalls, fromWireGuard ? 0 : 1);
+        expect(wireguard.disconnectCalls + openVpn.disconnectCalls, 0);
+        expect(wireguard.protectionActive, fromWireGuard);
+        expect(openVpn.protectionActive, !fromWireGuard);
+        expect(controller.requiresExplicitDisconnect, isTrue);
+        if (!resumed) {
           expect(controller.errorMessage, contains(rejection.message));
         }
         expect(controller.errorMessage ?? '', isNot(contains('continue')));
@@ -946,7 +1134,7 @@ void main() {
             ..vpnProtocol = VpnProtocol.openVpn;
       addTearDown(controller.dispose);
 
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(openVpn.prepareCalls, 1);
       expect(openVpn.importCalls, 0);
@@ -959,7 +1147,7 @@ void main() {
       );
       expect(controller.errorMessage, isNot(contains('continue')));
 
-      await controller.toggleConnection();
+      await controller.disconnectVpn();
 
       expect(openVpn.protectionActive, isFalse);
       expect(controller.vpnStatus, VpnStatus.disconnected);
@@ -1000,6 +1188,15 @@ VpnDevice _device(Location location) => VpnDevice(
   createdAt: DateTime.utc(2026, 8, 20),
 );
 
+/// The person signs in again: a server change the store remembers is followed.
+Future<void> signInAgain(AppController controller) async {
+  controller.profile = null;
+  expect(
+    await controller.signIn(email: testProfile.email, password: 'not-observed'),
+    isTrue,
+  );
+}
+
 AppController _controller({
   required MigrationApi api,
   MigrationStore? store,
@@ -1033,6 +1230,17 @@ class MigrationApi extends ApiClient {
     renewsAutomatically: false,
     cancelAtPeriodEnd: false,
   );
+
+  @override
+  Future<AuthSession> login({
+    required String email,
+    required String password,
+  }) async => const AuthSession(accessToken: 'session-not-logged');
+  @override
+  Future<UserProfile> me(String token) async => testProfile;
+  List<Location> catalogue = const [frankfurt1, frankfurt2];
+  @override
+  Future<List<Location>> locations() async => catalogue;
 
   VpnDevice? device;
   VpnDevice? deviceAfterStart;
@@ -1139,6 +1347,12 @@ class _CapacityRejectionWireGuard extends MigrationWireGuard {
       resetCalls++;
 }
 
+class _UnreadableTokenStore extends MigrationStore {
+  @override
+  Future<String?> token() async =>
+      throw PlatformException(code: 'storage_error');
+}
+
 class MigrationStore extends SecureStore {
   String? removedDeviceAccountValue;
   @override
@@ -1177,15 +1391,20 @@ class MigrationStore extends SecureStore {
   MigrationStore({this.marker});
   StoredLocationMigration? marker;
   bool failMigrationSave = false;
+  bool failMarkerClear = false;
 
   @override
   Future<String?> token() async => 'session-not-logged';
+  @override
+  Future<void> saveToken(String value) async {}
   @override
   Future<void> saveSelectedLocation(String value) async {}
   @override
   Future<void> saveCurrentDeviceId(String value) async {}
   @override
   Future<void> clearCurrentDeviceId() async {}
+  @override
+  Future<void> clearStealthCache() async {}
   @override
   Future<void> saveLocationMigration(StoredLocationMigration value) async {
     if (!markerSaveStarted.isCompleted) markerSaveStarted.complete();
@@ -1197,7 +1416,10 @@ class MigrationStore extends SecureStore {
   @override
   Future<StoredLocationMigration?> locationMigration() async => marker;
   @override
-  Future<void> clearLocationMigration() async => marker = null;
+  Future<void> clearLocationMigration() async {
+    if (failMarkerClear) throw StateError('simulated secure-store failure');
+    marker = null;
+  }
 }
 
 class MigrationWireGuard extends WireGuardBridge
@@ -1246,6 +1468,8 @@ class MigrationWireGuard extends WireGuardBridge
   @override
   Future<String> getOrCreatePublicKey({required String accountId}) async =>
       'public-key-not-logged';
+  @override
+  Future<void> prepareIdentityForAccount(String accountId) async {}
   @override
   Future<void> resetIdentity() async => resetCalls++;
 }

@@ -13,29 +13,34 @@
 #include <vector>
 
 // Shared-PC policy: the Windows account that reserved the machine-wide VPN
-// runtime must not keep every other account offline after it has left. When
-// its last session logs off, or when another account logs on while the owner
-// has no session (for example after a restart that restored the owner's
-// persistent kill switch), the service disconnects both protocols exactly as
-// an explicit Disconnect would, which also removes the persistent kill switch
-// it armed. Pure decisions and a small thread-safe queue only: the SCM handler
-// thread queues notifications, the serialized service worker decides.
+// runtime must not keep every other account offline after it has left. Once
+// the owner has no session and another account is using the PC, the service
+// disconnects both protocols exactly as an explicit Disconnect would, which
+// also removes the persistent kill switch it armed. While nobody else uses the
+// PC, an absent owner keeps both: a logoff alone cannot be told apart from the
+// start of a shutdown. Pure decisions and a small thread-safe queue only: the
+// SCM handler thread queues notifications, the serialized service worker
+// decides.
 namespace fuzevpn_session {
 
-// Windows logs users off before it stops services at a shutdown or restart.
-// A release waits this long, so that a restart with the VPN connected keeps
-// the documented persistent kill switch: SERVICE_CONTROL_SHUTDOWN arrives
-// first and cancels it. A plain logoff releases once the grace has elapsed.
+// Windows logs users off before it stops services at a shutdown or restart,
+// then waits for the preshutdown services (Windows Update, Hyper-V guests),
+// for up to an hour, before SERVICE_CONTROL_SHUTDOWN reaches this service. No
+// delay outlasts that phase: this one only lets the other sessions of the PC
+// log off too, and the release itself requires another account to be active.
 constexpr ULONGLONG kOwnerLogoffGraceMs = 30000;
-// A logon is checked once Windows can report the session's user: when it is
-// another account and the owner has no session left, the owner is released.
+// A logon, a reconnection or an unlock is checked once Windows can report the
+// session's user: when it is another account and the owner has no session
+// left, the owner is released. A service start does the same check for the
+// owner it restored, since earlier logons were never notified to it.
 constexpr ULONGLONG kLogonCheckDelayMs = 5000;
 // An owner whose presence cannot be established is never released on a
 // guess; the check is repeated after this delay.
 constexpr ULONGLONG kOwnerPresenceRetryMs = 30000;
 // A deadline during which the machine slept or hibernated (Fast Startup is a
-// hibernation of session 0 after every user was logged off) is dropped: the
-// interrupt-time bias grew by more than this tolerance since it was queued.
+// hibernation of session 0 after every user was logged off) is replaced by a
+// check of who is there after the wake: the interrupt-time bias grew by more
+// than this tolerance since it was queued.
 constexpr ULONGLONG kSuspendToleranceMs = 2000;
 // Passed as `biased_now` when the caller has a single clock (tests).
 constexpr ULONGLONG kSameClock = ~0ULL;
@@ -48,7 +53,9 @@ inline ULONGLONG UnbiasedMilliseconds() {
   return hundred_ns / 10000;
 }
 
-enum class OwnerPresence { present, absent, unknown };
+// `replaced`: the owner has no session and another account has the active one.
+// `absent`: the owner has no session and nobody else is using the PC.
+enum class OwnerPresence { present, absent, replaced, unknown };
 enum class LogoffAction { none, release, retry };
 
 // `has_owner` is the runtime reservation at the time the grace elapsed.
@@ -56,7 +63,9 @@ constexpr LogoffAction DecideOwnerLogoff(bool has_owner, OwnerPresence presence)
   if (!has_owner) return LogoffAction::none;
   switch (presence) {
     case OwnerPresence::present: return LogoffAction::none;
-    case OwnerPresence::absent: return LogoffAction::release;
+    // The next logon, reconnection or unlock schedules another check.
+    case OwnerPresence::absent: return LogoffAction::none;
+    case OwnerPresence::replaced: return LogoffAction::release;
     case OwnerPresence::unknown: return LogoffAction::retry;
   }
   return LogoffAction::retry;
@@ -85,6 +94,15 @@ class LogoffQueue final {
     }
     Schedule(session, now, biased_now, kLogonCheckDelayMs);
   }
+  // Somebody is at a session that was already open (reconnection, unlock), or
+  // the service has just restored an owner. Kept apart from the sessions' own
+  // deadlines (session id 0 is never interactive): a pending logoff keeps its
+  // grace.
+  void Check(ULONGLONG now, ULONGLONG biased_now = kSameClock) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (shutting_down_ || suspended_) return;
+    Schedule(0, now, biased_now, kLogonCheckDelayMs);
+  }
   // A shutdown or restart keeps the persistent policy for the next boot.
   void Shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -99,28 +117,34 @@ class LogoffQueue final {
     suspended_ = true;
     deadlines_.clear();
   }
-  // PBT_APMRESUMEAUTOMATIC: new notifications are queued again; the releases
+  // PBT_APMRESUMEAUTOMATIC: new notifications are queued again. The releases
   // cancelled by the suspend (or missed by a suspend notification that never
-  // arrived) are not restored.
-  void Resume() {
+  // arrived) are not restored; one check replaces them, since the account that
+  // finds its session open after the wake may trigger no notification.
+  void Resume(ULONGLONG now, ULONGLONG biased_now = kSameClock) {
     std::lock_guard<std::mutex> lock(mutex_);
     suspended_ = false;
     deadlines_.clear();
+    if (!shutting_down_) Schedule(0, now, biased_now, kLogonCheckDelayMs);
   }
-  // Worker: one owner check may cover several elapsed logoffs.
+  // Worker: one owner check may cover several elapsed logoffs. A deadline that
+  // a sleep interrupted decides nothing, but is checked again after the wake.
   bool TakeDue(ULONGLONG now, std::vector<DWORD>* logged_off,
                ULONGLONG biased_now = kSameClock) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (shutting_down_ || suspended_) return false;
     bool due = false;
+    bool slept = false;
     for (auto it = deadlines_.begin(); it != deadlines_.end();) {
       if (it->second.deadline > now) {
         ++it;
         continue;
       }
-      if (!Slept(it->second, now, biased_now)) due = true;
+      if (Slept(it->second, now, biased_now)) slept = true;
+      else due = true;
       it = deadlines_.erase(it);
     }
+    if (slept && !due) Schedule(0, now, biased_now, kLogonCheckDelayMs);
     if (due && logged_off != nullptr)
       logged_off->assign(logged_off_.begin(), logged_off_.end());
     return due;
@@ -128,8 +152,8 @@ class LogoffQueue final {
   void Retry(ULONGLONG now, ULONGLONG biased_now = kSameClock) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (shutting_down_ || suspended_) return;
-    // Session id 0 is never interactive; it only carries the retry deadline.
-    Schedule(0, now, biased_now, kOwnerPresenceRetryMs);
+    // Same entry as Check(), whose earlier deadline is never postponed.
+    if (deadlines_.count(0) == 0) Schedule(0, now, biased_now, kOwnerPresenceRetryMs);
   }
   // Milliseconds until the next decision, or INFINITE.
   DWORD NextTimeout(ULONGLONG now) const {
@@ -177,22 +201,31 @@ class LogoffQueue final {
 };
 
 // One interactive session as WTS reports it. `user` is empty when nobody is
-// logged on; `query_failed` means Windows could not say.
+// logged on; `query_failed` means Windows could not say. `active` is false for
+// a session left open behind the logon screen or a closed remote connection.
 struct SessionUser {
   DWORD session = 0;
   bool query_failed = false;
   std::string user;
+  bool active = false;
 };
 
 // The owner is present while any of its sessions remains logged on, other
-// than those that reported a logoff (a session can linger after logoff).
+// than those that reported a logoff (a session can linger after logoff). An
+// owner whose UI runs in the session of another account ("Run as different
+// user" or an administrator's credentials) may have no session of its own: it
+// is also present while that account, `session_account`, is. It is
+// replaced only by an account whose own session is active: a session that is
+// merely left open outlives the active one during a shutdown.
 inline OwnerPresence EvaluateOwnerPresence(const std::string& owner,
                                            bool enumeration_succeeded,
                                            const std::vector<SessionUser>& sessions,
-                                           const std::vector<DWORD>& logged_off) {
+                                           const std::vector<DWORD>& logged_off,
+                                           const std::string& session_account = {}) {
   if (owner.empty()) return OwnerPresence::absent;
   if (!enumeration_succeeded) return OwnerPresence::unknown;
   bool uncertain = false;
+  bool another_active = false;
   for (const auto& session : sessions) {
     if (session.session == 0 ||
         std::find(logged_off.begin(), logged_off.end(), session.session) != logged_off.end())
@@ -201,9 +234,13 @@ inline OwnerPresence EvaluateOwnerPresence(const std::string& owner,
       uncertain = true;
       continue;
     }
-    if (session.user == owner) return OwnerPresence::present;
+    if (session.user == owner ||
+        (!session_account.empty() && session.user == session_account))
+      return OwnerPresence::present;
+    if (session.active && !session.user.empty()) another_active = true;
   }
-  return uncertain ? OwnerPresence::unknown : OwnerPresence::absent;
+  if (uncertain) return OwnerPresence::unknown;
+  return another_active ? OwnerPresence::replaced : OwnerPresence::absent;
 }
 
 }  // namespace fuzevpn_session

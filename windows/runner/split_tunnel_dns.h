@@ -147,7 +147,13 @@ struct Answer {
   bool truncated = false;
   // Host prefixes (/32, /128) of the question's name and its aliases.
   std::vector<IpPrefix> addresses;
+  // The answer section holds others: past the limit, or under another name.
+  bool incomplete = false;
   bool has_ipv6 = false;
+  // Seconds an application may keep the last of these addresses in a cache.
+  std::uint32_t lifetime = 0;
+  // Where the answer section ends in the message.
+  std::size_t end = 0;
 };
 
 namespace detail {
@@ -156,9 +162,24 @@ struct Record {
   std::string owner;
   std::uint16_t type = 0;
   std::uint16_t klass = 0;
+  std::uint32_t lifetime = 0;
   std::size_t data = 0;
   std::size_t length = 0;
 };
+
+inline bool ReadRecord(const std::uint8_t* message, std::size_t size, std::size_t* offset,
+                       Record* record) {
+  if (!ReadName(message, size, offset, &record->owner) || *offset + 10 > size) return false;
+  record->type = Read16(message + *offset);
+  record->klass = Read16(message + *offset + 2);
+  record->lifetime = (static_cast<std::uint32_t>(Read16(message + *offset + 4)) << 16) |
+                     Read16(message + *offset + 6);
+  record->length = Read16(message + *offset + 8);
+  record->data = *offset + 10;
+  if (record->data + record->length > size) return false;
+  *offset = record->data + record->length;
+  return true;
+}
 
 inline IpPrefix HostPrefix(const std::uint8_t* bytes, bool ipv6) {
   IpPrefix prefix;
@@ -169,9 +190,12 @@ inline IpPrefix HostPrefix(const std::uint8_t* bytes, bool ipv6) {
 }
 
 inline void AddAddress(Answer* answer, const IpPrefix& prefix) {
-  if (answer->addresses.size() >= kMaxAddressesPerAnswer) return;
   for (const auto& known : answer->addresses)
     if (SameIpPrefix(known, prefix)) return;
+  if (answer->addresses.size() >= kMaxAddressesPerAnswer) {
+    answer->incomplete = true;
+    return;
+  }
   answer->addresses.push_back(prefix);
   if (prefix.ipv6) answer->has_ipv6 = true;
 }
@@ -238,15 +262,10 @@ inline bool ParseResponse(const std::uint8_t* message, std::size_t size, std::ui
   records.reserve(answers);
   for (std::size_t index = 0; index < answers; ++index) {
     detail::Record record;
-    if (!ReadName(message, size, &offset, &record.owner) || offset + 10 > size) return false;
-    record.type = Read16(message + offset);
-    record.klass = Read16(message + offset + 2);
-    record.length = Read16(message + offset + 8);
-    record.data = offset + 10;
-    if (record.data + record.length > size) return false;
-    offset = record.data + record.length;
+    if (!detail::ReadRecord(message, size, &offset, &record)) return false;
     records.push_back(std::move(record));
   }
+  result.end = offset;
   std::vector<std::string> names{question.name};
   const auto known = [&](const std::string& name) {
     return std::find(names.begin(), names.end(), name) != names.end();
@@ -267,7 +286,11 @@ inline bool ParseResponse(const std::uint8_t* message, std::size_t size, std::ui
     if (!added) break;
   }
   for (const auto& record : records) {
-    if (record.klass != kClassIn || !known(record.owner)) continue;
+    if (record.klass != kClassIn) continue;
+    if (!known(record.owner)) {
+      if (record.type == kTypeA || record.type == kTypeAaaa) result.incomplete = true;
+      continue;
+    }
     if (record.type == kTypeA) {
       if (record.length != 4) return false;
       detail::AddAddress(&result, detail::HostPrefix(message + record.data, false));
@@ -276,10 +299,46 @@ inline bool ParseResponse(const std::uint8_t* message, std::size_t size, std::ui
       detail::AddAddress(&result, detail::HostPrefix(message + record.data, true));
     } else if (record.type == kTypeSvcb || record.type == kTypeHttps) {
       if (!detail::AddServiceHints(message, size, record, &result)) return false;
+    } else {
+      continue;
     }
+    result.lifetime = std::max(result.lifetime, record.lifetime);
   }
   *answer = std::move(result);
   return true;
+}
+
+// Only the addresses of the answer section are steered. Those a server joins to
+// an SRV or MX answer, or to its list of name servers, are removed: used
+// without a question of their own, they would be reached outside the VPN.
+// EDNS stays, and so does an authority section without address: its SOA
+// bounds how long a negative answer is cached. Compressed names only point
+// backwards, so what is kept remains valid.
+inline void KeepSteeredSections(std::vector<std::uint8_t>* reply, const Answer& answer) {
+  if (answer.end < kHeaderSize || answer.end > reply->size()) return;
+  const std::uint8_t* message = reply->data();
+  const std::uint16_t authorities = Read16(message + 8), additional = Read16(message + 10);
+  std::size_t offset = answer.end;
+  detail::Record record;
+  bool readable = true, addresses = false;
+  for (unsigned index = 0; readable && index < authorities; ++index) {
+    readable = detail::ReadRecord(message, reply->size(), &offset, &record);
+    addresses = addresses || record.type == kTypeA || record.type == kTypeAaaa ||
+                record.type == kTypeSvcb || record.type == kTypeHttps;
+  }
+  const bool keep_authority = readable && !addresses;
+  const std::size_t end = keep_authority ? offset : answer.end;
+  std::vector<std::uint8_t> edns;
+  for (unsigned index = 0; readable && index < additional && edns.empty(); ++index) {
+    const std::size_t start = offset;
+    readable = detail::ReadRecord(message, reply->size(), &offset, &record);
+    if (readable && record.type == kTypeOpt && message[start] == 0)
+      edns.assign(message + start, message + offset);
+  }
+  reply->resize(end);
+  reply->insert(reply->end(), edns.begin(), edns.end());
+  Write16(reply->data() + 8, keep_authority ? authorities : 0);
+  Write16(reply->data() + 10, edns.empty() ? 0 : 1);
 }
 
 // Try only the configured tunnel resolvers, sharing one deadline. SERVFAIL
@@ -333,10 +392,13 @@ inline bool MatchesSplitTunnelDomain(const std::vector<std::string>& domains,
 
 // Addresses a resolved domain may steer. `routing` mirrors the policy: in
 // inclusion, local and link-local addresses never enter the tunnel and the
-// VPN server stays outside it; in exclusion, the VPN DNS servers stay inside.
+// VPN server stays outside it; in exclusion, the VPN DNS servers stay inside,
+// and `blocked_local` (BlockedLocalNetworkPrefixes) gets no exception: an
+// answer of the VPN's DNS never opens a local network the user left closed.
 inline std::vector<IpPrefix> SteerableSplitTunnelAddresses(
     const std::vector<IpPrefix>& addresses, SplitTunnelMode mode, bool ipv6_allowed,
-    const std::vector<IpPrefix>& vpn_dns, const std::vector<IpPrefix>& endpoints) {
+    const std::vector<IpPrefix>& vpn_dns, const std::vector<IpPrefix>& endpoints,
+    const std::vector<IpPrefix>& blocked_local) {
   static const IpPrefix link_local_v4 = MakeIpPrefix("169.254.0.0/16");
   static const IpPrefix link_local_v6 = MakeIpPrefix("fe80::/10");
   std::vector<IpPrefix> result;
@@ -348,12 +410,10 @@ inline std::vector<IpPrefix> SteerableSplitTunnelAddresses(
     if (std::any_of(protected_list.begin(), protected_list.end(),
                     [&](const IpPrefix& kept) { return IpPrefixesOverlap(kept, address); }))
       continue;
-    if (mode == SplitTunnelMode::include) {
-      const auto& local = LocalNetworkPrefixes();
-      if (std::any_of(local.begin(), local.end(),
-                      [&](const IpPrefix& range) { return IpPrefixContains(range, address); }))
-        continue;
-    }
+    const auto& local = mode == SplitTunnelMode::include ? LocalNetworkPrefixes() : blocked_local;
+    if (std::any_of(local.begin(), local.end(),
+                    [&](const IpPrefix& range) { return IpPrefixContains(range, address); }))
+      continue;
     result.push_back(address);
   }
   return result;

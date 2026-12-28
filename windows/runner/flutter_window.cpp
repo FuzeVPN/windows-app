@@ -6,6 +6,7 @@
 #include <bcrypt.h>
 #include <netlistmgr.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -23,8 +24,12 @@
 #include "secure_store_channel.h"
 #include "diagnostics_snapshot.h"
 #include "diagnostics_local.h"
+#include "distribution_mode.h"
+#include "modal_loops.h"
 #include "portable_update.h"
 #include "single_instance.h"
+#include "split_tunnel_apps.h"
+#include "split_tunnel_driver_package.h"
 #include "startup_command.h"
 #include "utils.h"
 #include "window_close_policy.h"
@@ -34,11 +39,6 @@ namespace {
 
 constexpr UINT kConnectivityRestoredMessage = WM_APP + 41;
 constexpr UINT_PTR kMaintenanceTimer = 0x4655;
-// WM_ENDSESSION waits this long for Dart to say whether a cleanup runs, then
-// at most this long for that cleanup (an explicit VPN stop). Windows shows
-// the block reason meanwhile and lets the user end the session anyway.
-constexpr ULONGLONG kSessionEndAcknowledgeMs = 3000;
-constexpr ULONGLONG kSessionEndCleanupMs = 20000;
 constexpr size_t kMaximumShutdownReasonLength = 256;
 
 std::wstring ExecutablePath() {
@@ -47,6 +47,18 @@ std::wstring ExecutablePath() {
       nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
   if (length == 0 || length >= buffer.size()) return {};
   return std::wstring(buffer.data(), length);
+}
+
+bool IsProcessElevated() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+  TOKEN_ELEVATION elevation{};
+  DWORD size = 0;
+  const bool elevated = GetTokenInformation(token, TokenElevation, &elevation,
+                                            sizeof(elevation), &size) &&
+                        elevation.TokenIsElevated != 0;
+  CloseHandle(token);
+  return elevated;
 }
 
 std::string ApplicationVersion() {
@@ -180,6 +192,20 @@ bool IsLaunchAtStartupEnabled() {
       fuzevpn_startup::Matches(fuzevpn_startup::Command(ExecutablePath()), stored, size);
 }
 
+// Sign-in starts another copy of FuzeVPN, which then stands in for this one:
+// a single copy runs at a time.
+bool IsOtherCopyLaunchedAtStartup() {
+  const auto other = fuzevpn_startup::OtherCopy(
+      HKEY_CURRENT_USER, fuzevpn_startup::Command(ExecutablePath()), RegGetValueW);
+  if (other.empty() || fuzevpn_startup::BlockedByWindows(HKEY_CURRENT_USER, RegGetValueW)) return false;
+  // A deleted copy starts nothing. A network folder is not asked: it can take
+  // long to answer.
+  wchar_t root[] = L"?:\\";
+  root[0] = other[0];
+  return other[1] != L':' || GetDriveTypeW(root) == DRIVE_REMOTE ||
+      GetFileAttributesW(other.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
 bool SetLaunchAtStartupEnabled(bool enabled) {
   const auto command = fuzevpn_startup::Command(ExecutablePath());
   if (command.empty()) return false;
@@ -230,6 +256,75 @@ const bool* BoolArgument(const flutter::EncodableValue* arguments,
   return found == map->end() ? nullptr : std::get_if<bool>(&found->second);
 }
 
+// Excluded applications (split tunnelling, exclusion mode). The picker and
+// the availability check run in the UI as the signed-in user; the service
+// validates the list again and resolves it (split_tunnel_driver.cpp).
+enum class PickedApplication { cancelled, selected, invalid, forbidden, failed };
+
+PickedApplication PickSplitTunnelApplication(HWND owner, const std::wstring& title,
+                                             std::wstring* path) {
+  Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
+  if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&dialog))))
+    return PickedApplication::failed;
+  FILEOPENDIALOGOPTIONS options = 0;
+  dialog->GetOptions(&options);
+  dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST |
+                     FOS_NOCHANGEDIR | FOS_DONTADDTORECENT);
+  static const COMDLG_FILTERSPEC kFilter[] = {{L"*.exe", L"*.exe"}};
+  dialog->SetFileTypes(1, kFilter);
+  dialog->SetDefaultExtension(L"exe");
+  if (!title.empty()) dialog->SetTitle(title.c_str());
+  const HRESULT shown = dialog->Show(owner);
+  if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return PickedApplication::cancelled;
+  if (FAILED(shown)) return PickedApplication::failed;
+  Microsoft::WRL::ComPtr<IShellItem> item;
+  PWSTR selected = nullptr;
+  if (FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &selected)) ||
+      !selected)
+    return PickedApplication::failed;
+  *path = selected;
+  CoTaskMemFree(selected);
+  if (!fuzevpn::IsCanonicalSplitTunnelAppPath(*path)) return PickedApplication::invalid;
+  if (fuzevpn::IsForbiddenSplitTunnelApp(*path)) return PickedApplication::forbidden;
+  // FuzeVPN's own files never leave the tunnel.
+  auto directory = ExecutablePath();
+  const auto separator = directory.find_last_of(L'\\');
+  directory = separator == std::wstring::npos ? std::wstring() : directory.substr(0, separator + 1);
+  if (!directory.empty() && path->size() > directory.size() &&
+      fuzevpn::SameSplitTunnelAppPath(std::wstring_view(*path).substr(0, directory.size()), directory))
+    return PickedApplication::forbidden;
+  return PickedApplication::selected;
+}
+
+flutter::EncodableValue SplitTunnelAppsAvailability() {
+  namespace package = fuzevpn::split_tunnel_package;
+  auto directory = ExecutablePath();
+  const auto separator = directory.find_last_of(L'\\');
+  directory = separator == std::wstring::npos ? std::wstring() : directory.substr(0, separator);
+  const bool portable = fuzevpn_distribution::CurrentMode() != fuzevpn_distribution::Mode::installed;
+  const auto facts = package::ObserveAvailability(directory, portable);
+  const auto availability = package::Classify(facts);
+  flutter::EncodableList products;
+  if (availability == package::Availability::conflict) {
+    const auto installed = package::InstalledProducts();
+    std::vector<std::wstring> labels;
+    for (const auto& conflict : facts.conflicts) {
+      const auto label = package::ConflictLabel(conflict, installed);
+      if (!label.empty() && std::find(labels.begin(), labels.end(), label) == labels.end())
+        labels.push_back(label);
+    }
+    for (const auto& label : labels) {
+      const auto text = Utf8FromUtf16(label.c_str());
+      if (!text.empty()) products.emplace_back(text);
+    }
+  }
+  return flutter::EncodableValue(flutter::EncodableMap{
+      {flutter::EncodableValue("status"),
+       flutter::EncodableValue(std::string(package::AvailabilityCode(availability)))},
+      {flutter::EncodableValue("products"), flutter::EncodableValue(std::move(products))}});
+}
+
 void CALLBACK ConnectivityHintChanged(
     PVOID context, NL_NETWORK_CONNECTIVITY_HINT hint) {
   if (hint.ConnectivityLevel != NetworkConnectivityLevelHintInternetAccess &&
@@ -271,6 +366,24 @@ void CALLBACK IpInterfaceChanged(PVOID context, PMIB_IPINTERFACE_ROW row,
   }
 }
 
+// A PC with modern standby (S0) has no classic sleep. Its applications are
+// suspended while the screen is off, and only those that register learn of it.
+HPOWERNOTIFY RegisterStandbyNotification(HWND window) {
+  const HMODULE library =
+      LoadLibraryExW(L"powrprof.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (library == nullptr) return nullptr;
+  using PowerCapabilities = BOOLEAN(WINAPI*)(PSYSTEM_POWER_CAPABILITIES);
+  const auto capabilities = reinterpret_cast<PowerCapabilities>(
+      GetProcAddress(library, "GetPwrCapabilities"));
+  SYSTEM_POWER_CAPABILITIES power{};
+  const bool modern_standby =
+      capabilities != nullptr && capabilities(&power) && power.AoAc;
+  FreeLibrary(library);
+  return modern_standby ? RegisterSuspendResumeNotification(
+                              window, DEVICE_NOTIFY_WINDOW_HANDLE)
+                        : nullptr;
+}
+
 HANDLE RegisterConnectivityNotification(FlutterWindow* window) {
   HANDLE notification = nullptr;
   // This export was introduced in Windows 10 2004. Do not add it to the
@@ -309,7 +422,10 @@ bool FlutterWindow::OnCreate() {
   // MSI registration may be temporarily unavailable while files are being
   // replaced. Match the installer transaction's executable path directly.
   maintenance_image_ = ExecutablePath();
-  if (maintenance_.ShouldExit(maintenance_image_)) return false;
+  exit_requested_ = maintenance_.ShouldExit(maintenance_image_);
+  if (exit_requested_) return false;
+  // Another launch, with normal rights, must be able to show this window.
+  if (IsProcessElevated()) AllowFuzeVpnActivation(GetHandle());
 
   RECT frame = GetClientArea();
 
@@ -334,15 +450,15 @@ bool FlutterWindow::OnCreate() {
   tls_trust_channel_ = std::make_unique<TlsTrustChannel>(
       flutter_controller_->engine(), GetHandle());
   connectivity_notification_ = RegisterConnectivityNotification(this);
+  standby_notification_ = RegisterStandbyNotification(GetHandle());
   SetTimer(GetHandle(), kMaintenanceTimer, 1000, nullptr);
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   const bool started_minimized = FuzeVpnStartedMinimized(GetCommandLineArguments());
   flutter_controller_->engine()->SetNextFrameCallback([this, started_minimized]() {
     if (!started_minimized || !tray_available_) this->Show();
-    for (const auto& argument : GetCommandLineArguments()) {
-      if (fuzevpn_portable_update::SignalPortableFirstFrame(argument)) break;
-    }
+    fuzevpn_portable_update::CompletePortableStart(GetCommandLineArguments(),
+        std::filesystem::path(maintenance_image_).parent_path());
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -361,6 +477,15 @@ void FlutterWindow::RegisterWindowChannel() {
   window_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() == "isLaunchAtStartupEnabled") {
       result->Success(flutter::EncodableValue(IsLaunchAtStartupEnabled()));
+      return;
+    }
+    if (call.method_name() == "isLaunchAtStartupBlocked") {
+      result->Success(flutter::EncodableValue(IsLaunchAtStartupEnabled() &&
+          fuzevpn_startup::BlockedByWindows(HKEY_CURRENT_USER, RegGetValueW)));
+      return;
+    }
+    if (call.method_name() == "isOtherCopyLaunchedAtStartup") {
+      result->Success(flutter::EncodableValue(IsOtherCopyLaunchedAtStartup()));
       return;
     }
     if (call.method_name() == "setLaunchAtStartup") {
@@ -384,6 +509,10 @@ void FlutterWindow::RegisterWindowChannel() {
       else result->Success();
       return;
     }
+    if (call.method_name() == "splitTunnelAppsAvailability") {
+      result->Success(SplitTunnelAppsAvailability());
+      return;
+    }
     HWND window = GetHandle();
     if (window == nullptr) {
       result->Error("window_unavailable");
@@ -394,8 +523,44 @@ void FlutterWindow::RegisterWindowChannel() {
       result->Success();
       return;
     }
+    if (call.method_name() == "setTheme") {
+      const auto* theme = StringArgument(call.arguments(), "theme");
+      if (theme == nullptr) {
+        result->Error("invalid_argument");
+        return;
+      }
+      SetFrameTheme(*theme == "dark"    ? FrameTheme::dark
+                    : *theme == "light" ? FrameTheme::light
+                                        : FrameTheme::system);
+      result->Success();
+      return;
+    }
+    if (call.method_name() == "pickSplitTunnelApplication") {
+      // Null when cancelled; otherwise the chosen executable's path.
+      const auto* title_value = StringArgument(call.arguments(), "title");
+      const auto title = title_value == nullptr ? std::wstring() : Utf16FromUtf8(*title_value);
+      std::wstring path;
+      switch (PickSplitTunnelApplication(window, title, &path)) {
+        case PickedApplication::cancelled:
+          result->Success();
+          break;
+        case PickedApplication::selected:
+          result->Success(flutter::EncodableValue(Utf8FromUtf16(path.c_str())));
+          break;
+        case PickedApplication::invalid:
+          result->Error("split_tunnel_app_invalid");
+          break;
+        case PickedApplication::forbidden:
+          result->Error("split_tunnel_app_forbidden");
+          break;
+        case PickedApplication::failed:
+          result->Error("split_tunnel_app_picker_failed");
+          break;
+      }
+      return;
+    }
     if (call.method_name() == "releaseRuntimeAsAdministrator") {
-      // Shared-PC recovery (audit M6): a UAC prompt parented to this window
+      // Shared-PC recovery: a UAC prompt parented to this window
       // relaunches the signed UI elevated; only the service decides whether
       // the other account's runtime is released. Answered asynchronously.
       RequestElevatedRuntimeRelease(std::move(result));
@@ -430,14 +595,14 @@ void FlutterWindow::RegisterWindowChannel() {
       if (reason.size() > kMaximumShutdownReasonLength) {
         reason.resize(kMaximumShutdownReasonLength);
       }
-      session_cleanup_running_ = true;
+      session_end_.SetRunning(true);
       ShutdownBlockReasonCreate(window, reason.c_str());
       result->Success();
       return;
     }
     if (call.method_name() == "endSessionEndCleanup") {
-      if (session_cleanup_running_) ShutdownBlockReasonDestroy(window);
-      session_cleanup_running_ = false;
+      if (session_end_.running()) ShutdownBlockReasonDestroy(window);
+      session_end_.SetRunning(false);
       result->Success();
       return;
     }
@@ -478,45 +643,49 @@ void FlutterWindow::NotifyDart(const char* method) {
       method, std::make_unique<flutter::EncodableValue>());
 }
 
-void FlutterWindow::BeginSessionEnd() {
-  if (session_ending_) return;
-  session_ending_ = true;
-  session_end_acknowledged_ = false;
+void FlutterWindow::RequestExit() {
+  exit_requested_ = true;
+  fuzevpn_window::EndModalLoops();
+  // The main loop only looks at the request after a message.
+  PostMessageW(GetHandle(), WM_NULL, 0, 0);
+}
+
+void FlutterWindow::DestroyIfRequested() {
+  if (exit_requested_ && GetHandle() != nullptr) DestroyWindow(GetHandle());
+}
+
+bool FlutterWindow::BeginSessionEnd() {
+  const unsigned event = session_end_.Begin();
+  if (event == 0) return false;
   if (window_channel_ == nullptr) {
-    session_end_acknowledged_ = true;
-    return;
+    session_end_.Answer(event);
+    return true;
   }
   // Dart answers once it has decided, and has called beginSessionEndCleanup
   // first when a cleanup runs. Any answer, an error included, ends the wait.
-  auto acknowledge = [this](const flutter::EncodableValue*) {
-    session_end_acknowledged_ = true;
+  auto acknowledge = [this, event](const flutter::EncodableValue*) {
+    session_end_.Answer(event);
   };
   window_channel_->InvokeMethod(
       "sessionEnding", std::make_unique<flutter::EncodableValue>(),
       std::make_unique<flutter::MethodResultFunctions<flutter::EncodableValue>>(
           acknowledge,
-          [this](const std::string&, const std::string&,
-                 const flutter::EncodableValue*) {
-            session_end_acknowledged_ = true;
+          [this, event](const std::string&, const std::string&,
+                        const flutter::EncodableValue*) {
+            session_end_.Answer(event);
           },
-          [this]() { session_end_acknowledged_ = true; }));
+          [this, event]() { session_end_.Answer(event); }));
+  return true;
 }
 
 void FlutterWindow::WaitForSessionEndCleanup() {
   // The process may end as soon as WM_ENDSESSION returns: pump this thread's
   // messages, which run Flutter's tasks and channel replies, until Dart's
   // cleanup is over or its deadline passes.
-  waiting_for_session_end_ = true;
   bool quit_posted = false;
   int quit_code = 0;
   const ULONGLONG started = GetTickCount64();
-  for (;;) {
-    const ULONGLONG elapsed = GetTickCount64() - started;
-    const bool awaiting_answer =
-        !session_end_acknowledged_ && elapsed < kSessionEndAcknowledgeMs;
-    const bool cleaning =
-        session_cleanup_running_ && elapsed < kSessionEndCleanupMs;
-    if (!awaiting_answer && !cleaning) break;
+  while (session_end_.MustWait(GetTickCount64() - started)) {
     MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);
     MSG message;
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -529,15 +698,17 @@ void FlutterWindow::WaitForSessionEndCleanup() {
       DispatchMessageW(&message);
     }
   }
-  if (session_cleanup_running_ && GetHandle() != nullptr) {
+  if (session_end_.running() && GetHandle() != nullptr) {
     ShutdownBlockReasonDestroy(GetHandle());
   }
-  session_cleanup_running_ = false;
-  waiting_for_session_end_ = false;
+  session_end_.End();
   if (quit_posted) PostQuitMessage(quit_code);
 }
 
 void FlutterWindow::OnDestroy() {
+  // What follows can wait for a request in progress. After a failed start the
+  // window still exists here; WM_DESTROY marks it otherwise.
+  MarkFuzeVpnWindowClosing(GetHandle());
   fuzevpn_diagnostics::ShutdownLocalDiagnostics();
   tls_trust_channel_.reset();
   diagnostics_store_channel_.reset();
@@ -546,6 +717,10 @@ void FlutterWindow::OnDestroy() {
   if (connectivity_notification_ != nullptr) {
     CancelConnectivityNotification(connectivity_notification_);
     connectivity_notification_ = nullptr;
+  }
+  if (standby_notification_ != nullptr) {
+    UnregisterSuspendResumeNotification(standby_notification_);
+    standby_notification_ = nullptr;
   }
   window_channel_ = nullptr;
   if (flutter_controller_) {
@@ -576,30 +751,31 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_APP + 98:
-      // Never destroyed from inside the session-end wait that pumps its
-      // messages; the session ends the process right after.
-      if (waiting_for_session_end_) return 0;
-      DestroyWindow(hwnd);
+      RequestExit();
       return 0;
     case WM_QUERYENDSESSION:
-      // Never vetoed, and nothing irreversible here: the session may still be
-      // cancelled (by the user or another application), and a portable copy
-      // must not lift its protection for a shutdown that does not happen.
+      // Refused, or the installer would wait for an exit that never comes.
+      if (fuzevpn_window::IsInstallerCloseRequest(
+              lparam, GetSystemMetrics(SM_SHUTTINGDOWN) != 0)) {
+        return FALSE;
+      }
+      // Otherwise never vetoed, and nothing irreversible here: the session may
+      // still be cancelled (by the user or another application), and a portable
+      // copy must not lift its protection for a shutdown that does not happen.
       // The clean shutdown starts only on WM_ENDSESSION(TRUE).
       return TRUE;
     case WM_ENDSESSION:
-      if (wparam == FALSE) {
-        // Another application cancelled the end of the session.
-        session_ending_ = false;
-        return 0;
-      }
-      BeginSessionEnd();
-      if (!waiting_for_session_end_) WaitForSessionEndCleanup();
+      // Another application cancelled the end of the session.
+      if (wparam == FALSE) return 0;
+      if (BeginSessionEnd()) WaitForSessionEndCleanup();
+      // Windows expects this process to leave, although the session goes on.
+      if ((lparam & ENDSESSION_CLOSEAPP) != 0) RequestExit();
       return 0;
     case WM_TIMER:
       if (wparam == kMaintenanceTimer) {
-        if (!waiting_for_session_end_ && maintenance_.ShouldExit(maintenance_image_))
-          DestroyWindow(hwnd);
+        // Asked again every second: one dialog can hide another.
+        if (exit_requested_ || maintenance_.ShouldExit(maintenance_image_))
+          RequestExit();
         return 0;
       }
       break;
@@ -636,7 +812,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           wparam == PBT_APMRESUMESUSPEND ||
           wparam == PBT_APMRESUMECRITICAL) {
         if (diagnostics_store_channel_) diagnostics_store_channel_->PurgeExpired();
-        NotifyDart("systemResumed");
+        // Modern standby starts each time the screen turns off, often without
+        // breaking the tunnel: Dart checks it before anything else. After a
+        // classic sleep, PBT_APMRESUMEAUTOMATIC comes with every wake-up, then
+        // PBT_APMRESUMESUSPEND once a person is back, sometimes hours later: a
+        // tunnel that still runs is then left alone.
+        if (standby_notification_ != nullptr) {
+          NotifyDart("standbyEnded");
+        } else if (wparam == PBT_APMRESUMESUSPEND) {
+          NotifyDart("userResumed");
+        } else {
+          NotifyDart("systemResumed");
+        }
       }
       return TRUE;
     case WM_FONTCHANGE:

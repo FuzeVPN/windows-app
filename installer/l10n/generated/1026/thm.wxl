@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Използвани файлове" />
   <String Id="HelpCloseButton" Value="Затваряне" />
   <String Id="HelpHeader" Value="Помощ" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: инсталиране, поправка, деинсталиране. /quiet: тих режим. /norestart: без рестартиране. DesktopShortcut=1: пряк път на работния плот. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: начална папка. Актуализациите запазват папката на инсталацията." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: инсталиране, поправка, деинсталиране. /quiet: тих режим. /norestart: без рестартиране. DesktopShortcut=1: пряк път на работния плот. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: начална папка, която само администратор може да променя. Актуализациите запазват папката на инсталацията." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Приемам лицензионните условия" />
   <String Id="InstallCancelButton" Value="Отказ" />
   <String Id="InstallHeader" Value="Добре дошли" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Версия [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Отказ" />
   <String Id="ModifyHeader" Value="Поддръжка" />
+  <String Id="ModifyKeepsDataText" Value="При деинсталиране на FuzeVPN сесията, настройките и журналите ви остават в профила ви в Windows. За да премахнете и този компютър от профила си във FuzeVPN, първо отворете приложението и изберете „Излизане и забравяне на това устройство“." />
   <String Id="ModifyRepairButton" Value="Поправка" />
   <String Id="ModifyUninstallButton" Value="Деинсталиране" />
   <String Id="OptionsBrowseButton" Value="Преглед" />

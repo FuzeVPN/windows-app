@@ -27,6 +27,8 @@ namespace journal_hook { inline unsigned calls = 0; }
 #include <openvpn/common/action.hpp>
 #undef OPENVPN_LOG_STRING
 
+#include <tlhelp32.h>
+
 #include <atomic>
 #include <cstdlib>
 #include <iostream>
@@ -489,13 +491,14 @@ void OwnedRoutes() {
       "route concurrently removed by Windows satisfies cleanup");
   Check(route.RemoveRoute([&] { ++removed; return ERROR_SUCCESS; }) == ERROR_SUCCESS && removed == 2,
       "completed cleanup never replays a deletion");
-  route.MarkUncertain();
-  Check(route.ReconcileUncertain(ERROR_SUCCESS) == ERROR_RETRY && route.uncertain() && !route.owned(),
-      "timed-out CLI cannot claim a present tuple that might belong to another creator");
-  Check(route.ReconcileUncertain(ERROR_ACCESS_DENIED) == ERROR_ACCESS_DENIED && route.uncertain(),
-      "unreadable uncertain route retains incomplete cleanup state");
-  Check(route.ReconcileUncertain(ERROR_NOT_FOUND) == ERROR_SUCCESS && !route.uncertain(),
-      "confirmed absent tuple safely resolves uncertain CLI creation");
+  // A command that was stopped may have added the route: it is removed as
+  // ours. openvpn_core_connect_test.cpp runs the whole action.
+  route.MarkCreated();
+  Check(route.owned() && route.RemoveRoute([&] { ++removed; return ERROR_SUCCESS; }) == ERROR_SUCCESS && removed == 3,
+      "AUDIT8516-115 the route of a stopped command is removed");
+  route.MarkCreated();
+  Check(route.RemoveRoute([&] { ++removed; return ERROR_NOT_FOUND; }) == ERROR_SUCCESS && !route.owned(),
+      "a stopped command that added nothing leaves nothing to remove");
   MIB_IPFORWARD_ROW2 row{};
   Check(BuildOwnedRouteRow("fc00::1234", 64, 12, "fe80::8", 42, &row) &&
       row.DestinationPrefix.Prefix.Ipv6.sin6_addr.u.Byte[15] == 0 &&
@@ -533,6 +536,22 @@ void ActionFailures() {
   Check(actions.execute_failures(output).size() == 3 && calls == 3,
       "halted unexecuted actions cannot be reported successful");
 }
+// Waits for the end of every process this one started.
+bool ChildrenEnded() {
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  Check(snapshot != INVALID_HANDLE_VALUE, "process list readable");
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  for (BOOL listed = Process32FirstW(snapshot, &entry); listed; listed = Process32NextW(snapshot, &entry)) {
+    if (entry.th32ParentProcessID != GetCurrentProcessId()) continue;
+    const HANDLE child = OpenProcess(SYNCHRONIZE, FALSE, entry.th32ProcessID);
+    if (!child) continue;
+    Check(WaitForSingleObject(child, 20000) == WAIT_OBJECT_0, "fixture child ends by itself");
+    CloseHandle(child);
+  }
+  CloseHandle(snapshot);
+  return true;
+}
 void ChildProcesses(const std::wstring& executable) {
   using namespace openvpn::Win;
   auto result = RunBoundedProcess(executable, L"--fixture-output", GetTickCount64() + 5000);
@@ -550,6 +569,11 @@ void ChildProcesses(const std::wstring& executable) {
   });
   cancel.join();
   Check(aborted, "caller can cancel a child that never exits");
+  // Cancelled between the end of the child and the moment its result is read.
+  unsigned asked = 0;
+  result = RunBoundedProcess(executable, L"--fixture-exit", GetTickCount64() + 30000,
+      [&] { return ++asked > 1 && ChildrenEnded(); });
+  Check(asked > 1 && result.exit_code == 19, "AUDIT8516-115 a finished child reports its result, even once cancelled");
   Check(Rejected([&] { RunBoundedProcess(executable, L"--fixture-output", GetTickCount64() + 5000, {}, 32); }),
       "unbounded child output is rejected and child job closed");
   CommandControl control; control.cancelled.store(true); control.connection_deadline = GetTickCount64() - 1;
@@ -564,6 +588,7 @@ void ChildProcesses(const std::wstring& executable) {
 
 int wmain(int argc, wchar_t** argv) try {
   if (argc == 2 && std::wstring_view(argv[1]) == L"--fixture-hang") { Sleep(INFINITE); return 0; }
+  if (argc == 2 && std::wstring_view(argv[1]) == L"--fixture-exit") return 19;
   if (argc == 2 && std::wstring_view(argv[1]) == L"--fixture-output") {
     const std::string output(16384, 'x');
     DWORD written = 0;

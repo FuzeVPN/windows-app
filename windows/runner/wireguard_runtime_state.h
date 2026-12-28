@@ -25,20 +25,33 @@ inline std::vector<std::string> WireGuardRoutes(
   return result;
 }
 
+// A /0 arms wireguard-windows' own block-all, in a sublayer of its own. It is
+// a second barrier for the kill switch, but it also blocks what the service
+// policy permits: the TCP connection of Stealth, and the DHCP and DNS services
+// of this PC for its virtual machines and hotspot. It is dropped once the
+// permits of the service policy admit the engine's own account only.
+inline bool WireGuardKeepsOwnFirewall(bool kill_switch, bool stealth, bool permits_bound_to_account) {
+  return kill_switch && !stealth && !permits_bound_to_account;
+}
+
 // With an active split policy the engine never receives a /0: that would arm
 // wireguard-windows' own block-all, which our exceptions cannot override.
+// Every mode routes the VPN DNS servers by themselves: Windows follows the
+// most specific route, and a local network that contains their address would
+// otherwise take the queries, which are blocked outside the tunnel.
 inline std::vector<std::string> WireGuardRoutes(
     const std::vector<std::string>& allowed, bool kill_switch,
     const SplitTunnelPolicy& split, const std::vector<std::string>& dns,
     const std::string& endpoint_host) {
-  if (!split.active()) return WireGuardRoutes(allowed, kill_switch);
-  return SplitTunnelRoutes(WireGuardRoutes(allowed, false), split,
+  return SplitTunnelRoutes(WireGuardRoutes(allowed, kill_switch && !split.active()), split,
                            SplitTunnelHostPrefixes(dns),
                            SplitTunnelHostPrefixes({endpoint_host}));
 }
 
 struct WireGuardPeerStats {
   std::uint64_t tx = 0, rx = 0, handshake = 0;
+  // The local UDP port of the driver, which it chooses itself.
+  std::uint16_t listen_port = 0;
 };
 
 // A historical handshake is valid on an idle link. Only ongoing, unanswered

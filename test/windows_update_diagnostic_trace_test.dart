@@ -29,20 +29,26 @@ void main() {
         final start = DiagnosticLog.recentLines.length;
         await controller.checkForUpdates();
         expect(controller.status, WindowsUpdateStatus.noUpdate);
-        api.release = WindowsUpdateRelease.fromJson(
-          {
-            ...manifest(),
-            if (mode == WindowsInstallationMode.portable)
-              'download_url': 'https://downloads.example.test/FuzeVPN.zip',
-          },
-          package: mode == WindowsInstallationMode.portable
-              ? WindowsUpdatePackage.portable
-              : WindowsUpdatePackage.installer,
-        );
+        WindowsUpdateRelease release(String version) =>
+            WindowsUpdateRelease.fromJson(
+              {
+                ...manifest(),
+                'version': version,
+                if (mode == WindowsInstallationMode.portable)
+                  'download_url': 'https://downloads.example.test/FuzeVPN.zip',
+              },
+              package: mode == WindowsInstallationMode.portable
+                  ? WindowsUpdatePackage.portable
+                  : WindowsUpdatePackage.installer,
+            );
+        api.release = release('1.2.3');
         await controller.checkForUpdates();
         await controller.prepareUpdate();
         expect(controller.status, WindowsUpdateStatus.ready);
-        await controller.discardPreparedUpdate();
+        // Another publication replaces the prepared one.
+        api.release = release('1.2.4');
+        await controller.checkForUpdates();
+        expect(controller.status, WindowsUpdateStatus.available);
         await controller.prepareUpdate();
         expect(await controller.installPreparedUpdate(), true);
         final lines = DiagnosticLog.recentLines.skip(start).toList();
@@ -56,13 +62,24 @@ void main() {
         expect(collected['status'], 'ok');
         expect(collected['discarded_lines'], 0);
         final events = (collected['events'] as List).cast<Map>();
-        for (final operation in ['check', 'prepare', 'discard', 'install']) {
+        for (final operation in ['check', 'prepare', 'install']) {
           expect(
             events,
             contains(
               allOf(
                 containsPair('event', 'operation_started'),
                 containsPair('code', operation),
+              ),
+            ),
+          );
+        }
+        for (final event in ['discard_started', 'discard_completed']) {
+          expect(
+            events,
+            contains(
+              allOf(
+                containsPair('event', event),
+                containsPair('stage', 'discard_update'),
               ),
             ),
           );
@@ -100,12 +117,13 @@ void main() {
     final source = File('${directory.path}/diagnostic.log');
     await source.writeAsString(
       '2026-10-19T12:00:00Z area=update event=operation_completed code=noupdate\n'
-      '2026-10-19T12:00:01Z area=update event=operation_completed code=disabledfortesting\n',
+      '2026-10-19T12:00:01Z area=update event=operation_completed code=disabledfortesting\n'
+      '2026-10-19T12:00:02Z area=update event=operation_started code=discard stage=discard_update\n',
     );
     final collected = await LocalDiagnosticTrace.collect(path: source.path);
     expect(collected['status'], 'ok');
     expect(collected['discarded_lines'], 0);
-    expect(collected['events'], hasLength(2));
+    expect(collected['events'], hasLength(3));
   });
 
   test(

@@ -58,11 +58,12 @@ changed files are compiled into the FuzeVPN client. The list below comes from
 | `openvpn/client/cliconnect.hpp`, `cliopt.hpp`, `cliopthelper.hpp`, `dco/dcocli.hpp`, `crypto/data_epoch.hpp`, `crypto/packet_id_data.hpp`, `common/format.hpp`, `common/jsonlib.hpp`, `common/number.hpp` | small | route emulation option fix, 4 future epoch keys instead of 16, include and compiler fixes |
 
 The FuzeVPN profile uses tls-crypt-v2 over UDP, so `proto.hpp` and
-`tls_crypt_v2.hpp` are on the connection path. These changes compile with the
-FuzeVPN glue and the CVE regression test exercises the OpenSSL handshake, but
-none of them has been exercised against a real server yet. Before release, run
-an end-to-end connection (UDP, tls-crypt-v2, with DCO and with TAP) against a
-staging server whose certificate carries key usage and the `serverAuth` EKU.
+`tls_crypt_v2.hpp` are on the connection path. The CVE regression test
+exercises the OpenSSL handshake. Before release, follow the
+[Windows release procedure](../../../docs/releasing.md#test-the-signed-client-on-existing-fuzevpn-servers).
+Select OpenVPN in the signed app, connect to an existing FuzeVPN production
+server from the location list and confirm that the active adapter uses
+`ovpn-dco`. Keep server certificate and name verification enabled.
 
 The alternative considered was to keep base `28469efe` and cherry-pick
 `32f53472`, `96feb82c` and `83ad3b95`. It was rejected because the resulting
@@ -85,6 +86,17 @@ other builds of these headers.
 | 0005 | `openvpn/dco/ovpndcowincli.hpp` | `FUZEVPN_OPENVPN_DCO_DIAGNOSTIC(event)` hooks. They are a no-op unless the FuzeVPN runtime defines them. |
 | 0006 | `vcpkg.json`, `vcpkg-configuration.json` (new) | Pins the vcpkg baseline `7e43e0768a5af180a9cf75d87d692dce1b9da34f` and every direct dependency through `overrides` (OpenSSL 3.5.10 LTS, Asio 1.36.0, fmt 12.2.0#1, gtest 1.18.0, jsoncpp 1.9.6, lz4 1.10.0, tap-windows6 9.21.2-0e30f5c#2, xxhash 0.8.3), and registers the overlay ports. The upstream dependency list is unchanged. |
 | 0007 | `openvpn/tun/win/wfp.hpp`, `openvpn/win/command_context.hpp` | When the FuzeVPN worker requests split DNS, OpenVPN's IPv4 loopback DNS block excludes its dedicated resolver address. Other loopback DNS, non-loopback DNS and IPv6 filters keep their existing conditions. |
+| 0008 | `openvpn/tun/win/client/tunsetup.hpp`, `openvpn/tun/win/nrpt.hpp`, `openvpn/win/activation_network_contract.hpp`, `openvpn/win/command_context.hpp`, `openvpn/win/reg.hpp` | `CommandControl::tunnel_closing` is called before the tunnel's addresses and routes are removed, so the domain resolver leaves at once instead of on the later RECONNECTING event. NRPT rules are volatile registry keys: they do not survive a power loss. A pushed proxy never changes the Windows account's settings. The IPv6 interface route follows the validated address instead of the pushed gateway, and split tunneling refuses a pushed interface subnet that reaches public addresses. |
+| 0009 | `openvpn/tun/win/tunutil.hpp` | `BestGateway` records the metric of the first matching route, so that a cheaper route of the same length replaces it, and skips interfaces that are not connected. The server bypass route and the exclude routes then follow the adapter Windows prefers. |
+| 0010 | `openvpn/tun/win/nrpt.hpp` | The catch-all NRPT rule comes without exclude rules: a local network that announces a DNS suffix, even `com`, no longer chooses which names go to a resolver of its own. |
+| 0011 | `openvpn/tun/win/wfp.hpp` | The `block-local` filters let Windows keep its network configuration: DHCPv4 client and server and DHCPv6 of `svchost.exe`, and neighbor discovery. Every other packet outside the tunnel stays blocked, and the service still applies its own rules in its sublayer. |
+| 0012 | `openvpn/tun/win/client/tunsetup.hpp`, `openvpn/win/command_context.hpp` | The DNS client notification and cache flush that end a removal are best effort: a failure is recorded and tried once more when the session ends, but no longer makes the removal incomplete. They stay mandatory when a connection is set up. |
+| 0013 | `openvpn/win/bounded_process.hpp`, `openvpn/win/owned_route.hpp`, `openvpn/win/owned_route_state.hpp` | `RunBoundedProcess` reports the result of a child that has already ended instead of a cancellation. A route whose creation command was stopped is owned and journaled, since it did not exist just before, so the removal deletes it instead of failing for as long as it exists. |
+| 0014 | `openvpn/tun/win/client/tunsetup.hpp` | The two commands that a timer runs five seconds after the setup (delete the useless default route of the adapter, lower its metric) can fail without ending the session: the failure is logged. The metric stays high when the route could not be deleted. |
+| 0015 | `openvpn/tun/win/client/tunsetup.hpp`, `openvpn/win/command_context.hpp` | A session that reconnects first retries, with a fresh time budget, the removals that failed when its tunnel closed. An address left behind no longer makes it refuse its own adapter. A stopped session leaves them to `Stop()`. |
+| 0016 | `openvpn/win/command_context.hpp`, `openvpn/tun/win/client/tunsetup.hpp` | `service_blocks_dns` keeps Core from blocking DNS outside the tunnel in its own sublayer. It is set only when applications are excluded from the VPN: the service blocks the same ports and lets these applications through. |
+| 0017 | `openvpn/win/reg.hpp`, `openvpn/tun/win/client/tunsetup.hpp` | The check at the end of the setup reads the names of the NRPT rule (`Reg::get_multi_string`) and refuses a rule that does not cover every name (`.`). |
+| 0018 | `openvpn/win/dco_adapter_reuse.hpp`, `openvpn/tun/win/tunutil.hpp` | `tap_open()` tries the ovpn-dco adapters that FuzeVPN marked first (device property `kFuzeVpnOwnerKey`, the same as in `windows/runner/openvpn_dco_package.h`), then the others in their usual order. The adapter of another OpenVPN product stays free for it. |
 
 The three FuzeVPN-only hooks used by these headers are defined in
 `windows/runner/openvpn_core_module.cpp`: `FUZEVPN_OPENVPN_DCO_DIAGNOSTIC`,
@@ -157,14 +169,12 @@ the test private keys `test/ssl/*.key` and
 - `remote-cert-tls server` is enforced again, as in OpenVPN 2.x. The VPN
   server certificate must have a key usage extension and the `serverAuth`
   extended key usage, otherwise the handshake fails with `CERT_VERIFY_FAIL`.
-  Server certificates without these extensions stop working: check them
-  before release.
 - New fatal Core events `SSL_CA_MD_TOO_WEAK` and `SSL_CA_KEY_TOO_SMALL` (weak
   CA signature digest or key in a chain).
 - Bypass route also for IPv6 servers (see the rebase notes).
 - tls-crypt-v2 and control-channel changes in `proto.hpp` and
   `tls_crypt_v2.hpp`, which are on the FuzeVPN connection path (see the table
-  in "Why this base"). They need an end-to-end connection test before release.
+  in "Why this base"). The OpenVPN release check above covers this path.
 - Server-only additions (`openvpn/server*`, `oob_probe`, `serverprober`) that
   the client does not compile.
 

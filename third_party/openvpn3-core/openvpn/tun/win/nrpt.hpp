@@ -88,7 +88,13 @@ class Nrpt
         {
             throw nrpt_error("cannot open NRPT base key");
         }
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+        // Volatile: after a power loss, a kept rule would send every name to a
+        // VPN DNS server that is gone. The parent key stays as it is.
+        typename REG::Key rule_key(nrpt(), wstring::from_utf8(rule_id), true, REG_OPTION_VOLATILE);
+#else
         typename REG::Key rule_key(nrpt(), wstring::from_utf8(rule_id), true);
+#endif
         if (!rule_key.defined())
         {
             throw nrpt_error("cannot create NRPT rule subkey");
@@ -476,7 +482,8 @@ class Nrpt
          *
          * In case a --dns server has no domains, we fall back to resolving
          * "all domains" with it and install rules excluding the domains
-         * found on the system, so local domain names keep working.
+         * found on the system, so local domain names keep working. The
+         * FuzeVPN build installs no such rule.
          *
          * @param log   where the rules will be logged to
          */
@@ -490,7 +497,11 @@ class Nrpt
                 domains = L".";
                 domains.push_back(L'\0');
                 domains.push_back(L'\0');
+#ifndef FUZEVPN_ENABLE_OPENVPN3_CORE
+                // FuzeVPN: the local network would choose names, even "com",
+                // that go to a resolver of its own.
                 create_exclude_rules(process_id_, search_domains_);
+#endif
             }
             else
             {

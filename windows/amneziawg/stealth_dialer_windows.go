@@ -19,14 +19,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Each helper serves a single attempt. Capture the route before announcing
-// READY, while WireGuard's default routes are still absent. Pin only these
-// TCP sockets to the original interface, without changing system routes.
+// Each helper serves a single attempt. Pin only its TCP sockets to the
+// physical interface, without changing system routes. The interface is chosen
+// for each connection: the tunnel outlives a change of network.
 type stealthDialer struct {
 	remote netip.AddrPort
-	index  uint32
-	luid   winipcfg.LUID
-	slots  chan struct{}
+	// The index of the interface towards the entry, outside the tunnel.
+	route func(netip.Addr) (uint32, error)
+	slots chan struct{}
 }
 
 func newStealthDialer(remote netip.AddrPort, max int) (*stealthDialer, error) {
@@ -34,52 +34,63 @@ func newStealthDialer(remote netip.AddrPort, max int) (*stealthDialer, error) {
 	if !validStealthIP(addr) || remote.Port() == 0 || max < 1 || max > 3 {
 		return nil, errInvalidConfig
 	}
-	var sa windows.Sockaddr
-	var family winipcfg.AddressFamily
-	if addr.Is4() {
-		sa, family = &windows.SockaddrInet4{Addr: addr.As4()}, windows.AF_INET
-	} else {
-		sa, family = &windows.SockaddrInet6{Addr: addr.As16()}, windows.AF_INET6
-	}
-	var index uint32
-	if windows.GetBestInterfaceEx(sa, &index) != nil || index == 0 {
-		return nil, windows.WSAEHOSTUNREACH
-	}
-	luid, err := winipcfg.LUIDFromIndex(index)
-	if err != nil {
+	// No attempt starts without a usable interface.
+	if _, err := stealthRoute(addr); err != nil {
 		return nil, err
 	}
+	return &stealthDialer{remote, stealthRoute, make(chan struct{}, max)}, nil
+}
+
+// FuzeVPN's own adapters are left out of the choice: once the tunnel is up,
+// its default routes would send the entry connection back into it.
+func stealthRoute(remote netip.Addr) (uint32, error) {
+	family := winipcfg.AddressFamily(windows.AF_INET)
+	if remote.Is6() {
+		family = windows.AF_INET6
+	}
+	routes, err := winipcfg.GetIPForwardTable2(family)
+	if err != nil {
+		return 0, err
+	}
+	index, luid := bestRoute(routes, remote.AsSlice(), func(luid winipcfg.LUID) (uint32, bool) {
+		adapter, metric, up := activeInterface(luid, family)
+		return metric, up && adapter.Alias() != "FuzeVPN" && adapter.Alias() != tunnelName
+	})
+	if index == 0 {
+		return 0, windows.WSAEHOSTUNREACH
+	}
 	adapter, err := luid.Interface()
-	if err != nil || adapter.OperStatus != winipcfg.IfOperStatusUp ||
-		adapter.Type == winipcfg.IfTypeSoftwareLoopback || adapter.Type == winipcfg.IfTypeTunnel ||
-		adapter.Alias() == "FuzeVPN" || adapter.Alias() == tunnelName {
-		return nil, windows.WSAEHOSTUNREACH
+	if err != nil || adapter.Type == winipcfg.IfTypeSoftwareLoopback || adapter.Type == winipcfg.IfTypeTunnel {
+		return 0, windows.WSAEHOSTUNREACH
 	}
 	addresses, err := winipcfg.GetUnicastIPAddressTable(family)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	for _, row := range addresses {
 		// In particular, a link-local IPv6 address alone is not enough.
 		if row.InterfaceLUID == luid && !row.SkipAsSource &&
 			row.DadState == winipcfg.DadStatePreferred && row.Address.IP().IsGlobalUnicast() {
-			return &stealthDialer{remote, index, luid, make(chan struct{}, max)}, nil
+			return index, nil
 		}
 	}
-	return nil, windows.WSAEHOSTUNREACH
+	return 0, windows.WSAEHOSTUNREACH
 }
 
 func (d *stealthDialer) bind(_, _ string, socket syscall.RawConn) error {
-	// Windows may reuse interface indices after a network change.
-	luid, err := winipcfg.LUIDFromIndex(d.index)
-	if err != nil || luid != d.luid || d.index == 0 {
-		return windows.WSAEHOSTUNREACH
+	route, err := d.route(d.remote.Addr())
+	if err != nil {
+		return err
 	}
+	return bindToInterface(socket, d.remote.Addr().Is4(), route)
+}
+
+func bindToInterface(socket syscall.RawConn, ipv4 bool, route uint32) error {
 	// Option 31 is IPV6_UNICAST_IF (host order) or IP_UNICAST_IF
 	// (network order). Both supported Windows architectures are little endian.
 	const unicastIf = 31
-	level, index := windows.IPPROTO_IPV6, d.index
-	if d.remote.Addr().Is4() {
+	level, index := windows.IPPROTO_IPV6, route
+	if ipv4 {
 		level, index = windows.IPPROTO_IP, bits.ReverseBytes32(index)
 	}
 	var bindErr error

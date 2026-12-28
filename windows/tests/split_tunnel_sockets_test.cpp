@@ -226,6 +226,51 @@ void ResolverUsesTheHelper(const std::filesystem::path& resolver_path) {
             text.find("EndSplitTunnelClient(client)") != std::string::npos,
         "the resolver ends a client without EndSplitTunnelClient");
 }
+// What keeps a listed name inside the VPN once its tunnel is gone: a held
+// socket has no route but its interface's. Connecting a datagram socket sends
+// nothing. The loopback interface stands for a tunnel without a route.
+void HeldToOneInterface() {
+  constexpr DWORD kLoopback = 1;
+  sockaddr_in outside{};
+  outside.sin_family = AF_INET;
+  outside.sin_port = htons(53);
+  outside.sin_addr.s_addr = htonl(0xC0000201);  // 192.0.2.1, documentation
+  sockaddr_in6 outside6{};
+  outside6.sin6_family = AF_INET6;
+  outside6.sin6_port = htons(53);
+  Require(inet_pton(AF_INET6, "2001:db8::1", &outside6.sin6_addr) == 1, "documentation address");
+  for (const int family : {AF_INET, AF_INET6}) {
+    for (const int type : {SOCK_DGRAM, SOCK_STREAM}) {
+      const SOCKET socket =
+          fuzevpn::OpenSplitTunnelSocket(family, type, type == SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP);
+      if (family == AF_INET6 && socket == INVALID_SOCKET) continue;  // no IPv6 on this machine
+      Require(socket != INVALID_SOCKET, "resolver socket refused");
+      const auto* address = family == AF_INET ? reinterpret_cast<const sockaddr*>(&outside)
+                                              : reinterpret_cast<const sockaddr*>(&outside6);
+      Check(!fuzevpn::HoldSplitTunnelSocket(socket, family, 0), "a missing tunnel holds no socket");
+      const bool held = fuzevpn::HoldSplitTunnelSocket(socket, family, kLoopback);
+      Check(held, "a socket is held to an interface");
+      if (held) {  // nothing leaves this machine if it is not
+        const int error = connect(socket, address, family == AF_INET ? sizeof(outside) : sizeof(outside6)) == 0
+                              ? 0 : WSAGetLastError();
+        // The refusals of a missing route: a connection that took one ends otherwise.
+        Check(error == WSAENETUNREACH || error == WSAEADDRNOTAVAIL,
+              "a held socket never takes another interface's route");
+      }
+      closesocket(socket);
+    }
+  }
+  sockaddr_in address{};
+  const SOCKET server = Bound(SOCK_DGRAM, IPPROTO_UDP, &address);
+  const SOCKET socket = fuzevpn::OpenSplitTunnelSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  char buffer[4]{};
+  Check(fuzevpn::HoldSplitTunnelSocket(socket, AF_INET, kLoopback) &&
+            connect(socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&
+            send(socket, "dns", 3, 0) == 3 && recvfrom(server, buffer, sizeof(buffer), 0, nullptr, nullptr) == 3,
+        "a held socket still uses its own interface");
+  closesocket(socket);
+  closesocket(server);
+}
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -236,6 +281,7 @@ int wmain(int argc, wchar_t** argv) {
   StopWhileListeningUdp();
   StopWhileAccepting();
   StopWhileServingClient();
+  HeldToOneInterface();
   ResolverUsesTheHelper(argv[1]);
   WSACleanup();
   if (failed) return EXIT_FAILURE;

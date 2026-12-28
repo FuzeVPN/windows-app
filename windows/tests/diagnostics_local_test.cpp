@@ -100,6 +100,14 @@ void ParserChecks() {
   const auto& openvpn = std::get<Map>(Events(normal)[3]);
   Check(Text(openvpn, "last_error") == "openvpn_tls_handshake_failed" &&
       Integer(openvpn, "first_failed_code") == 50, "structured engine details retained");
+  const auto driver = SanitizeNativeDiagnosticTail(Line(
+      "area=openvpn event=connection_attempt_snapshot stage=starting failure_before_stop=openvpn_adapter_failed "
+      "success=0 driver_step=package_install first_failed_code=1260"));
+  Check(Events(driver).size() == 1 &&
+      Text(std::get<Map>(Events(driver)[0]), "failure_before_stop") == "openvpn_adapter_failed" &&
+      Integer(std::get<Map>(Events(driver)[0]), "first_failed_code") == 1260 &&
+      !std::get<Map>(Events(driver)[0]).contains(Value("driver_step")),
+      "AUDIT8516-335 a report carries the Windows code of a driver failure; the step stays in the local log");
   // Support reports reject the Dart-only openvpn_client_certificate_rejected;
   // the native writers spell it certificate_invalid, and a raw one is mapped.
   const auto certificate = SanitizeNativeDiagnosticTail(
@@ -224,6 +232,40 @@ void WireGuardSnapshotChecks() {
       Text(std::get<Map>(Events(refusal)[0]), "code") == "tunnel_active" &&
       Text(std::get<Map>(Events(refusal)[1]), "event") == "config_removal_failed",
       "the tunnel_active refusal code and the WireGuard config removal event are kept");
+  // The lines Dispatch writes for broker.releaseRuntime (native_security_test).
+  std::string release;
+  for (const char* fields : {"event=releaseRuntime_started", "event=native_error code=tunnel_failure",
+                             "event=releaseRuntime_failed", "event=releaseRuntime_succeeded"})
+    release += Line(std::string("area=broker ") + fields);
+  const auto released = SanitizeNativeDiagnosticTail(release +
+      Line("area=broker event=releaseRuntime_other") + Line("area=runtime event=native_error"));
+  Check(Events(released).size() == 4 && Integer(released, "discarded_lines") == 2 &&
+      Text(std::get<Map>(Events(released)[0]), "event") == "releaseRuntime_started" &&
+      Text(std::get<Map>(Events(released)[1]), "code") == "tunnel_failure",
+      "AUDIT8516-193 an administrator release and its failure are read back");
+  // The other engines of the WireGuard channel, and the reconnect of both.
+  for (const char* operation : {"connectAmneziaWg", "prepareAmneziaWgConnection", "getOrCreateAmneziaWgPublicKey",
+                                "resetAmneziaWgIdentity", "connectStealth", "reconnect"}) {
+    const std::string event = std::string("event=") + operation;
+    const auto read = SanitizeNativeDiagnosticTail(Line("area=wireguard " + event + "_started") +
+        Line("area=wireguard " + event + "_succeeded") + Line("area=wireguard " + event + "_failed") +
+        Line("area=wireguard " + event));
+    Check(Events(read).size() == 3 && Integer(read, "discarded_lines") == 1,
+        "AUDIT151-4 AUDIT151-23 the outcome of every engine operation is read back");
+  }
+  Check(Events(SanitizeNativeDiagnosticTail(Line("area=openvpn event=reconnect_failed"))).size() == 1,
+      "AUDIT151-23 the outcome of an OpenVPN reconnect is read back");
+  // Causes the engines return beyond OpenVPN Core's own failures.
+  for (const char* code : {"openvpn_connection_timeout", "openvpn_core_stalled",
+       "openvpn_dco_peer_failed", "openvpn_driver_restart_required", "openvpn_no_server_response",
+       "openvpn_profile_rejected", "split_tunnel_domains_failed", "split_tunnel_dns_port_in_use",
+       "split_tunnel_dns_client_stopped", "stealth_transport_failed",
+       "wireguard_ipv4_unavailable"}) {
+    const auto failure = SanitizeNativeDiagnosticTail(
+        Line(std::string("area=wireguard event=native_error code=") + code));
+    Check(Events(failure).size() == 1 && Text(std::get<Map>(Events(failure)[0]), "code") == code,
+        "AUDIT8516-194 every cause of a failed connection is read back");
+  }
 }
 void ServiceChecks() {
   scenario = Scenario::manager_denied;
@@ -302,6 +344,49 @@ void FileChecks(const std::filesystem::path& directory) {
   const auto read = ReadNativeLog(path);
   Check(Text(read, "status") == "ok" && Flag(read, "truncated") && Events(read).size() == 1,
       "on-disk collector reads bounded file tail");
+  // The writer renames a full log (WriteUserDiagnostic): a failure can then be
+  // in the previous file only, while the new one holds a few lines.
+  const auto write = [](const std::filesystem::path& target, const std::string& text) {
+    std::ofstream(target, std::ios::binary | std::ios::trunc) << text;
+  };
+  const auto event = [](unsigned code) {
+    return Line("area=broker event=connection_failed code=" + std::to_string(code));
+  };
+  const auto rotated = directory / L"rotated.log", previous = directory / L"rotated.log.previous";
+  std::filesystem::remove(previous);  // Left by an interrupted run.
+  write(previous, event(1) + event(2));
+  write(rotated, event(3));
+  const auto joined = ReadNativeLog(rotated);
+  Check(Text(joined, "status") == "ok" && Events(joined).size() == 3 && !Flag(joined, "truncated") &&
+      Integer(joined, "discarded_lines") == 0 &&
+      Integer(std::get<Map>(Events(joined)[0]), "code") == 1 &&
+      Integer(std::get<Map>(Events(joined)[2]), "code") == 3,
+      "AUDIT151-59 a rotated log keeps the chronology of the previous file");
+  // The writer stopped between the rename and the first line, or in a line.
+  std::filesystem::remove(rotated);
+  write(previous, event(1) + event(2).substr(0, 40));
+  const auto renamed = ReadNativeLog(rotated);
+  Check(Text(renamed, "status") == "ok" && Events(renamed).size() == 1 && Flag(renamed, "truncated"),
+      "AUDIT151-59 a log just renamed is read, without its unfinished line");
+  write(rotated, event(3));
+  Check(Events(ReadNativeLog(rotated)).size() == 2,
+      "AUDIT151-59 an unfinished previous line does not damage the next one");
+  // Both files together stay within the bounds of one.
+  write(previous, std::string(70000, 'x') + "\n" + event(2));
+  const auto bounded = ReadNativeLog(rotated);
+  Check(Events(bounded).size() == 2 && Flag(bounded, "truncated"),
+      "AUDIT151-59 the previous file only completes the bounded tail");
+  write(rotated, std::string(70000, 'x') + "\n" + event(3));
+  Check(Events(ReadNativeLog(rotated)).size() == 1,
+      "AUDIT151-59 a long current file needs nothing older");
+  std::filesystem::remove(previous);
+  std::filesystem::create_directory(previous);
+  write(rotated, event(3));
+  const auto unreadable = ReadNativeLog(rotated);
+  Check(Text(unreadable, "status") == "ok" && Events(unreadable).size() == 1 &&
+      Flag(unreadable, "truncated"),
+      "AUDIT151-59 an unreadable previous file is reported as missing lines");
+  std::filesystem::remove(previous);
   const auto folder = ReadNativeLog(directory);
   Check(Text(folder, "status") == "rejected" || Text(folder, "status") == "read_failed",
       "directory cannot become log input");

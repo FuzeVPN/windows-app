@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Production WFP construction, intercepted entirely in memory. No engine,
-// filter, interface or network connection is created on the test machine.
+// filter or interface is created on the test machine. Only the domain resolver
+// scenarios open sockets, on 127.0.0.1.
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -8,6 +9,7 @@
 #include <fwpmu.h>
 #include <iphlpapi.h>
 #include <rpc.h>
+#include <sddl.h>
 #include <softpub.h>
 #include <wintrust.h>
 #include <algorithm>
@@ -26,6 +28,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "maintenance_network_policy.h"
 #include "privileged_runtime.h"
 
 namespace capture {
@@ -37,6 +40,7 @@ struct Condition {
   std::wstring app;
   std::array<UINT8, 16> address{};
   UINT8 prefix = 128;
+  std::vector<std::string> accounts;  // SIDs the condition lets match
 };
 struct Filter {
   GUID layer;
@@ -74,7 +78,9 @@ std::map<HANDLE, std::pair<std::vector<UINT64>, size_t>> enumerations;
 std::vector<std::string> events;
 ULONG_PTR next_handle = 0;
 bool fail_commit = false;
+bool refuse_filter_delete = false;
 int fail_commit_after = -1;
+std::function<void()> after_commit;  // what is in force after each step of a change
 bool missing_filter = false;
 bool disabled_filter = false;
 bool service_runtime = false;
@@ -103,6 +109,17 @@ std::map<UINT64, Link> links;
 PTP_TIMER_CALLBACK timer_callback = nullptr;
 bool timer_armed = false;
 unsigned char timer_object = 0;
+// The split tunnel driver's address watch (a one-shot timer of its own).
+PTP_TIMER_CALLBACK split_timer_callback = nullptr;
+bool split_timer_armed = false;
+int split_timer_failures = 0;
+unsigned char split_timer_object = 0;
+// A split tunnel driver that could not be reset keeps filters of its own in
+// FuzeVPN's sublayer until Windows restarts: the sublayer and its provider
+// are then in use.
+bool split_sublayer_in_use = false;
+// Sublayer deletions attempted: none while the driver's filters are visible.
+unsigned sublayer_delete_calls = 0;
 // The host's interfaces as IP Helper enumerates them (M1 host services).
 struct HostInterface {
   UINT64 luid;
@@ -118,6 +135,8 @@ bool refuse_boot_forwarding = false;
 DWORD host_enumeration_status = NO_ERROR;
 const wchar_t* ics_scope = nullptr;  // registry ScopeAddress, absent when null
 std::set<void*> mib_tables;
+// Installed images missing from the FuzeVPN folder.
+std::set<std::wstring> absent_executables;
 void Check(bool condition, const char* message) {
   if (!condition) { std::cerr << message << '\n'; std::exit(EXIT_FAILURE); }
 }
@@ -155,6 +174,37 @@ bool GrantsEveryoneRead(PSECURITY_DESCRIPTOR descriptor) {
   }
   return false;
 }
+// The SIDs a user condition grants FWP_ACTRL_MATCH_FILTER, as BFE reads them:
+// a self-relative descriptor with an owner, a group and a DACL.
+std::vector<std::string> MatchedAccounts(const FWP_BYTE_BLOB* blob) {
+  auto* descriptor = static_cast<PSECURITY_DESCRIPTOR>(blob->data);
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  PSID owner = nullptr, group = nullptr;
+  PACL acl = nullptr; BOOL present = FALSE, defaulted = FALSE;
+  Check(IsValidSecurityDescriptor(descriptor) && GetSecurityDescriptorLength(descriptor) == blob->size &&
+        GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_SELF_RELATIVE) &&
+        GetSecurityDescriptorOwner(descriptor, &owner, &defaulted) && owner &&
+        GetSecurityDescriptorGroup(descriptor, &group, &defaulted) && group &&
+        GetSecurityDescriptorDacl(descriptor, &present, &acl, &defaulted) && present && acl,
+        "a user condition carries a complete self-relative descriptor");
+  std::vector<std::string> accounts;
+  for (DWORD index = 0; index < acl->AceCount; ++index) {
+    void* raw = nullptr;
+    Check(GetAce(acl, index, &raw) != FALSE, "inspect every entry of a user condition");
+    const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(raw);
+    Check(ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && (ace->Mask & FWP_ACTRL_MATCH_FILTER),
+          "a user condition only grants the right to match");
+    LPSTR text = nullptr;
+    Check(ConvertSidToStringSidA(const_cast<DWORD*>(&ace->SidStart), &text) != FALSE, "readable account");
+    accounts.emplace_back(text);
+    LocalFree(text);
+  }
+  return accounts;
+}
+// Sessions the filtering engine forgot when it restarted.
+std::set<HANDLE> lost_sessions;
+bool Lost(HANDLE engine) { return lost_sessions.count(engine) != 0; }
 }
 
 bool CanManageNetworkProtection() { return capture::can_manage; }
@@ -254,17 +304,10 @@ LSTATUS WINAPI FakeRegGetValueW(HKEY root, LPCWSTR key, LPCWSTR value, DWORD fla
   *size = static_cast<DWORD>(bytes);
   return ERROR_SUCCESS;
 }
-PTP_TIMER WINAPI FakeCreateThreadpoolTimer(PTP_TIMER_CALLBACK callback, PVOID, PTP_CALLBACK_ENVIRON) {
-  capture::Check(capture::timer_callback == nullptr, "the tunnel watch timer is created once");
-  capture::timer_callback = callback;
-  return reinterpret_cast<PTP_TIMER>(&capture::timer_object);
-}
-VOID WINAPI FakeSetThreadpoolTimer(PTP_TIMER timer, PFILETIME due, DWORD period, DWORD) {
-  capture::Check(timer == reinterpret_cast<PTP_TIMER>(&capture::timer_object), "known timer armed");
-  capture::Check(due == nullptr || (period > 0 && period <= 5000 &&
-                 static_cast<LONG>(due->dwHighDateTime) < 0), "relative, periodic and frequent tunnel checks");
-  capture::timer_armed = due != nullptr;
-}
+// Defined after network_protection.cpp, whose split address watch callback
+// they tell apart from the tunnel watch.
+PTP_TIMER WINAPI FakeCreateThreadpoolTimer(PTP_TIMER_CALLBACK callback, PVOID, PTP_CALLBACK_ENVIRON);
+VOID WINAPI FakeSetThreadpoolTimer(PTP_TIMER timer, PFILETIME due, DWORD period, DWORD);
 VOID WINAPI FakeWaitForThreadpoolTimerCallbacks(PTP_TIMER, BOOL) {}
 VOID WINAPI FakeCloseThreadpoolTimer(PTP_TIMER) {}
 DWORD WINAPI FakeFwpmSecurityInfoByKey0(HANDLE engine, bool present, bool* world_readable,
@@ -316,10 +359,12 @@ DWORD WINAPI FakeFwpmEngineClose0(HANDLE engine) {
     else ++it;
   }
   capture::Check(capture::sessions.erase(engine) == 1, "known WFP session closed once");
+  capture::lost_sessions.erase(engine);
   capture::events.emplace_back("close");
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmTransactionBegin0(HANDLE engine, UINT32) {
+  if (capture::Lost(engine)) return RPC_X_SS_CONTEXT_MISMATCH;
   ++capture::transactions;
   auto& session = capture::sessions.at(engine);
   session.filters.clear(); session.deleted.clear();
@@ -333,12 +378,14 @@ DWORD WINAPI FakeFwpmTransactionCommit0(HANDLE engine) {
   if (capture::fail_commit || capture::fail_commit_after == 0) return ERROR_ACCESS_DENIED;
   if (capture::fail_commit_after > 0) --capture::fail_commit_after;
   auto& session = capture::sessions.at(engine);
-  for (const auto id : session.deleted) capture::active_filters.erase(id);
+  // A dynamic session may delete filters of its own earlier transactions.
   for (const auto& filter : session.filters) capture::active_filters[filter.id] = filter;
+  for (const auto id : session.deleted) capture::active_filters.erase(id);
   if (session.remove_provider) capture::provider_present = capture::layer_present = false;
   if (session.add_provider) { capture::provider_present = true; capture::disabled_provider = false; }
   if (session.add_layer) capture::layer_present = true;
   session.committed = true;
+  if (capture::after_commit) capture::after_commit();
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmTransactionAbort0(HANDLE engine) {
@@ -353,6 +400,8 @@ DWORD WINAPI FakeFwpmSubLayerAdd0(HANDLE engine, const FWPM_SUBLAYER0* layer, PS
   capture::Check(security && (layer->flags & FWPM_SUBLAYER_FLAG_PERSISTENT), "persistent sublayer ACL supplied");
   capture::CheckManagementAcl(security);
   capture::Check(!capture::GrantsEveryoneRead(security), "the sublayer is not readable by every account");
+  capture::Check(std::wstring(layer->displayData.description) == L"Network leak protection",
+                 "AUDIT8516-386 Windows shows the description of the sublayer as it is written");
   if (capture::layer_present && !capture::sessions.at(engine).remove_provider) return static_cast<DWORD>(FWP_E_ALREADY_EXISTS);
   capture::sessions.at(engine).add_layer = true;
   return ERROR_SUCCESS;
@@ -361,15 +410,19 @@ DWORD WINAPI FakeFwpmProviderAdd0(HANDLE engine, const FWPM_PROVIDER0* provider,
   capture::Check(security && (provider->flags & FWPM_PROVIDER_FLAG_PERSISTENT), "persistent provider ACL supplied");
   capture::CheckManagementAcl(security);
   capture::Check(!capture::GrantsEveryoneRead(security), "the provider is not readable by every account");
+  capture::Check(std::wstring(provider->displayData.name) == L"FuzeVPN - persistent protection",
+                 "AUDIT8516-386 Windows shows the name of the provider as it is written");
   if (capture::provider_present && !capture::sessions.at(engine).remove_provider) return static_cast<DWORD>(FWP_E_ALREADY_EXISTS);
   capture::sessions.at(engine).add_provider = true;
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmProviderDeleteByKey0(HANDLE engine, const GUID*) {
+  if (capture::split_sublayer_in_use && capture::provider_present) return static_cast<DWORD>(FWP_E_IN_USE);
   capture::sessions.at(engine).remove_provider = true;
   return capture::provider_present ? ERROR_SUCCESS : static_cast<DWORD>(FWP_E_PROVIDER_NOT_FOUND);
 }
-DWORD WINAPI FakeFwpmProviderGetByKey0(HANDLE, const GUID*, FWPM_PROVIDER0** result) {
+DWORD WINAPI FakeFwpmProviderGetByKey0(HANDLE engine, const GUID*, FWPM_PROVIDER0** result) {
+  if (capture::Lost(engine)) return RPC_X_SS_CONTEXT_MISMATCH;
   if (!capture::provider_present) return static_cast<DWORD>(FWP_E_PROVIDER_NOT_FOUND);
   *result = new FWPM_PROVIDER0{};
   (*result)->flags = FWPM_PROVIDER_FLAG_PERSISTENT | (capture::disabled_provider ? FWPM_PROVIDER_FLAG_DISABLED : 0);
@@ -377,15 +430,20 @@ DWORD WINAPI FakeFwpmProviderGetByKey0(HANDLE, const GUID*, FWPM_PROVIDER0** res
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmSubLayerDeleteByKey0(HANDLE, const GUID*) {
+  ++capture::sublayer_delete_calls;
+  if (capture::split_sublayer_in_use && capture::layer_present) return static_cast<DWORD>(FWP_E_IN_USE);
   return capture::layer_present ? ERROR_SUCCESS : static_cast<DWORD>(FWP_E_SUBLAYER_NOT_FOUND);
 }
 DWORD WINAPI FakeFwpmFilterDeleteById0(HANDLE engine, UINT64 id) {
-  capture::Check(capture::active_filters.at(id).dynamic_owner == nullptr,
-                 "another session cannot delete a dynamic exception");
+  const auto owner = capture::active_filters.at(id).dynamic_owner;
+  capture::Check(owner == nullptr || owner == engine, "another session cannot delete a dynamic exception");
+  if (capture::refuse_filter_delete) return ERROR_ACCESS_DENIED;
   capture::sessions.at(engine).deleted.push_back(id);
   return ERROR_SUCCESS;
 }
 DWORD WINAPI FakeFwpmGetAppIdFromFileName0(PCWSTR path, FWP_BYTE_BLOB** out) {
+  if (capture::absent_executables.count(std::filesystem::path(path).filename().wstring()))
+    return ERROR_FILE_NOT_FOUND;  // as Windows for a missing file
   const auto bytes = (wcslen(path) + 1) * sizeof(wchar_t);
   auto* blob = new FWP_BYTE_BLOB{};
   blob->size = static_cast<UINT32>(bytes);
@@ -409,10 +467,20 @@ void WINAPI FakeFwpmFreeMemory0(void** memory) {
   auto* blob = static_cast<FWP_BYTE_BLOB*>(*memory);
   delete[] blob->data; delete blob; *memory = nullptr;
 }
+constexpr std::wstring_view kPrintableAscii =
+    L" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`"
+    L"abcdefghijklmnopqrstuvwxyz{|}~";
 DWORD WINAPI FakeFwpmFilterAdd0(HANDLE engine, const FWPM_FILTER0* filter,
                                PSECURITY_DESCRIPTOR security, UINT64* id) {
   capture::Check(security != nullptr, "each filter has an explicit management ACL");
   capture::CheckManagementAcl(security);
+  capture::Check(filter->displayData.name != nullptr &&
+                     fuzevpn_maintenance_policy::FuzeName(filter->displayData.name),
+                 "a repair recognizes each filter by the start of its name");
+  capture::Check(filter->displayData.name != nullptr &&
+                     std::wstring_view(filter->displayData.name)
+                             .find_first_not_of(kPrintableAscii) == std::wstring_view::npos,
+                 "AUDIT8516-386 Windows tools can show the name of each filter");
   if (capture::fail_filter_after == 0) return ERROR_ACCESS_DENIED;
   if (capture::fail_filter_after > 0) --capture::fail_filter_after;
   if (capture::refuse_boot_forwarding && (filter->flags & FWPM_FILTER_FLAG_BOOTTIME) &&
@@ -465,6 +533,8 @@ DWORD WINAPI FakeFwpmFilterAdd0(HANDLE engine, const FWPM_FILTER0* filter,
       capture::Check(mask == (bits ? ~UINT32(0) << (32 - bits) : 0u) && (address & ~mask) == 0,
                      "IPv4 address conditions use a contiguous mask and a canonical network");
       condition.prefix = bits;
+    } else if (value.type == FWP_SECURITY_DESCRIPTOR_TYPE) {
+      condition.accounts = capture::MatchedAccounts(value.sd);
     } else capture::Check(false, "unhandled condition type in test");
     copy.conditions.push_back(condition);
   }
@@ -495,6 +565,7 @@ DWORD WINAPI FakeFwpmFilterGetById0(HANDLE engine, UINT64 id, FWPM_FILTER0** fil
     return static_cast<DWORD>(FWP_E_FILTER_NOT_FOUND);
   const auto found = capture::sessions.find(engine);
   if (found == capture::sessions.end()) return ERROR_INVALID_HANDLE;
+  if (capture::Lost(engine)) return RPC_X_SS_CONTEXT_MISMATCH;
   const auto active = capture::active_filters.find(id);
   if (active == capture::active_filters.end()) return static_cast<DWORD>(FWP_E_FILTER_NOT_FOUND);
   auto allocation = CopyQuery(active->second);
@@ -579,10 +650,201 @@ DWORD WINAPI FakeFwpmFilterEnum0(HANDLE, HANDLE enumeration, UINT32 requested, F
 #define WinVerifyTrust FakeWinVerifyTrust
 #include "../runner/network_protection.cpp"
 
+PTP_TIMER WINAPI FakeCreateThreadpoolTimer(PTP_TIMER_CALLBACK callback, PVOID, PTP_CALLBACK_ENVIRON) {
+  if (callback == SplitAddressTick) {
+    if (capture::split_timer_failures > 0) {
+      --capture::split_timer_failures;
+      return nullptr;
+    }
+    capture::Check(capture::split_timer_callback == nullptr, "the split address watch timer is created once");
+    capture::split_timer_callback = callback;
+    return reinterpret_cast<PTP_TIMER>(&capture::split_timer_object);
+  }
+  capture::Check(capture::timer_callback == nullptr, "the tunnel watch timer is created once");
+  capture::timer_callback = callback;
+  return reinterpret_cast<PTP_TIMER>(&capture::timer_object);
+}
+VOID WINAPI FakeSetThreadpoolTimer(PTP_TIMER timer, PFILETIME due, DWORD period, DWORD) {
+  if (timer == reinterpret_cast<PTP_TIMER>(&capture::split_timer_object)) {
+    capture::Check(due == nullptr || (period == 0 && static_cast<LONG>(due->dwHighDateTime) < 0),
+                   "the split address watch settles with a relative one-shot delay");
+    capture::split_timer_armed = due != nullptr;
+    return;
+  }
+  capture::Check(timer == reinterpret_cast<PTP_TIMER>(&capture::timer_object), "known timer armed");
+  capture::Check(due == nullptr || (period > 0 && period <= 5000 &&
+                 static_cast<LONG>(due->dwHighDateTime) < 0), "relative, periodic and frequent tunnel checks");
+  capture::timer_armed = due != nullptr;
+}
+
 namespace capture {
+// The split tunnel driver, faked at its Windows boundary: the production
+// controller (split_tunnel_driver.h) runs, and every driver call lands in
+// `events` beside the WFP session calls.
+struct SplitDriverFake {
+  bool loaded = false;
+  bool open = false;
+  bool fail_reset = false;
+  fuzevpn::split_tunnel_driver::State state = fuzevpn::split_tunnel_driver::State::none;
+  GUID sublayer{};
+  std::size_t configured = 0;
+  fuzevpn::split_tunnel_driver::IpAddresses registered{};
+  std::array<std::uint8_t, 4> internet_ipv4{192, 168, 1, 20};
+  std::uint64_t tunnel_luid = 0;
+  std::function<void()> changed;
+  unsigned restart_marks = 0;
+  // The filter a driver that could not be reset leaves in the sublayer.
+  UINT64 held_filter = 0;
+};
+SplitDriverFake split_driver;
+
+class FakeSplitTunnelDriverIo final : public fuzevpn::SplitTunnelDriverIo {
+ public:
+  bool Load(std::string*) override {
+    split_driver.loaded = true;
+    if (split_driver.state == fuzevpn::split_tunnel_driver::State::none)
+      split_driver.state = fuzevpn::split_tunnel_driver::State::started;
+    events.emplace_back("split_load");
+    return true;
+  }
+  bool Unload() override {
+    Check(split_driver.state == fuzevpn::split_tunnel_driver::State::started && !split_driver.open,
+          "the split tunnel driver is only unloaded once reset and closed");
+    split_driver.loaded = false;
+    split_driver.state = fuzevpn::split_tunnel_driver::State::none;
+    events.emplace_back("split_unload");
+    return true;
+  }
+  bool Open(std::string*) override {
+    Check(split_driver.loaded && !split_driver.open, "the device opens once loaded");
+    split_driver.open = true;
+    return true;
+  }
+  void Close() override { split_driver.open = false; }
+  bool Control(DWORD code, const void* input, DWORD input_size, void* output, DWORD output_size) override {
+    namespace driver = fuzevpn::split_tunnel_driver;
+    Check(split_driver.open, "driver requests go through the open device");
+    switch (code) {
+      case driver::kGetState:
+        Check(output && output_size == sizeof(std::uint64_t), "state read into a 64-bit value");
+        *static_cast<std::uint64_t*>(output) = static_cast<std::uint64_t>(split_driver.state);
+        return true;
+      case driver::kInitialize: {
+        Check(input_size == sizeof(driver::SublayerGuids), "initialization names the sublayers");
+        const auto* guids = static_cast<const driver::SublayerGuids*>(input);
+        Check(IsEqualGUID(guids->baseline, guids->dns), "one sublayer for baseline and DNS filters");
+        split_driver.sublayer = guids->baseline;
+        split_driver.state = driver::State::initialized;
+        events.emplace_back("split_initialize");
+        return true;
+      }
+      case driver::kRegisterProcesses:
+        Check(split_driver.state == driver::State::initialized, "processes registered once initialized");
+        split_driver.state = driver::State::ready;
+        return true;
+      case driver::kSetConfiguration: {
+        Check(input_size > sizeof(driver::ListHeader), "a configuration is never empty");
+        split_driver.configured = static_cast<std::size_t>(static_cast<const driver::ListHeader*>(input)->num_entries);
+        events.emplace_back("split_configure");
+        return true;
+      }
+      case driver::kClearConfiguration:
+        split_driver.configured = 0;
+        if (split_driver.state == driver::State::engaged) split_driver.state = driver::State::ready;
+        events.emplace_back("split_clear");
+        return true;
+      case driver::kRegisterIpAddresses:
+        Check(input_size == sizeof(driver::IpAddresses), "addresses use the driver layout");
+        std::memcpy(&split_driver.registered, input, sizeof(driver::IpAddresses));
+        split_driver.state = driver::TunnelActive(split_driver.registered) && split_driver.configured
+            ? driver::State::engaged : driver::State::ready;
+        events.emplace_back("split_addresses");
+        return true;
+      case driver::kReset:
+        events.emplace_back("split_reset");
+        if (split_driver.fail_reset) {
+          split_driver.state = driver::State::zombie;
+          split_sublayer_in_use = true;
+          // Under the driver's own provider, on no layer the flows model.
+          Filter held{};
+          held.id = ++next_filter_id;
+          held.weight = -2;
+          held.provider.Data1 = 0x5eed0001;
+          held.sublayer = split_driver.sublayer;
+          active_filters[held.id] = held;
+          split_driver.held_filter = held.id;
+          return false;
+        }
+        split_driver.state = driver::State::started;
+        split_driver.configured = 0;
+        split_driver.registered = {};
+        return true;
+      default:
+        Check(false, "unexpected split tunnel driver request");
+        return false;
+    }
+  }
+  bool Processes(std::vector<fuzevpn::split_tunnel_driver::ProcessRecord>* processes) override {
+    processes->push_back({4, 0, 1, L"\\Device\\HarddiskVolume3\\Windows\\System32\\ntoskrnl.exe"});
+    return true;
+  }
+  bool TunnelAddresses(std::uint64_t luid, fuzevpn::split_tunnel_driver::IpAddresses* addresses) override {
+    split_driver.tunnel_luid = luid;
+    addresses->tunnel_ipv4 = {10, 64, 0, 2};
+    addresses->tunnel_ipv6 = {0xfd, 0x7d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2};
+    return true;
+  }
+  bool InternetAddresses(std::uint64_t, fuzevpn::split_tunnel_driver::IpAddresses* addresses) override {
+    addresses->internet_ipv4 = split_driver.internet_ipv4;
+    addresses->internet_ipv6 = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x20};
+    return true;
+  }
+  bool Watch(std::function<void()> changed) override {
+    split_driver.changed = std::move(changed);
+    return true;
+  }
+  Orphan UnloadOrphan() override { return Orphan::none; }
+  void MarkRestartRequired() override { ++split_driver.restart_marks; }
+};
+}  // namespace capture
+
+fuzevpn::SplitTunnelDriver& fuzevpn::SplitTunnelDriverForNetworkProtection() {
+  static auto* driver = [] {
+    auto* created = new SplitTunnelDriver(std::make_unique<capture::FakeSplitTunnelDriverIo>());
+    created->SetSublayer(fuzevpn_network_persistence::kSublayer);
+    return created;
+  }();
+  return *driver;
+}
+
+namespace capture {
+const std::vector<std::string> kUserAccount{"S-1-5-21-123-456-789-1001", "S-1-5-32-545"};
+const std::vector<std::string> kSystemAccount{"S-1-5-18", "S-1-5-32-544"};
+
+// The fixed SID Windows gives to a service's name (NT SERVICE\<name>).
+std::string ServiceSid(const wchar_t* name) {
+  struct NativeString { USHORT length, maximum; const wchar_t* text; };
+  using Create = LONG(NTAPI*)(NativeString*, PSID, PULONG);
+  const auto create = reinterpret_cast<Create>(
+      GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlCreateServiceSid"));
+  const auto bytes = static_cast<USHORT>(wcslen(name) * sizeof(wchar_t));
+  NativeString native{bytes, bytes, name};
+  BYTE sid[SECURITY_MAX_SID_SIZE]{};
+  ULONG size = sizeof(sid);
+  LPSTR text = nullptr;
+  Check(create && create(&native, sid, &size) >= 0 && ConvertSidToStringSidA(sid, &text),
+        "Windows derives the service SID");
+  std::string result(text);
+  LocalFree(text);
+  return result;
+}
+// The accounts of a service hosted by svchost.exe under LocalService.
+std::vector<std::string> ServiceAccount(const wchar_t* name) { return {"S-1-5-19", ServiceSid(name)}; }
+
 struct Flow {
   GUID layer = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
   std::wstring app = L"ordinary-app.exe";
+  std::vector<std::string> accounts = kUserAccount;
   UINT64 luid = 11;
   UINT64 protocol = IPPROTO_UDP;
   UINT64 local_port = 12345;
@@ -622,6 +884,11 @@ bool Permitted(const Flow& flow) {
         for (const auto& c : filter.conditions) {
           bool matches = true;
           if (c.field == FWPM_CONDITION_ALE_APP_ID) matches &= c.app == flow.app;
+          else if (c.field == FWPM_CONDITION_ALE_USER_ID)
+            matches &= c.match == FWP_MATCH_EQUAL &&
+                std::any_of(flow.accounts.begin(), flow.accounts.end(), [&](const std::string& account) {
+                  return std::find(c.accounts.begin(), c.accounts.end(), account) != c.accounts.end();
+                });
           else if (c.field == FWPM_CONDITION_IP_LOCAL_INTERFACE) matches &= c.integer == flow.luid;
           else if (c.field == FWPM_CONDITION_IP_PROTOCOL) matches &= c.integer == flow.protocol;
           else if (c.field == FWPM_CONDITION_IP_REMOTE_PORT) matches &= c.integer == flow.remote_port;
@@ -670,6 +937,7 @@ void ControlTrafficAndDns() {
       }
     }
   }
+  flow.accounts = ServiceAccount(L"Dhcp");
   flow.layer = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
   flow.protocol = IPPROTO_UDP; flow.local_port = 68; flow.remote_port = 67;
   Check(Permitted(flow), "system DHCPv4 client permitted");
@@ -814,6 +1082,7 @@ void SplitTunnelPolicies() {
   wchar_t system_directory[MAX_PATH]{};
   GetSystemDirectoryW(system_directory, MAX_PATH);
   dhcp.app = std::wstring(system_directory) + L"\\svchost.exe";
+  dhcp.accounts = ServiceAccount(L"Dhcp");
   dhcp.local_port = 68;
   Check(Permitted(dhcp), "DHCP broadcast outranks the local network block");
   Check(DisableNetworkProtection(owner) && sessions.empty(), "selective fixture removed");
@@ -844,6 +1113,156 @@ void SplitTunnelPolicies() {
   self.loopback = true;
   Check(Permitted(self), "the machine's own included address stays reachable over loopback");
   Check(DisableNetworkProtection(owner) && sessions.empty(), "unprotected fixture removed");
+}
+
+// Excluded applications (split_tunnel_driver.h). The driver engages once
+// FuzeVPN's sublayer holds the policy, follows the tunnel and the physical
+// network, and is reset before FuzeVPN removes the sublayer. A driver that
+// cannot be reset keeps the sublayer in use until Windows restarts: the
+// removal of FuzeVPN's own filters then still succeeds.
+NetworkProtectionOptions AppOptions(bool kill_switch) {
+  NetworkProtectionOptions options{kill_switch, true, true};
+  Check(fuzevpn::DecodeSplitTunnelPolicy("exclude", {}, {}, false, {L"C:\\Games\\game.exe"}, &options.split) &&
+        options.split.active(), "excluded application fixture is valid");
+  options.split.app_devices = {L"\\Device\\HarddiskVolume3\\Games\\game.exe"};
+  return options;
+}
+
+std::size_t EventIndex(const std::string& name) {
+  return static_cast<std::size_t>(std::find(events.begin(), events.end(), name) - events.begin());
+}
+
+void SplitTunnelApps() {
+  namespace driver = fuzevpn::split_tunnel_driver;
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "application fixture owner");
+  const auto guarded = AppOptions(true);
+  using Apps = fuzevpn::SplitAppsState;
+  split_timer_failures = 3;
+  Check(PrepareNetworkProtection(owner, guarded) && !split_driver.loaded &&
+        GetSplitTunnelAppsState() == Apps::unavailable && split_timer_failures == 1,
+        "failure to create the timer is reported after one retry");
+
+  events.clear();
+  Check(PrepareNetworkProtection(owner, guarded), "prepare with an excluded application");
+  Check(split_driver.state == driver::State::engaged && split_driver.configured == 1 &&
+        IsEqualGUID(split_driver.sublayer, fuzevpn_network_persistence::kSublayer),
+        "a kill-switch preparation engages the driver in FuzeVPN's sublayer");
+  Check(split_driver.registered.tunnel_ipv4 == driver::kPreparedTunnelIpv4 &&
+        split_driver.registered.internet_ipv4 == split_driver.internet_ipv4,
+        "a stand-in tunnel address engages the driver before the tunnel exists");
+  Check(EventIndex("commit") < EventIndex("split_load"),
+        "the driver engages only once FuzeVPN's policy is committed");
+  Check(GetSplitTunnelAppsState() == Apps::applied, "the exclusion is applied");
+  {
+    // A listed application that could not be resolved stays in the tunnel,
+    // and the reply says so, while the others are excluded.
+    auto partial = guarded;
+    partial.split.apps_incomplete = true;
+    Check(PrepareNetworkProtection(owner, partial) && GetSplitTunnelAppsState() == Apps::partial &&
+          split_driver.state == driver::State::engaged,
+          "an unresolved application is reported while the others stay excluded");
+    Check(PrepareNetworkProtection(owner, guarded) && GetSplitTunnelAppsState() == Apps::applied,
+          "the next attempt starts without the notice");
+  }
+  Check(!Permitted(To("198.51.100.1", 443)), "FuzeVPN's own block is unchanged for other applications");
+
+  events.clear();
+  Check(PromoteNetworkProtection(owner, 42, guarded), "promote with an excluded application");
+  Check(split_driver.tunnel_luid == 42 && split_driver.registered.tunnel_ipv4 == std::array<std::uint8_t, 4>{10, 64, 0, 2} &&
+        split_driver.registered.tunnel_ipv6[0] == 0xfd,
+        "the driver follows the tunnel's addresses");
+  Check(EventIndex("split_load") == events.size() && EventIndex("split_configure") == events.size() &&
+        EventIndex("split_addresses") < events.size(),
+        "the held driver is neither reloaded nor reconfigured, only given the tunnel");
+
+  Check(static_cast<bool>(split_driver.changed), "the driver watches the physical network");
+  split_driver.internet_ipv4 = {192, 168, 50, 7};
+  split_driver.changed();
+  Check(split_timer_armed && split_timer_callback != nullptr, "an address change arms a settle delay");
+  split_timer_callback(nullptr, nullptr, reinterpret_cast<PTP_TIMER>(&split_timer_object));
+  Check(split_driver.registered.internet_ipv4 == split_driver.internet_ipv4 &&
+        split_driver.state == driver::State::engaged,
+        "the new physical address is registered");
+
+  events.clear();
+  Check(DisableNetworkProtection(owner) && sessions.empty() && !layer_present && !provider_present,
+        "application fixture removed");
+  Check(!split_driver.loaded && !split_driver.open && !split_driver.changed,
+        "the driver is reset, closed and unloaded, and no longer watches the network");
+  Check(EventIndex("split_reset") < EventIndex("commit") && EventIndex("split_unload") < EventIndex("commit"),
+        "the driver leaves FuzeVPN's sublayer before FuzeVPN removes it");
+
+  // Without the kill switch the excluded application has nothing to bypass
+  // until the tunnel exists.
+  const auto selective = AppOptions(false);
+  Check(PrepareNetworkProtection(owner, selective) && !split_driver.loaded,
+        "nothing is loaded for a connection prepared without the kill switch");
+  Check(PromoteNetworkProtection(owner, 42, selective) && split_driver.state == driver::State::engaged &&
+        split_driver.tunnel_luid == 42, "the tunnel engages the driver");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && !split_driver.loaded,
+        "selective application fixture removed");
+
+  // AUDIT: two synthetic changes between prepare and promotion.
+  auto partial = guarded;
+  partial.split.apps.push_back(L"C:\\Games\\other.exe");
+  partial.split.apps_incomplete = true;
+  auto complete = partial;
+  complete.split.apps_incomplete = false;
+  complete.split.app_devices.push_back(L"\\Device\\HarddiskVolume3\\Games\\other.exe");
+  Check(PrepareNetworkProtection(owner, partial) && PromoteNetworkProtection(owner, 42, complete),
+        "AUDIT: the second application becomes available");
+  Check(split_driver.configured == 2 && split_driver.state == driver::State::engaged,
+        "AUDIT: both applications are now excluded");
+  Check(GetNetworkProtectionStatus(owner).apps == Apps::applied,
+        "promotion replaces the partial preparation notice");
+  Check(DisableNetworkProtection(owner), "AUDIT: remove the complete policy");
+
+  auto v4 = guarded;
+  v4.ipv4_only = true;
+  const auto saved_ip = split_driver.internet_ipv4;
+  split_driver.internet_ipv4 = {};
+  Check(PrepareNetworkProtection(owner, v4) && PromoteNetworkProtection(owner, 42, v4),
+        "AUDIT: tunnel can connect when the driver has no usable address");
+  Check(split_driver.state == driver::State::ready, "AUDIT: driver is not engaged");
+  Check(GetNetworkProtectionStatus(owner).apps == Apps::unavailable, "an inactive driver is reported");
+  split_driver.internet_ipv4 = saved_ip;
+  split_driver.changed();
+  split_timer_callback(nullptr, nullptr, reinterpret_cast<PTP_TIMER>(&split_timer_object));
+  Check(GetNetworkProtectionStatus(owner).apps == Apps::applied, "address recovery clears the warning");
+  Check(DisableNetworkProtection(owner), "remove the IPv4 policy");
+  partial.split.app_devices.clear();
+  Check(PrepareNetworkProtection(owner, partial) && GetSplitTunnelAppsState() == Apps::unavailable &&
+        !split_driver.loaded, "no application resolved");
+  Check(DisableNetworkProtection(owner) && GetSplitTunnelAppsState() == Apps::none, "clear the policy");
+
+  // A reset that fails leaves the driver's filters in the sublayer until
+  // Windows restarts (unloading it then would bug-check the machine).
+  split_driver.fail_reset = true;
+  Check(PrepareNetworkProtection(owner, guarded) && split_driver.state == driver::State::engaged,
+        "prepare before the failed reset");
+  events.clear();
+  sublayer_delete_calls = 0;
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.size() == 1 &&
+        active_filters.count(split_driver.held_filter) == 1,
+        "FuzeVPN's own filters go even though the driver could not be reset");
+  Check(sublayer_delete_calls == 0,
+        "no doomed sublayer deletion is issued inside the transaction while the driver's filters show");
+  Check(split_driver.state == driver::State::zombie && split_driver.loaded && split_driver.restart_marks == 1 &&
+        layer_present && provider_present,
+        "the sublayer and its provider stay for the driver until Windows restarts");
+  events.clear();
+  Check(PrepareNetworkProtection(owner, guarded) && GetSplitTunnelAppsState() == Apps::unknown &&
+        EventIndex("split_load") == events.size(),
+        "the kill switch still arms, without the exclusion, and the reply says so");
+  Check(!Permitted(To("198.51.100.1", 443)), "the block holds while the exclusion is unavailable");
+  Check(DisableNetworkProtection(owner) && sessions.empty(), "unavailable application fixture removed");
+
+  // After the restart nothing holds the sublayer any longer.
+  split_sublayer_in_use = false;
+  active_filters.erase(split_driver.held_filter);
+  Check(fuzevpn_network_persistence::RemoveForMaintenance(true) == ERROR_SUCCESS && !layer_present &&
+        !provider_present && sessions.empty(), "the leftover sublayer is removed once free");
 }
 
 struct PersistedRead {
@@ -906,11 +1325,27 @@ std::wstring SystemService() {
 }
 
 const wchar_t kEngine[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-service.exe";
+const wchar_t kTunnelImage[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-tunnel.exe";
 const wchar_t kInstalledUi[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn_windows.exe";
 
+// The engine and the WireGuard host only ever run as SYSTEM (or elevated);
+// everything else here belongs to the user, unless the flow says otherwise.
 Flow From(const wchar_t* app, Flow flow) {
   flow.app = app;
+  if (flow.app == kEngine || flow.app == kTunnelImage) flow.accounts = kSystemAccount;
   return flow;
+}
+Flow As(const std::vector<std::string>& accounts, Flow flow) {
+  flow.accounts = accounts;
+  return flow;
+}
+
+// BFE restarts while this process lives on: every session is lost with its
+// dynamic filters, and the persistent policy is loaded again.
+void RestartFilteringEngine() {
+  for (auto it = active_filters.begin(); it != active_filters.end();)
+    it = it->second.dynamic_owner ? active_filters.erase(it) : std::next(it);
+  for (const auto& [handle, session] : sessions) lost_sessions.insert(handle);
 }
 
 void SimulateCrash() {
@@ -1094,6 +1529,7 @@ void KillSwitchOffConfinement() {
   tunnel.luid = kTunnel;
   Check(Permitted(tunnel), "the tunnel interface carries everything");
   Flow dhcp = From(SystemService().c_str(), To("255.255.255.255", 67, IPPROTO_UDP));
+  dhcp.accounts = ServiceAccount(L"Dhcp");
   dhcp.local_port = 68;
   Check(Permitted(dhcp), "DHCP survives the confinement");
   Check(Permitted(From(kEngine, To("198.51.100.7", 51820, IPPROTO_UDP))), "the engine reaches its endpoint");
@@ -1832,6 +2268,21 @@ void EngineTransport(const std::filesystem::path& module_path) {
     Check(!Permitted(udp(kTunnelHost, "198.51.100.7", 1194)), "an OpenVPN policy admits no tunnel service host");
   };
   check_openvpn("the engine reaches and hears only the declared endpoint");
+  // WireGuard keeps its own /0 firewall only for as long as these permits
+  // admit any account that runs the engine's executable.
+  std::size_t dns_permits = 0, bound_permits = 0;
+  for (const auto& [id, filter] : active_filters) {
+    const auto has = [&filter](const auto& matches) {
+      return std::any_of(filter.conditions.begin(), filter.conditions.end(), matches);
+    };
+    if (filter.action != FWP_ACTION_PERMIT || !has([](const auto& item) { return item.app == kEngine; }) ||
+        !has([](const auto& item) { return item.field == FWPM_CONDITION_IP_REMOTE_PORT && item.integer == 53; }))
+      continue;
+    ++dns_permits;
+    bound_permits += has([](const auto& item) { return item.field == FWPM_CONDITION_ALE_USER_ID; });
+  }
+  Check(dns_permits != 0 && bound_permits == (kEngineDnsPermitsBoundToAccount ? dns_permits : 0),
+        "AUDIT8516-119 kEngineDnsPermitsBoundToAccount must be true exactly when every engine DNS permit names its account");
   Check(std::none_of(active_filters.begin(), active_filters.end(), [](const auto& entry) {
           const auto& c = entry.second.conditions;
           const bool engine = std::any_of(c.begin(), c.end(), [](const auto& item) { return item.app == kEngine; });
@@ -1861,6 +2312,16 @@ void EngineTransport(const std::filesystem::path& module_path) {
         Permitted(udp(kEngine, "198.51.100.21", 51820)) && !Permitted(udp(kTunnelHost, "198.51.100.20", 51821)) &&
         !Permitted(udp(kTunnelHost, "198.51.100.20", 53)),
         "a host name admits its port at any address, and nothing else");
+  // A program of the user can run its code in FuzeVPN's own executables.
+  for (const wchar_t* image : {kTunnelHost, kEngine}) {
+    for (const char* address : {"198.51.100.20", "2001:db8::20"}) {
+      const auto inbound = From(image, To(address, 51820, IPPROTO_UDP, true));
+      Check(!Permitted(As(kUserAccount, udp(image, address, 51820))) && !Permitted(As(kUserAccount, inbound)),
+            "AUDIT8516-75 only the engine's account reaches the port of an unresolved name");
+      Check(Permitted(udp(image, address, 51820)) && Permitted(inbound), "the engine keeps that port");
+    }
+  }
+  Check(Permitted(udp(kEngine, "192.0.2.53", 53)), "the engine still resolves the name");
   const auto sessions_before = sessions.size();
   Check(ApplyNetworkProtectionEngineEndpoints(wireguard, {"198.51.100.20:51820", "[2001:db8::20]:51820"}) &&
         sessions.size() == sessions_before && GetNetworkProtectionStatus(wireguard).phase ==
@@ -2187,6 +2648,19 @@ void PendingOwnership() {
   Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty() && !provider_present,
         "pending ownership fixture removed");
 
+  // The owner's window is shown in the session of another account.
+  Check(SetNetworkProtectionUser(account_a, account_b) && PrepareNetworkProtection(owner, guarded) &&
+        PersistedIntent().session_user.empty() && PromoteNetworkProtection(owner, kTunnel, guarded) &&
+        PersistedIntent().user == account_a && PersistedIntent().session_user == account_b,
+        "AUDIT8516-294 the account of the session is persisted with the durable owner only");
+  SimulateCrash();
+  std::string recovered_session;
+  Check(RestoreNetworkProtection(&recovered, &recovered_session) && recovered == account_a &&
+        recovered_session == account_b && ReadPersistedAsUi().user == account_a && !Permitted(ordinary),
+        "AUDIT8516-294 a restart brings both back");
+  Check(DisableNetworkProtection(owner) && sessions.empty() && active_filters.empty() && !provider_present,
+        "session account fixture removed");
+
   // Format: a pending record never names an account; an established one must.
   fuzevpn_network_persistence::Intent established;
   established.user = account_a;
@@ -2205,6 +2679,1863 @@ void PendingOwnership() {
   blob = {static_cast<UINT32>(bytes.size()), bytes.data()};
   Check(bytes.size() == 8 && fuzevpn_network_persistence::Decode(blob, &decoded) && !decoded.established &&
         decoded.user.empty(), "a pending record round-trips without its live owner");
+  pending.session_user = account_b;
+  Check(fuzevpn_network_persistence::Encode(pending) == bytes, "a pending record names no session either");
+  established.user = established.session_user = account_a;
+  const auto alone = fuzevpn_network_persistence::Encode(established);
+  Check(alone.size() == 8 + account_a.size() && !(alone[6] & fuzevpn_network_persistence::kSessionUserFlag),
+        "an owner in its own session keeps the format earlier builds read");
+  established.session_user = account_b;
+  bytes = fuzevpn_network_persistence::Encode(established);
+  blob = {static_cast<UINT32>(bytes.size()), bytes.data()};
+  Check(fuzevpn_network_persistence::Decode(blob, &decoded) && decoded.user == account_a &&
+        decoded.session_user == account_b, "AUDIT8516-294 the account of the session round-trips");
+  for (UINT32 size = 0; size < bytes.size(); ++size) {
+    blob.size = size;
+    Check(!fuzevpn_network_persistence::Decode(blob, &decoded), "a truncated record is damaged");
+  }
+  bytes.push_back('1');
+  blob = {static_cast<UINT32>(bytes.size()), bytes.data()};
+  Check(!fuzevpn_network_persistence::Decode(blob, &decoded), "trailing bytes are damaged");
+  bytes = alone;
+  bytes[6] |= fuzevpn_network_persistence::kSessionUserFlag;
+  bytes.push_back(static_cast<UINT8>(account_a.size()));
+  bytes.insert(bytes.end(), account_a.begin(), account_a.end());
+  blob = {static_cast<UINT32>(bytes.size()), bytes.data()};
+  Check(!fuzevpn_network_persistence::Decode(blob, &decoded), "a session account equal to the owner is damaged");
+}
+}  // namespace capture
+
+// ---- Domain resolver ------------------------------------------------------
+// The production resolver over the captured filters: its registry, route and
+// service calls are doubled below, its loopback listeners are never opened.
+#include <mstcpip.h>
+#include <bcrypt.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <optional>
+#include <shared_mutex>
+#include <thread>
+#include "../runner/openvpn_dco_reclaim.h"
+#include "../runner/split_tunnel_dns.h"
+#include "../runner/split_tunnel_domain_state.h"
+#include "../runner/split_tunnel_domains.h"
+#include "../runner/split_tunnel_sockets.h"
+#pragma comment(lib, "bcrypt.lib")
+
+// The only symbol of privileged_broker.h the resolver uses; that header needs
+// Flutter, which this target does not have.
+#define RUNNER_PRIVILEGED_BROKER_H_
+inline std::string FormatNativeDiagnosticTimestamp(const SYSTEMTIME&) { return "test"; }
+bool WriteUserDiagnostic(const std::string&, const std::string&, bool) { return true; }
+
+namespace resolver {
+// Routes and NRPT rules exactly as split_tunnel_domains.cpp asks for them.
+std::vector<MIB_IPFORWARD_ROW2> routes;
+using Rules = std::map<std::wstring, std::wstring>;  // rule name -> DNS server
+Rules nrpt_rules;   // in the DNS client's own table
+Rules group_rules;  // in Group Policy's, which replaces it as long as it exists
+bool group_policy = false;
+struct OpenedKey { Rules* table; std::wstring rule; };  // no rule: the table itself
+std::map<HKEY, OpenedKey> open_keys;
+ULONG_PTR next_key = 0x1000;
+
+bool SameHostRoute(const MIB_IPFORWARD_ROW2& left, const MIB_IPFORWARD_ROW2& right) {
+  return left.InterfaceLuid.Value == right.InterfaceLuid.Value &&
+         left.DestinationPrefix.PrefixLength == right.DestinationPrefix.PrefixLength &&
+         left.DestinationPrefix.Prefix.si_family == right.DestinationPrefix.Prefix.si_family &&
+         std::memcmp(&left.DestinationPrefix.Prefix.Ipv4.sin_addr,
+                     &right.DestinationPrefix.Prefix.Ipv4.sin_addr, 4) == 0;
+}
+bool HasHostRoute(const char* address, UINT64 luid) {
+  const auto prefix = fuzevpn::MakeIpPrefix(address);
+  return std::any_of(routes.begin(), routes.end(), [&](const MIB_IPFORWARD_ROW2& row) {
+    return row.InterfaceLuid.Value == luid && row.DestinationPrefix.PrefixLength == 32 &&
+           std::memcmp(&row.DestinationPrefix.Prefix.Ipv4.sin_addr, prefix.bytes.data(), 4) == 0;
+  });
+}
+// What the machine routes through its other adapters.
+std::vector<MIB_IPFORWARD_ROW2> other_routes;
+MIB_IPFORWARD_ROW2 OtherRoute(const char* destination, UINT64 luid, const char* gateway, ULONG metric) {
+  const auto prefix = fuzevpn::MakeIpPrefix(destination);
+  MIB_IPFORWARD_ROW2 row{};
+  row.InterfaceLuid.Value = luid;
+  row.DestinationPrefix.Prefix.si_family = AF_INET;
+  std::memcpy(&row.DestinationPrefix.Prefix.Ipv4.sin_addr, prefix.bytes.data(), 4);
+  row.DestinationPrefix.PrefixLength = prefix.length;
+  row.NextHop.Ipv4.sin_family = AF_INET;
+  InetPtonA(AF_INET, gateway, &row.NextHop.Ipv4.sin_addr);
+  row.Metric = metric;
+  return row;
+}
+// "adapter gateway" of the only host route to an address.
+std::string HostRouteTo(const char* address) {
+  const auto prefix = fuzevpn::MakeIpPrefix(address);
+  std::string found;
+  for (const auto& row : routes) {
+    if (row.DestinationPrefix.PrefixLength != 32 ||
+        std::memcmp(&row.DestinationPrefix.Prefix.Ipv4.sin_addr, prefix.bytes.data(), 4) != 0) continue;
+    char gateway[INET_ADDRSTRLEN]{};
+    InetNtopA(AF_INET, &row.NextHop.Ipv4.sin_addr, gateway, sizeof(gateway));
+    found += (found.empty() ? "" : " + ") + std::to_string(row.InterfaceLuid.Value) + " " + gateway;
+  }
+  return found;
+}
+NETIO_STATUS WINAPI GetTable(ADDRESS_FAMILY, PMIB_IPFORWARD_TABLE2* table) {
+  *table = AllocateMibTable<MIB_IPFORWARD_TABLE2, MIB_IPFORWARD_ROW2>(
+      static_cast<ULONG>(routes.size() + other_routes.size() + 1));
+  auto& gateway = (*table)->Table[0];
+  gateway.InterfaceLuid.Value = capture::kPhysical;
+  gateway.DestinationPrefix.Prefix.si_family = AF_INET;
+  gateway.NextHop.Ipv4.sin_family = AF_INET;
+  gateway.NextHop.Ipv4.sin_addr.s_addr = htonl(0xC0A80101);  // 192.168.1.1
+  std::copy(other_routes.begin(), other_routes.end(),
+            std::copy(routes.begin(), routes.end(), (*table)->Table + 1));
+  return NO_ERROR;
+}
+NETIO_STATUS WINAPI GetInterface(PMIB_IPINTERFACE_ROW row) {
+  row->Connected = TRUE;
+  row->Metric = 10;
+  return NO_ERROR;
+}
+NETIO_STATUS WINAPI GetRoute(PMIB_IPFORWARD_ROW2 row) {
+  for (const auto& known : routes)
+    if (SameHostRoute(known, *row)) { *row = known; return NO_ERROR; }
+  return ERROR_NOT_FOUND;
+}
+NETIO_STATUS WINAPI CreateRoute(const MIB_IPFORWARD_ROW2* row) {
+  auto copy = *row;
+  if (GetRoute(&copy) == NO_ERROR) return ERROR_OBJECT_ALREADY_EXISTS;
+  routes.push_back(*row);
+  return NO_ERROR;
+}
+DWORD route_delete_status = NO_ERROR;
+NETIO_STATUS WINAPI DeleteRoute(const MIB_IPFORWARD_ROW2* row) {
+  if (route_delete_status != NO_ERROR) return route_delete_status;
+  for (auto it = routes.begin(); it != routes.end(); ++it)
+    if (SameHostRoute(*it, *row)) { routes.erase(it); return NO_ERROR; }
+  return ERROR_NOT_FOUND;
+}
+LSTATUS OpenKey(Rules* table, const std::wstring& rule, HKEY* key) {
+  *key = reinterpret_cast<HKEY>(++next_key);
+  open_keys[*key] = {table, rule};
+  return ERROR_SUCCESS;
+}
+LSTATUS WINAPI RegOpen(HKEY root, LPCWSTR name, DWORD, REGSAM, PHKEY key) {
+  const std::wstring path = name, table_name = L"\\DnsPolicyConfig";
+  if (root == HKEY_LOCAL_MACHINE && path == L"SOFTWARE\\Policies") return OpenKey(nullptr, L"", key);
+  const auto table_end = path.find(table_name);
+  if (root != HKEY_LOCAL_MACHINE || table_end == std::wstring::npos) return ERROR_FILE_NOT_FOUND;
+  const bool local = path.find(L"Dnscache") != std::wstring::npos;
+  if (!local && !group_policy) return ERROR_FILE_NOT_FOUND;
+  Rules* table = local ? &nrpt_rules : &group_rules;
+  const auto rule = path.substr(table_end + table_name.size());
+  if (rule.empty()) return OpenKey(table, L"", key);
+  return table->count(rule.substr(1)) ? OpenKey(table, rule.substr(1), key) : ERROR_FILE_NOT_FOUND;
+}
+LSTATUS WINAPI RegCreate(HKEY parent, LPCWSTR name, DWORD, LPWSTR, DWORD, REGSAM,
+                         const LPSECURITY_ATTRIBUTES, PHKEY key, LPDWORD) {
+  if (parent == HKEY_LOCAL_MACHINE) return RegOpen(parent, name, 0, 0, key);
+  capture::Check(open_keys.count(parent) == 1 && open_keys[parent].table, "a rule is created in the policy table");
+  Rules* table = open_keys[parent].table;
+  (*table)[name];
+  return OpenKey(table, name, key);
+}
+LSTATUS WINAPI RegSet(HKEY key, LPCWSTR value, DWORD, DWORD, const BYTE* data, DWORD) {
+  const auto& opened = open_keys.at(key);
+  if (std::wstring(value) == L"GenericDNSServers")
+    opened.table->at(opened.rule) = reinterpret_cast<const wchar_t*>(data);
+  return ERROR_SUCCESS;
+}
+LSTATUS WINAPI RegEnum(HKEY key, DWORD index, LPWSTR name, LPDWORD length, LPDWORD, LPWSTR, LPDWORD, PFILETIME) {
+  const auto& rules = *open_keys.at(key).table;
+  if (index >= rules.size()) return ERROR_NO_MORE_ITEMS;
+  const auto& rule = std::next(rules.begin(), index)->first;
+  wcscpy_s(name, *length, rule.c_str());
+  *length = static_cast<DWORD>(rule.size());
+  return ERROR_SUCCESS;
+}
+LSTATUS delete_status = ERROR_SUCCESS;
+std::function<void()> before_delete;
+LSTATUS WINAPI RegDelete(HKEY key, LPCWSTR name) {
+  if (before_delete) before_delete();
+  if (delete_status != ERROR_SUCCESS) return delete_status;
+  return open_keys.at(key).table->erase(name) ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+// The resolver's watch over the machine's policies: what Windows would signal.
+std::atomic<HANDLE> policy_event{nullptr};
+std::atomic<int> policy_watches{0};
+LSTATUS watch_status = ERROR_SUCCESS;
+LSTATUS WINAPI RegNotify(HKEY, BOOL subtree, DWORD filter, HANDLE event, BOOL asynchronous) {
+  capture::Check(subtree && asynchronous && event &&
+                 filter == (REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_THREAD_AGNOSTIC),
+                 "policies are watched for new or removed keys, whichever thread asks");
+  if (watch_status != ERROR_SUCCESS) return watch_status;
+  policy_event = event;
+  ++policy_watches;
+  return ERROR_SUCCESS;
+}
+// Shortens the resolver's intervals; a wait without a limit stays one.
+std::atomic<DWORD> wait_divisor{1};
+DWORD WINAPI Wait(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds) {
+  return WaitForMultipleObjects(count, handles, all,
+                                milliseconds == INFINITE ? INFINITE : milliseconds / wait_divisor);
+}
+LSTATUS WINAPI RegClose(HKEY key) { open_keys.erase(key); return ERROR_SUCCESS; }
+SC_HANDLE WINAPI OpenManager(LPCWSTR, LPCWSTR, DWORD) { return reinterpret_cast<SC_HANDLE>(ULONG_PTR(1)); }
+SC_HANDLE WINAPI OpenDnsClient(SC_HANDLE, LPCWSTR, DWORD) { return reinterpret_cast<SC_HANDLE>(ULONG_PTR(2)); }
+bool dns_client_answers = true;
+DWORD dns_client_error = ERROR_SERVICE_CANNOT_ACCEPT_CTRL;
+BOOL WINAPI Control(SC_HANDLE, DWORD, LPSERVICE_STATUS) {
+  if (!dns_client_answers) SetLastError(dns_client_error);
+  return dns_client_answers;
+}
+BOOL WINAPI CloseService(SC_HANDLE) { return TRUE; }
+// Open TCP connections of the machine: remote IPv4 address -> state.
+std::map<std::string, DWORD> connections;
+bool connections_readable = true;
+ULONG WINAPI TcpTable(PMIB_TCPTABLE2 table, PULONG size, BOOL) {
+  if (!connections_readable) return ERROR_ACCESS_DENIED;
+  const auto needed = static_cast<ULONG>(offsetof(MIB_TCPTABLE2, table) + connections.size() * sizeof(MIB_TCPROW2));
+  const bool fits = table && *size >= needed;
+  *size = needed;
+  if (!fits) return ERROR_INSUFFICIENT_BUFFER;
+  table->dwNumEntries = static_cast<DWORD>(connections.size());
+  auto* row = table->table;
+  for (const auto& [address, state] : connections) {
+    *row = {};
+    row->dwState = state;
+    std::memcpy(&row->dwRemoteAddr, fuzevpn::MakeIpPrefix(address.c_str()).bytes.data(), 4);
+    ++row;
+  }
+  return NO_ERROR;
+}
+ULONG WINAPI Tcp6Table(PMIB_TCP6TABLE2, PULONG, BOOL) { return ERROR_NOT_SUPPORTED; }
+HMODULE WINAPI NoLibrary(LPCWSTR, HANDLE, DWORD) { return nullptr; }
+// The announcement of a changed policy never leaves the test.
+std::atomic<int> policy_announcements{0};
+LONG NTAPI Announce(__int64, __int64, __int64, unsigned int, __int64) {
+  ++policy_announcements;
+  return 0;
+}
+FARPROC WINAPI Export(HMODULE, LPCSTR name) {
+  capture::Check(std::string(name) == "RtlPublishWnfStateData", "resolver fixture: unexpected system call");
+  return reinterpret_cast<FARPROC>(&Announce);
+}
+
+// The upstream sockets are real; only the destination of connect() is
+// replaced, by a UDP server of this test on 127.0.0.1 that stands for whoever
+// answers. Off, every opening fails.
+struct Upstream {
+  bool enabled = false;
+  SOCKET server = INVALID_SOCKET;
+  sockaddr_in address{};
+  // What the resolver did since the last question.
+  int sent = 0, tcp_connects = 0;
+  bool held = true;  // every connected socket was held to the tunnel
+  std::string destination;
+  // What the server answers, and what happens before it does.
+  std::string answer = "198.51.100.20";
+  bool truncated = false;
+  // Set, they replace that answer: the three record counts, then the records.
+  std::vector<std::uint8_t> sections;
+  std::function<void()> before_answer;
+};
+Upstream upstream;
+
+// The loopback index stands for the tunnel's: setsockopt() refuses an index
+// that no interface has.
+constexpr NET_IFINDEX kTunnelIndex = 1;
+NETIO_STATUS WINAPI LuidToIndex(const NET_LUID* luid, PNET_IFINDEX index) {
+  const auto link = capture::links.find(luid->Value);
+  if (luid->Value != capture::kTunnel ||
+      (link != capture::links.end() && link->second == capture::Link::removed)) return ERROR_FILE_NOT_FOUND;
+  *index = kTunnelIndex;
+  return NO_ERROR;
+}
+SOCKET OpenSocket(int family, int type, int protocol) {
+  return upstream.enabled ? fuzevpn::OpenSplitTunnelSocket(family, type, protocol) : INVALID_SOCKET;
+}
+int WSAAPI Connect(SOCKET socket, const sockaddr* address, int) {
+  const auto* target = reinterpret_cast<const sockaddr_in*>(address);
+  char text[INET_ADDRSTRLEN]{};
+  DWORD held = 0;
+  int type = 0, size = sizeof(held);
+  capture::Check(target->sin_family == AF_INET && InetNtopA(AF_INET, &target->sin_addr, text, sizeof(text)) &&
+                 getsockopt(socket, IPPROTO_IP, IP_UNICAST_IF, reinterpret_cast<char*>(&held), &size) == 0,
+                 "resolver fixture: unexpected VPN DNS server");
+  size = sizeof(type);
+  getsockopt(socket, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &size);
+  // As Windows does: a held socket never leaves its interface, which has no
+  // route once its link is down. Any other one takes the default route.
+  const auto link = capture::links.find(capture::kTunnel);
+  if (held != 0 && link != capture::links.end() && link->second != capture::Link::up) {
+    WSASetLastError(WSAENETUNREACH);
+    return SOCKET_ERROR;
+  }
+  upstream.held = upstream.held && held != 0;
+  upstream.destination = std::string(text) + ":" + std::to_string(ntohs(target->sin_port));
+  if (type == SOCK_STREAM) {  // counted, never opened
+    ++upstream.tcp_connects;
+    WSASetLastError(WSAECONNREFUSED);
+    return SOCKET_ERROR;
+  }
+  // The held socket still reaches the test's server: the index is loopback's.
+  return connect(socket, reinterpret_cast<const sockaddr*>(&upstream.address), sizeof(upstream.address));
+}
+int WSAAPI Send(SOCKET socket, const char* bytes, int size, int flags) {
+  if (send(socket, bytes, size, flags) != size) return SOCKET_ERROR;
+  ++upstream.sent;
+  std::vector<std::uint8_t> reply(512);
+  sockaddr_in client{};
+  int client_size = sizeof(client);
+  capture::Check(recvfrom(upstream.server, reinterpret_cast<char*>(reply.data()), static_cast<int>(reply.size()), 0,
+                          reinterpret_cast<sockaddr*>(&client), &client_size) == size,
+                 "resolver fixture: the question crosses the loopback");
+  reply.resize(static_cast<std::size_t>(size));
+  // One A record for the name of the question, or an empty truncated answer.
+  reply[2] = upstream.truncated ? 0x83 : 0x81;
+  reply[3] = 0x80;
+  if (!upstream.sections.empty()) {
+    std::copy_n(upstream.sections.begin(), 6, reply.begin() + 6);
+    reply.insert(reply.end(), upstream.sections.begin() + 6, upstream.sections.end());
+  } else if (!upstream.truncated) {
+    reply[7] = 1;
+    reply.insert(reply.end(), {0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4});
+    const auto address = fuzevpn::MakeIpPrefix(upstream.answer);
+    reply.insert(reply.end(), address.bytes.begin(), address.bytes.begin() + 4);
+  }
+  if (upstream.before_answer) upstream.before_answer();
+  capture::Check(sendto(upstream.server, reinterpret_cast<const char*>(reply.data()), static_cast<int>(reply.size()), 0,
+                        reinterpret_cast<const sockaddr*>(&client), client_size) == static_cast<int>(reply.size()),
+                 "resolver fixture: the answer crosses the loopback");
+  return size;
+}
+// The resolver's own address is never bound: a free port of 127.0.0.1 stands
+// for it, or a refusal.
+int bind_error = 0;
+int WSAAPI Bind(SOCKET socket, const sockaddr* address, int) {
+  const auto* wanted = reinterpret_cast<const sockaddr_in*>(address);
+  capture::Check(ntohl(wanted->sin_addr.s_addr) == 0x7F412B15 && ntohs(wanted->sin_port) == 53,
+                 "resolver fixture: the resolver listens on 127.65.43.21:53");
+  if (bind_error != 0) {
+    WSASetLastError(bind_error);
+    return SOCKET_ERROR;
+  }
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  return bind(socket, reinterpret_cast<const sockaddr*>(&local), sizeof(local));
+}
+}  // namespace resolver
+
+#undef GetIpForwardTable2
+#define GetIpForwardTable2 resolver::GetTable
+#undef ConvertInterfaceLuidToIndex
+#define ConvertInterfaceLuidToIndex resolver::LuidToIndex
+#define GetIpInterfaceEntry resolver::GetInterface
+#define GetIpForwardEntry2 resolver::GetRoute
+#define CreateIpForwardEntry2 resolver::CreateRoute
+#define DeleteIpForwardEntry2 resolver::DeleteRoute
+#define RegOpenKeyExW resolver::RegOpen
+#define RegCreateKeyExW resolver::RegCreate
+#define RegSetValueExW resolver::RegSet
+#define RegEnumKeyExW resolver::RegEnum
+#define RegDeleteTreeW resolver::RegDelete
+#define RegCloseKey resolver::RegClose
+#define RegNotifyChangeKeyValue resolver::RegNotify
+#define WaitForMultipleObjects resolver::Wait
+#define OpenSCManagerW resolver::OpenManager
+#define OpenServiceW resolver::OpenDnsClient
+#define ControlService resolver::Control
+#define CloseServiceHandle resolver::CloseService
+#define LoadLibraryExW resolver::NoLibrary
+#define GetProcAddress resolver::Export
+#define GetTcpTable2 ::resolver::TcpTable
+#define GetTcp6Table2 ::resolver::Tcp6Table
+#define OpenSplitTunnelSocket ::resolver::OpenSocket
+#define bind ::resolver::Bind
+#define connect ::resolver::Connect
+#define send ::resolver::Send
+#pragma include_alias(<openvpn/win/fuze_network_journal.hpp>, <../tests/network_journal_stub.h>)
+#define private public
+#include "../runner/split_tunnel_domains.cpp"
+#undef private
+#undef GetProcAddress
+#undef bind
+#undef connect
+#undef send
+
+namespace capture {
+// The production router without its loopback listeners: marking the session as
+// already running makes Attach skip StartListeners (sockets), nothing else.
+fuzevpn::Router& AttachRouter(const fuzevpn::SplitTunnelDomainSession& session) {
+  auto& router = fuzevpn::TheRouter();
+  if (!router.state_.running) {
+    router.rule_name_ = L"FuzeVPNSplitDomainV1-1-1";
+    router.state_.session = session;
+    router.state_.running = true;
+    router.stopping_ = false;  // StartListeners clears what the last stop set
+  }
+  Check(fuzevpn::AttachSplitTunnelDomains(session) && router.attached_,
+        "the domain resolver attaches to the promoted tunnel");
+  return router;
+}
+
+NetworkProtectionOptions DomainOptions(bool kill_switch, const char* mode) {
+  auto options = SplitOptions(kill_switch, mode, {"203.0.113.0/24"}, false);
+  options.split.domains = {"example.test"};
+  return options;
+}
+
+void ResetTransports() { pending_transport = attempt_transport = established_transport = {}; }
+
+// The service restarts, finds the account's AmneziaWG policy, then the UI
+// prepares the protection before it resumes. The stored profile is opened
+// only for the account IsNetworkProtectionUser still names at that point.
+void ReconnectOwnerAfterRestart() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const std::string person = "S-1-5-21-123-456-789-1001", other = "S-1-5-21-123-456-789-1002";
+  const std::vector<std::string> endpoint{"198.51.100.7:51821"};
+  NetworkProtectionOptions options;
+  options.amneziawg = true;
+  std::string service, recovered;
+  Check(CurrentProcessAccount(&service) == ERROR_SUCCESS && service != person, "the service has its own account");
+  ResetTransports();
+  service_runtime = true;
+  Check(!IsNetworkProtectionUser(person), "no policy, no owner");
+  Check(SetNetworkProtectionUser(person) && !IsNetworkProtectionUser(person) &&
+        DeclareNetworkProtectionEngineEndpoints(owner, endpoint, true) &&
+        PrepareNetworkProtection(owner, options) && PromoteNetworkProtection(owner, kTunnel, options, false) &&
+        ConfirmAmneziaWgNetworkProtection(kTunnel) && PersistedIntent().user == person,
+        "an established AmneziaWG tunnel records its account");
+  SimulateCrash();
+  ResetTransports();
+  Check(RestoreNetworkProtection(&recovered) && recovered == person && IsNetworkProtectionUser(person) &&
+        SetNetworkProtectionUser(person) && IsAmneziaWgNetworkProtection(),
+        "a restart brings the policy and its account back");
+  std::string persisted;
+  Check(PrepareNetworkProtection(owner, options) && IsAmneziaWgNetworkProtection() &&
+        ReadPersistedNetworkProtection(nullptr, nullptr, &persisted) == PersistedNetworkProtection::present &&
+        persisted == service && IsNetworkProtectionUser(person),
+        "AUDIT8516-108 the prepared reconnect still belongs to the account its record no longer names");
+  Check(!IsNetworkProtectionUser(other) && !IsNetworkProtectionUser(service) && !IsNetworkProtectionUser(""),
+        "no other account may resume it");
+  SimulateCrash();
+  Check(RestoreNetworkProtection(&recovered) && recovered.empty() && SetNetworkProtectionUser(person) &&
+        !IsNetworkProtectionUser(person), "a restored block that lost its owner is nobody's");
+  service_runtime = false;
+  Check(DisableNetworkProtection(owner) && active_filters.empty(), "reconnect owner fixture removed");
+  ResetTransports();
+}
+
+// A missing WireGuard host (quarantine, damaged disk) never keeps the service
+// from restoring a retained kill switch, nor Disconnect from removing it.
+void MissingTunnelHost() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const std::string user = "S-1-5-21-123-456-789-1001";
+  const auto ordinary = To("198.51.100.1", 443);
+  const NetworkProtectionOptions guarded;
+  std::string restored;
+  ResetTransports();
+  links.clear();
+  Check(SetNetworkProtectionUser(user) && PrepareNetworkProtection(owner, guarded) &&
+        PromoteNetworkProtection(owner, kTunnel, guarded), "missing host: WireGuard kill switch");
+  absent_executables = {L"fuzevpn-tunnel.exe"};
+  Check(PrepareNetworkProtectionForInternalStop(), "missing host: a service stop keeps the block");
+  SimulateCrash();
+  Check(!Permitted(ordinary), "missing host: the block survives the service");
+  Check(RestoreNetworkProtection(&restored) && restored == user && !Permitted(ordinary),
+        "missing host: the service restores the retained kill switch");
+  Check(!PrepareNetworkProtection(owner, guarded) && !Permitted(ordinary),
+        "missing host: a new connection is still refused, and stays blocked");
+  Check(DisableNetworkProtection(owner) && active_filters.empty() && Permitted(ordinary),
+        "missing host: Disconnect removes the block");
+  absent_executables.clear();
+  ResetTransports();
+}
+
+// AUDIT151-90 and AUDIT8516-263: the filtering engine restarted while this
+// process lives. Its sessions are lost, the persistent block is not.
+void FilteringEngineRestart() {
+  const auto ordinary = To("198.51.100.1", 443);
+  const std::string user = "S-1-5-21-123-456-789-1001";
+  for (const auto owner : {NetworkProtectionOwner::wire_guard, NetworkProtectionOwner::open_vpn}) {
+    for (const bool kill_switch : {true, false}) {
+      const NetworkProtectionOptions options{kill_switch, true, true};
+      ResetTransports();
+      Check(SetNetworkProtectionUser(user) && PrepareNetworkProtection(owner, options) &&
+            PromoteNetworkProtection(owner, kTunnel, options), "AUDIT151-90: a tunnel is up");
+      RestartFilteringEngine();
+      Check(Permitted(ordinary) == !kill_switch, "AUDIT151-90: only the kill switch survives the engine");
+      if (kill_switch) {
+        open_status = RPC_S_SERVER_UNAVAILABLE;
+        Check(!DisableNetworkProtection(owner) && !Permitted(ordinary) && !IsNetworkProtectionActive(owner) &&
+              protection_lifecycle.IsActive(owner),
+              "AUDIT151-90: an engine still stopped keeps the block for a later Disconnect");
+        open_status = ERROR_SUCCESS;
+        fail_commit = true;
+        Check(!DisableNetworkProtection(owner) && !Permitted(ordinary) && protection_lifecycle.IsActive(owner),
+              "AUDIT151-90: a refused removal is still a failure");
+        fail_commit = false;
+      }
+      Check(DisableNetworkProtection(owner) && active_filters.empty() && !provider_present && sessions.empty() &&
+            Permitted(ordinary), "AUDIT151-90: Disconnect removes the block without restarting the service");
+    }
+  }
+
+  // The retained block of a restarted service, already prepared.
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const NetworkProtectionOptions guarded;
+  for (const bool established : {false, true}) {
+    Check(SetNetworkProtectionUser(user) && PrepareNetworkProtection(owner, guarded) &&
+          (!established || PromoteNetworkProtection(owner, kTunnel, guarded)), "AUDIT8516-263: a connection");
+    SimulateCrash();
+    std::string recovered;
+    Check(RestoreNetworkProtection(&recovered) && !Permitted(ordinary), "AUDIT8516-263: the block is restored");
+    events.clear();
+    Check(PrepareNetworkProtectionForInternalStop() && events.empty(),
+          "AUDIT8516-263: a verified block is left alone");
+    RestartFilteringEngine();
+    open_status = RPC_S_SERVER_UNAVAILABLE;
+    Check(!PrepareNetworkProtectionForInternalStop() && !Permitted(ordinary),
+          "AUDIT8516-263: nothing is confirmed while the engine is stopped");
+    open_status = ERROR_SUCCESS;
+    Check(PrepareNetworkProtectionForInternalStop() && !Permitted(ordinary) && IsNetworkProtectionStateKnown(),
+          "AUDIT8516-263: the internal stop installs the block again instead of never ending");
+    // A single filter removed by another tool, then the provider disabled.
+    active_filters.erase(std::find_if(active_filters.begin(), active_filters.end(), [](const auto& entry) {
+      return entry.second.action == FWP_ACTION_BLOCK && !(entry.second.flags & FWPM_FILTER_FLAG_BOOTTIME) &&
+             entry.second.layer == FWPM_LAYER_ALE_AUTH_CONNECT_V4;
+    }));
+    Check(!IsNetworkProtectionStateKnown() && PrepareNetworkProtectionForInternalStop() && !Permitted(ordinary),
+          "AUDIT8516-263: a removed filter is put back");
+    disabled_provider = true;
+    Check(!IsNetworkProtectionStateKnown() && PrepareNetworkProtectionForInternalStop() &&
+          IsNetworkProtectionStateKnown(), "AUDIT8516-263: a disabled provider is replaced");
+    Check(PersistedIntent().established == established && IsRetainedNetworkProtectionUnowned() == !established &&
+          PersistedIntent().user == (established ? user : std::string()),
+          "AUDIT8516-263: the block keeps its owner, or its absence of owner");
+    Check(SetNetworkProtectionUser(user) && DisableNetworkProtection(owner) && active_filters.empty(),
+          "AUDIT8516-263: fixture removed");
+  }
+  ResetTransports();
+}
+
+// AUDIT8516-237: only the connect reply named the included ranges without a
+// route. The state repeats them while their tunnel is up.
+void UnroutedRangesInStatus() {
+  constexpr auto open_vpn = NetworkProtectionOwner::open_vpn, wire_guard = NetworkProtectionOwner::wire_guard;
+  const std::vector<fuzevpn::IpPrefix> ranges{fuzevpn::MakeIpPrefix("2001:db8::/32")};
+  const auto reports = [&](NetworkProtectionOwner owner) {
+    const auto status = GetNetworkProtectionStatus(owner);
+    return status.unrouted && status.unrouted->size() == 1 &&
+           fuzevpn::SameIpPrefix(status.unrouted->front(), ranges.front());
+  };
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "AUDIT8516-237 fixture owner");
+  for (const bool kill_switch : {true, false}) {
+    ResetTransports();
+    const NetworkProtectionOptions options{kill_switch, true, true};
+    Check(PrepareNetworkProtection(open_vpn, options) && PromoteNetworkProtection(open_vpn, kTunnel, options) &&
+          !GetNetworkProtectionStatus(open_vpn).unrouted, "AUDIT8516-237 nothing is claimed before the engine says so");
+    SetSplitTunnelUnroutedRanges(open_vpn, ranges);
+    Check(reports(open_vpn) && !GetNetworkProtectionStatus(wire_guard).unrouted,
+          "AUDIT8516-237 the state of the tunnel repeats its ranges without a route");
+    // OpenVPN reconnects by itself, on another adapter: the same tunnel.
+    Check(PromoteNetworkProtection(open_vpn, 43, options) && reports(open_vpn),
+          "AUDIT8516-237 a tunnel that reconnects keeps them");
+    SetSplitTunnelUnroutedRanges(open_vpn, {});
+    const auto none = GetNetworkProtectionStatus(open_vpn);
+    Check(none.unrouted && none.unrouted->empty(), "AUDIT8516-237 every range having a route is said as well");
+    SetSplitTunnelUnroutedRanges(open_vpn, ranges);
+    // The next attempt is another tunnel, whatever its protocol.
+    Check(PrepareNetworkProtection(open_vpn, options) && !GetNetworkProtectionStatus(open_vpn).unrouted &&
+          PromoteNetworkProtection(open_vpn, kTunnel, options) && !GetNetworkProtectionStatus(open_vpn).unrouted,
+          "AUDIT8516-237 a new attempt forgets them");
+    SetSplitTunnelUnroutedRanges(open_vpn, ranges);
+    Check(DisableNetworkProtection(open_vpn) && !GetNetworkProtectionStatus(open_vpn).unrouted &&
+          active_filters.empty(), "AUDIT8516-237 no tunnel, no range");
+  }
+  ResetTransports();
+}
+
+// AUDIT8516-140: an OpenVPN session without the kill switch, lost and still
+// retrying in the service, comes back once a newer connection has its policy.
+void SessionComingBackByItself() {
+  constexpr auto wire_guard = NetworkProtectionOwner::wire_guard, open_vpn = NetworkProtectionOwner::open_vpn;
+  const NetworkProtectionOptions armed, off{false, true, true};
+  const auto ordinary = To("198.51.100.1", 443);
+  auto old_tunnel = ordinary, new_tunnel = ordinary;
+  old_tunnel.luid = 43;
+  new_tunnel.luid = kTunnel;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "AUDIT8516-140 fixture owner");
+  for (const auto preparing : {wire_guard, open_vpn}) {
+    ResetTransports();
+    Check(PrepareNetworkProtection(preparing, armed), "AUDIT8516-140 a new connection arms the kill switch");
+    Check(!PromoteNetworkProtection(open_vpn, 43, off),
+          "AUDIT8516-140 the old session must not replace the kill switch that was just armed");
+    const auto status = GetNetworkProtectionStatus(preparing);
+    Check(!Permitted(ordinary) && !Permitted(old_tunnel) && PersistedIntent().kill_switch && status.kill_switch &&
+              status.phase == NetworkProtectionStatus::Phase::prepared,
+          "AUDIT8516-140 the prepared block stays whole");
+    Check(DisableNetworkProtection(preparing) && active_filters.empty(), "AUDIT8516-140 fixture removed");
+  }
+  ResetTransports();
+  Check(PrepareNetworkProtection(wire_guard, off) && PromoteNetworkProtection(wire_guard, kTunnel, off),
+        "AUDIT8516-140 a WireGuard tunnel without the kill switch");
+  Check(!PromoteNetworkProtection(open_vpn, 43, off) && Permitted(new_tunnel) && !Permitted(old_tunnel) &&
+            IsTunnelNetworkProtectionActive(wire_guard),
+        "AUDIT8516-140 the old session must not take the confinement of the new tunnel");
+  Check(DisableNetworkProtection(wire_guard) && active_filters.empty(), "AUDIT8516-140 fixture removed");
+  ResetTransports();
+}
+
+// AUDIT8516-524: with the kill switch, a connection prepares its block while the
+// former tunnel still runs. If it goes no further, that tunnel carries nothing
+// more: both engines answer isConnected with the state checked here, so that no
+// window shows a connection the block holds.
+void PreparedOverRunningTunnel() {
+  constexpr auto wire_guard = NetworkProtectionOwner::wire_guard, open_vpn = NetworkProtectionOwner::open_vpn;
+  const NetworkProtectionOptions armed;
+  const auto ordinary = To("198.51.100.1", 443);
+  auto through = ordinary;
+  through.luid = kTunnel;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001"), "AUDIT8516-524 fixture owner");
+  for (const auto running : {wire_guard, open_vpn}) {
+    for (const auto preparing : {wire_guard, open_vpn}) {
+      ResetTransports();
+      Check(PrepareNetworkProtection(running, armed) && PromoteNetworkProtection(running, kTunnel, armed) &&
+                Permitted(through) && IsTunnelNetworkProtectionActive(running),
+            "AUDIT8516-524 a tunnel carries the traffic");
+      Check(PrepareNetworkProtection(preparing, armed), "AUDIT8516-524 another connection prepares its block");
+      const auto status = GetNetworkProtectionStatus(preparing);
+      Check(!Permitted(through) && !Permitted(ordinary) && status.active && status.kill_switch &&
+                status.phase == NetworkProtectionStatus::Phase::prepared,
+            "AUDIT8516-524 the prepared block holds the former tunnel too");
+      Check(!IsTunnelNetworkProtectionActive(wire_guard) && !IsTunnelNetworkProtectionActive(open_vpn),
+            "AUDIT8516-524 no engine says that it is connected");
+      Check(DisableNetworkProtection(preparing) && active_filters.empty(), "AUDIT8516-524 fixture removed");
+    }
+  }
+  ResetTransports();
+}
+
+// AUDIT8516-261: the block left by an account's interrupted attempt admits the
+// attempt of another account that armed no kill switch, and yields to its tunnel.
+void RetainedBlockWithoutKillSwitch() {
+  enum class Kind { ordinary, stealth, amneziawg };
+  const std::string account_a = "S-1-5-21-123-456-789-1001", account_b = "S-1-5-21-123-456-789-1002";
+  const auto ordinary = To("198.51.100.1", 443);
+  const auto ordinary_v6 = To("2001:4860::1", 443);
+  const auto ui = From(kInstalledUi, To("203.0.113.80", 443));
+  const wchar_t helper[] = L"C:\\Program Files\\FuzeVPN\\fuzevpn-amneziawg.exe";
+  auto tunnel = ordinary;
+  tunnel.luid = kTunnel;
+  std::string recovered;
+  const auto closed = [&] {
+    return !Permitted(ordinary) && !Permitted(ordinary_v6) && !Permitted(To("192.0.2.53", 53, IPPROTO_UDP)) &&
+           !Permitted(To("192.168.1.20", 445)) &&
+           !Permitted(Forwarded("172.20.0.2", "198.51.100.1", kVirtualSwitch, kPhysical));
+  };
+  const auto each = [&](NetworkProtectionOwner left_by, bool left_ipv4_only, NetworkProtectionOwner owner, Kind kind,
+                        bool ipv4_only) {
+    const bool stealth = kind == Kind::stealth, amneziawg = kind == Kind::amneziawg;
+    NetworkProtectionOptions guarded;
+    guarded.ipv4_only = left_ipv4_only;
+    NetworkProtectionOptions open{false, true, true};
+    open.stealth = stealth;
+    open.amneziawg = amneziawg;
+    open.ipv4_only = ipv4_only;
+    const auto transport = stealth ? From(helper, To("198.51.100.7", 443))
+                           : amneziawg ? From(helper, To("198.51.100.7", 51821, IPPROTO_UDP))
+                                       : From(kEngine, To("198.51.100.7", 51820, IPPROTO_UDP));
+    const auto declare = [&] {
+      return stealth ? DeclareStealthTransport("198.51.100.7", 443)
+             : amneziawg ? DeclareNetworkProtectionEngineEndpoints(owner, {"198.51.100.7:51821"}, true)
+                         : DeclareNetworkProtectionEngineEndpoints(owner, {"198.51.100.7:51820"});
+    };
+    // The same block, on disk as well, and still nobody's.
+    const auto holds = [&] {
+      return closed() && PersistedIntent().kill_switch && !PersistedIntent().established &&
+             IsRetainedNetworkProtectionUnowned() && GetNetworkProtectionStatus(owner).kill_switch;
+    };
+    ResetTransports();
+    links.clear();
+    Check(SetNetworkProtectionUser(account_a) && PrepareNetworkProtection(left_by, guarded),
+          "AUDIT8516-261: an attempt with the kill switch");
+    SimulateCrash();
+    ResetTransports();
+    Check(RestoreNetworkProtection(&recovered) && IsRetainedNetworkProtectionUnowned() &&
+          closed() && !Permitted(transport) && !Permitted(ui),
+          "AUDIT8516-261: after a restart its block is nobody's and closed");
+
+    // An attempt that fails leaves the same block, still nobody's.
+    Check(SetNetworkProtectionUser(account_b) && declare() && PrepareNetworkProtection(owner, open),
+          "AUDIT8516-261: another account connects without the kill switch");
+    Check(Permitted(transport) && Permitted(ui), "AUDIT8516-261: its attempt goes through the block");
+    Check(holds(), "AUDIT8516-261: the block holds until the tunnel is up, neither claimed nor hidden");
+    fail_commit_after = 2;
+    Check(declare() && !PrepareNetworkProtection(owner, open) && holds(),
+          "AUDIT8516-261: a failed preparation keeps it too");
+    fail_commit_after = -1;
+    SimulateCrash();
+    ResetTransports();
+    Check(closed() && !Permitted(transport) && RestoreNetworkProtection(&recovered) &&
+          recovered.empty() && IsRetainedNetworkProtectionUnowned(),
+          "AUDIT8516-261: a restart brings back a block without owner");
+
+    Check(SetNetworkProtectionUser(account_b) && declare() && PrepareNetworkProtection(owner, open),
+          "AUDIT8516-261: the account tries again");
+    if (amneziawg) {
+      // Its tunnel opens before the server has answered through it.
+      Check(PromoteNetworkProtection(owner, kTunnel, open, false) && Permitted(tunnel) && holds(),
+            "AUDIT8516-261: an unverified tunnel does not lift the block");
+      Check(PrepareNetworkProtection(owner, open) && !Permitted(tunnel) && Permitted(transport) && holds(),
+            "AUDIT8516-261: nor does its failure");
+      Check(PromoteNetworkProtection(owner, kTunnel, open, false), "AUDIT8516-261: the tunnel opens again");
+    }
+    const auto connect = [&] {
+      return amneziawg ? ConfirmAmneziaWgNetworkProtection(kTunnel) : PromoteNetworkProtection(owner, kTunnel, open);
+    };
+    for (const int committed : {0, 1}) {
+      fail_commit_after = committed;
+      Check(!connect() && Permitted(transport) && holds(),
+            "AUDIT8516-261: a replacement Windows refuses, at any step, leaves the block");
+      fail_commit_after = -1;
+    }
+    int commits = 0;
+    after_commit = [&] {
+      ++commits;
+      Check(closed(), "AUDIT8516-261: nothing passes while the block is replaced");
+    };
+    Check(connect() && commits == 2, "AUDIT8516-261: the tunnel comes up");
+    after_commit = nullptr;
+    Check(Permitted(tunnel) && Permitted(transport) && closed() && !AnyPersistentFilter() && timer_armed &&
+          IsTunnelNetworkProtectionActive(owner) && IsAmneziaWgNetworkProtection() == amneziawg &&
+          !GetNetworkProtectionStatus(owner).kill_switch && !IsRetainedNetworkProtectionUnowned(),
+          "AUDIT8516-261: it replaces the block with this account's own settings");
+    Check(DisableNetworkProtection(owner) && active_filters.empty() && Permitted(ordinary),
+          "AUDIT8516-261: Disconnect leaves nothing behind");
+
+    // Disconnect during the attempt releases the block, whoever armed it.
+    Check(SetNetworkProtectionUser(account_a) && PrepareNetworkProtection(left_by, guarded), "AUDIT8516-261: again");
+    SimulateCrash();
+    ResetTransports();
+    Check(RestoreNetworkProtection(&recovered) && SetNetworkProtectionUser(account_b) && declare() &&
+          PrepareNetworkProtection(owner, open) && DisableNetworkProtection(owner) && active_filters.empty() &&
+          Permitted(ordinary), "AUDIT8516-261: Disconnect still releases it during an attempt");
+  };
+  constexpr auto wire_guard = NetworkProtectionOwner::wire_guard, open_vpn = NetworkProtectionOwner::open_vpn;
+  for (const auto left_by : {wire_guard, open_vpn}) {
+    for (const bool left_ipv4_only : {false, true}) {
+      for (const bool ipv4_only : {false, true}) {
+        each(left_by, left_ipv4_only, open_vpn, Kind::ordinary, ipv4_only);
+        for (const auto kind : {Kind::ordinary, Kind::stealth, Kind::amneziawg})
+          each(left_by, left_ipv4_only, wire_guard, kind, ipv4_only);
+      }
+    }
+  }
+  // The block of an established tunnel keeps its owner across such an attempt.
+  const NetworkProtectionOptions guarded;
+  for (const bool amneziawg : {false, true}) {
+    for (const bool ipv4_only : {false, true}) {
+      NetworkProtectionOptions open{false, true, true};
+      open.amneziawg = amneziawg;
+      open.ipv4_only = ipv4_only;
+      ResetTransports();
+      Check(SetNetworkProtectionUser(account_a) && PrepareNetworkProtection(wire_guard, guarded) &&
+            PromoteNetworkProtection(wire_guard, kTunnel, guarded), "AUDIT8516-261: an established tunnel");
+      SimulateCrash();
+      Check(RestoreNetworkProtection(&recovered) && recovered == account_a &&
+            !SetNetworkProtectionUser(account_b) && PrepareNetworkProtection(wire_guard, open) && closed() &&
+            PersistedIntent().established && PersistedIntent().user == account_a &&
+            !SetNetworkProtectionUser(account_b), "AUDIT8516-261: its owner still owns the block");
+      Check(DisableNetworkProtection(wire_guard) && active_filters.empty(), "AUDIT8516-261: fixture removed");
+    }
+  }
+  ResetTransports();
+}
+
+// AUDIT8516-265 and AUDIT151-75: the image alone names neither the DHCP client
+// nor the engine. Any account can start svchost.exe or the service's own
+// executable and have it carry its code.
+void AccountBoundExceptions() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  auto dhcp4 = From(SystemService().c_str(), To("203.0.113.67", 67, IPPROTO_UDP));
+  dhcp4.local_port = 68;
+  auto dhcp6 = From(SystemService().c_str(), To("fe80::67", 547, IPPROTO_UDP));
+  dhcp6.local_port = 546;
+  dhcp6.local_address[0] = 0xfe; dhcp6.local_address[1] = 0x80;
+  const auto inbound = [](Flow flow, const GUID& layer) { flow.layer = layer; return flow; };
+  for (const bool kill_switch : {true, false}) {
+    const NetworkProtectionOptions options{kill_switch, true, true};
+    ResetTransports();
+    Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+          PromoteNetworkProtection(owner, kTunnel, options), "AUDIT8516-265: a confined tunnel");
+    for (const auto& flow : {dhcp4, inbound(dhcp4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4), dhcp6,
+                             inbound(dhcp6, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6)}) {
+      Check(Permitted(As(ServiceAccount(L"Dhcp"), flow)), "AUDIT8516-265: the DHCP client keeps its lease");
+      Check(!Permitted(flow) && !Permitted(As(kSystemAccount, flow)) &&
+            !Permitted(As(ServiceAccount(L"Dnscache"), flow)),
+            "AUDIT8516-265: another program inside svchost.exe has no DHCP exception");
+    }
+    for (const char* resolver : {"203.0.113.53", "2001:db8::53"}) {
+      for (const UINT64 protocol : {UINT64(IPPROTO_UDP), UINT64(IPPROTO_TCP)}) {
+        const auto query = From(kEngine, To(resolver, 53, protocol));
+        Check(Permitted(query) && Permitted(As({"S-1-5-32-544"}, query)),
+              "AUDIT151-75: the engine resolves as SYSTEM or elevated");
+        Check(!Permitted(As(kUserAccount, query)) && !Permitted(As(ServiceAccount(L"Dnscache"), query)),
+              "AUDIT151-75: a user's copy of the engine's process has no DNS exception");
+      }
+    }
+    // No endpoint is declared yet: the transport may use any UDP port.
+    for (const wchar_t* image : {kEngine, kTunnelImage}) {
+      const auto transport = From(image, To("198.51.100.7", 51820, IPPROTO_UDP));
+      Check(Permitted(transport) && !Permitted(As(kUserAccount, transport)),
+            "AUDIT151-75: nor the transport exception of a connection being prepared");
+    }
+    Check(DisableNetworkProtection(owner) && active_filters.empty(), "AUDIT8516-265: fixture removed");
+  }
+  ResetTransports();
+}
+
+// AUDIT8516-264: an encrypted resolver set on an adapter answers on port 443.
+// With split tunneling the DNS Client does not reach it outside the VPN either.
+void EncryptedDnsInTheVpn() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const auto dns_client = [](Flow flow) {
+    return As(ServiceAccount(L"Dnscache"), From(SystemService().c_str(), flow));
+  };
+  for (const bool kill_switch : {true, false}) {
+    for (const auto& options : {SplitOptions(kill_switch, "exclude", {"203.0.113.0/24", "2001:db8::/32"}, true),
+                                SplitOptions(kill_switch, "include", {"198.51.100.0/24"}, false)}) {
+      const bool exclude = options.split.mode == fuzevpn::SplitTunnelMode::exclude;
+      ResetTransports();
+      Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+            PromoteNetworkProtection(owner, kTunnel, options), "AUDIT8516-264: a split tunnel");
+      for (const char* resolver : {"203.0.113.53", "2001:db8::53", "192.168.1.1"}) {
+        for (const UINT64 protocol : {UINT64(IPPROTO_TCP), UINT64(IPPROTO_UDP)}) {
+          const auto https = To(resolver, 443, protocol);
+          Check(Permitted(https) && Permitted(From(SystemService().c_str(), https)),
+                "AUDIT8516-264: applications and other services keep these addresses");
+          Check(!Permitted(dns_client(https)), "AUDIT8516-264: the DNS Client's encrypted queries stay in the VPN");
+          auto inside = dns_client(https);
+          inside.luid = kTunnel;
+          Check(Permitted(inside), "AUDIT8516-264: through the VPN they pass");
+        }
+      }
+      Check(SplitFiltersAreDynamic(), "AUDIT8516-264: this block never outlives the runtime");
+      Check(exclude == !Permitted(To("192.0.2.80", 443)), "AUDIT8516-264: the mode is unchanged");
+      Check(DisableNetworkProtection(owner) && active_filters.empty(), "AUDIT8516-264: fixture removed");
+    }
+  }
+  // The IPv4-only guard of a lost tunnel leaves DNS alone (AUDIT8516-121).
+  auto guard = SplitOptions(false, "exclude", {"203.0.113.0/24"}, false);
+  guard.ipv4_only = true;
+  Check(PrepareNetworkProtection(owner, guard) && Permitted(dns_client(To("203.0.113.53", 443))) &&
+        DisableNetworkProtection(owner) && active_filters.empty(),
+        "AUDIT8516-264: without tunnel nor kill switch nothing cuts resolution");
+  ResetTransports();
+}
+
+// AUDIT151-12: the IPv4-only guard kept without the kill switch, while
+// connecting or once the tunnel is lost, blocks IPv6 only.
+void Ipv4OnlyGuardWithoutKillSwitch() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const auto ordinary_v4 = To("198.51.100.1", 443);
+  const auto ordinary_v6 = To("2001:4860::1", 443);
+  const auto forwarded_v4 = Forwarded("172.20.0.2", "198.51.100.1", kVirtualSwitch, kPhysical);
+  const auto forwarded_v6 = Forwarded("fd00::2", "2001:4860::1", kVirtualSwitch, kPhysical);
+  for (const bool amneziawg : {false, true}) {
+    ResetTransports();
+    links.clear();
+    NetworkProtectionOptions options{false, true, true};
+    options.amneziawg = amneziawg;
+    options.ipv4_only = true;
+    const auto only_ipv6_blocked = [&](const char* message) {
+      const auto status = GetNetworkProtectionStatus(owner);
+      Check(status.active && !status.kill_switch && !timer_armed && !AnyPersistentFilter() &&
+            status.phase == NetworkProtectionStatus::Phase::prepared &&
+            !Permitted(ordinary_v6) && !Permitted(forwarded_v6), "AUDIT151-12: the IPv6 guard is in place");
+      Check(Permitted(ordinary_v4) && Permitted(forwarded_v4) && Permitted(To("192.0.2.53", 53, IPPROTO_UDP)) &&
+            Permitted(To("192.168.1.20", 445)), message);
+    };
+    Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") &&
+          (!amneziawg || DeclareNetworkProtectionEngineEndpoints(owner, {"198.51.100.7:51821"}, true)) &&
+          PrepareNetworkProtection(owner, options), "AUDIT151-12: IPv4-only preparation");
+    only_ipv6_blocked("AUDIT151-12: preparation without the kill switch leaves IPv4 alone");
+    Check(PromoteNetworkProtection(owner, kTunnel, options, !amneziawg) &&
+          (!amneziawg || ConfirmAmneziaWgNetworkProtection(kTunnel)) && timer_armed &&
+          !Permitted(ordinary_v4) && !Permitted(forwarded_v4), "AUDIT151-12: the live tunnel confines IPv4");
+    links[kTunnel] = Link::removed;
+    TunnelWatchTick();
+    only_ipv6_blocked("AUDIT151-12: a lost tunnel without the kill switch leaves IPv4 alone");
+    // A failed retry arms the same guard again (ConnectAmneziaWg).
+    Check(PrepareNetworkProtection(owner, options), "AUDIT151-12: the next attempt prepares again");
+    only_ipv6_blocked("AUDIT151-12: a failed retry leaves IPv4 alone");
+    Check(DisableNetworkProtection(owner) && active_filters.empty(), "AUDIT151-12: Disconnect releases the guard");
+    links.clear();
+  }
+  ResetTransports();
+}
+
+// AUDIT8516-121: with split tunneling as well, that guard keeps blocking the
+// ranges reserved to the VPN, but neither DNS nor the local network.
+void Ipv4OnlySplitGuardWithoutKillSwitch() {
+  const auto lan = To("192.168.1.20", 445);
+  for (const auto owner : {NetworkProtectionOwner::wire_guard, NetworkProtectionOwner::open_vpn}) {
+    for (const char* mode : {"exclude", "include"}) {
+      const bool include = std::string(mode) == "include";
+      ResetTransports();
+      links.clear();
+      auto options = SplitOptions(false, mode, {"203.0.113.0/24"}, false);
+      options.ipv4_only = true;
+      const auto unconfined = [&](const char* message) {
+        for (const UINT16 port : {UINT16(53), UINT16(853)})
+          for (const UINT64 protocol : {UINT64(IPPROTO_UDP), UINT64(IPPROTO_TCP)})
+            Check(Permitted(To("192.0.2.53", port, protocol)), message);
+        Check(Permitted(lan) && Permitted(To("198.51.100.1", 443)), message);
+        Check(!Permitted(To("2001:4860::1", 443)) && !Permitted(To("2001:4860::53", 53, IPPROTO_UDP)),
+              "AUDIT8516-121: IPv6 stays blocked, its DNS included");
+        Check(Permitted(To("203.0.113.10", 443)) == !include &&
+              Permitted(Forwarded("172.20.0.2", "203.0.113.10", kVirtualSwitch, kPhysical)) == !include,
+              "AUDIT8516-121: only the ranges reserved to the VPN stay blocked");
+      };
+      Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options),
+            "AUDIT8516-121: IPv4-only preparation with split tunneling");
+      unconfined("AUDIT8516-121: preparation blocks neither DNS nor the local network");
+      Check(PromoteNetworkProtection(owner, kTunnel, options) && !Permitted(To("192.0.2.53", 53, IPPROTO_UDP)) &&
+            !Permitted(To("192.0.2.53", 853)) && Permitted(lan) == include,
+            "AUDIT8516-121: the live tunnel keeps DNS, and the local network of an exclusion, confined");
+      links[kTunnel] = Link::removed;
+      TunnelWatchTick();
+      unconfined("AUDIT8516-121: a lost tunnel blocks neither DNS nor the local network");
+      Check(DisableNetworkProtection(owner) && active_filters.empty(), "AUDIT8516-121: fixture removed");
+
+      // The kill switch keeps both blocks in every phase.
+      options.kill_switch = true;
+      Check(PrepareNetworkProtection(owner, options) && !Permitted(To("192.0.2.53", 53, IPPROTO_UDP)) &&
+            !Permitted(To("192.0.2.53", 853)) && Permitted(lan) == include &&
+            DisableNetworkProtection(owner) && active_filters.empty(),
+            "AUDIT8516-121: the kill switch still blocks DNS and the local network while connecting");
+      links.clear();
+    }
+  }
+  ResetTransports();
+}
+
+// AUDIT151-32: forwarded traffic follows the domain rules, like the ranges.
+void ForwardedDomains() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const auto vm_out = Forwarded("172.20.0.2", "198.51.100.20", kVirtualSwitch, kPhysical);
+  const auto vm_in = Forwarded("198.51.100.20", "172.20.0.2", kPhysical, kVirtualSwitch);
+  const auto vm_tunnel = Forwarded("172.20.0.2", "198.51.100.20", kVirtualSwitch, kTunnel);
+  const auto vm6_out = Forwarded("fd00::2", "2001:db8:1::20", kVirtualSwitch, kPhysical);
+  const std::vector<fuzevpn::IpPrefix> learned{fuzevpn::MakeIpPrefix("198.51.100.20"),
+                                               fuzevpn::MakeIpPrefix("2001:db8:1::20")};
+  ResetTransports();
+  links.clear();
+  // Learned while the tunnel is up, then carried by every later session.
+  for (const bool rebuilt : {false, true}) {
+    const auto include = DomainOptions(true, "include");
+    const auto exclude = DomainOptions(true, "exclude");
+    for (const auto& options : {include, exclude}) {
+      const bool excluded = options.split.mode == fuzevpn::SplitTunnelMode::exclude;
+      Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+            PromoteNetworkProtection(owner, kTunnel, options) &&
+            AddSplitTunnelDomainAddresses(options.split, learned) &&
+            (!rebuilt || (PrepareNetworkProtection(owner, options) &&
+                          PromoteNetworkProtection(owner, kTunnel, options))),
+            "AUDIT151-32: a resolved domain");
+      Check(Permitted(To("198.51.100.20", 443)) == excluded && Permitted(vm_tunnel) &&
+            Permitted(Forwarded("172.20.0.2", "198.51.100.21", kVirtualSwitch, kPhysical)) == !excluded,
+            "AUDIT151-32: the host follows the domain rule, other addresses the mode");
+      Check(Permitted(vm_out) == excluded && Permitted(vm6_out) == excluded,
+            "AUDIT151-32: a VM reaches the domain outside the tunnel only when it is excluded");
+      Check(!excluded || (Permitted(vm_in) &&
+            !Permitted(Forwarded("198.51.100.20", "198.51.100.99", kPhysical, kVirtualSwitch))),
+            "AUDIT151-32: the answers of an excluded domain reach the VM, and nothing else");
+      Check(PrepareNetworkProtection(owner, options) && Permitted(vm_out) == excluded,
+            "AUDIT151-32: the same rule holds while the tunnel is down");
+      Check(DisableNetworkProtection(owner) && active_filters.empty(), "AUDIT151-32: fixture removed");
+      ClearSplitTunnelDomainAddresses();
+    }
+  }
+  // Without the kill switch an included domain has no block of its own.
+  const auto open = DomainOptions(false, "include");
+  Check(PromoteNetworkProtection(owner, kTunnel, open) && AddSplitTunnelDomainAddresses(open.split, learned) &&
+        Permitted(To("198.51.100.20", 443)) && Permitted(vm_out) && DisableNetworkProtection(owner),
+        "AUDIT151-32: the host and a VM share the kill-switch-off exception");
+  ClearSplitTunnelDomainAddresses();
+  ResetTransports();
+}
+
+// AUDIT151-34: an excluded domain stays reachable after a reconnection.
+void DomainReconnect() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const auto learned = fuzevpn::MakeIpPrefix("198.51.100.20");
+  links.clear();
+  for (const bool kill_switch : {true, false}) {
+    ResetTransports();
+    const auto options = DomainOptions(kill_switch, "exclude");
+    fuzevpn::SplitTunnelDomainSession session;
+    session.owner = owner;
+    session.policy = options.split;
+    session.vpn_dns = {"10.64.0.1"};
+    session.endpoints = {"198.51.100.7"};
+    session.tunnel_luid = kTunnel;
+    Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+          PromoteNetworkProtection(owner, kTunnel, options), "AUDIT151-34: first connection");
+    auto& router = AttachRouter(session);
+    Check(!Permitted(To("198.51.100.20", 443)) && router.Apply(router.generation_, {learned}) &&
+          Permitted(To("198.51.100.20", 443)) && resolver::HasHostRoute("198.51.100.20", kPhysical),
+          "AUDIT151-34: a resolved excluded address leaves outside the tunnel");
+    // ConnectTunnel, in its order, without a Disconnect.
+    fuzevpn::DetachSplitTunnelDomains(owner);
+    Check(PrepareNetworkProtection(owner, options) && PromoteNetworkProtection(owner, kTunnel, options),
+          "AUDIT151-34: reconnection");
+    AttachRouter(session);
+    Check(resolver::HasHostRoute("198.51.100.20", kPhysical) && Permitted(To("198.51.100.20", 443)),
+          "AUDIT151-34: the address learned before the reconnection keeps its route and its permit");
+    // Released behind the resolver's back: the next answer restores it.
+    Check(PromoteNetworkProtection(owner, kTunnel, options), "AUDIT151-34: rebuilt session");
+    ClearSplitTunnelDomainAddresses();
+    Check(PromoteNetworkProtection(owner, kTunnel, options) && !Permitted(To("198.51.100.20", 443)) &&
+          router.Apply(router.generation_, {learned}) && Permitted(To("198.51.100.20", 443)),
+          "AUDIT151-34: resolving a known address again restores its permit");
+    Check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::routes.empty() && resolver::nrpt_rules.empty() &&
+          DisableNetworkProtection(owner) && active_filters.empty(), "AUDIT151-34: Disconnect cleans up");
+  }
+  ResetTransports();
+}
+
+// The VPN's DNS server, on a free port of 127.0.0.1.
+class UpstreamServer {
+ public:
+  UpstreamServer() {
+    auto& upstream = resolver::upstream;
+    WSADATA data{};
+    Check(WSAStartup(MAKEWORD(2, 2), &data) == 0, "resolver fixture: Winsock");
+    upstream = {};
+    upstream.server = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    upstream.address.sin_family = AF_INET;
+    upstream.address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int size = sizeof(upstream.address);
+    const DWORD timeout = 2000;
+    Check(upstream.server != INVALID_SOCKET &&
+          bind(upstream.server, reinterpret_cast<const sockaddr*>(&upstream.address), size) == 0 &&
+          getsockname(upstream.server, reinterpret_cast<sockaddr*>(&upstream.address), &size) == 0 &&
+          setsockopt(upstream.server, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout),
+                     sizeof(timeout)) == 0, "resolver fixture: loopback DNS server");
+    upstream.enabled = true;
+  }
+  ~UpstreamServer() {
+    closesocket(resolver::upstream.server);
+    resolver::upstream = {};
+    WSACleanup();
+  }
+};
+
+std::vector<std::uint8_t> DnsQuestion(std::uint8_t type) {
+  std::vector<std::uint8_t> query{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+  for (const char* label : {"example", "test"}) {
+    query.push_back(static_cast<std::uint8_t>(std::strlen(label)));
+    query.insert(query.end(), label, label + std::strlen(label));
+  }
+  query.insert(query.end(), {0, 0, type, 0, 1});
+  return query;
+}
+
+// The engine may send DNS over any interface, so the kill switch does not stop
+// its resolver: once the tunnel is gone, the resolver must send nothing.
+void ResolverAfterTunnelLoss() {
+  using resolver::upstream;
+  const auto query = DnsQuestion(1);
+  UpstreamServer server;
+  const auto off_tunnel = [](Flow flow) { flow.luid = kPhysical; return flow; };
+  for (const auto owner : {NetworkProtectionOwner::wire_guard, NetworkProtectionOwner::open_vpn}) {
+    for (const char* mode : {"include", "exclude"}) {
+      const bool wireguard = owner == NetworkProtectionOwner::wire_guard;
+      const bool exclude = std::string(mode) == "exclude";
+      const std::string name = std::string("lost tunnel, ") + (wireguard ? "WireGuard, " : "OpenVPN, ") + mode + ": ";
+      const auto check = [&](bool condition, const char* message) { Check(condition, (name + message).c_str()); };
+      ResetTransports();
+      links.clear();
+      const auto options = DomainOptions(true, mode);
+      fuzevpn::SplitTunnelDomainSession session;
+      session.owner = owner;
+      session.policy = options.split;
+      session.vpn_dns = {"10.64.0.1", "10.64.0.2"};
+      session.endpoints = {"198.51.100.7"};
+      session.tunnel_luid = kTunnel;
+      check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+            PromoteNetworkProtection(owner, kTunnel, options), "connection with the kill switch");
+      auto& router = AttachRouter(session);
+      const auto ask = [&](const char* answer, bool truncated = false) {
+        upstream.sent = upstream.tcp_connects = 0;
+        upstream.held = true;
+        upstream.answer = answer;
+        upstream.truncated = truncated;
+        const auto reply = router.Resolve(query.data(), query.size(), false);
+        check(reply.size() >= 12, "the resolver always answers the application");
+        return reply[3] & 0xf;
+      };
+      const auto learned = [&](const char* address) {
+        return router.state_.learned.count(fuzevpn::FormatIpPrefix(fuzevpn::MakeIpPrefix(address))) != 0 ||
+               resolver::HasHostRoute(address, kPhysical) || resolver::HasHostRoute(address, kTunnel) ||
+               (exclude && Permitted(off_tunnel(To(address, 443))));
+      };
+      check(ask("198.51.100.20") == 0 && upstream.sent == 1 && upstream.held &&
+            upstream.destination == "10.64.0.1:53" && learned("198.51.100.20"),
+            "with the tunnel up, a listed name is asked through it");
+      const auto unused_after = router.state_.learned.begin()->second.unused_after;
+      const auto cached = GetTickCount64() + 60000 + fuzevpn::kUnusedAddressDelayMs;
+      check(unused_after <= cached && unused_after > cached - 30000,
+            "AUDIT8516-123: an address is kept past the lifetime of its answer");
+      check(ask("192.168.1.50") == 0 && !learned("192.168.1.50"),
+            "AUDIT8516-262: a name leading to the closed local network gets no route or exception");
+      ask("198.51.100.20", true);
+      check(upstream.tcp_connects == 2 && upstream.held, "a truncated answer is asked again through the tunnel");
+
+      // The tunnel goes away and another one is attached while a question
+      // waits: its answer is dropped and the next server is not asked.
+      upstream.before_answer = [&] {
+        fuzevpn::DetachSplitTunnelDomains(owner);
+        AttachRouter(session);
+      };
+      check(ask("198.51.100.30") == 2 && upstream.sent == 1 && !learned("198.51.100.30"),
+            "an answer of the previous tunnel is not used");
+      check(ask("198.51.100.30", true) == 2 && upstream.sent == 1 && upstream.tcp_connects == 0,
+            "nor is its question asked again");
+      upstream.before_answer = nullptr;
+      check(ask("198.51.100.20") == 0, "the next question uses the new tunnel");
+
+      // WireGuard: the tunnel service stopped and its adapter is gone.
+      // OpenVPN: the adapter stays, without address or route.
+      links[kTunnel] = wireguard ? Link::removed : Link::down;
+      for (int tick = 0; tick < 4; ++tick) TunnelWatchTick();
+      check(GetNetworkProtectionStatus(owner).kill_switch && router.attached_ &&
+            Permitted(off_tunnel(From(kEngine, To("10.64.0.1", 53, IPPROTO_UDP)))) &&
+            Permitted(off_tunnel(From(kEngine, To("10.64.0.1", 53, IPPROTO_TCP)))) &&
+            !Permitted(off_tunnel(To("10.64.0.1", 53, IPPROTO_UDP))),
+            "nothing but the resolver itself stops its question");
+      check(ask("198.51.100.66") == 2 && upstream.sent == 0 && upstream.tcp_connects == 0,
+            "a listed name never leaves through the physical interface");
+      check(!learned("198.51.100.66"), "no address is learned outside the tunnel");
+
+      links.clear();
+      fuzevpn::DetachSplitTunnelDomains(owner);
+      check(ask("198.51.100.66") == 2 && upstream.sent == 0, "a detached resolver sends nothing");
+      check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::routes.empty() && resolver::nrpt_rules.empty() &&
+            DisableNetworkProtection(owner) && active_filters.empty(), "Disconnect cleans up");
+    }
+  }
+  links.clear();
+  ResetTransports();
+}
+
+// AUDIT151-31: without the kill switch, a tunnel lost for good must not leave
+// the listed names unresolvable until Disconnect.
+void NamesReleasedAfterTunnelLoss() {
+  const auto now = [] { return static_cast<std::uint64_t>(GetTickCount64()); };
+  const auto prefix = fuzevpn::MakeIpPrefix("198.51.100.20");
+  for (const auto owner : {NetworkProtectionOwner::wire_guard, NetworkProtectionOwner::open_vpn}) {
+    for (const char* mode : {"include", "exclude"}) {
+      const bool wireguard = owner == NetworkProtectionOwner::wire_guard;
+      const bool include = std::string(mode) == "include";
+      const auto grace = include ? fuzevpn::kInclusionReleaseDelayMs : fuzevpn::kExclusionReleaseDelayMs;
+      const auto path = include ? kTunnel : kPhysical;
+      const std::string name = std::string("AUDIT151-31: ") + (wireguard ? "WireGuard, " : "OpenVPN, ") + mode + ": ";
+      const auto check = [&](bool condition, const char* message) { Check(condition, (name + message).c_str()); };
+      ResetTransports();
+      links.clear();
+      for (const bool ipv4_only : {false, true}) {
+        auto options = DomainOptions(false, mode);
+        options.ipv4_only = ipv4_only;
+        fuzevpn::SplitTunnelDomainSession session;
+        session.owner = owner;
+        session.policy = options.split;
+        session.vpn_dns = {"10.64.0.1"};
+        session.endpoints = {"198.51.100.7"};
+        session.tunnel_luid = kTunnel;
+        const auto connected = [&] {
+          return PrepareNetworkProtection(owner, options) && PromoteNetworkProtection(owner, kTunnel, options);
+        };
+        check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && connected(), "connection");
+        auto& router = AttachRouter(session);
+        const auto settle = [&](std::uint64_t time) {
+          std::lock_guard<std::mutex> lock(router.mutex_);
+          return router.SettleLossLocked(time);
+        };
+        const auto ruled = [] { return resolver::nrpt_rules.size() == 1; };
+        check(router.Apply(router.generation_, {prefix}) && resolver::HasHostRoute("198.51.100.20", path) &&
+              settle(now()) == INFINITE && ruled(), "an established tunnel keeps the rule");
+
+        // WireGuard: the adapter is gone. OpenVPN: the engine detaches, the
+        // adapter stays without a link.
+        const auto lose = [&] {
+          links[kTunnel] = wireguard ? Link::removed : Link::down;
+          if (!wireguard) fuzevpn::DetachSplitTunnelDomains(owner);
+          for (int tick = 0; tick < 4; ++tick) TunnelWatchTick();
+        };
+        lose();
+        check(Permitted(To("192.0.2.53", 53, IPPROTO_UDP)), "nothing else keeps DNS from working");
+        check(settle(now()) <= grace && settle(now() + grace - 2000) <= 2000 && ruled(),
+              "a reconnection may still bring the tunnel back");
+        router.lost_at_ = 1;
+        fuzevpn::DetachSplitTunnelDomains(owner);
+        check(settle(now()) > grace - 2000 && settle(now()) != INFINITE && ruled(), "each attempt restarts the delay");
+        check(settle(now() + grace) == INFINITE && resolver::nrpt_rules.empty() && resolver::routes.empty(),
+              "then the names resolve as without the VPN");
+        check(settle(now() + 2 * grace) == INFINITE && router.state_.learned.size() == 1,
+              "what was learned stays for the next tunnel");
+
+        links.clear();
+        fuzevpn::DetachSplitTunnelDomains(owner);
+        check(connected(), "reconnection");
+        check(settle(now() + grace) == INFINITE && resolver::nrpt_rules.empty(), "nothing is written before the attach");
+        AttachRouter(session);
+        check(ruled() && resolver::HasHostRoute("198.51.100.20", path) && settle(now() + grace) == INFINITE && ruled(),
+              "the next tunnel gets the rule and the routes back");
+
+        // A promoted tunnel that the engine has yet to attach keeps the rule.
+        fuzevpn::DetachSplitTunnelDomains(owner);
+        check(connected() && settle(now() + grace) == fuzevpn::kReleaseRetryMs && ruled(),
+              "a protected tunnel keeps the rule until its attach");
+        AttachRouter(session);
+
+        // The DNS client refuses to reload: the removal is retried, and the
+        // next tunnel writes the rule again whatever is left of it.
+        lose();
+        resolver::dns_client_answers = false;
+        settle(now());
+        check(settle(now() + grace) == fuzevpn::kReleaseRetryMs, "a failed release is retried");
+        resolver::dns_client_answers = true;
+        links.clear();
+        check(connected(), "reconnection after a failed release");
+        AttachRouter(session);
+        check(ruled(), "a rule removed halfway is written again");
+
+        // AUDIT8516-268: so is the removal of a route.
+        resolver::route_delete_status = ERROR_ACCESS_DENIED;
+        lose();
+        settle(now());
+        check(settle(now() + grace) == fuzevpn::kReleaseRetryMs && resolver::nrpt_rules.empty() &&
+              resolver::HasHostRoute("198.51.100.20", path), "a route Windows keeps is tried again");
+        resolver::route_delete_status = NO_ERROR;
+        check(settle(now() + grace) == INFINITE && resolver::routes.empty(), "until it is gone");
+        links.clear();
+        check(connected(), "reconnection after a kept route");
+        AttachRouter(session);
+        check(ruled() && resolver::HasHostRoute("198.51.100.20", path), "the names follow the new tunnel");
+
+        if (wireguard) {  // the adapter comes back by itself, still attached
+          links[kTunnel] = Link::removed;
+          TunnelWatchTick();
+          settle(now());
+          check(settle(now() + grace) == INFINITE && resolver::nrpt_rules.empty(), "a second loss");
+          links.clear();
+          check(settle(now()) == INFINITE && ruled(), "an interface that comes back serves the names again");
+        }
+        check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::routes.empty() && resolver::nrpt_rules.empty() &&
+              !router.state_.HasWork() && DisableNetworkProtection(owner) && active_filters.empty(),
+              "Disconnect cleans up");
+      }
+
+      // The kill switch keeps the names in the VPN until Disconnect.
+      const auto guarded = DomainOptions(true, mode);
+      fuzevpn::SplitTunnelDomainSession session;
+      session.owner = owner;
+      session.policy = guarded.split;
+      session.vpn_dns = {"10.64.0.1"};
+      session.tunnel_luid = kTunnel;
+      check(PrepareNetworkProtection(owner, guarded) && PromoteNetworkProtection(owner, kTunnel, guarded),
+            "connection with the kill switch");
+      auto& router = AttachRouter(session);
+      links[kTunnel] = wireguard ? Link::removed : Link::down;
+      fuzevpn::DetachSplitTunnelDomains(owner);
+      {
+        std::lock_guard<std::mutex> lock(router.mutex_);
+        check(router.SettleLossLocked(now() + 10 * grace) == fuzevpn::kReleaseRetryMs &&
+              resolver::nrpt_rules.size() == 1, "the kill switch keeps the rule");
+      }
+      check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::nrpt_rules.empty() &&
+            DisableNetworkProtection(owner) && active_filters.empty(), "Disconnect cleans up the kill switch");
+      links.clear();
+    }
+  }
+  ResetTransports();
+}
+
+// AUDIT8516-123: a wide domain whose addresses keep changing stays served, for
+// as long as the connection lasts.
+void LearnedAddressesReplaced() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  constexpr std::size_t kUsual = 1024, kLimit = fuzevpn::kMaxSplitTunnelDomainAddresses;
+  const auto text = [](unsigned number) {
+    return "198.18." + std::to_string(number / 128) + "." + std::to_string(number % 128 + 1);
+  };
+  const auto address = [&](unsigned number) { return fuzevpn::MakeIpPrefix(text(number).c_str()); };
+  for (const char* mode : {"include", "exclude"}) {
+    const bool include = std::string(mode) == "include";
+    const auto path = include ? kTunnel : kPhysical;
+    const std::string name = std::string("AUDIT8516-123: ") + mode + ": ";
+    const auto check = [&](bool condition, const char* message) { Check(condition, (name + message).c_str()); };
+    ResetTransports();
+    links.clear();
+    const auto options = DomainOptions(true, mode);
+    std::set<std::string> admitted;
+    bool release_works = true;
+    fuzevpn::SplitTunnelDomainSession session;
+    session.owner = owner;
+    session.policy = options.split;
+    session.vpn_dns = {"10.64.0.1"};
+    session.endpoints = {"198.51.100.7"};
+    session.tunnel_luid = kTunnel;
+    session.admit_in_tunnel = [&](const std::vector<fuzevpn::IpPrefix>& prefixes) {
+      for (const auto& prefix : prefixes) admitted.insert(fuzevpn::FormatIpPrefix(prefix));
+      return true;
+    };
+    session.release_from_tunnel = [&](const std::vector<fuzevpn::IpPrefix>& prefixes) {
+      if (!release_works) return false;
+      for (const auto& prefix : prefixes) check(admitted.erase(fuzevpn::FormatIpPrefix(prefix)) == 1, "released once");
+      return true;
+    };
+    Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+          PromoteNetworkProtection(owner, kTunnel, options), "AUDIT8516-123: connection");
+    auto& router = AttachRouter(session);
+    const auto baseline = active_filters.size();
+    const std::size_t each = include ? 3 : 4;  // both ALE layers, then the forwarding ones
+    std::uint64_t now = 1000000;
+    const auto learn = [&](unsigned first, unsigned count) {
+      bool learned = true;
+      for (unsigned done = 0; done < count; done += 32) {
+        std::vector<fuzevpn::IpPrefix> answer;
+        for (unsigned index = done; index < count && index < done + 32; ++index) answer.push_back(address(first + index));
+        learned = router.Apply(router.generation_, answer, 60, now) && learned;
+      }
+      return learned;
+    };
+    const auto known = [&](unsigned number) {
+      return router.state_.learned.count(fuzevpn::FormatIpPrefix(address(number))) != 0;
+    };
+    // Every table agrees, and the policy is still the one that is verified.
+    const auto consistent = [&](std::size_t count) {
+      return router.state_.learned.size() == count && resolver::routes.size() == count &&
+             active_filters.size() == baseline + count * each && GetNetworkProtectionStatus(owner).active &&
+             (!include || admitted.size() == count);
+    };
+    const auto served = [&](unsigned number) {
+      return known(number) && resolver::HasHostRoute(text(number).c_str(), path) &&
+             Permitted(To(text(number).c_str(), 443)) == !include;
+    };
+
+    // One of them is also in the listed range: the peer keeps it.
+    check(router.Apply(router.generation_, {fuzevpn::MakeIpPrefix("203.0.113.9")}, 60, now) &&
+          learn(0, static_cast<unsigned>(kUsual) - 1) && consistent(kUsual), "the usual number is learned");
+    check(learn(2000, 1) && consistent(kUsual + 1) && served(2000) && served(0), "one more is served at once");
+    check(learn(2001, static_cast<unsigned>(kLimit - kUsual) - 1) && consistent(kLimit), "the table grows up to its limit");
+    check(!learn(6000, 1) && consistent(kLimit) && learn(0, 1),
+          "addresses an application may still hold are never replaced");
+
+    // Half an hour later. 1: answered again meanwhile. 2: open connection. 3: closed one.
+    now += 1500000;
+    check(learn(1, 1), "a known address is answered again");
+    now += 300000;
+    resolver::connections = {{text(2), MIB_TCP_STATE_ESTAB}, {text(3), MIB_TCP_STATE_TIME_WAIT}};
+    resolver::connections_readable = false;
+    check(!learn(6000, 1) && consistent(kLimit), "nothing is replaced when connections cannot be read");
+    resolver::connections_readable = true;
+    refuse_filter_delete = true;
+    check(!learn(6000, 1) && router.state_.learned.size() == kLimit && GetNetworkProtectionStatus(owner).active,
+          "nothing is replaced when Windows keeps the filters");
+    refuse_filter_delete = false;
+    if (include) {
+      release_works = false;
+      check(!learn(6000, 1) && router.state_.learned.size() == kLimit, "nor when the peer keeps the addresses");
+      release_works = true;
+    }
+    if (include) {
+      std::lock_guard<std::mutex> lock(router.mutex_);
+      router.ReapplyLocked();
+    }
+    check(learn(6000, 1) && served(6000) && served(1) && served(2) && !known(3),
+          "a new address replaces those no application uses any more");
+    check(router.state_.learned.size() <= kUsual && router.state_.learned.size() > kUsual - 256 &&
+          resolver::routes.size() == router.state_.learned.size() &&
+          active_filters.size() == baseline + router.state_.learned.size() * each &&
+          GetNetworkProtectionStatus(owner).active, "routes and filters go with the addresses");
+    check(!resolver::HasHostRoute(text(3).c_str(), path) && Permitted(To(text(3).c_str(), 443)) == include,
+          "a replaced address follows the ordinary traffic again");
+    check(!include || (admitted.count("203.0.113.9/32") + admitted.count("203.0.113.9") == 1 &&
+                       admitted.size() <= router.state_.learned.size() + 1),
+          "the peer forgets them, except in the listed ranges");
+    check(learn(3, 1) && served(3), "a replaced address is learned again");
+
+    // The next session is built without the replaced ones.
+    fuzevpn::DetachSplitTunnelDomains(owner);
+    check(PrepareNetworkProtection(owner, options) && PromoteNetworkProtection(owner, kTunnel, options) &&
+          active_filters.size() == baseline + router.state_.learned.size() * each, "reconnection");
+    AttachRouter(session);
+    check(served(3) && served(1) && Permitted(To(text(4).c_str(), 443)) == include, "the reconnection keeps the others");
+    resolver::connections.clear();
+    check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::routes.empty() && resolver::nrpt_rules.empty() &&
+          DisableNetworkProtection(owner) && active_filters.empty(), "Disconnect cleans up");
+  }
+  ResetTransports();
+}
+
+// AUDIT8516-266: an excluded address takes the route Windows would give it
+// without the VPN, which may belong to another adapter than the Internet's.
+void ExcludedAddressOnAnotherAdapter() {
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  constexpr UINT64 kWired = 12, kOtherVpn = 13, kUnplugged = 14;
+  const auto address = [](const char* text) { return fuzevpn::MakeIpPrefix(text); };
+  ResetTransports();
+  links.clear();
+  auto options = SplitOptions(true, "exclude", {}, true);
+  options.split.domains = {"example.test"};
+  fuzevpn::SplitTunnelDomainSession session;
+  session.owner = owner;
+  session.policy = options.split;
+  session.vpn_dns = {"10.64.0.1"};
+  session.endpoints = {"198.51.100.7"};
+  session.tunnel_luid = kTunnel;
+  Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+        PromoteNetworkProtection(owner, kTunnel, options), "AUDIT8516-266: connection");
+  resolver::other_routes = {resolver::OtherRoute("10.20.0.0/16", kWired, "0.0.0.0", 256),
+                            resolver::OtherRoute("198.51.100.0/24", kOtherVpn, "10.99.0.1", 5),
+                            resolver::OtherRoute("198.51.100.0/24", kWired, "10.20.0.254", 6),
+                            resolver::OtherRoute("198.51.100.0/25", kTunnel, "0.0.0.0", 0),
+                            resolver::OtherRoute("198.51.100.0/26", kUnplugged, "0.0.0.0", 0)};
+  links[kUnplugged] = Link::down;
+  auto& router = AttachRouter(session);
+  Check(router.Apply(router.generation_, {address("10.20.0.5"), address("198.51.100.20"), address("192.0.2.80")}) &&
+        Permitted(To("10.20.0.5", 443)) && Permitted(To("198.51.100.20", 443)),
+        "AUDIT8516-266: three excluded addresses");
+  Check(resolver::HostRouteTo("10.20.0.5") == "12 0.0.0.0",
+        "AUDIT8516-266: a device on another local network is reached directly");
+  Check(resolver::HostRouteTo("198.51.100.20") == "13 10.99.0.1",
+        "AUDIT8516-266: a range of another VPN keeps the best of its routes, never the tunnel's nor an unplugged one's");
+  Check(resolver::HostRouteTo("192.0.2.80") == "11 192.168.1.1",
+        "AUDIT8516-266: any other address leaves through the Internet gateway");
+
+  // That adapter goes away, then comes back.
+  const auto reapply = [&] {
+    std::lock_guard<std::mutex> lock(router.mutex_);
+    router.ReapplyLocked();
+  };
+  links[kOtherVpn] = Link::down;
+  reapply();
+  Check(resolver::HostRouteTo("198.51.100.20") == "12 10.20.0.254", "AUDIT8516-266: the next best route takes over");
+  links[kWired] = Link::down;
+  reapply();
+  Check(resolver::HostRouteTo("198.51.100.20") == "11 192.168.1.1" &&
+        resolver::HostRouteTo("10.20.0.5") == "11 192.168.1.1", "AUDIT8516-266: then the Internet gateway");
+  links.erase(kOtherVpn);
+  links.erase(kWired);
+  reapply();
+  Check(resolver::HostRouteTo("198.51.100.20") == "13 10.99.0.1" && resolver::HostRouteTo("10.20.0.5") == "12 0.0.0.0",
+        "AUDIT8516-266: a returning adapter gets its addresses back");
+
+  // Which is noticed without waiting for the next question.
+  const HANDLE changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  router.resync_event_ = changed;
+  const auto noticed = [&](const MIB_IPFORWARD_ROW2& row) {
+    auto copy = row;
+    fuzevpn::Router::OnRouteChange(&router, &copy, MibAddInstance);
+    return WaitForSingleObject(changed, 0) == WAIT_OBJECT_0;
+  };
+  Check(noticed(resolver::OtherRoute("10.20.0.0/16", kWired, "0.0.0.0", 256)) &&
+        noticed(resolver::OtherRoute("0.0.0.0/0", kPhysical, "192.168.1.1", 0)),
+        "AUDIT8516-266: a new route of any adapter is applied");
+  Check(!noticed(resolver::OtherRoute("10.20.0.5/32", kWired, "0.0.0.0", 0)) &&
+        !noticed(resolver::OtherRoute("128.0.0.0/1", kTunnel, "0.0.0.0", 0)),
+        "AUDIT8516-266: not the host routes, nor the tunnel's own");
+  router.resync_event_ = nullptr;
+  CloseHandle(changed);
+  resolver::other_routes.clear();
+  links.clear();
+  Check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::routes.empty() && DisableNetworkProtection(owner) &&
+        active_filters.empty(), "AUDIT8516-266: Disconnect cleans up");
+  ResetTransports();
+}
+
+// AUDIT8516-269: in inclusion, an application must not learn from an answer an
+// address, or another name, that nothing steers into the VPN.
+void AnswersWithoutUnsteeredAddresses() {
+  using resolver::upstream;
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const std::vector<std::uint8_t> joined{198, 51, 100, 77}, server{7, 's', 'e', 'r', 'v', 'i', 'c', 'e', 0xC0, 0x0C};
+  std::vector<std::uint8_t> sections{0, 1, 0, 0, 0, 2};
+  const auto add = [&](std::initializer_list<std::uint8_t> bytes) { sections.insert(sections.end(), bytes); };
+  add({0xC0, 0x0C, 0, 33, 0, 1, 0, 0, 0, 60, 0, 16, 0, 1, 0, 1, 0x13, 0xC4});  // SRV, port 5060
+  sections.insert(sections.end(), server.begin(), server.end());
+  const auto target = static_cast<std::uint8_t>(DnsQuestion(33).size() + 18);
+  add({0xC0, target, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4});
+  sections.insert(sections.end(), joined.begin(), joined.end());
+  add({0, 0, 41, 4, 0xD0, 0, 0, 0, 0, 0, 0});  // OPT
+  UpstreamServer fixture;
+  links.clear();
+  for (const char* mode : {"include", "exclude"}) {
+    const bool include = std::string(mode) == "include";
+    ResetTransports();
+    const auto options = DomainOptions(true, mode);
+    fuzevpn::SplitTunnelDomainSession session;
+    session.owner = owner;
+    session.policy = options.split;
+    session.vpn_dns = {"10.64.0.1"};
+    session.tunnel_luid = kTunnel;
+    session.tunnel_ipv6 = true;
+    Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+          PromoteNetworkProtection(owner, kTunnel, options), "AUDIT8516-269: connection");
+    auto& router = AttachRouter(session);
+    const auto ask = [&](std::uint8_t type) {
+      const auto query = DnsQuestion(type);
+      upstream.sent = 0;
+      const auto reply = router.Resolve(query.data(), query.size(), false);
+      Check(reply.size() >= query.size() && (reply[3] & 0xf) == 0, "AUDIT8516-269: the question is answered");
+      return reply;
+    };
+    const auto holds = [](const std::vector<std::uint8_t>& reply, const std::vector<std::uint8_t>& bytes) {
+      return std::search(reply.begin(), reply.end(), bytes.begin(), bytes.end()) != reply.end();
+    };
+    upstream.sections = sections;
+    const auto service = ask(33);
+    Check(upstream.sent == 1 && service[7] == 1 && holds(service, server), "AUDIT8516-269: the server's name is given");
+    Check(holds(service, joined) == !include && service[11] == (include ? 1 : 2),
+          "AUDIT8516-269: an included name comes without the address joined to it");
+    Check(std::equal(sections.end() - 11, sections.end(), service.end() - 11), "AUDIT8516-269: EDNS is kept");
+    Check(router.state_.learned.empty() && resolver::routes.empty(), "AUDIT8516-269: nothing is steered for it");
+    // Its own question gets the address steered as any other.
+    upstream.sections.clear();
+    ask(1);
+    Check(resolver::HasHostRoute("198.51.100.20", include ? kTunnel : kPhysical), "AUDIT8516-269: ordinary answer");
+    for (const std::uint8_t type : {std::uint8_t(64), std::uint8_t(65)}) {
+      const auto alias = ask(type);
+      Check(upstream.sent == (include ? 0 : 1) && (!include || alias[7] == 0),
+            "AUDIT8516-269: an included name never leads to another one through SVCB or HTTPS");
+    }
+    Check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::routes.empty() && DisableNetworkProtection(owner) &&
+          active_filters.empty(), "AUDIT8516-269: Disconnect cleans up");
+  }
+  ResetTransports();
+}
+
+// AUDIT151-36: an answer with more addresses than the resolver steers must not
+// reach an application whose names belong in the VPN.
+void AnswersWithTooManyAddresses() {
+  using resolver::upstream;
+  const auto owner = NetworkProtectionOwner::wire_guard;
+  const auto query = DnsQuestion(1);
+  UpstreamServer fixture;
+  links.clear();
+  for (const char* mode : {"include", "exclude"}) {
+    const bool include = std::string(mode) == "include";
+    ResetTransports();
+    const auto options = DomainOptions(true, mode);
+    fuzevpn::SplitTunnelDomainSession session;
+    session.owner = owner;
+    session.policy = options.split;
+    session.vpn_dns = {"10.64.0.1"};
+    session.tunnel_luid = kTunnel;
+    Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+          PromoteNetworkProtection(owner, kTunnel, options), "AUDIT151-36: connection");
+    auto& router = AttachRouter(session);
+    const auto ask = [&](std::uint8_t addresses) {
+      upstream.sections = {0, addresses, 0, 0, 0, 0};
+      for (std::uint8_t last = 1; last <= addresses; ++last) {
+        const std::uint8_t record[] = {0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 198, 51, 100, last};
+        upstream.sections.insert(upstream.sections.end(), std::begin(record), std::end(record));
+      }
+      return router.Resolve(query.data(), query.size(), true);
+    };
+    constexpr std::uint8_t limit = static_cast<std::uint8_t>(fuzevpn::split_dns::kMaxAddressesPerAnswer);
+    const auto full = ask(limit);
+    Check((full[3] & 0xf) == 0 && full[7] == limit && router.state_.learned.size() == limit,
+          "AUDIT151-36: an answer within the limit is steered and given");
+    const auto over = ask(limit + 1);
+    Check((over[3] & 0xf) == (include ? 2 : 0) && over[7] == (include ? 0 : limit + 1),
+          "AUDIT151-36: past the limit, an included name fails and an excluded one is answered");
+    Check(!resolver::HasHostRoute("198.51.100.33", include ? kTunnel : kPhysical),
+          "AUDIT151-36: the address past the limit is not steered");
+    Check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::routes.empty() && DisableNetworkProtection(owner) &&
+          active_filters.empty(), "AUDIT151-36: Disconnect cleans up");
+  }
+  ResetTransports();
+}
+
+// The resolver with its listeners, on free ports of 127.0.0.1.
+struct ListeningRouter {
+  NetworkProtectionOwner owner = NetworkProtectionOwner::wire_guard;
+  fuzevpn::SplitTunnelDomainSession session, without_domains;
+  fuzevpn::Router& router = fuzevpn::TheRouter();
+  UpstreamServer server;
+
+  explicit ListeningRouter(const char* mode) {
+    const auto options = DomainOptions(true, mode);
+    session.owner = without_domains.owner = owner;
+    session.policy = options.split;
+    session.vpn_dns = {"10.64.0.1"};
+    session.tunnel_luid = without_domains.tunnel_luid = kTunnel;
+    ResetTransports();
+    links.clear();
+    Check(SetNetworkProtectionUser("S-1-5-21-123-456-789-1001") && PrepareNetworkProtection(owner, options) &&
+          PromoteNetworkProtection(owner, kTunnel, options), "resolver fixture: connection");
+  }
+  ~ListeningRouter() {
+    Check(DisableNetworkProtection(owner) && active_filters.empty(), "resolver fixture: disconnection");
+    ResetTransports();
+  }
+  bool Listening() const { return router.udp_ != INVALID_SOCKET && router.tcp_ != INVALID_SOCKET; }
+  bool Closed() const {
+    return router.udp_ == INVALID_SOCKET && router.tcp_ == INVALID_SOCKET && !router.udp_thread_.joinable();
+  }
+  // The answer code of the resolver's own port, -1 without an answer.
+  int Ask() const {
+    sockaddr_in port{};
+    int size = sizeof(port);
+    const DWORD timeout = 2000;
+    const auto query = DnsQuestion(1);
+    std::vector<char> reply(512);
+    const SOCKET client = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    const bool answered = getsockname(router.udp_, reinterpret_cast<sockaddr*>(&port), &size) == 0 &&
+        sendto(client, reinterpret_cast<const char*>(query.data()), static_cast<int>(query.size()), 0,
+               reinterpret_cast<const sockaddr*>(&port), size) > 0 &&
+        recv(client, reply.data(), static_cast<int>(reply.size()), 0) >= 12;
+    closesocket(client);
+    return answered ? reply[3] & 0xf : -1;
+  }
+};
+
+// AUDIT8516-270: while Windows may still send the listed names to the
+// resolver's address, no other program can take its port.
+void PortsOutliveTheRule() {
+  for (const char* mode : {"include", "exclude"}) {
+    ListeningRouter fixture(mode);
+    const auto owner = fixture.owner;
+    Check(fuzevpn::AttachSplitTunnelDomains(fixture.session) && fixture.Listening() &&
+          resolver::nrpt_rules.size() == 1 && fixture.Ask() == 0, "AUDIT8516-270: the resolver listens");
+    int removals = 0;
+    resolver::before_delete = [&] {
+      ++removals;
+      Check(fixture.Listening(), "AUDIT8516-270: the rule goes before the ports");
+    };
+    // Another list of domains, then a refused removal.
+    auto changed = fixture.session;
+    changed.policy.domains = {"example.test", "other.test"};
+    Check(fuzevpn::AttachSplitTunnelDomains(changed) && removals == 1 && fixture.Listening() && fixture.Ask() == 0,
+          "AUDIT8516-270: a changed list of domains");
+    resolver::delete_status = ERROR_ACCESS_DENIED;
+    Check(!fuzevpn::StopSplitTunnelDomains(owner) && removals == 2 && resolver::nrpt_rules.size() == 1,
+          "AUDIT8516-270: a rule that cannot be removed is reported");
+    resolver::upstream.sent = 0;
+    Check(fixture.Listening() && fixture.Ask() == fuzevpn::split_dns::kRcodeRefused && resolver::upstream.sent == 0,
+          "AUDIT8516-270: its port stays held, without an answer for these names");
+    Check(!fuzevpn::AttachSplitTunnelDomains(fixture.session) && fixture.Listening(),
+          "AUDIT8516-270: the next list waits for the old rule");
+    resolver::delete_status = ERROR_SUCCESS;
+    Check(fuzevpn::AttachSplitTunnelDomains(fixture.session) && fixture.Listening() && fixture.Ask() == 0,
+          "AUDIT8516-270: once it is gone, the resolver serves again");
+    Check(fuzevpn::StopSplitTunnelDomains(owner) && resolver::nrpt_rules.empty() && fixture.Closed(),
+          "AUDIT8516-270: Disconnect closes the ports last");
+    resolver::before_delete = nullptr;
+  }
+}
+
+// AUDIT151-91: as long as Group Policy has a rule table, Windows ignores the
+// other one. A policy that arrives, is refreshed or goes during a connection
+// must not leave the listed names without their rule.
+void GroupPolicyDuringTheConnection() {
+  const std::wstring server = fuzevpn::kSplitTunnelResolverAddress;
+  for (const char* mode : {"include", "exclude"}) {
+    ListeningRouter fixture(mode);
+    auto& router = fixture.router;
+    // What a policy refresh does, then what the resolver makes of it.
+    const auto change = [&](const std::function<void()>& refresh) {
+      const int watches = resolver::policy_watches;
+      std::unique_lock<std::mutex> lock(router.mutex_);
+      refresh();
+      lock.unlock();
+      SetEvent(resolver::policy_event);
+      for (int tick = 0; tick < 200; ++tick) {
+        Sleep(20);
+        lock.lock();
+        const auto& rules = resolver::group_policy ? resolver::group_rules : resolver::nrpt_rules;
+        const bool ruled = rules.size() == 1 && rules.begin()->second == server;
+        lock.unlock();
+        if (ruled && resolver::policy_watches > watches) return true;
+      }
+      return false;
+    };
+    Check(fuzevpn::AttachSplitTunnelDomains(fixture.session) && resolver::nrpt_rules.size() == 1 &&
+          resolver::group_rules.empty(), "AUDIT151-91: without Group Policy, the DNS client's own table");
+    const int announcements = resolver::policy_announcements;
+    Check(change([] { resolver::group_policy = true; }), "AUDIT151-91: a policy that arrives gets the rule");
+    Check(resolver::policy_announcements > announcements, "AUDIT151-91: Windows is told to read it");
+    Check(change([] { resolver::group_rules.clear(); }), "AUDIT151-91: a refresh that drops the rule gets it again");
+    Check(change([] {
+            resolver::group_policy = false;
+            resolver::group_rules.clear();
+            resolver::nrpt_rules.clear();
+          }), "AUDIT151-91: once the policy is gone, the rule is back in the other table");
+    // Written, but not loaded by the DNS client: not a rule yet.
+    const auto settle = [&](bool answers) {
+      std::lock_guard<std::mutex> lock(router.mutex_);
+      resolver::dns_client_answers = answers;
+      return router.SettleLossLocked(GetTickCount64());
+    };
+    Check(change([] {
+            resolver::dns_client_answers = false;
+            resolver::nrpt_rules.clear();
+          }) && settle(false) == fuzevpn::kReleaseRetryMs && settle(true) == INFINITE,
+          "AUDIT151-91: a rule the DNS client did not load is written again");
+    // While the tunnel is replaced, the names still wait for it.
+    fuzevpn::DetachSplitTunnelDomains(fixture.owner);
+    Check(change([] { resolver::group_policy = true; }), "AUDIT151-91: a policy that arrives during a reconnection");
+    // Missed by the watch, a change is found by the next attach.
+    {
+      std::lock_guard<std::mutex> lock(router.mutex_);
+      resolver::group_rules.clear();
+    }
+    Check(fuzevpn::AttachSplitTunnelDomains(fixture.session) && resolver::group_rules.size() == 1,
+          "AUDIT151-91: an attach checks the rule it reuses");
+    Check(fixture.Ask() == 0, "AUDIT151-91: the names are answered throughout");
+    Check(fuzevpn::StopSplitTunnelDomains(fixture.owner) && resolver::nrpt_rules.empty() &&
+          resolver::group_rules.empty() && fixture.Closed(), "AUDIT151-91: Disconnect empties both tables");
+    resolver::group_policy = false;
+  }
+  fuzevpn::PolicyWatch watch;
+  resolver::watch_status = ERROR_NOT_ENOUGH_MEMORY;
+  watch.Start();
+  Check(!watch.Arm(), "AUDIT151-91: a refused watch is known, and made up for by its caller");
+  resolver::watch_status = ERROR_SUCCESS;
+  const int watches = resolver::policy_watches;
+  Check(watch.Arm() && watch.Arm() && resolver::policy_watches == watches + 1, "AUDIT151-91: one watch at a time");
+  watch.Signaled();
+  Check(watch.Arm() && resolver::policy_watches == watches + 2, "AUDIT151-91: each one only serves once");
+  watch.Stop();
+  Check(resolver::open_keys.empty(), "AUDIT151-91: every key is closed");
+}
+
+// AUDIT151-91: Windows may refuse that watch from the start. The place of the
+// rule is then checked at intervals, whether or not anything else happens.
+void GroupPolicyWithoutAWatch() {
+  ListeningRouter fixture("exclude");
+  auto& router = fixture.router;
+  resolver::watch_status = ERROR_NOT_ENOUGH_MEMORY;
+  resolver::wait_divisor = 50;
+  Check(fuzevpn::AttachSplitTunnelDomains(fixture.session) && resolver::nrpt_rules.size() == 1,
+        "AUDIT151-91: a refused watch does not fail the connection");
+  std::unique_lock<std::mutex> lock(router.mutex_);
+  resolver::group_policy = true;
+  bool ruled = false;
+  for (int tick = 0; !ruled && tick < 250; ++tick) {
+    lock.unlock();
+    Sleep(20);
+    lock.lock();
+    ruled = resolver::group_rules.size() == 1;
+  }
+  lock.unlock();
+  Check(ruled, "AUDIT151-91: without a watch, a policy that arrives still gets the rule");
+  Check(fuzevpn::StopSplitTunnelDomains(fixture.owner) && resolver::nrpt_rules.empty() &&
+        resolver::group_rules.empty() && fixture.Closed(), "AUDIT151-91: Disconnect empties both tables");
+  resolver::watch_status = ERROR_SUCCESS;
+  resolver::wait_divisor = 1;
+  resolver::group_policy = false;
+}
+
+// AUDIT8516-268: what Windows has not reloaded yet must not fail a connection
+// that has no domain left.
+void ConnectionAfterAFailedRule() {
+  using Failure = fuzevpn::SplitTunnelDomainFailure;
+  for (const DWORD error : {DWORD(ERROR_SERVICE_NOT_ACTIVE), DWORD(ERROR_SERVICE_CANNOT_ACCEPT_CTRL)}) {
+    const bool stopped = error == ERROR_SERVICE_NOT_ACTIVE;
+    ListeningRouter fixture("exclude");
+    resolver::dns_client_answers = false;
+    resolver::dns_client_error = error;
+    auto failure = Failure::other;
+    Check(!fuzevpn::AttachSplitTunnelDomains(fixture.session, &failure) && resolver::nrpt_rules.empty(),
+          "AUDIT8516-268: a rule the DNS Client does not load fails the connection and leaves");
+    Check(failure == (stopped ? Failure::dns_client_stopped : Failure::other),
+          "AUDIT8516-271: a stopped DNS Client is told apart");
+    Check(fuzevpn::AttachSplitTunnelDomains(fixture.without_domains),
+          "AUDIT8516-268: without domains, the next connection succeeds");
+    // A DNS Client that is not running holds no rule. Another one may still
+    // send it the names, until it confirms the removal.
+    Check(stopped ? fixture.Closed() : fixture.Listening() && fixture.Ask() == fuzevpn::split_dns::kRcodeRefused,
+          "AUDIT8516-268: the ports stay held only for a DNS Client that may still use them");
+    const auto settle = [&] {
+      std::lock_guard<std::mutex> lock(fixture.router.mutex_);
+      return fixture.router.SettleLossLocked(GetTickCount64());
+    };
+    Check(settle() == (stopped ? INFINITE : fuzevpn::kReleaseRetryMs), "AUDIT8516-268: the reload is retried");
+    resolver::dns_client_answers = true;
+    Check(settle() == INFINITE && !fixture.router.state_.notification.pending, "AUDIT8516-268: until Windows accepts it");
+    Check(fuzevpn::AttachSplitTunnelDomains(fixture.session) && fixture.Listening() && fixture.Ask() == 0,
+          "AUDIT8516-268: domains work again");
+    Check(fuzevpn::StopSplitTunnelDomains(fixture.owner) && resolver::nrpt_rules.empty() && fixture.Closed(),
+          "AUDIT8516-268: Disconnect cleans up");
+  }
+  resolver::dns_client_error = ERROR_SERVICE_CANNOT_ACCEPT_CTRL;
+}
+
+// AUDIT8516-268: nor must a route Windows kept. The next tunnel's filters
+// block its address, so the removal is retried without another request.
+void RouteKeptByWindows() {
+  for (const bool disconnect : {false, true}) {
+    ListeningRouter fixture(disconnect ? "include" : "exclude");
+    auto& router = fixture.router;
+    const auto refuse = [&](DWORD status) {
+      std::lock_guard<std::mutex> lock(router.mutex_);
+      resolver::route_delete_status = status;
+    };
+    const auto kept = [&] {
+      std::lock_guard<std::mutex> lock(router.mutex_);
+      return !resolver::routes.empty();
+    };
+    const auto settle = [&] {
+      std::lock_guard<std::mutex> lock(router.mutex_);
+      return router.SettleLossLocked(GetTickCount64());
+    };
+    const auto removed = [&] {
+      for (int tick = 0; kept() && tick < 250; ++tick) Sleep(20);
+      return !kept() && settle() == INFINITE;
+    };
+    Check(fuzevpn::AttachSplitTunnelDomains(fixture.session) && fixture.Ask() == 0 && kept(),
+          "AUDIT8516-268: an address is routed");
+    refuse(ERROR_ACCESS_DENIED);
+    Check(disconnect ? !fuzevpn::StopSplitTunnelDomains(fixture.owner)
+                     : fuzevpn::AttachSplitTunnelDomains(fixture.without_domains),
+          "AUDIT8516-268: a kept route is reported by Disconnect and never fails a connection without domains");
+    Check(kept() && resolver::nrpt_rules.empty() && settle() == fuzevpn::kReleaseRetryMs,
+          "AUDIT8516-268: its removal is retried");
+    refuse(NO_ERROR);
+    Check(removed(), "AUDIT8516-268: until Windows accepts it, without another request");
+    Check(fuzevpn::StopSplitTunnelDomains(fixture.owner) && fixture.Closed(), "AUDIT8516-268: nothing is left");
+  }
+}
+
+// AUDIT8516-271: a port held by another program is told apart, on this address
+// (10048) or on every one (10013), and installs nothing.
+void PortHeldByAnotherProgram() {
+  using Failure = fuzevpn::SplitTunnelDomainFailure;
+  ListeningRouter fixture("exclude");
+  for (const auto& [error, expected] : {std::pair{WSAEADDRINUSE, Failure::port_in_use},
+                                        std::pair{WSAEACCES, Failure::port_in_use},
+                                        std::pair{WSAENOBUFS, Failure::other}}) {
+    auto failure = Failure::other;
+    resolver::bind_error = error;
+    Check(!fuzevpn::AttachSplitTunnelDomains(fixture.session, &failure) && failure == expected,
+          "AUDIT8516-271: why the port is not available");
+    Check(resolver::nrpt_rules.empty() && fixture.Closed(), "AUDIT8516-271: no rule without the port");
+    resolver::bind_error = 0;
+    Check(fuzevpn::AttachSplitTunnelDomains(fixture.session, &failure) && fixture.Listening() &&
+          fuzevpn::StopSplitTunnelDomains(fixture.owner) && fixture.Closed(),
+          "AUDIT8516-271: once the program is closed, the next attempt works");
+  }
 }
 }  // namespace capture
 
@@ -2297,6 +4628,7 @@ int wmain(int argc, wchar_t** argv) {
   ControlTrafficAndDns();
   Flow engine;
   engine.app = L"C:\\Program Files\\FuzeVPN\\fuzevpn-service.exe";
+  engine.accounts = kSystemAccount;
   Check(Permitted(engine), "native API resolver can send fixed bootstrap question");
   const auto original = sessions.begin()->first;
   fail_filter_after = 2;
@@ -2647,10 +4979,37 @@ int wmain(int argc, wchar_t** argv) {
   WireGuardTunnelHost();
   DescriptorScope();
   PendingOwnership();
+  ReconnectOwnerAfterRestart();
   HostInternalServices();
   EngineTransport(argv[1]);
   AmneziaWgTransport();
   StealthTransport();
-  std::cout << "Production network filter construction tests passed (no packets or WFP changes)\n";
+  MissingTunnelHost();
+  FilteringEngineRestart();
+  UnroutedRangesInStatus();
+  SessionComingBackByItself();
+  PreparedOverRunningTunnel();
+  RetainedBlockWithoutKillSwitch();
+  AccountBoundExceptions();
+  EncryptedDnsInTheVpn();
+  Ipv4OnlyGuardWithoutKillSwitch();
+  Ipv4OnlySplitGuardWithoutKillSwitch();
+  ForwardedDomains();
+  DomainReconnect();
+  ResolverAfterTunnelLoss();
+  NamesReleasedAfterTunnelLoss();
+  LearnedAddressesReplaced();
+  ExcludedAddressOnAnotherAdapter();
+  AnswersWithoutUnsteeredAddresses();
+  AnswersWithTooManyAddresses();
+  PortsOutliveTheRule();
+  GroupPolicyDuringTheConnection();
+  GroupPolicyWithoutAWatch();
+  ConnectionAfterAFailedRule();
+  RouteKeptByWindows();
+  PortHeldByAnotherProgram();
+  // Last: leaves the process-wide driver controller unable to engage again.
+  SplitTunnelApps();
+  std::cout << "Production network filter construction tests passed (loopback only, no WFP changes)\n";
   return EXIT_SUCCESS;
 }

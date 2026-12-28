@@ -68,4 +68,55 @@ $tampered[128] = $tampered[128] -bxor 1
 [IO.File]::WriteAllBytes($runtimeLibrary, $tampered)
 Assert ((Get-AuthenticodeSignature -LiteralPath $runtimeLibrary).Status -ne 'Valid') 'The signed fixture must be invalid after tampering.'
 Reject { Get-UnsignedRuntimeSigningFiles $signingFixture $projectRoot } 'An invalid runtime signature must never be replaced by application signing.'
+# AUDIT151-61: the package check must require the file replacement action in
+# production as well: without it, MSI keeps installed files of a higher version.
+function New-MsiFixture([string]$ProductCode, [string]$ReinstallMode, [int]$UpgradeAttributes) {
+  function Row([hashtable]$Values) { [pscustomobject]$Values }
+  $properties = [ordered]@{ ProductVersion='1.2.3'; ALLUSERS='1'; ProductCode=$ProductCode; FUZEVPN_DOWNGRADE='a'; FUZEVPN_WINDOWS_X64='b'; FUZEVPN_ROLLBACK='c'; FUZEVPN_SERVICE_NAME='d'; FUZEVPN_SERVICE_DESCRIPTION='e' }
+  if ($ReinstallMode) { $properties['REINSTALLMODE'] = $ReinstallMode }
+  $common = [ordered]@{ FindRelatedProducts=25; AppSearch=50; InitializeLocalization=99; LaunchConditions=100; CostInitialize=800; RestoreInstallFolder=998; InitializeDesktopShortcut=999; CostFinalize=1000 }
+  $execute = [ordered]@{ InitializeMaintenance=1499; RollbackMaintenance=1501; BeginMaintenance=1502; StopServices=1900; InstallFiles=4000; InstallExecute=6500; RemoveExistingProducts=6501; CommitMaintenance=6597; InstallFinalize=6600 }
+  $conditions = @{ RestoreInstallFolder='PREVIOUS_INSTALLFOLDER'; InitializeDesktopShortcut='DESKTOP_SHORTCUT = -1' }
+  $steps = { param($Table) $Table.Keys | ForEach-Object { Row @{ Action=$_; Condition=[string]$conditions[$_]; Sequence=[string]$Table[$_] } } }
+  return [pscustomobject]@{
+    SummaryTemplate='x64;1033'
+    Property=@($properties.Keys | ForEach-Object { Row @{ Property=$_; Value=$properties[$_] } })
+    Upgrade=@((Row @{ ActionProperty='WIX_UPGRADE_DETECTED'; Language=''; VersionMin=''; VersionMax='1.2.3'; Attributes=[string]$UpgradeAttributes }),
+      (Row @{ ActionProperty='WIX_DOWNGRADE_DETECTED'; Language=''; VersionMin='1.2.3'; VersionMax=''; Attributes='2' }))
+    LaunchCondition=@(Row @{ Condition='NOT RollbackDisabled' })
+    File=@(Row @{ File='a' })
+    AppSearch=@(Row @{ Property='PREVIOUS_INSTALLFOLDER'; Signature_='PreviousInstallFolder' })
+    CompLocator=@(Row @{ Signature_='PreviousInstallFolder'; ComponentId='{7BFDFB64-AEB8-4957-8C31-F4B4C62EE911}'; Type='1' })
+    Signature=@(); RegLocator=@()
+    CustomAction=@((Row @{ Action='RestoreInstallFolder'; Type='51'; Source='INSTALLFOLDER'; Target='[PREVIOUS_INSTALLFOLDER]' }),
+      (Row @{ Action='SetUpgradeFileMode'; Type='51'; Source='REINSTALLMODE'; Target='amus' }),
+      (Row @{ Action='RollbackMaintenance'; Type='11521'; Source=''; Target='' }), (Row @{ Action='BeginMaintenance'; Type='11265'; Source=''; Target='' }),
+      (Row @{ Action='CommitMaintenance'; Type='11777'; Source=''; Target='' }))
+    InstallUISequence=@(& $steps $common)
+    InstallExecuteSequence=@(& $steps $common) + @(Row @{ Action='SetUpgradeFileMode'; Condition='NOT Installed AND WIX_UPGRADE_DETECTED'; Sequence='799' }) + @(& $steps $execute)
+    ServiceInstall=@(Row @{ Name='FuzeVPNService'; StartType='4'; Arguments='--fuzevpn-vpn-service' })
+    Component=@(Row @{ Attributes='256' })
+  }
+}
+function New-ProductionMsi { New-MsiFixture (Get-StableGuid 'product:1.2.3') '' 1 }
+function New-DevTestMsi { New-MsiFixture '{11111111-2222-4333-8444-555555555555}' 'amus' 513 }
+$msiFailure = ''
+try { Assert-MsiInspection (New-ProductionMsi) '1.2.3' 1 } catch { $msiFailure = $_.Exception.Message }
+Assert ($msiFailure -ceq '') "AUDIT151-61: a production package that replaces every file on upgrade must be accepted: $msiFailure"
+Assert-MsiInspection (New-DevTestMsi) '1.2.3' 1 -DevTest
+foreach ($package in @(@{ New=${function:New-ProductionMsi}; DevTest=$false }, @{ New=${function:New-DevTestMsi}; DevTest=$true })) {
+  foreach ($defect in @(
+      { param($Msi) $Msi.CustomAction = @($Msi.CustomAction | Where-Object Action -ne 'SetUpgradeFileMode') },
+      { param($Msi) $Msi.InstallExecuteSequence = @($Msi.InstallExecuteSequence | Where-Object Action -ne 'SetUpgradeFileMode') },
+      { param($Msi) ($Msi.CustomAction | Where-Object Action -eq 'SetUpgradeFileMode').Target = 'omus' },
+      { param($Msi) ($Msi.InstallExecuteSequence | Where-Object Action -eq 'SetUpgradeFileMode').Sequence = '801' },
+      { param($Msi) ($Msi.InstallExecuteSequence | Where-Object Action -eq 'SetUpgradeFileMode').Condition = '' })) {
+    $msi = & $package.New
+    & $defect $msi
+    $msiFailure = ''
+    try { Assert-MsiInspection $msi '1.2.3' 1 -DevTest:$package.DevTest } catch { $msiFailure = $_.Exception.Message }
+    Assert ($msiFailure -ceq 'MSI upgrades must set the file replacement mode before costing.') "AUDIT151-61: an incomplete replacement mode must be refused (DevTest=$($package.DevTest)): $defect / $msiFailure"
+  }
+}
+Reject { Assert-MsiInspection (New-MsiFixture (Get-StableGuid 'product:1.2.3') 'amus' 1) '1.2.3' 1 } 'A production package must not force the replacement mode of a repair.'
 Write-Host 'Installer tooling tests passed. No installer, service, driver or network operation was executed.'

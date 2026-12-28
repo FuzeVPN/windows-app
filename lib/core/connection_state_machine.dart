@@ -13,7 +13,6 @@ class VpnConnectionStateMachine {
 
   VpnStatus get state => _state;
   bool get isBusy => _activeOperationId != null;
-  int? get activeOperationId => _activeOperationId;
 
   /// Identifies the native lifecycle observed by a passive status query, even
   /// after a newer command has already finished.

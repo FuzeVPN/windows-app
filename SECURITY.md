@@ -22,19 +22,22 @@ minimal synthetic reproduction.
 
 ## Supported versions
 
-| Version | Supported |
+| Version | Status as of 28 December 2026 |
 | --- | --- |
-| 1.3.x (latest 1.3 release) | Yes |
-| 1.0.x and earlier | No |
+| [1.5.2](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.2) | Current release. Use this version for reproduction. |
+| 1.5.0 | Development builds only. |
+| Earlier releases, including 1.5.1 | Superseded. No separate backport commitment is documented here. |
 
-Security fixes are released only as a new 1.3.x release; earlier 1.3.x
-releases are not patched separately. Install the latest signed release, from
-the [GitHub releases](https://github.com/FuzeVPN/windows-app/releases) or the
-in-app updater, before checking whether a problem still occurs. Development
-builds and forks are not official signed releases and are not supported.
+Install the [latest signed release](https://github.com/FuzeVPN/windows-app/releases/latest)
+or use the in-app updater before checking whether a problem still occurs.
+Track security fixes in the release notes. The version in `pubspec.yaml`
+identifies the source tree. Development builds and forks are unsupported.
 
 Versions 1.0.6 to 1.0.8 installed the OpenVPN DCO driver 2.8.7, which a local
-user can use to freeze the machine (CVE-2026-105390). Installing a supported
+user can use to freeze the machine (CVE-2026-105390). Versions 1.0.17 to 1.3.1
+installed the driver 2.8.13. Both drivers let a local user crash the machine
+(CVE-2026-115402, fixed in driver 2.8.14). The driver was installed by the
+first OpenVPN connection and stays on the machine. Installing a supported
 release replaces an outdated FuzeVPN-installed driver during installation and
 again when the service starts, without waiting for an OpenVPN connection.
 

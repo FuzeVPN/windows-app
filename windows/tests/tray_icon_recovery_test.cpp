@@ -50,6 +50,40 @@ BOOL WINAPI ChangeFilter(HWND window, UINT message, DWORD action,
   return filter_result;
 }
 
+int metrics_dpi = 0;
+int WINAPI Metrics(int index, UINT dpi) {
+  metrics_dpi = static_cast<int>(dpi);
+  return index == SM_CXSMICON ? static_cast<int>(dpi) / 6
+                              : static_cast<int>(dpi) / 6 + 1;
+}
+
+// The calls that show the menu, in order.
+std::vector<const char*> menu_calls;
+UINT menu_flags = 0;
+POINT menu_point{};
+HWND menu_owner = nullptr;
+BOOL menu_choice = 0;
+
+BOOL WINAPI Activate(HWND window) {
+  menu_calls.push_back("activate");
+  menu_owner = window;
+  return TRUE;
+}
+
+BOOL WINAPI Track(HMENU, UINT flags, int x, int y, HWND window, LPTPMPARAMS) {
+  menu_calls.push_back(window == menu_owner ? "track" : "track elsewhere");
+  menu_flags = flags;
+  menu_point = {x, y};
+  return menu_choice;
+}
+
+BOOL WINAPI Post(HWND window, UINT message, WPARAM, LPARAM) {
+  menu_calls.push_back(window == menu_owner && message == WM_NULL
+                           ? "post"
+                           : "post something else");
+  return TRUE;
+}
+
 void Require(bool condition, const char* what) {
   if (!condition) {
     std::cerr << "Failed: " << what << "\n";
@@ -177,6 +211,83 @@ int main() {
                 filter_calls == 1 && filter_message == registered,
             "registered shell and callback messages can be opened");
   }
+
+  // Clicks: on the icon, and on a notification that it shows.
+  using fuzevpn_tray::ActionFor;
+  using fuzevpn_tray::IconAction;
+  Require(ActionFor(WM_LBUTTONUP) == IconAction::open &&
+              ActionFor(WM_RBUTTONUP) == IconAction::open_menu,
+          "clicks on the icon");
+  Require(ActionFor(NIN_BALLOONUSERCLICK) == IconAction::open,
+          "AUDIT8516-323 a click on a notification opens the window");
+  for (const LPARAM ignored :
+       {WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_RBUTTONDOWN, NIN_BALLOONSHOW,
+        NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT}) {
+    Require(ActionFor(ignored) == IconAction::none,
+            "a notification shown, hidden or expired opens nothing");
+  }
+
+  // The window shown when the icon is lost.
+  Require(fuzevpn_tray::ShowCommand(false) == SW_SHOW,
+          "AUDIT8516-321 a hidden or maximized window keeps its size");
+  Require(fuzevpn_tray::ShowCommand(true) == SW_RESTORE,
+          "a minimized window comes back");
+
+  // The size of the icon follows the scale of the taskbar.
+  const SIZE at_150 = fuzevpn_tray::IconSize(144, Metrics);
+  Require(at_150.cx == 24 && at_150.cy == 25 && metrics_dpi == 144,
+          "AUDIT8516-318 the icon size is asked for the current scale");
+  Require(fuzevpn_tray::IconSize(0, Metrics).cx == 16 && metrics_dpi == 96,
+          "an unknown scale is 100%");
+  const SIZE without = fuzevpn_tray::IconSize(192, nullptr);
+  Require(without.cx == 32 && without.cy == 32,
+          "the size is computed where Windows cannot give it");
+
+  // Where the menu opens.
+  const auto anchor = [](POINT pointer, const POINT* hovered,
+                         const RECT* icon) {
+    return fuzevpn_tray::MenuAnchor(pointer, hovered, icon);
+  };
+  const auto same = [](POINT a, POINT b) { return a.x == b.x && a.y == b.y; };
+  const RECT icon_rect{1800, 1040, 1824, 1064};
+  const POINT on_icon{1803, 1050};
+  const POINT far_away{40, 60};
+  const POINT icon_center{1812, 1052};
+  Require(same(anchor(on_icon, nullptr, &icon_rect), on_icon),
+          "a click on the icon opens the menu at the pointer");
+  Require(same(anchor(far_away, nullptr, &icon_rect), icon_center) &&
+              same(anchor(far_away, &on_icon, &icon_rect), icon_center),
+          "AUDIT8516-324 the keyboard opens the menu at the icon");
+  // Among the hidden icons, Windows may give the button's rectangle.
+  const POINT in_flyout{1700, 900};
+  const POINT hovered{1705, 893};
+  Require(same(anchor(in_flyout, &hovered, &icon_rect), in_flyout),
+          "a click on a hidden icon opens the menu at the pointer");
+  const RECT empty{};
+  Require(same(anchor(far_away, nullptr, nullptr), far_away) &&
+              same(anchor(far_away, nullptr, &empty), far_away),
+          "an icon that cannot be located leaves the pointer");
+
+  // The menu itself.
+  const HMENU menu = reinterpret_cast<HMENU>(static_cast<ULONG_PTR>(3));
+  menu_choice = 1031;
+  Require(fuzevpn_tray::RunMenu(menu, window, on_icon, false, Activate, Track,
+                                Post) == 1031,
+          "AUDIT151-52 the choice is returned to the caller");
+  Require(menu_calls.size() == 3 &&
+              lstrcmpA(menu_calls[0], "activate") == 0 &&
+              lstrcmpA(menu_calls[1], "track") == 0 &&
+              lstrcmpA(menu_calls[2], "post") == 0,
+          "AUDIT151-52 the owner is in the foreground before the menu opens");
+  Require((menu_flags & TPM_RETURNCMD) != 0 && same(menu_point, on_icon),
+          "AUDIT151-52 no command goes through the owner's messages");
+  Require((menu_flags & TPM_LAYOUTRTL) == 0, "left to right by default");
+  menu_choice = 0;
+  Require(fuzevpn_tray::RunMenu(menu, window, on_icon, true, Activate, Track,
+                                Post) == 0,
+          "a menu closed without a choice");
+  Require((menu_flags & TPM_LAYOUTRTL) != 0,
+          "AUDIT151-55 the menu is mirrored for a right-to-left language");
 
   // Badges.
   fuzevpn_tray::Badge badge = fuzevpn_tray::Badge::none;

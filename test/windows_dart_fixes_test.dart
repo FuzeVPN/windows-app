@@ -5,6 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
+import 'package:fuzevpn_windows/core/secure_store.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/window_bridge.dart';
 
 // Reuse the audit's local doubles without invoking its diagnostic test main.
@@ -143,9 +146,16 @@ void main() {
       expect(wg.reconnectCalls, ++attempts);
       expect(wg.protectionActive, isTrue);
     }
-    await tester.pump(const Duration(minutes: 3));
-    expect(wg.reconnectCalls, 5);
-    expect(controller.vpnStatus, VpnStatus.blocked);
+    // The kill switch still blocks the network: a slow attempt follows.
+    for (var slow = 0; slow < 4; slow++) {
+      await tester.pump(const Duration(seconds: 59));
+      expect(wg.reconnectCalls, attempts);
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pump();
+      expect(wg.reconnectCalls, ++attempts);
+      expect(wg.protectionActive, isTrue);
+      expect(controller.vpnStatus, VpnStatus.blocked);
+    }
     controller.dispose();
   });
 
@@ -160,7 +170,7 @@ void main() {
     wg.connected = false;
     await tester.pump(const Duration(seconds: 4));
     await tester.pump(const Duration(seconds: 4));
-    await controller.toggleConnection();
+    await controller.disconnectVpn();
     await tester.pump(const Duration(minutes: 2));
     expect(wg.reconnectCalls, 0);
     expect(controller.vpnStatus, VpnStatus.disconnected);
@@ -235,9 +245,12 @@ void main() {
         expect(controller.requiresExplicitDisconnect, isTrue);
         if (!appliedKillSwitch) {
           // A tunnel-phase policy without the kill switch blocks everything
-          // outside the tunnel until the service releases it, a few seconds
-          // later: neither "partial" nor a kill switch claim.
-          expect(controller.errorMessage, contains('Sans kill switch'));
+          // outside the tunnel for as long as WireGuard keeps its interface:
+          // neither "partial" nor a kill switch claim.
+          expect(
+            controller.errorMessage,
+            contains('reste bloqué jusqu’à votre déconnexion'),
+          );
           expect(controller.errorMessage, isNot(contains('partielles')));
           expect(
             controller.errorMessage,
@@ -245,6 +258,70 @@ void main() {
           );
         }
         controller.dispose();
+      },
+    );
+  }
+
+  for (final (protocol, untilDisconnect) in const [
+    (VpnProtocol.wireGuard, true),
+    (VpnProtocol.openVpn, false),
+  ]) {
+    testWidgets(
+      'AUDIT151-13 a lost ${protocol.name} tunnel says how long traffic stays '
+      'blocked without the kill switch',
+      (tester) async {
+        // Its status still reports the tunnel's policy once the tunnel no
+        // longer answers. The WireGuard family keeps its interface then, and
+        // the service releases the block only when the interface is gone.
+        final wg = audit.ProbeWireGuard()
+          ..connected = untilDisconnect
+          ..protectionActive = untilDisconnect
+          ..appliedKillSwitch = false;
+        final openVpn = _AvailableOpenVpn()
+          ..connected = !untilDisconnect
+          ..protectionActive = !untilDisconnect
+          ..appliedKillSwitch = false;
+        final controller = AppController(
+          api: audit.ProbeApi(),
+          store: _NoReconnectStore()..killSwitchSetting = false,
+          window: audit.ProbeWindow(),
+          wireguard: wg,
+          openVpn: openVpn,
+        );
+        try {
+          await controller.initialize();
+          expect(controller.activeProtocol, protocol);
+          wg.connected = false;
+          openVpn.connected = false;
+          await tester.pump(const Duration(seconds: 4));
+          await tester.pump(const Duration(seconds: 4));
+          expect(controller.vpnStatus, VpnStatus.error);
+          expect(controller.requiresExplicitDisconnect, isTrue);
+          expect(
+            controller.errorMessage,
+            untilDisconnect
+                ? 'Le tunnel VPN est interrompu, mais le trafic réseau reste bloqué jusqu’à votre déconnexion.'
+                : 'La connexion VPN s’est interrompue. Sans kill switch, le trafic reste bloqué quelques secondes, puis passe sans protection VPN.',
+          );
+          expect(controller.shownErrorMessage, controller.errorMessage);
+          // What is outside the list never went through this tunnel.
+          controller.splitTunnel = SplitTunnelSettings.disabled.copyWith(
+            enabled: true,
+            mode: SplitTunnelMode.include,
+            includedRanges: [SplitTunnelRange.tryParse('192.0.2.0/24')!],
+          );
+          expect(
+            controller.shownErrorMessage,
+            'Le VPN est interrompu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.',
+          );
+          await tester.pump(const Duration(minutes: 5));
+          expect(controller.requiresExplicitDisconnect, isTrue);
+          await controller.disconnectVpn();
+          expect(controller.vpnStatus, VpnStatus.disconnected);
+          expect(controller.errorMessage, isNull);
+        } finally {
+          controller.dispose();
+        }
       },
     );
   }
@@ -266,6 +343,75 @@ void main() {
       controller.dispose();
     },
   );
+
+  for (final byAdministrator in [false, true]) {
+    final how = byAdministrator ? 'an administrator' : 'the other account';
+
+    testWidgets('AUDIT151-71 the notice about another account ends when $how '
+        'releases the VPN', (tester) async {
+      final wg = audit.ProbeWireGuard()
+        ..connected = true
+        ..protectionActive = true
+        ..ownedByAnotherUser = true;
+      final controller = audit.makeController(wg: wg);
+      try {
+        await controller.initialize();
+        expect(controller.runtimeOwnedByAnotherUser, isTrue);
+        expect(controller.errorMessage, otherSessionMessage);
+        wg
+          ..connected = false
+          ..protectionActive = false
+          ..ownedByAnotherUser = false;
+        if (byAdministrator) {
+          await controller.releaseRuntimeAsAdministrator(
+            bridge: const _Released(),
+          );
+        } else {
+          await tester.pump(const Duration(seconds: 4));
+        }
+        expect(controller.runtimeOwnedByAnotherUser, isFalse);
+        expect(controller.vpnStatus, VpnStatus.disconnected);
+        expect(controller.errorMessage, isNull);
+        expect(wg.disconnectCalls, 0);
+      } finally {
+        controller.dispose();
+      }
+    });
+
+    testWidgets('AUDIT151-71 the saved session is verified once $how '
+        'releases the VPN', (tester) async {
+      final api = audit.ProbeApi();
+      final wg = audit.ProbeWireGuard()
+        ..protectionActive = true
+        ..ownedByAnotherUser = true;
+      final controller = audit.makeController(wg: wg, api: api);
+      try {
+        await controller.initialize();
+        expect(controller.vpnStatus, VpnStatus.blocked);
+        await tester.pump(const Duration(minutes: 1));
+        // Nothing is sent into the other account's block.
+        expect(api.meCalls, 0);
+        wg
+          ..protectionActive = false
+          ..ownedByAnotherUser = false;
+        if (byAdministrator) {
+          await controller.releaseRuntimeAsAdministrator(
+            bridge: const _Released(),
+          );
+        }
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pump(const Duration(seconds: 30));
+        expect(controller.vpnStatus, VpnStatus.disconnected);
+        expect(controller.profile, audit.account);
+        expect(controller.savedSessionVerificationPending, isFalse);
+        expect(controller.locations, isNotEmpty);
+        // Nobody asked for a connection.
+        expect(wg.connectCalls + wg.reconnectCalls, 0);
+      } finally {
+        controller.dispose();
+      }
+    });
+  }
 
   test(
     'another Windows owner prevents account preparation and connection mutations',
@@ -292,6 +438,31 @@ void main() {
       expect(api.loginCalls, 0);
       expect(controller.errorMessage, contains('autre session Windows'));
     },
+  );
+}
+
+/// The service answered that an administrator released the other account.
+class _Released extends RuntimeReleaseBridge {
+  const _Released();
+
+  @override
+  Future<({RuntimeReleaseStatus status, int? windowsError})>
+  releaseRuntimeAsAdministrator() async =>
+      (status: RuntimeReleaseStatus.released, windowsError: null);
+}
+
+class _AvailableOpenVpn extends audit.ProbeOpenVpn {
+  @override
+  Future<bool> isAvailable() async => true;
+}
+
+class _NoReconnectStore extends audit.ProbeStore {
+  @override
+  Future<SecuritySettings> securitySettings() async => SecuritySettings(
+    killSwitch: killSwitchSetting,
+    dnsProtection: true,
+    webRtcProtection: true,
+    automaticReconnect: false,
   );
 }
 

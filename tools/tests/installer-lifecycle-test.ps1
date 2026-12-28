@@ -42,8 +42,11 @@ $serviceName = 'FuzeVPNService'
 $serviceComponent = '{7BFDFB64-AEB8-4957-8C31-F4B4C62EE911}'
 $installDirectory = Join-Path ${env:ProgramFiles} 'FuzeVPN'
 $installedGui = Join-Path $installDirectory 'fuzevpn_windows.exe'
+$installedWintun = Join-Path $installDirectory 'wintun.dll'
 $programData = [Environment]::GetFolderPath('CommonApplicationData')
 $machineDataDirectories = @((Join-Path $programData 'FuzeVPN'), (Join-Path $programData 'FuzeVPN-Updates'))
+$desktopShortcut = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'FuzeVPN.lnk'
+$menuShortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'FuzeVPN\FuzeVPN.lnk'
 $portableCache = Join-Path ${env:ProgramFiles} 'FuzeVPN Runtime'
 $installerKey = 'HKLM:\SOFTWARE\FuzeVPN\Installer'
 $trustedSids = @('S-1-5-18', 'S-1-5-32-544')   # SYSTEM, Administrators
@@ -128,9 +131,9 @@ function Invoke-LoggedInstaller([string]$Executable, [string[]]$Arguments, [stri
   return $code
 }
 
-function Invoke-Bundle([string]$Name, [string]$Path, [switch]$Uninstall) {
+function Invoke-Bundle([string]$Name, [string]$Path, [switch]$Uninstall, [string[]]$Variables = @()) {
   $log = Join-Path $LogDirectory "$Name.log"
-  $arguments = @('/quiet', '/norestart', '/log', "`"$log`"")
+  $arguments = @('/quiet', '/norestart', '/log', "`"$log`"") + @($Variables)
   if ($Uninstall) { $arguments += '/uninstall' }
   return Invoke-LoggedInstaller $Path $arguments $log
 }
@@ -238,10 +241,16 @@ function Set-SameVersionFixture([string]$ExpectedHash) {
   try { $stream.Write($overlay, 0, $overlay.Length) } finally { $stream.Dispose() }
   Check ([Diagnostics.FileVersionInfo]::GetVersionInfo($installedGui).FileVersion -eq $version) 'the fixture changed the GUI version'
   Check ((Get-FileHash -LiteralPath $installedGui -Algorithm SHA256).Hash -ine $ExpectedHash) 'the fixture did not change the GUI hash'
+  # AUDIT151-61: by default MSI keeps an installed file of a higher version,
+  # which left OpenSSL 3.6 in place of 3.5. No process has wintun.dll loaded.
+  $packaged = [Diagnostics.FileVersionInfo]::GetVersionInfo($installedWintun).FileMajorPart
+  Copy-Item -LiteralPath (Join-Path ${env:SystemRoot} 'System32\kernel32.dll') -Destination $installedWintun -Force
+  Check ([Diagnostics.FileVersionInfo]::GetVersionInfo($installedWintun).FileMajorPart -gt $packaged) 'the fixture did not raise the wintun.dll version'
 }
-function Assert-SameVersionUpgrade([string]$Version, [string]$ProductCode, [string]$ExpectedHash) {
+function Assert-SameVersionUpgrade([string]$Version, [string]$ProductCode, [string]$ExpectedHash, [string]$WintunHash) {
   Assert-Installed $Version $ProductCode
   Check ((Get-FileHash -LiteralPath $installedGui -Algorithm SHA256).Hash -ieq $ExpectedHash) 'the installer did not replace the same-version GUI'
+  Check ((Get-FileHash -LiteralPath $installedWintun -Algorithm SHA256).Hash -ieq $WintunHash) 'the installer kept an installed file of a higher version'
 }
 function Assert-Uninstalled([string[]]$BaselineDrivers) {
   Check (@(Get-RelatedProducts).Count -eq 0) 'a FuzeVPN product is still registered'
@@ -315,16 +324,23 @@ $report = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $SameVersionMs
 $gui = @($report.files | Where-Object Path -eq 'fuzevpn_windows.exe')
 Check ($report.mode -eq 'devtest' -and $gui.Count -eq 1 -and $gui[0].Sha256 -match '^[0-9a-f]{64}$') 'missing GUI SHA-256 in the DevTest packaging report'
 $expectedGuiHash = $gui[0].Sha256
+$wintun = @($report.files | Where-Object Path -eq 'wintun.dll')
+Check ($wintun.Count -eq 1 -and $wintun[0].Sha256 -match '^[0-9a-f]{64}$') 'missing wintun.dll SHA-256 in the DevTest packaging report'
+$expectedWintunHash = $wintun[0].Sha256
 
 try {
   $script:step = 'base EXE install'
-  $restartCodes += Invoke-Bundle 'exe-install' $baseBundle
+  # Program Files itself, as Browse returns it: FuzeVPN adds its own folder.
+  $restartCodes += Invoke-Bundle 'exe-install' $baseBundle -Variables @('DesktopShortcut=1', "InstallFolder=`"${env:ProgramFiles}`"")
   Assert-Installed $baseVersion $baseCode
+  Check (Test-Path -LiteralPath $desktopShortcut -PathType Leaf) 'the EXE did not create the requested desktop shortcut'
 
   $script:step = 'same-version EXE upgrade'
   Set-SameVersionFixture $expectedGuiHash
+  Remove-Item -LiteralPath $desktopShortcut -Force
   $restartCodes += Invoke-Bundle 'exe-same-version-upgrade' $sameVersionBundle
-  Assert-SameVersionUpgrade $baseVersion $sameVersionCode $expectedGuiHash
+  Assert-SameVersionUpgrade $baseVersion $sameVersionCode $expectedGuiHash $expectedWintunHash
+  Check (-not (Test-Path -LiteralPath $desktopShortcut)) 'the EXE upgrade recreated a deleted desktop shortcut'
 
   $script:step = 'EXE uninstall'
   $restartCodes += Invoke-Bundle 'exe-uninstall' $sameVersionBundle -Uninstall
@@ -344,28 +360,39 @@ try {
   [IO.File]::WriteAllText((Join-Path $precreated $quarantineMarker), 'pre-created by the lifecycle test')
 
   $script:step = 'install'
-  $restartCodes += Invoke-Msiexec 'install' @('/i', "`"$BaseMsi`"")
+  $restartCodes += Invoke-Msiexec 'install' @('/i', "`"$BaseMsi`"", 'DESKTOP_SHORTCUT=1')
   Assert-Installed $baseVersion $baseCode
   Check (-not (Test-Path -LiteralPath (Join-Path $precreated $quarantineMarker))) 'a pre-created writable machine data root was reused'
 
   $script:step = 'same-version MSI upgrade'
   Set-SameVersionFixture $expectedGuiHash
   $restartCodes += Invoke-Msiexec 'msi-same-version-upgrade' @('/i', "`"$SameVersionMsi`"")
-  Assert-SameVersionUpgrade $baseVersion $sameVersionCode $expectedGuiHash
+  Assert-SameVersionUpgrade $baseVersion $sameVersionCode $expectedGuiHash $expectedWintunHash
 
   $script:step = 'patch upgrade'
   $restartCodes += Invoke-Msiexec 'upgrade' @('/i', "`"$UpgradeMsi`"")
   $productCode = Assert-SingleProduct $upgradeVersion
   Assert-Installed $upgradeVersion
+  Check (Test-Path -LiteralPath $desktopShortcut -PathType Leaf) 'the MSI upgrades did not keep the desktop shortcut'
 
   $script:step = 'repair'
   $removed = Join-Path $installDirectory 'licenses\Flutter-BSD-3-Clause.txt'
-  Remove-Item -LiteralPath $removed -Force
-  $restartCodes += Invoke-Msiexec 'repair' @('/fa', $productCode)
+  Remove-Item -LiteralPath $removed, $desktopShortcut, $menuShortcut -Force
+  # AUDIT151-97: a damaged application has no version left to read.
+  [IO.File]::WriteAllText($installedGui, 'damaged by the lifecycle test')
+  # The default repair mode (omus), with every file replaced. Without "s", MSI
+  # creates no shortcut at all; the Start menu one shows that this repair does.
+  $restartCodes += Invoke-Msiexec 'repair' @('/famus', $productCode)
   Check (Test-Path -LiteralPath $removed -PathType Leaf) 'repair did not restore a deleted file'
+  Check (Test-Path -LiteralPath $menuShortcut -PathType Leaf) 'repair did not restore the Start menu shortcut'
+  Check (-not (Test-Path -LiteralPath $desktopShortcut)) 'repair recreated a deleted desktop shortcut'
   Assert-Installed $upgradeVersion
 
   $script:step = 'uninstall'
+  # AUDIT151-96: a first connection leaves this service registered and stopped.
+  # The runner never connects, so the test registers it the same way.
+  $tunnelImage = '"' + (Join-Path $installDirectory 'fuzevpn-tunnel.exe') + '" --fuzevpn-wireguard-service "' + (Join-Path $machineDataDirectories[0] 'FuzeVPN.conf') + '"'
+  [void](New-Service -Name 'WireGuardTunnel$FuzeVPN' -BinaryPathName $tunnelImage -StartupType Manual)
   $restartCodes += Invoke-Msiexec 'uninstall' @('/x', $productCode)
   Assert-Uninstalled $baselineDrivers
   Write-Host "Installer lifecycle passed: same-version EXE and MSI upgrades at $baseVersion, patch upgrade to $upgradeVersion, repair, uninstall. Installer codes: $($restartCodes -join ',')"

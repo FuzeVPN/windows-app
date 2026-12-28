@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'diagnostic_log.dart';
 import 'diagnostics_models.dart';
+import 'native_tunnel_errors.dart';
 import 'windows_update_models.dart';
 import 'windows_update_trace_codes.dart';
 import 'runtime_storage_diagnostics.dart';
@@ -51,8 +52,14 @@ class LocalDiagnosticTrace {
             followLinks: false,
           );
           if (type == FileSystemEntityType.notFound) continue;
+          // The folder of the application is never followed. The ones above
+          // may be: a profile moved to another disk leaves a junction behind.
           if (type != FileSystemEntityType.file ||
-              !await _plainParents(File(candidate).absolute.parent)) {
+              await FileSystemEntity.type(
+                    File(candidate).absolute.parent.path,
+                    followLinks: false,
+                  ) !=
+                  FileSystemEntityType.directory) {
             status = 'rejected';
             continue;
           }
@@ -138,18 +145,9 @@ class LocalDiagnosticTrace {
     };
   }
 
-  static Future<bool> _plainParents(Directory directory) async {
-    for (var depth = 0; depth < 64; depth++) {
-      if (await FileSystemEntity.type(directory.path, followLinks: false) !=
-          FileSystemEntityType.directory) {
-        return false;
-      }
-      final parent = directory.parent;
-      if (parent.path == directory.path) return true;
-      directory = parent;
-    }
-    return false;
-  }
+  /// The server's own reference of a failed request, as DiagnosticLog bounds
+  /// it. It stays on the device: [supportEvent] removes it.
+  static final _serverRequestId = RegExp(r'^[A-Za-z0-9._-]{1,64}$');
 
   static final _timestamp = RegExp(
     r'^20[0-9]{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$',
@@ -169,6 +167,9 @@ class LocalDiagnosticTrace {
       final allowed = _identifiers[key];
       if (allowed != null) {
         if (!allowed.contains(value)) return null;
+        values[key] = value;
+      } else if (key == 'server_request_id') {
+        if (!_serverRequestId.hasMatch(value)) return null;
         values[key] = value;
       } else {
         final range = _numbers[key];
@@ -190,17 +191,43 @@ class LocalDiagnosticTrace {
   static Map<String, Object?>? supportEvent(Map<Object?, Object?> input) {
     final event = sanitizeEvent(input);
     if (event == null || event['area'] == 'amneziawg') return null;
+    event.remove('server_request_id');
+    if (DiagnosticLog.serverAuthorizationReasons.contains(event['reason'])) {
+      event.remove('reason');
+    }
+    if (event['area'] == 'app') event['area'] = 'runtime_state';
     final stage = event['stage'];
     if (runtimeStorageStages.contains(stage) ||
         secureStoreStages.contains(stage)) {
       event['stage'] = 'storage';
-    } else if (stage == 'device_binding_storage') {
-      event['stage'] = 'stored_device_binding';
+    } else if (DiagnosticLog.networkProtectionStages.contains(stage)) {
+      event['stage'] = 'network_protection_prepare';
+    } else if (_reportedStages[stage] case final reported?) {
+      event['stage'] = reported;
     }
     switch (event['event']) {
+      case 'uncaught_error':
+        event['event'] = 'error';
+      case 'discarded':
+        event['event'] = 'skipped';
+      case 'finished':
+        // Closes an operation whatever its outcome. A request still current
+        // has just recorded that outcome: "completed" could contradict it.
+        switch (event['code']) {
+          case 'current_session':
+            return null;
+          case 'superseded':
+            event['event'] = 'skipped';
+          case 'verification_pending':
+            event['event'] = 'deferred';
+          default:
+            event['event'] = 'completed';
+        }
       case 'device_binding_failed':
       case 'openvpn_profile_release_failed':
       case 'profile_pending_exhausted':
+      case 'profile_read_failed':
+      case 'profile_revocation_failed':
         event['event'] = 'failed';
       case 'native_connect_cancelled':
         event['event'] = 'cancelled';
@@ -213,14 +240,32 @@ class LocalDiagnosticTrace {
         return null;
     }
     final code = event['code'];
-    if (code == 'connection_cancelled') {
+    if (code == 'connection_cancelled' || code == 'diagnostic_cancelled') {
       event['code'] = 'cancelled';
+    } else if (code == 'tunnel_active' ||
+        nativeTunnelTraceCodes.contains(code) ||
+        portableRefusalCodes.contains(code)) {
+      event['code'] = diagnosticCode(code as String);
     } else if (deviceEnrollmentTraceCodes.contains(code) ||
         _localUpdateCodes.contains(code)) {
       event.remove('code');
     }
+    if (stage == 'preferences_split_tunnel') {
+      event['stage'] = 'preferences_security';
+    }
     return event;
   }
+
+  static const _reportedStages = {
+    'administrator_release': 'disconnect',
+    'amneziawg_profile_refresh': 'device_catalogue_refresh',
+    'device_binding_storage': 'stored_device_binding',
+    'flutter_framework': 'unknown',
+    'openvpn_native_exception': 'tunnel_start',
+    'platform_dispatcher': 'unknown',
+    'preferences_ipv4_only': 'preferences_security',
+    'server_authorization': 'tunnel_start',
+  };
 
   static const _localUpdateCodes = {
     'check',
@@ -261,6 +306,8 @@ class LocalDiagnosticTrace {
       final identifiers = _identifiers[key];
       if (identifiers != null) {
         if (value is! String || !identifiers.contains(value)) return null;
+      } else if (key == 'server_request_id') {
+        if (value is! String || !_serverRequestId.hasMatch(value)) return null;
       } else {
         final range = _numbers[key];
         if (range == null ||
@@ -275,7 +322,11 @@ class LocalDiagnosticTrace {
     // file has reordered its fields.
     return {
       'timestamp': timestamp.toIso8601String(),
-      for (final key in [..._identifiers.keys, ..._numbers.keys])
+      for (final key in [
+        ..._identifiers.keys,
+        ..._numbers.keys,
+        'server_request_id',
+      ])
         if (input.containsKey(key)) key: input[key],
     };
   }
@@ -294,13 +345,15 @@ class LocalDiagnosticTrace {
   };
 
   // Inventory of literal identifiers emitted by DiagnosticLog.record,
-  // AppController's phase helpers and WindowsUpdateController's phase helpers.
+  // AppController's phase helpers and WindowsUpdateController's phase helpers,
+  // compared with lib/ by test/local_trace_vocabulary_test.dart.
   // Do not replace these sets with a character-pattern check: even a
   // syntactically valid identifier can contain a credential or account name.
   static final _identifiers = <String, Set<String>>{
     'area': {
       'account',
       'amneziawg',
+      'app',
       'api_request',
       'api_transport',
       'devices',
@@ -337,9 +390,11 @@ class LocalDiagnosticTrace {
       'disconnect_failed',
       'disconnect_started',
       'disconnect_state_recovered',
+      'discarded',
       'error',
       'failed',
       'fallback',
+      'finished',
       'headers_completed',
       'identity_reset_completed',
       'identity_reset_failed',
@@ -372,6 +427,8 @@ class LocalDiagnosticTrace {
       'profile_enrollment_started',
       'profile_pending_exhausted',
       'profile_pending_wait',
+      'profile_read_failed',
+      'profile_revocation_failed',
       'rejected',
       'resolution_completed',
       'resolver_cache_hit',
@@ -386,6 +443,7 @@ class LocalDiagnosticTrace {
       'tls_retry_started',
       'tls_started',
       'trusted',
+      'uncaught_error',
       'windows_trust_completed',
       'windows_trust_failed',
       'windows_trust_rejected',
@@ -429,6 +487,9 @@ class LocalDiagnosticTrace {
     'stage': {
       ...runtimeStorageStages,
       ...secureStoreStages,
+      ...DiagnosticLog.networkProtectionStages,
+      'administrator_release',
+      'amneziawg_profile_refresh',
       'browser_auth_listener',
       'browser_auth_open',
       'browser_auth_callback',
@@ -452,6 +513,7 @@ class LocalDiagnosticTrace {
       'device_catalogue_refresh',
       'device_catalogue_session_storage',
       'enrollment',
+      'flutter_framework',
       'initial_remote_data',
       'initialize',
       'native_preferences',
@@ -460,14 +522,18 @@ class LocalDiagnosticTrace {
       'network_protection_prepare',
       'open_connection',
       'openvpn_availability',
+      'openvpn_native_exception',
+      'platform_dispatcher',
       'preferences_auto_connect',
       'preferences_favorites',
+      'preferences_ipv4_only',
       'preferences_language',
       'preferences_notifications',
       'preferences_protocol',
       'preferences_recent_locations',
       'preferences_security',
       'preferences_selected_location',
+      'preferences_split_tunnel',
       'preferences_theme',
       'read_response',
       'request',
@@ -476,6 +542,7 @@ class LocalDiagnosticTrace {
       'saved_session_recovery',
       'saved_session_storage',
       'send_request',
+      'server_authorization',
       'session_validation',
       'socket_read',
       'socket_write',
@@ -494,17 +561,14 @@ class LocalDiagnosticTrace {
       ...diagnosticCodes,
       ...browserAuthTraceCodes,
       ...deviceEnrollmentTraceCodes,
+      ...nativeTunnelTraceCodes,
+      ...DiagnosticLog.localFailureCodes,
       'browser_auth_token',
+      'diagnostic_cancelled',
       'operation_cancelled',
-      'connection_cancelled',
       ...WindowsUpdateTraceCodes.values,
       'manual_installation',
       'ready',
-      'api_resolver_invalid_response',
-      'runtime_detection_failed',
-      'runtime_owned_by_another_user',
-      'maintenance_in_progress',
-      'invalid_argument',
       'unexpected_error',
       'absent',
       'access_allowed',
@@ -576,7 +640,10 @@ class LocalDiagnosticTrace {
       'format',
       'storage',
     },
-    'reason': DiagnosticLog.tlsFailureReasons,
+    'reason': {
+      ...DiagnosticLog.tlsFailureReasons,
+      ...DiagnosticLog.serverAuthorizationReasons,
+    },
   };
 
   static const _updatePhases = {

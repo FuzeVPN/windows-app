@@ -9,7 +9,6 @@ abstract final class AppTheme {
   static const network = Color(0xFF17242C);
   static const signalSoft = Color(0xFFF8E9BB);
   static const success = Color(0xFF167A58);
-  static const warning = Color(0xFFC66A13);
   static const danger = Color(0xFFB43A36);
 
   static Color successFor(BuildContext context) =>
@@ -27,8 +26,10 @@ abstract final class AppTheme {
       ? signal
       : const Color(0xFF7A5C00);
 
-  static ThemeData light({Locale? locale}) => _build(Brightness.light, locale);
-  static ThemeData dark({Locale? locale}) => _build(Brightness.dark, locale);
+  static ThemeData light({Locale? locale, bool highContrast = false}) =>
+      _build(Brightness.light, locale, highContrast);
+  static ThemeData dark({Locale? locale, bool highContrast = false}) =>
+      _build(Brightness.dark, locale, highContrast);
 
   static bool _needsNaturalSpacing(Locale? locale) => const {
     'ar',
@@ -100,20 +101,48 @@ abstract final class AppTheme {
     'Arial',
   ];
 
-  static ThemeData _build(Brightness brightness, Locale? locale) {
+  static ThemeData _build(
+    Brightness brightness,
+    Locale? locale,
+    bool highContrast,
+  ) {
     final naturalSpacing = _needsNaturalSpacing(locale);
     final isDark = brightness == Brightness.dark;
-    final background = isDark ? brand : ivory;
-    final surface = isDark ? const Color(0xFF172129) : const Color(0xFFFAF8F3);
+    final background = highContrast
+        ? (isDark ? Colors.black : Colors.white)
+        : isDark
+        ? brand
+        : ivory;
+    final surface = highContrast
+        ? background
+        : isDark
+        ? const Color(0xFF172129)
+        : const Color(0xFFFAF8F3);
     final surfaceMuted = isDark
         ? const Color(0xFF25343E)
         : const Color(0xFFEAE4D9);
-    final foreground = isDark ? const Color(0xFFF3EFE6) : brand;
+    final foreground = highContrast
+        ? (isDark ? Colors.white : Colors.black)
+        : isDark
+        ? const Color(0xFFF3EFE6)
+        : brand;
     // Controls need a stronger boundary than the site's decorative separators.
-    final border = isDark ? const Color(0xFF78858D) : const Color(0xFF8F8270);
-    final separator = isDark
+    final border = highContrast
+        ? foreground
+        : isDark
+        ? const Color(0xFF78858D)
+        : const Color(0xFF8F8270);
+    final separator = highContrast
+        ? foreground
+        : isDark
         ? const Color(0xFF344149)
         : const Color(0xFFD1C9BD);
+    // Keyboard focus. Two pixels must change by 3:1 at least: in high contrast
+    // the idle boundary already has this color.
+    final focusSide = BorderSide(
+      color: foreground,
+      width: highContrast ? 3 : 2,
+    );
     final scheme = ColorScheme(
       brightness: brightness,
       primary: isDark ? signal : brand,
@@ -135,7 +164,9 @@ abstract final class AppTheme {
       surfaceContainer: surfaceMuted,
       surfaceContainerHigh: surfaceMuted,
       surfaceContainerHighest: surfaceMuted,
-      onSurfaceVariant: isDark
+      onSurfaceVariant: highContrast
+          ? foreground
+          : isDark
           ? const Color(0xFFC6BEB2)
           : const Color(0xFF625D54),
       outline: border,
@@ -151,6 +182,8 @@ abstract final class AppTheme {
       brightness: brightness,
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
+      // A dropdown menu has no border: it must differ from the page.
+      canvasColor: highContrast ? surfaceMuted : surface,
       fontFamily: 'Archivo',
       fontFamilyFallback: _fontFallback(locale),
       dividerColor: separator,
@@ -203,7 +236,7 @@ abstract final class AppTheme {
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: separator),
+          side: BorderSide(color: separator, width: highContrast ? 1.5 : 1),
         ),
       ),
       appBarTheme: AppBarTheme(
@@ -243,36 +276,71 @@ abstract final class AppTheme {
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: signal,
-          foregroundColor: brand,
-          disabledBackgroundColor: signal.withValues(
-            alpha: isDark ? 0.18 : 0.3,
-          ),
-          disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.55),
-          minimumSize: const Size(0, 46),
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-          textStyle: TextStyle(
-            fontFamily: 'Archivo',
-            fontFamilyFallback: _fontFallback(locale),
-            fontWeight: FontWeight.w700,
-          ),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-        ),
+        style:
+            FilledButton.styleFrom(
+              backgroundColor: signal,
+              foregroundColor: brand,
+              disabledBackgroundColor: signal.withValues(
+                alpha: isDark ? 0.18 : 0.3,
+              ),
+              disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.55),
+              minimumSize: const Size(0, 46),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+              textStyle: TextStyle(
+                fontFamily: 'Archivo',
+                fontFamilyFallback: _fontFallback(locale),
+                fontWeight: FontWeight.w700,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ).copyWith(
+              side: WidgetStateProperty.fromMap({
+                // Inside the fill, on gold as on red: around it, gold and the
+                // light text color of the dark theme are too close.
+                WidgetState.focused: const BorderSide(
+                  color: brand,
+                  width: 2,
+                  strokeAlign: -3,
+                ),
+                WidgetState.any: highContrast
+                    ? BorderSide(color: border)
+                    : null,
+              }),
+            ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 46),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          side: BorderSide(color: border),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-        ),
+        style:
+            OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 46),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ).copyWith(
+              side: WidgetStateProperty.fromMap({
+                WidgetState.focused: focusSide,
+                WidgetState.any: BorderSide(color: border),
+              }),
+            ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          minimumSize: const Size(0, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        style:
+            TextButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ).copyWith(
+              side: WidgetStateProperty.fromMap({
+                WidgetState.focused: focusSide,
+              }),
+            ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          side: WidgetStateProperty.fromMap({WidgetState.focused: focusSide}),
         ),
       ),
       dialogTheme: DialogThemeData(
@@ -289,7 +357,10 @@ abstract final class AppTheme {
       chipTheme: ChipThemeData(
         backgroundColor: surface,
         selectedColor: scheme.primaryContainer,
-        side: BorderSide(color: separator),
+        side: WidgetStateBorderSide.fromMap({
+          WidgetState.focused: focusSide,
+          WidgetState.any: BorderSide(color: separator),
+        }),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
         labelStyle: TextStyle(
           fontFamily: 'Archivo',

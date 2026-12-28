@@ -18,7 +18,7 @@ void Number(Map& map, const char* key, std::optional<std::uint64_t> value,
 // The diagnostic state can contain progress sentinels. Only real public error
 // categories are eligible for the closed API registry.
 const char* ErrorCode(std::string_view code) {
-  code = fuzevpn::OpenVpnDiagnosticCode(code);
+  code = fuzevpn::OpenVpnSnapshotCode(code);
   if (code.empty() || code == "none" || code == "openvpn_transport_started" || code == "openvpn_adapter_opened") return nullptr;
   for (const char* allowed : {"openvpn_connection_failed", "openvpn_adapter_failed",
       "openvpn_transport_failed", "openvpn_profile_crypto_failed", "openvpn_local_identity_mismatch",

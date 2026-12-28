@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
+import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/diagnostics_controller.dart';
 import 'package:fuzevpn_windows/core/diagnostics_models.dart';
 import 'package:fuzevpn_windows/core/diagnostics_store.dart';
@@ -12,6 +15,7 @@ import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/main.dart';
 
+import 'diagnostics_api_test.dart' show syntheticReceipt;
 import 'support/audit_fixtures.dart' as fixtures;
 
 const _consentLabel =
@@ -20,6 +24,8 @@ const _saveFailure =
     'Ce choix n’a pas pu être enregistré. Il pourrait être perdu au redémarrage. Réessayez.';
 const _localOnly =
     'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier ou l’envoyer à l’assistance.';
+const _notDelivered =
+    'Le rapport n’a pas pu être envoyé ou enregistré. Cela ne change pas l’état du VPN.';
 const _copyKey = ValueKey('diagnostic-copy');
 const _sendKey = ValueKey('diagnostic-send');
 
@@ -37,6 +43,16 @@ class _Diagnostics extends DiagnosticsController {
   final queued = <QueuedDiagnosticReport>[];
   final cancelled = <String>[];
   final retried = <String>[];
+  Duration? delay;
+  int delayReads = 0;
+
+  void changed() => notifyListeners();
+
+  @override
+  Duration? requestedDelay(String reportId) {
+    delayReads++;
+    return delay;
+  }
 
   @override
   bool get hasSession => true;
@@ -94,8 +110,109 @@ class _Diagnostics extends DiagnosticsController {
   }
 }
 
+class _FailingStore extends DiagnosticsStore {
+  bool failRead = true;
+  bool failConsent = false;
+  bool failRemove = false;
+  bool failEnqueue = false;
+
+  Future<void> _answer(bool fails) async {
+    if (fails) throw PlatformException(code: 'diagnostics_storage_failed');
+  }
+
+  @override
+  Future<void> bindSession({
+    required String? accountId,
+    required int generation,
+    bool purgePrevious = false,
+  }) => _answer(false);
+  @override
+  Future<DiagnosticsStoreState> readState(int generation) async {
+    await _answer(failRead);
+    return const DiagnosticsStoreState();
+  }
+
+  @override
+  Future<void> setConsent({required int generation, required bool enabled}) =>
+      _answer(failConsent);
+  @override
+  Future<void> remove({required int generation, required String reportId}) =>
+      _answer(failRemove);
+  @override
+  Future<void> enqueue({
+    required int generation,
+    required FrozenDiagnosticReport report,
+  }) => _answer(failEnqueue);
+}
+
+/// Keeps the queued report. Its file is held once [failRemove] is set.
+class _HeldAfterSendingStore extends _FailingStore {
+  _HeldAfterSendingStore() {
+    failRead = false;
+  }
+
+  final _queued = <QueuedDiagnosticReport>[];
+
+  @override
+  Future<DiagnosticsStoreState> readState(int generation) async {
+    await super.readState(generation);
+    return DiagnosticsStoreState(reports: List.of(_queued));
+  }
+
+  @override
+  Future<void> enqueue({
+    required int generation,
+    required FrozenDiagnosticReport report,
+  }) async => _queued.add(
+    QueuedDiagnosticReport(
+      report: report,
+      expiresAt: report.createdAt.add(const Duration(hours: 24)),
+    ),
+  );
+  @override
+  Future<void> markAttempt({
+    required int generation,
+    required String reportId,
+    required DateTime at,
+    required bool automatic,
+  }) async {}
+  @override
+  Future<void> remove({
+    required int generation,
+    required String reportId,
+  }) async {
+    await super.remove(generation: generation, reportId: reportId);
+    _queued.removeWhere((report) => report.reportId == reportId);
+  }
+}
+
+/// Receives the report, while another program takes hold of the local queue.
+class _ReceivingApi extends fixtures.ProbeApi {
+  _ReceivingApi(this.store);
+
+  final _HeldAfterSendingStore store;
+  int received = 0;
+
+  @override
+  Future<DiagnosticReceipt> submitDiagnostic({
+    required String token,
+    required FrozenDiagnosticReport report,
+    DiagnosticRequestCancellation? cancellation,
+  }) async {
+    received++;
+    store
+      ..failRead = true
+      ..failRemove = true;
+    return DiagnosticReceipt.fromJson(
+      Map<String, dynamic>.from(syntheticReceipt(report.reportId)),
+      expectedClientId: report.reportId,
+      httpStatus: 201,
+    );
+  }
+}
+
 class _UiController extends AppController {
-  _UiController(_Diagnostics diagnostics)
+  _UiController(DiagnosticsController diagnostics, {super.now})
     : super(
         api: fixtures.ProbeApi(),
         store: fixtures.ProbeStore(),
@@ -165,6 +282,143 @@ void main() {
       expect(app.diagnosticMessage, isNot(pending));
     },
   );
+
+  for (final (attempts, paused, message) in [
+    (0, false, 'Diagnostic complet conservé, en attente d’envoi.'),
+    (4, false, 'Diagnostic complet conservé, en attente d’envoi.'),
+    (5, false, 'Envoi suspendu : réessayez manuellement.'),
+    (1, true, 'Envoi suspendu : reconnectez-vous au même compte.'),
+  ]) {
+    test(
+      'AUDIT8516-186 the main message agrees with the delivery card '
+      '($attempts attempts, account ${paused ? 'paused' : 'active'})',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final delivery = _Diagnostics();
+        final app = _UiController(delivery);
+        addTearDown(app.dispose);
+        await app.runCompleteDiagnostic();
+        await app.sendCompleteDiagnostic();
+        final queued = delivery.queued.removeLast();
+        delivery.queued.add(
+          QueuedDiagnosticReport(
+            report: queued.report,
+            expiresAt: queued.expiresAt,
+            attempts: attempts,
+            automaticAttempts: attempts,
+            pausedForAuth: paused,
+          ),
+        );
+        delivery.changed();
+        expect(app.diagnosticMessage, message);
+        if (attempts == 5) {
+          // The user asked for a retry, which goes after a short wait.
+          delivery
+            ..delay = const Duration(seconds: 5)
+            ..changed();
+          expect(
+            app.diagnosticMessage,
+            'Diagnostic complet conservé, en attente d’envoi.',
+          );
+          delivery
+            ..delay = null
+            ..changed();
+          expect(app.diagnosticMessage, message);
+        }
+        await app.cancelDiagnostic(queued.reportId);
+        expect(app.diagnosticMessage, isNull);
+      },
+    );
+  }
+
+  test('AUDIT8516-185 a retry the server holds back shows its wait', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final diagnostics = _Diagnostics();
+    final app = _UiController(diagnostics);
+    addTearDown(app.dispose);
+    final report = diagnostics.prepareManualReport()!;
+    diagnostics.queued.add(
+      QueuedDiagnosticReport(
+        report: report,
+        expiresAt: report.createdAt.add(const Duration(hours: 24)),
+        attempts: 5,
+        automaticAttempts: 5,
+      ),
+    );
+    String shown() =>
+        AppStrings.forLanguage(AppLanguage.french)
+            .text(app.diagnosticDeliveries.single.status);
+    expect(shown(), 'Envoi suspendu : réessayez manuellement.');
+    diagnostics.delay = const Duration(milliseconds: 41200);
+    expect(shown(), 'Délai avant réessai : 42 s.');
+    expect(app.diagnosticDeliveries.single.retryable, isTrue);
+  });
+
+  testWidgets('AUDIT8516-377 the wait of a report counts down while its card '
+      'shows it', (tester) async {
+    final diagnostics = _Diagnostics();
+    final report = diagnostics.prepareManualReport()!;
+    diagnostics.queued.add(
+      QueuedDiagnosticReport(
+        report: report,
+        expiresAt: report.createdAt.add(const Duration(hours: 24)),
+      ),
+    );
+    final app = _UiController(diagnostics);
+    // Nothing notifies the page: only its own timer can read the delay again.
+    Future<bool> readsAgain() async {
+      final before = diagnostics.delayReads;
+      await tester.pump(const Duration(seconds: 5));
+      return diagnostics.delayReads != before;
+    }
+
+    await _mount(tester, app);
+    expect(find.text('Rapport en attente d’envoi.'), findsOneWidget);
+    expect(await readsAgain(), isFalse);
+
+    diagnostics
+      ..delay = const Duration(seconds: 3)
+      ..changed();
+    await tester.pump();
+    for (final seconds in [3, 2, 1]) {
+      expect(find.text('Délai avant réessai : $seconds s.'), findsOneWidget);
+      diagnostics.delay = Duration(seconds: seconds - 1);
+      if (seconds == 1) diagnostics.delay = null;
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.text('Rapport en attente d’envoi.'), findsOneWidget);
+    expect(await readsAgain(), isFalse);
+
+    // Neither a hidden window nor another page keeps counting.
+    diagnostics
+      ..delay = const Duration(seconds: 40)
+      ..changed();
+    await tester.pump();
+    expect(await readsAgain(), isTrue);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    expect(await readsAgain(), isFalse);
+    diagnostics.delay = const Duration(seconds: 20);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(find.text('Délai avant réessai : 20 s.'), findsOneWidget);
+    expect(await readsAgain(), isTrue);
+    app
+      ..section = AppSection.settings
+      ..rebuild();
+    await tester.pumpAndSettle();
+    expect(await readsAgain(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('paused delivery resumes the existing report from its card', (
     tester,
@@ -375,6 +629,120 @@ void main() {
     },
   );
 
+  /// The label of the control that has the keyboard focus.
+  String focusedLabel(WidgetTester tester) => tester
+      .widgetList<Text>(
+        find.descendant(
+          of: find.byElementPredicate(
+            (element) => element == FocusManager.instance.primaryFocus!.context,
+          ),
+          matching: find.byType(Text),
+        ),
+      )
+      .first
+      .data!;
+
+  Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+    await tester.runAsync(() => tester.sendKeyEvent(key));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+
+  testWidgets('AUDIT8516-209 a second press on the running diagnostic does '
+      'not change the consent', (tester) async {
+    final diagnostics = _Diagnostics()
+      ..saved = true
+      ..runGate = Completer<Map<String, Object?>?>();
+    final app = _UiController(diagnostics);
+    await _mount(tester, app);
+    Focus.of(tester.element(find.text(_consentLabel))).requestFocus();
+    await tester.pump();
+    await press(tester, LogicalKeyboardKey.tab);
+    expect(focusedLabel(tester), 'Diagnostic');
+
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(focusedLabel(tester), 'Diagnostic en cours…');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(diagnostics.consent, isFalse);
+    expect(diagnostics.runCount, 1);
+
+    await tester.runAsync(() async {
+      diagnostics.runGate!.complete({'checks': const <Object?>[]});
+      await _waitForDiagnostic(app);
+    });
+    await tester.pumpAndSettle();
+    expect(focusedLabel(tester), 'Diagnostic');
+    diagnostics.runGate = Completer<Map<String, Object?>?>();
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(diagnostics.runCount, 2);
+    expect(diagnostics.consent, isFalse);
+    await tester.runAsync(() async {
+      diagnostics.runGate!.complete(null);
+      await _waitForDiagnostic(app);
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('AUDIT8516-209 the consent keeps the focus while it is saved', (
+    tester,
+  ) async {
+    final diagnostics = _Diagnostics()..saveGate = Completer<bool>();
+    final app = _UiController(diagnostics);
+    await _mount(tester, app);
+    Focus.of(tester.element(find.text(_consentLabel))).requestFocus();
+    await tester.pump();
+    await press(tester, LogicalKeyboardKey.space);
+    expect(focusedLabel(tester), _consentLabel);
+    await press(tester, LogicalKeyboardKey.space);
+    diagnostics.saveGate!.complete(true);
+    await tester.pumpAndSettle();
+    expect(diagnostics.consent, isTrue);
+    expect(focusedLabel(tester), _consentLabel);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('AUDIT8516-209 finishing the disconnection moves the focus to '
+      'the diagnostic it runs again', (tester) async {
+    final diagnostics = _Diagnostics()
+      ..saved = true
+      ..runGate = Completer<Map<String, Object?>?>();
+    final app = _UiController(diagnostics)
+      ..diagnosticResults = {
+        'checks': const [
+          {'id': 'service_availability', 'result': 'failed'},
+        ],
+        'runtime': const {
+          'presence': 'present',
+          'cleanup_eligible': true,
+          'owned_by_another_user': false,
+        },
+      };
+    await _mount(tester, app);
+    Focus.of(tester.element(find.text(_consentLabel))).requestFocus();
+    await tester.pump();
+    final repair = find.text('Terminer la déconnexion');
+    await tester.ensureVisible(repair);
+    Focus.of(tester.element(repair)).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: repair).last,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(repair, findsNothing);
+    expect(focusedLabel(tester), 'Diagnostic en cours…');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(diagnostics.consent, isFalse);
+    diagnostics.runGate!.complete(null);
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pump();
+    expect(focusedLabel(tester), 'Diagnostic');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('diagnostic action prevents overlapping collections', (
     tester,
   ) async {
@@ -582,13 +950,46 @@ void main() {
       find.descendant(
         of: dialog,
         matching: find.text(
-          'Diagnostic complet collecté. Connectez-vous à votre compte pour l’envoyer.',
+          'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier. Pour en envoyer un, connectez-vous à votre compte, puis relancez le diagnostic.',
         ),
       ),
       findsOneWidget,
     );
     expect(diagnostics.sent, isEmpty);
     expect(diagnostics.queued, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('AUDIT8516-200 technical text reads left to right in Arabic', (
+    tester,
+  ) async {
+    final diagnostics = _Diagnostics();
+    final report = diagnostics.prepareManualReport()!;
+    diagnostics.queued.add(
+      QueuedDiagnosticReport(
+        report: report,
+        expiresAt: report.createdAt.add(const Duration(hours: 24)),
+      ),
+    );
+    final app = _UiController(diagnostics)..language = AppLanguage.arabic;
+    await _mount(tester, app);
+    await tester.runAsync(app.runCompleteDiagnostic);
+    await tester.pumpAndSettle();
+    final document = find.byKey(
+      const PageStorageKey('diagnostic-complete-document'),
+    );
+    await tester.ensureVisible(document);
+    await tester.tap(document);
+    await tester.pumpAndSettle();
+    expect(Directionality.of(tester.element(document)), TextDirection.rtl);
+    for (final text in [app.diagnosticLocalExport, report.reportId]) {
+      final shown = find.widgetWithText(SelectableText, text);
+      expect(shown, findsOneWidget);
+      expect(
+        tester.widget<SelectableText>(shown).textDirection,
+        TextDirection.ltr,
+      );
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -684,6 +1085,174 @@ void main() {
     });
   }
 
+  test('AUDIT8516-183 every delivery code is shown as it is', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final contract = jsonDecode(
+      File('test/fixtures/native_channel_contract.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    final store = (contract['channels']! as List).cast<Map>().singleWhere(
+      (channel) => channel['name'] == 'fuzevpn/diagnostics_store',
+    );
+    final literal = RegExp(r"DiagnosticsFailure\(\s*'([a-z_]+)'");
+    final codes = {
+      // The other codes of the store reach Dart as one of these.
+      for (final code in (store['errorCodes'] as List).cast<String>())
+        if (code.startsWith('diagnostic')) code,
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File && file.path.endsWith('.dart'))
+          for (final match in literal.allMatches(file.readAsStringSync()))
+            match[1]!,
+      // The local resolver refused before any request left.
+      'maintenance_in_progress',
+      'runtime_owned_by_another_user',
+    };
+    expect(codes, contains('diagnostics_busy'));
+    final diagnostics = _Diagnostics();
+    final app = _UiController(diagnostics);
+    addTearDown(app.dispose);
+    final shown = <String, String?>{};
+    for (final code in codes) {
+      diagnostics.lastFailure = DiagnosticsFailure(code);
+      // A failed collection is announced by the diagnostic itself.
+      if (app.diagnosticDeliveryError == null) continue;
+      shown[code] = app.diagnosticDeliveryCode;
+    }
+    expect(shown, {for (final code in shown.keys) code: code});
+    for (final (code, message) in [
+      (
+        'diagnostic_queue_full',
+        'Trop de rapports attendent déjà leur envoi. Annulez-en un, puis relancez le diagnostic.',
+      ),
+      (
+        'diagnostic_expired',
+        'Ce rapport a plus de 24 heures et ne peut plus être envoyé. Relancez le diagnostic.',
+      ),
+    ]) {
+      expect(codes, contains(code));
+      diagnostics.lastFailure = DiagnosticsFailure(code);
+      expect(app.diagnosticDeliveryError, message);
+    }
+  });
+
+  test(
+    'AUDIT8516-188 a failure without a report speaks of no report',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final store = _FailingStore();
+      final diagnostics = DiagnosticsController(
+        api: fixtures.ProbeApi(),
+        store: store,
+      );
+      final app = _UiController(diagnostics);
+      addTearDown(app.dispose);
+      Future<void> bind() async {
+        await diagnostics.sessionChanged(
+          accountId: fixtures.account.userId,
+          tokenProvider: () async => 'synthetic-token',
+        );
+        await diagnostics.resumePending();
+      }
+
+      // The queue cannot be opened at startup; nothing was sent.
+      await bind();
+      expect(
+        app.diagnosticDeliveryError,
+        'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+      );
+      expect(app.diagnosticDeliveryCode, 'diagnostics_storage_failed');
+      // The switch announces its own failure.
+      store.failRead = false;
+      await bind();
+      expect(app.diagnosticDeliveryError, isNull);
+      store.failConsent = true;
+      expect(await app.setDiagnosticAutomaticConsent(true), isFalse);
+      expect(app.diagnosticDeliveryError, isNull);
+      // An unusable environment.
+      diagnostics.updateEnvironment(appVersion: 'invalid', environment: {});
+      expect(
+        app.diagnosticDeliveryError,
+        'Windows n’a pas permis de vérifier l’installation de FuzeVPN.',
+      );
+      expect(app.diagnosticDeliveryCode, 'diagnostic_environment_invalid');
+      expect(app.diagnosticDeliveryHttpStatus, isNull);
+      diagnostics.updateEnvironment(appVersion: '1.5.1', environment: {});
+      expect(app.diagnosticDeliveryError, isNull);
+      // A cancellation that storage did not keep.
+      store.failRemove = true;
+      await app.cancelDiagnostic('a1000000-0000-4000-8000-000000000001');
+      expect(app.diagnosticDeliveryError, _saveFailure);
+      expect(app.diagnosticDeliveryCode, 'diagnostic_cancel_failed');
+      // Kept this time, but the queue cannot be read again.
+      store
+        ..failRemove = false
+        ..failRead = true;
+      await app.cancelDiagnostic('a1000000-0000-4000-8000-000000000001');
+      expect(
+        app.diagnosticDeliveryError,
+        'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+      );
+      expect(app.diagnosticDeliveryCode, 'diagnostics_storage_failed');
+      store.failRead = false;
+      await app.cancelDiagnostic('a1000000-0000-4000-8000-000000000001');
+      expect(app.diagnosticDeliveryError, isNull);
+      // A report that could not be stored is still said to be so.
+      store.failEnqueue = true;
+      expect(
+        await diagnostics.sendPreparedReport(
+          diagnostics.prepareManualReport()!,
+        ),
+        isFalse,
+      );
+      expect(app.diagnosticDeliveryError, _notDelivered);
+    },
+  );
+
+  test('AUDIT8516-188 a received report whose local copy stays is not said to '
+      'be undelivered', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final store = _HeldAfterSendingStore();
+    final api = _ReceivingApi(store);
+    final diagnostics = DiagnosticsController(api: api, store: store);
+    final app = _UiController(diagnostics);
+    addTearDown(app.dispose);
+    await diagnostics.sessionChanged(
+      accountId: fixtures.account.userId,
+      tokenProvider: () async => 'synthetic-token',
+    );
+    await diagnostics.resumePending();
+    expect(
+      await diagnostics.sendPreparedReport(diagnostics.prepareManualReport()!),
+      isTrue,
+    );
+    expect(app.diagnosticDeliveries.map((delivery) => delivery.status), [
+      'Rapport reçu par le serveur.',
+    ]);
+    // Only the storage is said to have failed, as long as it does.
+    expect(
+      app.diagnosticDeliveryError,
+      'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+    );
+    store.failRead = false;
+    await diagnostics.resumePending();
+    expect(app.diagnosticDeliveryError, isNull);
+    store.failRemove = false;
+    await diagnostics.resumePending();
+    expect(app.diagnosticDeliveryError, isNull);
+    expect(api.received, 1);
+  });
+
+  test('AUDIT8516-198 a delivery failure asserts no VPN state', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final diagnostics = _Diagnostics()
+      ..lastFailure = const DiagnosticsFailure('network_unavailable');
+    final app = _UiController(diagnostics);
+    addTearDown(app.dispose);
+    for (final status in VpnStatus.values) {
+      app.vpnStatus = status;
+      expect(app.diagnosticDeliveryError, _notDelivered, reason: '$status');
+    }
+  });
+
   testWidgets('failed and unknown checks explain suitable next actions', (
     tester,
   ) async {
@@ -743,6 +1312,52 @@ void main() {
         expect(tester.takeException(), isNull, reason: '$size $language');
       }
     }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('AUDIT8516-100 results show their date and a later VPN change', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 12, 23, 14, 5);
+    final app = _UiController(_Diagnostics(), now: () => now);
+    await _mount(tester, app);
+    final changed = find.text(
+      'L’état du VPN a changé depuis ce diagnostic. Relancez-le pour connaître l’état actuel.',
+    );
+    Future<void> show() async {
+      app.rebuild();
+      await tester.pumpAndSettle();
+    }
+
+    await tester.runAsync(app.runCompleteDiagnostic);
+    // Time passes with the results on screen.
+    now = now.add(const Duration(hours: 2));
+    await show();
+    expect(
+      find.text('Diagnostic effectué le 23 décembre 2026 14:05'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Ancienneté'), findsNothing);
+    expect(changed, findsNothing);
+
+    // The service reports another state without any command.
+    app.vpnStatus = VpnStatus.error;
+    await show();
+    expect(changed, findsOneWidget);
+    await tester.runAsync(app.runCompleteDiagnostic);
+    await show();
+    expect(changed, findsNothing);
+    expect(
+      find.text('Diagnostic effectué le 23 décembre 2026 16:05'),
+      findsOneWidget,
+    );
+
+    // A command that ends in the same state still touched the VPN.
+    await tester.runAsync(app.quickConnect);
+    app.vpnStatus = VpnStatus.error;
+    await show();
+    expect(app.diagnosticChecks, isNotEmpty);
+    expect(changed, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

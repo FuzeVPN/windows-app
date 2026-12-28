@@ -4,15 +4,30 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'announced.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
 import 'core/models.dart';
 import 'core/window_bridge.dart';
+import 'failure_notice.dart';
+import 'focus_outline.dart';
 import 'l10n/app_localizations.dart';
 
 final _pendingExitDialogs = <AppController>{};
 
 enum _ExitDecision { quit }
+
+const _protectionPersists =
+    'Si vous quittez maintenant, le kill switch peut continuer à bloquer Internet après la fermeture. Relancez FuzeVPN et choisissez Déconnecter pour le retirer.';
+
+/// Longer than the slowest double-click Windows accepts (900 ms).
+const _secondQuitDelay = Duration(seconds: 1);
+
+final _activationKeys = {
+  LogicalKeyboardKey.enter,
+  LogicalKeyboardKey.numpadEnter,
+  LogicalKeyboardKey.space,
+};
 
 /// Shared by the account panel, the sign-in dialog, the Windows
 /// notification-area menu and a close request that no notification-area icon
@@ -23,13 +38,14 @@ enum _ExitDecision { quit }
 /// operation it already received, and the dialog offers Disconnect beside it
 /// while something is engaged. In a portable copy, Quit first performs the
 /// explicit stop, which is what releases the protections, and closes once
-/// that stop is confirmed; pressing Quit again closes at once.
+/// that stop is confirmed; pressing Quit again, once the warning could be
+/// read, closes at once.
 Future<void> requestAppExit(
   BuildContext context,
   AppController controller,
 ) async {
   if (!_pendingExitDialogs.add(controller)) return;
-  // Normally loaded by the startup update check, which may have failed.
+  // Normally loaded at startup, where the read may have failed.
   unawaited(controller.updates.ensureInstallationMode());
   try {
     final decision = await showDialog<_ExitDecision>(
@@ -41,13 +57,7 @@ Future<void> requestAppExit(
       await const WindowBridge().quit();
     } on PlatformException {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr('Impossible de quitter FuzeVPN. Réessayez.'),
-          ),
-        ),
-      );
+      showFailureNotice(context, 'Impossible de quitter FuzeVPN. Réessayez.');
     }
   } finally {
     _pendingExitDialogs.remove(controller);
@@ -70,6 +80,9 @@ class _ExitDialogState extends State<_ExitDialog> {
   // Portable: that stop was requested by Quit, which closes once it is
   // confirmed. Pressing Quit again meanwhile closes at once.
   bool _quitWhenStopped = false;
+  // Runs from that first press: a second one this close is a double-click,
+  // not the decision to leave a protection behind.
+  Timer? _secondQuitTimer;
   // The last stop requested from this dialog left a tunnel, a protection or
   // an unknown state behind.
   bool _stopFailed = false;
@@ -92,6 +105,7 @@ class _ExitDialogState extends State<_ExitDialog> {
 
   @override
   void dispose() {
+    _secondQuitTimer?.cancel();
     _releaseSettleListener();
     super.dispose();
   }
@@ -144,6 +158,8 @@ class _ExitDialogState extends State<_ExitDialog> {
   }
 
   Future<void> _stopThenQuit() async {
+    _secondQuitTimer?.cancel();
+    _secondQuitTimer = Timer(_secondQuitDelay, () {});
     setState(() => _quitWhenStopped = true);
     final confirmed = await _stop();
     // Dismissed meanwhile: the stop still completes, the application stays.
@@ -151,6 +167,18 @@ class _ExitDialogState extends State<_ExitDialog> {
     setState(() => _quitWhenStopped = false);
     if (confirmed) _confirmQuit();
   }
+
+  void _pressQuit() {
+    if (_secondQuitTimer?.isActive ?? false) return;
+    _confirmQuit();
+  }
+
+  // Quit keeps the focus and changes meaning under it: a key held down stays
+  // a single press.
+  KeyEventResult _ignoreHeldKey(FocusNode node, KeyEvent event) =>
+      event is KeyRepeatEvent && _activationKeys.contains(event.logicalKey)
+      ? KeyEventResult.handled
+      : KeyEventResult.ignored;
 
   void _confirmQuit() {
     // Another dialog can open during the portable stop. Finish only our
@@ -199,17 +227,18 @@ class _ExitDialogState extends State<_ExitDialog> {
       if (stopping) {
         message = 'Nous arrêtons le tunnel VPN en toute sécurité.';
       } else if (failed) {
-        message =
-            controller.errorMessage ??
-            'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.';
+        message = controller.shownErrorMessage ?? 'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.';
       } else if (otherBusy) {
         message = 'Veuillez patienter pendant l’opération VPN en cours.';
       } else if (portable) {
         message =
             'FuzeVPN va se fermer. En version portable, le VPN sera arrêté et ses protections seront retirées si le nettoyage réussit.';
-      } else if (engaged && controller.retainsBlockingProtection) {
-        message =
-            'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.';
+      } else if (engaged &&
+          controller.retainsBlockingProtection &&
+          controller.killSwitchEnabled) {
+        message = controller.blockMayBePartial
+            ? controller.trafficBlockMessage
+            : 'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.';
       } else {
         message =
             'FuzeVPN va se fermer. Le VPN peut rester actif si le service Windows est installé.';
@@ -249,25 +278,30 @@ class _ExitDialogState extends State<_ExitDialog> {
           ),
         ),
         titleTextStyle: theme.textTheme.headlineSmall,
-        title: Text(context.tr('Quitter FuzeVPN ?')),
+        title: FocusTitle(child: Text(context.tr('Quitter FuzeVPN ?'))),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Divider(height: 1),
             const SizedBox(height: 20),
-            Text(
-              context.tr(message),
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            Announced(
+              message: [
+                context.tr(message),
+                if (quitLeavesProtection) context.tr(_protectionPersists),
+              ].join('\n'),
+              onAppear: false,
+              child: Text(
+                context.tr(message),
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
             if (quitLeavesProtection) ...[
               const SizedBox(height: 12),
               Text(
-                context.tr(
-                  'Si vous quittez maintenant, le kill switch peut continuer à bloquer Internet après la fermeture. Relancez FuzeVPN et choisissez Déconnecter pour le retirer.',
-                ),
+                context.tr(_protectionPersists),
                 key: const ValueKey('exit-protection-persists'),
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.error,
@@ -295,14 +329,19 @@ class _ExitDialogState extends State<_ExitDialog> {
             ),
           // Never disabled: an operation in progress, an update that could
           // not close the window or a kill switch cannot keep the user here.
-          FilledButton(
-            key: const ValueKey('exit-quit'),
-            onPressed: stopsBeforeQuit ? _stopThenQuit : _confirmQuit,
-            child: Text(
-              context.tr(
-                interfaceOnly
-                    ? 'Quitter l’interface FuzeVPN'
-                    : 'Quitter FuzeVPN',
+          Focus(
+            canRequestFocus: false,
+            includeSemantics: false,
+            onKeyEvent: _ignoreHeldKey,
+            child: FilledButton(
+              key: const ValueKey('exit-quit'),
+              onPressed: stopsBeforeQuit ? _stopThenQuit : _pressQuit,
+              child: Text(
+                context.tr(
+                  interfaceOnly
+                      ? 'Quitter l’interface FuzeVPN'
+                      : 'Quitter FuzeVPN',
+                ),
               ),
             ),
           ),

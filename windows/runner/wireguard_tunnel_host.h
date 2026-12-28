@@ -20,7 +20,6 @@
 #include <psapi.h>
 
 #include <cstring>
-#include <cwchar>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -33,6 +32,7 @@ namespace fuzevpn_tunnel_host {
 inline constexpr wchar_t kExecutableName[] = L"fuzevpn-tunnel.exe";
 inline constexpr wchar_t kServiceSwitch[] = L"--fuzevpn-wireguard-service";
 inline constexpr wchar_t kRuntimeDllName[] = L"tunnel.dll";
+inline constexpr wchar_t kDriverDllName[] = L"wireguard.dll";
 
 // The tunnel service host for a broker image: always its sibling.
 inline std::filesystem::path ExecutableBeside(const std::filesystem::path& broker) {
@@ -61,26 +61,21 @@ inline std::wstring ServiceCommandLine(const std::filesystem::path& host,
   return L"\"" + host_text + L"\" " + kServiceSwitch + L" \"" + config_text + L"\"";
 }
 
-// The configuration path from the host's command line, or nothing for any
-// other shape. tunnel.dll derives the tunnel name from this file name.
-inline std::optional<std::wstring> ServiceConfigurationArgument(int argument_count,
-                                                                const wchar_t* const* arguments) {
-  if (argument_count != 3 || arguments == nullptr || arguments[1] == nullptr ||
-      arguments[2] == nullptr || std::wcscmp(arguments[1], kServiceSwitch) != 0) {
-    return std::nullopt;
-  }
-  std::wstring configuration(arguments[2]);
-  if (!QuotableAbsolutePath(configuration)) return std::nullopt;
-  return configuration;
+// The service name also belongs to any tunnel named "FuzeVPN" in WireGuard for
+// Windows. Every FuzeVPN registration carries the switch above. A command that
+// could not be read (empty) proves nothing.
+inline bool IsForeignServiceCommand(std::wstring_view command) {
+  return !command.empty() && command.find(kServiceSwitch) == std::wstring_view::npos;
 }
 
-// The configuration path from the host's raw command line (GetCommandLineW),
-// parsed without CommandLineToArgvW so that the host imports no SHELL32 and
-// therefore maps no user32 (which loads AppInit_DLLs) before its process
-// mitigations are set. Only the exact shape ServiceCommandLine writes is
+// The configuration path from the host's raw command line (GetCommandLineW), or
+// nothing for any other shape. tunnel.dll derives the tunnel name from this file
+// name. It is parsed without CommandLineToArgvW so that the host imports no
+// SHELL32 and therefore maps no user32 (which loads AppInit_DLLs) before its
+// process mitigations are set. Only the exact shape ServiceCommandLine writes is
 // accepted: the program name (quoted without inner quotes, or a bare token),
 // the switch, then the quoted configuration and nothing else. For that shape
-// the result equals ServiceConfigurationArgument over CommandLineToArgvW.
+// the result equals that of CommandLineToArgvW.
 inline std::optional<std::wstring> ServiceConfigurationFromCommandLine(const wchar_t* command_line) {
   if (command_line == nullptr) return std::nullopt;
   const std::wstring_view line(command_line);

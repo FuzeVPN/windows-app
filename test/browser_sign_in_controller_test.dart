@@ -38,6 +38,8 @@ class _Api extends fixtures.ProbeApi {
   Object? profileFailure;
   Completer<AuthSession>? exchangeGate;
   final exchangeStarted = Completer<void>();
+  final converted = <String>[];
+  final logouts = <String>[];
   String? receivedVerifier;
   Uri? receivedRedirect;
   @override
@@ -70,6 +72,24 @@ class _Api extends fixtures.ProbeApi {
     if (profileFailure case final failure?) throw failure;
     return super.me(token);
   }
+
+  @override
+  Future<SessionTokens> rotateSession({
+    required bool upgrade,
+    required String token,
+    required String requestId,
+  }) async {
+    if (upgrade) converted.add(token);
+    return SessionTokens(
+      accessToken: 'a' * 43,
+      expiresAt: DateTime.utc(2099),
+      refreshToken: 'synthetic-refresh',
+      refreshExpiresAt: DateTime.utc(2099),
+    );
+  }
+
+  @override
+  Future<void> logout(String refreshToken) async => logouts.add(refreshToken);
 }
 
 class _Store extends fixtures.ProbeStore {
@@ -185,6 +205,24 @@ Future<void> _authorize(
   } finally {
     client.close(force: true);
   }
+}
+
+/// What a sign-in by the browser shows and keeps when the exchange of its code
+/// ends with [failure].
+Future<({bool signedIn, String? token, String? message})> browserSignInAfter(
+  Object failure,
+) async {
+  final fixture = _Fixture()..api.exchangeFailure = failure;
+  final operation = fixture.controller.signInWithBrowser();
+  await _authorize(await fixture.waiting());
+  final signedIn = await operation || fixture.controller.profile != null;
+  final message = fixture.controller.errorMessage;
+  fixture.controller.dispose();
+  return (
+    signedIn: signedIn,
+    token: fixture.store.savedToken,
+    message: message,
+  );
 }
 
 void main() {
@@ -393,6 +431,30 @@ void main() {
     expect(fixture.store.writes, 0);
     expect(fixture.controller.profile, isNull);
   });
+
+  for (final cancelled in [false, true]) {
+    test('AUDIT8516-162 a session opened after ${cancelled ? 'a cancellation' : 'the deadline'} '
+        'is ended on the server', () async {
+      final fixture = _Fixture(
+        timeout: cancelled ? null : const Duration(milliseconds: 300),
+      );
+      addTearDown(fixture.controller.dispose);
+      fixture.api.exchangeGate = Completer<AuthSession>();
+      final operation = fixture.controller.signInWithBrowser();
+      final attempt = await fixture.waiting();
+      await _authorize(attempt);
+      await fixture.api.exchangeStarted.future;
+      if (cancelled) fixture.controller.cancelBrowserSignIn();
+      expect(await operation, isFalse);
+      expect(fixture.api.converted, isEmpty);
+      fixture.api.exchangeGate!.complete(AuthSession(accessToken: 'c' * 43));
+      await pumpEventQueue();
+      expect(fixture.api.converted, ['c' * 43]);
+      expect(fixture.api.logouts, ['synthetic-refresh']);
+      expect(fixture.store.writes, 0);
+      expect(fixture.controller.profile, isNull);
+    });
+  }
 
   test(
     'accepted token finishes secure storage past the flow deadline',

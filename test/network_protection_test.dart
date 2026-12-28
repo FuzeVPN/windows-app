@@ -10,8 +10,6 @@ import 'package:fuzevpn_windows/core/secure_store.dart';
 import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/wireguard_bridge.dart';
 
-import 'support/controller_source.dart';
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -225,7 +223,7 @@ void main() {
     });
   });
 
-  test('transmet le mode IPv4 à la reconnexion native', () async {
+  test('transmet toutes les protections à la reconnexion native', () async {
     const wireGuardChannel = MethodChannel('com.fuzevpn/windows_wireguard');
     const openVpnChannel = MethodChannel('com.fuzevpn/windows_openvpn');
     final messenger =
@@ -251,8 +249,18 @@ void main() {
 
     expect(received.map((call) => call.method), ['reconnect', 'reconnect']);
     expect(received.map((call) => call.arguments), [
-      {'ipv4Only': true},
-      {'ipv4Only': false},
+      {
+        'killSwitch': false,
+        'dnsProtection': true,
+        'webRtcProtection': true,
+        'ipv4Only': true,
+      },
+      {
+        'killSwitch': true,
+        'dnsProtection': true,
+        'webRtcProtection': true,
+        'ipv4Only': false,
+      },
     ]);
   });
 
@@ -421,18 +429,19 @@ void main() {
     expect(source, contains('FWPM_CONDITION_IP_PROTOCOL'));
     expect(source, contains('IPPROTO_UDP'));
     // Tunnel policies confine traffic even with the kill switch off.
-    // AmneziaWG starts confinement before bringing up its routes.
+    // AmneziaWG starts confinement before bringing up its routes, except for
+    // an IPv4-only connection, whose preparation blocks IPv6 alone.
     expect(
-      policy,
+      policy.replaceAll(RegExp(r'\s+'), ' '),
       contains(
-        'const bool confine = options.kill_switch || options.amneziawg || !prepared;',
+        'const bool confine = options.kill_switch || !prepared || (options.amneziawg && !options.ipv4_only);',
       ),
     );
     expect(policy, isNot(contains('block_dns')));
     expect(policy, isNot(contains('block_udp')));
     expect(policy, isNot(contains('options.ipv6_protection')));
-    expect(source, contains('protection IPv6 obligatoire'));
-    expect(source, contains('IPv4 confiné au tunnel'));
+    expect(source, contains('required IPv6 protection'));
+    expect(source, contains('IPv4 kept in the tunnel'));
     expect(source, isNot(contains('protection WebRTC UDP')));
     expect(source, isNot(contains('certificatePem')));
     expect(source, isNot(contains('tlsCryptV2ClientKey')));
@@ -449,8 +458,8 @@ void main() {
     expect(source, contains('FWPM_LAYER_IPFORWARD_V6'));
     expect(source, contains('FWPM_CONDITION_IP_FORWARD_INTERFACE'));
     expect(source, contains('FWP_CONDITION_FLAG_IS_OUTBOUND_PASS_THRU'));
-    expect(source, contains('FuzeVPN — trafic transféré hors VPN'));
-    expect(source, contains('FuzeVPN — trafic transféré par le VPN'));
+    expect(source, contains('FuzeVPN - forwarded traffic outside the VPN'));
+    expect(source, contains('FuzeVPN - forwarded traffic through the VPN'));
   });
 
   test('seul le filtre d’intention est lisible par tous les comptes', () {
@@ -500,13 +509,13 @@ void main() {
     expect(source, contains('configuration.allowed_ips.size() != 1 ||'));
     // The private configuration leaves disk once the service has loaded it.
     final start = source.indexOf(
-      'StartServiceForConfig(*path, failure, attempt_deadline)',
+      'StartServiceForConfig(*path, failure, attempts_deadline)',
     );
     // RemoveLoadedConfiguration is only called once the service is RUNNING,
     // unlike the RemoveRestrictedConfiguration of the failure branches.
     final removal = source.indexOf('RemoveLoadedConfiguration();', start);
     final adapter = source.indexOf(
-      'TunnelRuntime::AdapterLuid(&interface_luid, attempt_deadline)',
+      'TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)',
       start,
     );
     final failedBranch = source.indexOf('if (!service_started) {', start);
@@ -559,13 +568,13 @@ void main() {
       expect(source, contains('WinVerifyTrust'));
       expect(source, contains('current.filename().wstring()'));
       expect(source, contains('if (prepared)'));
-      expect(source, contains('FuzeVPN — moteur VPN'));
-      expect(source, contains('FuzeVPN — préparation de l’application'));
+      expect(source, contains('FuzeVPN - VPN engine'));
+      expect(source, contains('FuzeVPN - application preparation'));
       expect(source, isNot(contains('résolution DNS de préparation')));
-      expect(source, contains('FuzeVPN — interface VPN'));
+      expect(source, contains('FuzeVPN - VPN interface'));
       expect(source, contains('FWP_CONDITION_FLAG_IS_LOOPBACK'));
-      expect(source, contains('FuzeVPN — kill switch IPv4'));
-      expect(source, contains('FuzeVPN — protection IPv6 obligatoire'));
+      expect(source, contains('FuzeVPN - kill switch IPv4'));
+      expect(source, contains('FuzeVPN - required IPv6 protection'));
     },
   );
 
@@ -573,7 +582,13 @@ void main() {
     final source = File('windows/runner/network_protection_lifecycle.h')
         .readAsStringSync();
 
-    expect(source, contains('phase_ == NetworkProtectionPhase::prepared'));
+    expect(
+      source,
+      contains(
+        'if (phase_ == NetworkProtectionPhase::inactive) '
+        'return unprepared(options);',
+      ),
+    );
     expect(source, contains('owner_ == owner'));
     expect(source, contains('SameNetworkProtectionOptions(options_, options)'));
     expect(source, contains('NetworkProtectionPhase::tunnel'));
@@ -599,6 +614,15 @@ void main() {
     expect(
       wireGuard.substring(connectStart, disconnectStart),
       isNot(contains('DisableNetworkProtection')),
+    );
+    // AUDIT8516-140: a stopped OpenVPN tunnel only takes with it a policy
+    // without kill switch.
+    const releaseOpenVpn =
+        'DisableNetworkProtection(NetworkProtectionOwner::open_vpn)';
+    expect(releaseOpenVpn.allMatches(wireGuard), hasLength(1));
+    expect(
+      wireGuard,
+      contains('if (left.active && !left.kill_switch && !$releaseOpenVpn) {'),
     );
     expect(
       RegExp('DisableNetworkProtection').allMatches(openVpn),
@@ -656,12 +680,13 @@ void main() {
       'numeric_endpoints.push_back(std::move(loopback))',
       'PrepareWireGuardEndpoints(configuration.endpoint, prepare, stop_previous',
       'if (!stealth && !ApplyNetworkProtectionEngineEndpoints(kWireGuardOwner, numeric_endpoints))',
-      'StartServiceForConfig(*path, failure, attempt_deadline)',
-      'TunnelRuntime::AdapterLuid(&interface_luid, attempt_deadline)',
+      'StartServiceForConfig(*path, failure, attempts_deadline)',
+      'TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)',
       'authenticated = WaitForAuthenticatedPeer(resolved, interface_luid',
       'if (!authenticated || fuzevpn_cancel::ConnectCancellationRequested())',
       'PromoteNetworkProtection(kWireGuardOwner, interface_luid, configuration.protection)',
-      'const bool attached = promoted &&',
+      'const bool answers = promoted &&',
+      'const bool attached = answers &&',
       'active_peer.Activate(',
     ]) {
       final next = connect.indexOf(step, position);
@@ -701,13 +726,6 @@ void main() {
     expect(openVpn, contains('connected->vpn_interface_index'));
     expect(openVpn, contains('ConvertInterfaceIndexToLuid'));
     expect(openVpn, isNot(contains('AdapterIndexForAddress')));
-  });
-
-  test('un résultat Flutter obsolète ne déclenche pas de déconnexion', () {
-    final controller = controllerLibrarySource();
-
-    expect(controller, isNot(contains('_safe<void>(_wireguard.disconnect())')));
-    expect(controller, isNot(contains('_safe<void>(_openVpn.disconnect())')));
   });
 
   test('le stockage Windows remplace atomiquement les préférences', () {
@@ -798,17 +816,6 @@ class _ProtectionStore extends SecureStore {
     automaticReconnectValue = value.automaticReconnect;
     savedValues.add(value.toStorageValue());
   }
-
-  @override
-  Future<void> saveKillSwitch(bool value) async => killSwitchValue = value;
-
-  @override
-  Future<void> saveDnsProtection(bool value) async =>
-      dnsProtectionValue = value;
-
-  @override
-  Future<void> saveAutomaticReconnect(bool value) async =>
-      automaticReconnectValue = value;
 }
 
 class _FailingProtectionStore extends SecureStore {

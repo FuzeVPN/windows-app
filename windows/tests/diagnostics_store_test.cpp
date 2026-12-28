@@ -44,6 +44,14 @@ void TestPolicy() {
   Check(MarkAttempt(&state, report.id, false, now + 30000) == "diagnostic_not_ready" && state.reports[0].body == frozen,
       "permanent failure does not mutate payload or retry");
 
+  // AUDIT8516-185: the report's own backoff only holds back automatic sends.
+  state = MakeState(); Check(Enqueue(&state, report, now).empty(), "explicit retry fixture");
+  Check(UpdateReport(&state, report.id, now + 10000, false, "").empty(), "report backoff");
+  Check(MarkAttempt(&state, report.id, true, now) == "diagnostic_not_ready", "automatic send waits for the report backoff");
+  Check(MarkAttempt(&state, report.id, false, now).empty(), "explicit retry ignores the report backoff");
+  Check(UpdateReport(&state, report.id, now + 10000, false, "", now + 10000).empty(), "server backoff");
+  Check(MarkAttempt(&state, report.id, false, now) == "diagnostic_rate_limited", "explicit retry respects the server Retry-After");
+
   state = MakeState();
   for (unsigned i = 0; i != 10; ++i) Check(Enqueue(&state, MakeReport(i), now).empty(), "ten reports allowed");
   Check(Enqueue(&state, MakeReport(10), now) == "diagnostic_queue_full", "eleventh report rejected without eviction");
@@ -54,7 +62,9 @@ void TestPolicy() {
   Check(Enqueue(&state, report, now).empty(), "queue rollback fixture");
   Check(Purge(&state, now - kClockToleranceMs - 1) && state.reports.empty() && !state.automatic_consent,
       "clock rollback never prolongs retention or opt-in");
-  Check(Enqueue(&state, report, now - kClockToleranceMs - 1) == "storage_clock_invalid", "rollback cannot recreate purged reports");
+  Check(Enqueue(&state, report, now - kClockToleranceMs - 1) == "diagnostic_expired", "rollback cannot recreate purged reports");
+  state = MakeState();
+  Check(Enqueue(&state, report, now - kClockToleranceMs - 1) == "storage_clock_invalid", "a rollback must be purged first");
 
   state = MakeState(); Check(Enqueue(&state, report, now).empty(), "budget fixture");
   for (unsigned i = 0; i != 20; ++i) Check(MarkAttempt(&state, report.id, false, now).empty(), "twenty account attempts allowed");
@@ -293,16 +303,188 @@ void TestFileClockObservations(std::filesystem::path base) {
       restored.last_seen == later && restored.reports.size() == 1 && restored.automatic_consent,
       "allowed clock tolerance preserves payload without lowering persisted observation");
   Check(store.PurgeExpired(now + kHourMs).empty() && store.Load(&restored).empty() &&
-      restored.last_seen == later && restored.reports.empty() && !restored.automatic_consent,
+      restored.last_seen == now + kHourMs && restored.reports.empty() && !restored.automatic_consent,
       "eleven-hour rollback after maintenance purges payload and revokes consent across reloads");
   Check(store.Erase().empty() && RemoveDirectoryW(directory.c_str()) != FALSE, "remove only isolated clock fixture");
   Wipe(&state); Wipe(&restored);
+}
+// AUDIT151-58: the clock was ahead, then corrected. What was dated in the
+// future is brought back without shortening the server's delay or the budget.
+void TestClockPolicy() {
+  const auto ahead = now + 12 * kHourMs, corrected = now + kHourMs;
+  auto state = MakeState(); Purge(&state, ahead);
+  auto future = MakeReport(1); future.created_at = ahead; future.expires_at = ahead + kRetentionMs;
+  Check(Enqueue(&state, future, ahead).empty(), "clock ahead fixture");
+  for (unsigned i = 0; i != 20; ++i) Check(MarkAttempt(&state, future.id, false, ahead).empty(), "budget used with the clock ahead");
+  Check(UpdateReport(&state, future.id, 0, false, "", ahead + 30 * 60000).empty(), "server delay received with the clock ahead");
+  Check(Purge(&state, corrected) && state.reports.empty() && state.last_seen == corrected &&
+        state.retry_after_until == corrected + 30 * 60000 && !Purge(&state, corrected),
+      "AUDIT151-58 a corrected clock is taken into account once");
+  auto current = MakeReport(2); current.created_at = corrected; current.expires_at = corrected + kRetentionMs;
+  Check(Enqueue(&state, current, corrected).empty(), "AUDIT151-58 a report can be queued once the clock is corrected");
+  Check(MarkAttempt(&state, current.id, false, corrected) == "diagnostic_rate_limited" &&
+        MarkAttempt(&state, current.id, false, corrected + 31 * 60000) == "diagnostic_rate_limited" &&
+        MarkAttempt(&state, current.id, false, corrected + kHourMs).empty(),
+      "AUDIT151-58 the server delay and the hourly budget outlive the correction, not the advance");
+  const auto observed = state.last_seen;
+  Check(Purge(&state, 0) && state.reports.empty() && state.last_seen == observed &&
+        Enqueue(&state, current, 0) == "storage_clock_invalid", "an unusable clock discards the queue and is never observed");
+  Wipe(&state);
+}
+// AUDIT151-58: the steps of the channel (Execute) on a real file, while the
+// maintenance runs with the clock ahead and after it was corrected.
+void TestCorrectedClock(std::filesystem::path base) {
+  base.make_preferred();
+  Check(base.is_absolute() && base.filename() == L"diagnostics-fixtures", "isolated clock fixture root required");
+  const auto directory = base / (L"corrected-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+  FileStore store(directory);
+  const auto current = [] { return true; };
+  const auto send = [&](unsigned index, int64_t at) {
+    State state; Check(store.Load(&state).empty(), "load before a report");
+    const bool changed = Purge(&state, at);
+    auto report = MakeReport(index); report.created_at = at; report.expires_at = at + kRetentionMs;
+    const auto error = Enqueue(&state, report, at);
+    if (error.empty() || changed) Check(store.Save(state, current).empty(), "save a report");
+    Wipe(&state); return error;
+  };
+  Check(store.Save(MakeState(), current).empty(), "save corrected clock fixture");
+  Check(send(1, now + kHourMs).empty(), "a report can be sent with a right clock");
+  Check(store.PurgeExpired(now + 12 * kHourMs).empty(), "maintenance with the clock ahead");
+  Check(send(2, now + 2 * kHourMs).empty() && send(3, now + 6 * kHourMs).empty(),
+      "AUDIT151-58 a report can be sent as soon as the clock is corrected");
+  Check(store.PurgeExpired(now + 24 * kHourMs).empty() && store.PurgeExpired(now + 7 * kHourMs).empty(),
+      "maintenance after a second correction");
+  State state; Check(store.Load(&state).empty() && state.last_seen == now + 7 * kHourMs, "the correction is persisted");
+  state.automatic_consent = true;
+  Check(store.Save(state, current).empty() && store.PurgeExpired(now + 7 * kHourMs + 60000).empty() &&
+      store.Load(&state).empty() && state.automatic_consent,
+      "AUDIT151-58 a consent given after the correction is kept");
+  Check(store.Erase().empty() && RemoveDirectoryW(directory.c_str()) != FALSE, "remove only isolated clock fixture");
+  Wipe(&state);
+}
+uint64_t FileIdentity(const std::filesystem::path& path) {
+  HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      nullptr, OPEN_EXISTING, 0, nullptr);
+  BY_HANDLE_FILE_INFORMATION info{};
+  const bool read = file != INVALID_HANDLE_VALUE && GetFileInformationByHandle(file, &info);
+  if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+  Check(read, "identify the queue file");
+  return (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+}
+// AUDIT8516-191: the maintenance runs every minute while the application is
+// open. Each write replaces the file, whose identity then changes.
+void TestIdleMaintenance(std::filesystem::path base) {
+  base.make_preferred();
+  Check(base.is_absolute() && base.filename() == L"diagnostics-fixtures", "isolated idle fixture root required");
+  const auto directory = base / (L"idle-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+  const auto file = directory / L"pending.bin";
+  FileStore store(directory); State state = MakeState();
+  Check(store.Save(state, [] { return true; }).empty(), "save idle fixture");
+  auto identity = FileIdentity(file);
+  const auto rewritten = [&](int64_t at) {
+    Check(store.PurgeExpired(at).empty(), "idle maintenance");
+    const auto previous = identity; identity = FileIdentity(file);
+    return identity != previous;
+  };
+  for (const auto delay : {int64_t{60000}, kHourMs, 48 * kHourMs})
+    Check(!rewritten(now + delay), "AUDIT8516-191 an empty queue is not rewritten");
+  state.automatic_consent = true;
+  Check(store.Save(state, [] { return true; }).empty(), "save consent fixture"); identity = FileIdentity(file);
+  for (int64_t minute = 1; minute != 60; ++minute)
+    Check(!rewritten(now + minute * 60000), "AUDIT8516-191 a protected queue is not rewritten every minute");
+  Check(rewritten(now + kHourMs) && !rewritten(now + kHourMs + 60000), "AUDIT8516-191 the clock is still observed every hour");
+  Check(rewritten(now), "a clock rollback is written at once");
+  Check(store.Load(&state).empty() && !state.automatic_consent, "the observed hour detects the rollback");
+  state = MakeState(); Check(Enqueue(&state, MakeReport(), now).empty() && Purge(&state, now + kRetentionMs - 60000) &&
+      store.Save(state, [] { return true; }).empty(), "save expiring fixture"); identity = FileIdentity(file);
+  Check(rewritten(now + kRetentionMs) && store.Load(&state).empty() && state.reports.empty(), "an expiry is written at once");
+  Check(store.Erase().empty() && RemoveDirectoryW(directory.c_str()) != FALSE, "remove only isolated idle fixture");
+  Wipe(&state);
+}
+// A junction needs no privilege. The names are test literals.
+void CreateJunction(const std::filesystem::path& link, const std::filesystem::path& target) {
+  struct MountPoint {
+    DWORD tag; WORD length, reserved, substitute_offset, substitute_length, print_offset, print_length;
+    wchar_t path[1024];
+  } data{};
+  const std::wstring name = L"\\??\\" + target.wstring();
+  Check(name.size() < 1000 && CreateDirectoryW(link.c_str(), nullptr) != FALSE, "create junction directory");
+  data.tag = IO_REPARSE_TAG_MOUNT_POINT;
+  data.substitute_length = static_cast<WORD>(name.size() * sizeof(wchar_t));
+  data.print_offset = static_cast<WORD>(data.substitute_length + sizeof(wchar_t));
+  std::copy(name.begin(), name.end(), data.path);
+  data.length = static_cast<WORD>(8 + data.substitute_length + 2 * sizeof(wchar_t));
+  HANDLE handle = CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  DWORD bytes = 0;
+  const bool created = handle != INVALID_HANDLE_VALUE &&
+      DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, &data, data.length + 8u, nullptr, 0, &bytes, nullptr);
+  if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+  Check(created, "create junction");
+}
+// AUDIT8516-192: the profile was moved to another disk and left a junction.
+void TestMovedProfile(std::filesystem::path base) {
+  base.make_preferred();
+  Check(base.is_absolute() && base.filename() == L"diagnostics-fixtures", "isolated profile fixture root required");
+  const auto root = base / (L"profile-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+  const auto real = root / L"moved", local = real / L"Local", link = root / L"user";
+  Check(std::filesystem::create_directories(local), "create moved profile fixture");
+  CreateJunction(link, real);
+  auto state = MakeState(); Check(Enqueue(&state, MakeReport(), now).empty(), "moved profile report");
+  const auto current = [] { return true; };
+  {
+    auto store = FileStore::InProfile(link / L"Local"); State restored;
+    Check(store.Load(&restored).empty(), "AUDIT8516-192 a moved profile without a queue is readable");
+    Check(store.Save(state, current).empty() && store.Load(&restored).empty() && restored.reports.size() == 1,
+        "AUDIT8516-192 a report can be queued in a profile reached through a junction");
+    auto direct = FileStore::InProfile(local);
+    Check(direct.Load(&restored).empty() && restored.reports.size() == 1, "both paths name the same private queue");
+    Check(store.Erase().empty(), "erase moved profile queue"); Wipe(&restored);
+  }
+  const auto application = local / L"FuzeVPN", queue = application / L"DiagnosticsPending";
+  Check(RemoveDirectoryW(queue.c_str()) && RemoveDirectoryW(application.c_str()), "remove moved profile folders");
+  // Only the folder that Windows names is resolved: nothing below it may be a link.
+  const auto elsewhere = root / L"elsewhere";
+  Check(CreateDirectoryW(elsewhere.c_str(), nullptr) != FALSE, "create redirect target");
+  CreateJunction(application, elsewhere);
+  auto redirected = FileStore::InProfile(link / L"Local"); State restored;
+  Check(redirected.Save(state, current) == "storage_access_denied" && redirected.Load(&restored) == "storage_access_denied" &&
+      std::filesystem::is_empty(elsewhere), "a link inside the profile folder is still refused");
+  Check(RemoveDirectoryW(application.c_str()) && RemoveDirectoryW(elsewhere.c_str()) && RemoveDirectoryW(link.c_str()) &&
+      RemoveDirectoryW(local.c_str()) && RemoveDirectoryW(real.c_str()) && RemoveDirectoryW(root.c_str()),
+      "remove only the profile fixture");
+  Wipe(&state); Wipe(&restored);
+}
+// AUDIT8516-195: the window closes between the worker's check and its sleep.
+void TestQueueStop() {
+  using Queue = JobQueue<int>;
+  Queue queue; int job = 0;
+  Check(queue.Push(1, 1) && !queue.Push(2, 1) && queue.Push(3), "bounded and unbounded jobs");
+  std::atomic<bool> stopped{false}; std::thread closing; auto next = Queue::Next::job;
+  Check(queue.Take(&job, std::chrono::milliseconds(0)) == Queue::Next::job && job == 1 &&
+      queue.Take(&job, std::chrono::milliseconds(0)) == Queue::Next::job && job == 3 &&
+      queue.Take(&job, std::chrono::milliseconds(1)) == Queue::Next::idle, "jobs are served in order, then the worker idles");
+  const auto started = GetTickCount64();
+  std::thread worker([&] {
+    next = queue.Take(&job, std::chrono::seconds(10), [&] {
+      if (closing.joinable()) return;
+      closing = std::thread([&] { queue.Stop(); stopped = true; });
+      // An unlocked notification is complete, and lost, before this returns.
+      for (unsigned i = 0; i != 50 && !stopped; ++i) Sleep(10);
+    });
+  });
+  worker.join(); closing.join();
+  Check(next == Queue::Next::stopped && GetTickCount64() - started < 5000,
+      "AUDIT8516-195 closing always wakes the worker");
+  Check(queue.Push(4) && queue.Take(&job, std::chrono::seconds(10)) == Queue::Next::job && job == 4 &&
+      queue.Take(&job, std::chrono::seconds(10)) == Queue::Next::stopped, "a queued erasure still runs after the stop");
 }
 }  // namespace
 int wmain(int argc, wchar_t** argv) {
   try {
     Check(argc == 2, "pass only a workspace diagnostics-fixtures directory");
     TestPolicy(); TestCodec(); TestManualPriority(); TestFiles(argv[1]); TestFileClockObservations(argv[1]);
+    TestClockPolicy(); TestCorrectedClock(argv[1]); TestIdleMaintenance(argv[1]); TestMovedProfile(argv[1]); TestQueueStop();
     std::cout << "Diagnostics DPAPI store, immutable queue, account fence, expiry and retry tests passed\n";
     return 0;
   } catch (const std::exception& error) {

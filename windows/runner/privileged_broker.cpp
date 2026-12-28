@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "privileged_broker.h"
+#include "api_bootstrap_resolver.h"
 #include "split_tunnel_domains.h"
 #include "broker_io.h"
 #include "broker_security.h"
@@ -18,9 +19,11 @@
 #include "portable_service_lease_journal.h"
 #include "maintenance_service_config.h"
 #include "maintenance_state.h"
+#include "native_dialog_localization.h"
 #include "runtime_ownership.h"
 #include "service_idle_handoff.h"
 #include "service_handoff_mutex.h"
+#include "shutdown_order.h"
 #include "service_pipe_endpoint.h"
 #include "diagnostics_snapshot.h"
 #include "openvpn_diagnostic_state.h"
@@ -78,7 +81,6 @@ constexpr wchar_t kInstallServiceSwitch[] = L"--fuzevpn-install-service";
 constexpr wchar_t kUninstallServiceSwitch[] =
     L"--fuzevpn-uninstall-service";
 constexpr wchar_t kVpnServiceName[] = L"FuzeVPNService";
-constexpr wchar_t kVpnServiceDisplayName[] = L"FuzeVPN — service VPN";
 constexpr wchar_t kServiceExecutableName[] = L"fuzevpn-service.exe";
 constexpr wchar_t kUiExecutableName[] = L"fuzevpn_windows.exe";
 constexpr uint32_t kFrameMagic = 0x31455056;  // "VPE1", little endian.
@@ -95,7 +97,7 @@ constexpr DWORD kBrokerResponseTimeoutMs = 75000;
 // The dispatch itself is not bounded by these values.
 constexpr DWORD kServerRequestReadTimeoutMs = 5000;
 constexpr DWORD kServerResponseTimeoutMs = 10000;
-// Out-of-band cancellation channel of the service (connect_cancellation.h).
+// Out-of-band cancellation channel of the runtime (connect_cancellation.h).
 constexpr wchar_t kCancellationPipeSuffix[] = L"-cancel";
 constexpr DWORD kCancellationExchangeTimeoutMs = 3000;
 constexpr uint32_t kCancellationPipeBufferBytes = 4096;
@@ -110,7 +112,14 @@ enum class ExchangeFailure {
   kNone,
   kBrokerUnavailable,
   kInstallationRequired,
+  kPortableFolderUnsupported,
+  kPortableFileUnavailable,
+  kPortableAccessDenied,
   kElevationCancelled,
+  kPortableBusy,
+  kPortableCopyActive,
+  kInstalledCopyActive,
+  kOtherAccountActive,
   kRequestWriteFailed,
   kResponseUnavailable,
 };
@@ -119,6 +128,9 @@ std::mutex client_mutex;
 HANDLE launched_broker_process = nullptr;  // Retained until dispatcher shutdown.
 std::filesystem::path launched_portable_engine;
 std::atomic<DWORD> launched_broker_pid{0};
+// Also held to write the three above. The thread that interrupts a connect
+// reads them under it alone: client_mutex is held during that whole connect.
+std::mutex launched_broker_mutex;
 HANDLE client_cancel_event = nullptr;
 SERVICE_STATUS_HANDLE service_status_handle = nullptr;
 HANDLE service_stop_event = nullptr;
@@ -127,12 +139,12 @@ std::atomic<bool> service_accepts_yield{false};
 fuzevpn_handoff::IdleRequest service_idle_request;
 std::atomic<DWORD> service_checkpoint{0};
 fuzevpn::RuntimeOwnership runtime_ownership;
-// Queued by the SCM handler, decided by the serialized service worker (M6).
+// Queued by the SCM handler, decided by the serialized service worker.
 fuzevpn_session::LogoffQueue service_logoff_queue;
 // Whether Windows reports a shutdown in progress (test seam).
 bool SystemShuttingDown() { return GetSystemMetrics(SM_SHUTTINGDOWN) != 0; }
 bool (*system_shutting_down)() = SystemShuttingDown;
-// Set while the service's ovpn-dco upgrade thread runs (audit M3): no idle
+// Set while the service's ovpn-dco upgrade thread runs: no idle
 // handoff may give the machine runtime to another process meanwhile.
 std::atomic<bool> dco_upgrade_running{false};
 // Account whose cancellable connect the worker is dispatching right now.
@@ -368,11 +380,11 @@ bool WriteFrameOverlapped(HANDLE pipe, HANDLE parent,
 // Every server pipe instance is listened on through fuzevpn_ipc::PipeListener
 // (broker_pipe_listener.h): armed before its name is published, re-armed
 // right after each client, and released with DisconnectNamedPipe plus a
-// bounded back-off after any listen failure such as ERROR_NO_DATA (M5).
+// bounded back-off after any listen failure such as ERROR_NO_DATA.
 using RequestPipeListener = fuzevpn_ipc::PipeListener<>;
 
 // Server side of one admitted request: short deadlines for the client's own
-// I/O (L-PipeSingleThread), none for the privileged work itself.
+// I/O, none for the privileged work itself.
 ULONGLONG ServerRequestDeadline() { return GetTickCount64() + kServerRequestReadTimeoutMs; }
 ULONGLONG ServerResponseDeadline() { return GetTickCount64() + kServerResponseTimeoutMs; }
 
@@ -572,7 +584,13 @@ bool ClientCancelled() {
          WaitForSingleObject(client_cancel_event, 0) == WAIT_OBJECT_0;
 }
 
-bool AuthenticatePipeServer(HANDLE pipe, bool service) {
+// Test seam.
+bool (*launched_broker_elevated)(HANDLE process) = IsProcessElevated;
+
+// `launched` and `engine` describe the broker this process launched; unused
+// for the service.
+bool AuthenticatePipeServer(HANDLE pipe, bool service, HANDLE launched,
+                            const std::filesystem::path& engine) {
   ULONG server_id = 0;
   if (!GetNamedPipeServerProcessId(pipe, &server_id) || server_id == 0)
     return false;
@@ -591,20 +609,19 @@ bool AuthenticatePipeServer(HANDLE pipe, bool service) {
   }
   // The handle came from our own ShellExecuteEx call and is retained: a
   // pre-created named pipe or recycled PID cannot become an authorized broker.
-  if (launched_broker_process == nullptr ||
-      server_id != GetProcessId(launched_broker_process) ||
-      WaitForSingleObject(launched_broker_process, 0) != WAIT_TIMEOUT) return false;
+  if (launched == nullptr || server_id != GetProcessId(launched) ||
+      WaitForSingleObject(launched, 0) != WAIT_TIMEOUT) return false;
   HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, server_id);
   if (process == nullptr) return false;
   std::wstring actual;
-  const bool portable = !launched_portable_engine.empty();
+  const bool portable = !engine.empty();
   const bool image_valid = portable
       ? QueryProcessImage(process, &actual) &&
-          fuzevpn_installation::SamePath(actual, launched_portable_engine.wstring())
+          fuzevpn_installation::SamePath(actual, engine.wstring())
       : IsDevelopmentBrokerImage(process, kServiceExecutableName);
   // Portable identity was established through the authenticated bootstrap and
   // retained process handle. Never accept an arbitrary same-named process.
-  const bool valid = image_valid && IsProcessElevated(process);
+  const bool valid = image_valid && launched_broker_elevated(process);
   CloseHandle(process);
   return valid;
 }
@@ -620,8 +637,14 @@ class EncodedMethodResult final
  public:
   std::vector<uint8_t> Take() { return std::move(response_); }
   const std::string& error_code() const { return error_code_; }
-  void IncludeOwnership(bool owned_by_another_user) {
+  // `private_state`: the tunnel is another account's, even if offered to the
+  // caller. The addresses that account listed are then left out.
+  // `administrator_release`: see RuntimeOwnership::AdministratorRelease.
+  void IncludeOwnership(bool owned_by_another_user, bool private_state,
+                        std::uint64_t administrator_release) {
     owned_by_another_user_ = owned_by_another_user;
+    private_state_ = private_state;
+    administrator_release_ = administrator_release;
   }
 
  protected:
@@ -632,6 +655,9 @@ class EncodedMethodResult final
         auto copy = *map;
         copy[flutter::EncodableValue("ownedByAnotherUser")] =
             flutter::EncodableValue(*owned_by_another_user_);
+        copy[flutter::EncodableValue("administratorRelease")] =
+            flutter::EncodableValue(static_cast<int64_t>(administrator_release_));
+        if (private_state_) copy.erase(flutter::EncodableValue(fuzevpn::kSplitTunnelUnroutedRangesKey));
         annotated = flutter::EncodableValue(std::move(copy));
         result = &*annotated;
       }
@@ -668,6 +694,8 @@ class EncodedMethodResult final
   std::vector<uint8_t> response_;
   std::string error_code_;
   std::optional<bool> owned_by_another_user_;
+  bool private_state_ = false;
+  std::uint64_t administrator_release_ = 0;
 };
 
 // Fixed identifiers only. Uppercase is accepted because allow-listed
@@ -715,18 +743,26 @@ void WriteSafeDiagnostic(const std::string& operation,
                          const std::string& error_code) {
   if (error_code.empty() || error_code.size() > 80 ||
       (operation != "wireguard.connect" &&
+       operation != "wireguard.connectAmneziaWg" &&
+       operation != "wireguard.connectStealth" &&
+       operation != "wireguard.reconnect" &&
        operation != "wireguard.prepareConnection" &&
+       operation != "wireguard.prepareAmneziaWgConnection" &&
+       operation != "wireguard.getOrCreateAmneziaWgPublicKey" &&
+       operation != "wireguard.resetAmneziaWgIdentity" &&
        operation != "wireguard.prepareIdentityForAccount" &&
        operation != "wireguard.recreateIdentityForAccount" &&
        operation != "wireguard.resetIdentity" &&
        operation != "openvpn.importAndConnect" &&
+       operation != "openvpn.reconnect" &&
        operation != "openvpn.prepareConnection" &&
        operation != "openvpn.suspendForMigration" &&
        operation != "broker.releaseRuntime")) {
     return;
   }
   for (const char character : error_code) {
-    if (!((character >= 'a' && character <= 'z') || character == '_')) {
+    if (!((character >= 'a' && character <= 'z') ||
+          (character >= '0' && character <= '9') || character == '_')) {
       return;
     }
   }
@@ -741,12 +777,19 @@ void WriteSafeDiagnostic(const std::string& operation,
 void WriteSafeOperation(const std::string& operation, const char* state) {
   const bool allowed_operation =
       operation == "wireguard.connect" ||
+      operation == "wireguard.connectAmneziaWg" ||
+      operation == "wireguard.connectStealth" ||
+      operation == "wireguard.reconnect" ||
       operation == "wireguard.prepareConnection" ||
+      operation == "wireguard.prepareAmneziaWgConnection" ||
+      operation == "wireguard.getOrCreateAmneziaWgPublicKey" ||
+      operation == "wireguard.resetAmneziaWgIdentity" ||
       operation == "wireguard.disconnect" ||
       operation == "wireguard.prepareIdentityForAccount" ||
       operation == "wireguard.recreateIdentityForAccount" ||
       operation == "wireguard.resetIdentity" ||
       operation == "openvpn.importAndConnect" ||
+      operation == "openvpn.reconnect" ||
       operation == "openvpn.prepareConnection" ||
       operation == "openvpn.suspendForMigration" ||
       operation == "openvpn.disconnect" ||
@@ -763,8 +806,8 @@ void WriteSafeOperation(const std::string& operation, const char* state) {
                              state);
 }
 
-// Set for the request being served when it only reads traffic counters (see
-// fuzevpn_ipc::IsTrafficStatisticsRequest).
+// Set for the request being served when it only reads the runtime's state (see
+// fuzevpn_ipc::IsRuntimeStatusRequest).
 thread_local bool quiet_broker_stages = false;
 
 class QuietBrokerStages final {
@@ -800,6 +843,25 @@ void WriteSafeStage(const char* stage) {
   AppendNativeDiagnostic("broker", stage);
 }
 
+// The only trace of a quiet status read: its failure, written once for as long
+// as it lasts, since the UI repeats the read. An empty code is a success.
+void RecordStatusRead(const std::string& user, const std::string& name, const std::string& code) {
+  static std::mutex failures_mutex;
+  static std::map<std::string, std::string> failures;
+  {
+    std::lock_guard<std::mutex> lock(failures_mutex);
+    const auto key = user + '\n' + name;
+    const auto known = failures.find(key);
+    if (code.empty()) {
+      if (known != failures.end()) failures.erase(known);
+      return;
+    }
+    if (known != failures.end() && known->second == code) return;
+    failures[key] = code;
+  }
+  AppendNativeDiagnostic("runtime", "runtime_status_unavailable", code);
+}
+
 void PublishTunnelStatus(HANDLE wireguard_status, HANDLE openvpn_status) {
   if (IsWireGuardTunnelConnected()) {
     SetEvent(wireguard_status);
@@ -822,7 +884,7 @@ std::optional<bool> RuntimeConfirmedIdle() {
       !IsNetworkProtectionActive(NetworkProtectionOwner::open_vpn);
 }
 
-// Audit M6: whether any account may take the runtime. Besides a confirmed
+// Whether any account may take the runtime. Besides a confirmed
 // idle runtime, that is a fail-closed block restored from a connection
 // attempt that never reached its tunnel: it has no owner, so it never locks
 // another account out of Disconnect or of a new connection.
@@ -834,16 +896,6 @@ std::optional<bool> RuntimeConfirmedUnclaimed() {
   return *wireguard_stopped && IsOpenVpnTunnelStopped() && IsRetainedNetworkProtectionUnowned();
 }
 
-bool IsRuntimeStatusMethod(const std::string& name) {
-  return name == "diagnostics.collectSnapshot" || name == "wireguard.isConnected" || name == "openvpn.isConnected" ||
-      name == "wireguard.activeProtocol" ||
-      name == "wireguard.isNetworkProtectionActive" ||
-      name == "openvpn.isNetworkProtectionActive" ||
-      name == "wireguard.networkProtectionStatus" ||
-      name == "openvpn.networkProtectionStatus" ||
-      name == "wireguard.trafficStatistics" ||
-      name == "openvpn.trafficStatistics";
-}
 
 // Stop-only requests: allowed during maintenance and authorized through
 // RuntimeOwnership::AuthorizeRelease.
@@ -853,18 +905,24 @@ bool IsRuntimeReleaseMethod(const std::string& name) {
 }
 
 // The one request with which an elevated administrator may stop a runtime
-// another account owns (audit M6). It is sent only by the explicit recovery
+// another account owns. It is sent only by the explicit recovery
 // helper (kReleaseRuntimeSwitch); a standard account, and every ordinary
 // Disconnect, still receives runtime_owned_by_another_user.
 bool IsAdministratorReleaseMethod(const std::string& name) {
   return name == "broker.releaseRuntime";
 }
 
-// Requests whose bounded connect wait the owner may interrupt (L-Cancel).
+// Requests whose bounded connect wait the owner may interrupt.
 bool IsCancellableConnectMethod(const std::string& name) {
   return name == "wireguard.connect" || name == "wireguard.reconnect" ||
       name == "wireguard.connectAmneziaWg" || name == "wireguard.connectStealth" ||
       name == "openvpn.importAndConnect" || name == "openvpn.reconnect";
+}
+
+// Requests that take the network for a tunnel to come.
+bool IsConnectionAttemptMethod(const std::string& name) {
+  return IsCancellableConnectMethod(name) || name == "wireguard.prepareConnection" ||
+      name == "wireguard.prepareAmneziaWgConnection" || name == "openvpn.prepareConnection";
 }
 
 class ScopedCancellableRequest final {
@@ -902,6 +960,14 @@ CancellationAnswer RequestConnectCancellation(const std::string& user,
       ? CancellationAnswer::cancelled : CancellationAnswer::idle;
 }
 
+// The service stops, or the interface of a portable engine ended: no client is
+// left to wait for the connect in flight, which ends as a cancelled one (its
+// fail-closed policy stays).
+void CancelConnectForRuntimeStop() {
+  std::lock_guard<std::mutex> lock(cancellation_mutex);
+  fuzevpn_cancel::ConnectCancellation::Instance().Request();
+}
+
 const std::string* MapText(const flutter::EncodableMap& map, const char* key) {
   const auto found = map.find(flutter::EncodableValue(key));
   return found == map.end() ? nullptr : std::get_if<std::string>(&found->second);
@@ -922,7 +988,7 @@ std::vector<std::string> MapTextList(const flutter::EncodableMap& map, const cha
 // Test seam: production uses the pinned policy and the current clock.
 fuzevpn_authz::Policy (*server_authorization_policy)() = fuzevpn_authz::ProductionPolicy;
 
-// Audit M4: the service, not only the UI, decides whether a connect request
+// The service, not only the UI, decides whether a connect request
 // names an acceptable server configuration (server_authorization.h).
 // `sanitized`, when the request lists resolvers the tunnel cannot carry,
 // receives a copy of the arguments with only the carried resolvers.
@@ -971,7 +1037,7 @@ fuzevpn_authz::Rejection AuthorizeConnectServer(
   return rejection;
 }
 
-// W-EnginePermit: records the transport endpoint of an authorized connect
+// Records the transport endpoint of an authorized connect
 // request before the engine arms its policy (network_protection.h). The
 // OpenVPN profile names its address with the fixed port. A missing or
 // malformed value declares nothing: the engine refuses that request itself.
@@ -1047,12 +1113,75 @@ bool MayReleaseRuntimeOwnership(const std::string& name, bool had_owner) {
        name == "wireguard.reconnect" || name == "openvpn.reconnect"));
 }
 
+// The account whose shell shows the desktop of this process. None for a service.
+std::string DesktopAccount() {
+  DWORD process_id = 0;
+  if (GetWindowThreadProcessId(GetShellWindow(), &process_id) == 0) return {};
+  ScopedProcessInspectionPrivilege inspection_privilege;
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
+  if (process == nullptr) return {};
+  HANDLE token = nullptr;
+  std::string account;
+  if (OpenProcessToken(process, TOKEN_QUERY, &token)) {
+    account = TokenUserSidString(token);
+    CloseHandle(token);
+  }
+  CloseHandle(process);
+  return account;
+}
+
+// The account logged on in the Windows session the caller's process runs in.
+// It is not the caller's account when the UI was started with the credentials
+// of another one. Empty when Windows cannot say.
+std::string ClientSessionAccount(HANDLE client_token) {
+  DWORD session = 0;
+  DWORD size = 0;
+  HANDLE token = nullptr;
+  if (!GetTokenInformation(client_token, TokenSessionId, &session, sizeof(session), &size) ||
+      session == 0) return {};
+  // Windows only answers the service. The portable broker runs on the desktop
+  // of its interface.
+  if (!WTSQueryUserToken(session, &token)) return DesktopAccount();
+  std::string account = TokenUserSidString(token);
+  CloseHandle(token);
+  return account;
+}
+// Test seam for the WTS query above.
+std::string (*client_session_account)(HANDLE client_token) = ClientSessionAccount;
+
+fuzevpn::LostRuntimeWatch lost_runtime_watch;
+// Test seam.
+ULONGLONG (*lost_runtime_clock)() = [] { return GetTickCount64(); };
+
+// A tunnel that dropped without a kill switch leaves nothing to protect or to
+// share, but its engine may still be there and its owner may never come back
+// to disconnect it. Requests are dispatched one at a time: no attempt of the
+// owner is in flight here.
+bool OwnerLostRuntime() {
+  const bool lost = IsNetworkProtectionStateKnown() &&
+      !IsNetworkProtectionActive(NetworkProtectionOwner::wire_guard) &&
+      !IsNetworkProtectionActive(NetworkProtectionOwner::open_vpn) &&
+      !IsWireGuardTunnelConnected() && !IsOpenVpnTunnelConnected();
+  return lost_runtime_watch.Observe(lost, lost_runtime_clock());
+}
+
+// The kill switch policy found when this service started, which no request has
+// touched since. Guarded by the request gate.
+bool restored_block_untouched = false;
+
+// `client_token` is the authenticated caller's. The portable broker releases no
+// absent owner, but the installed service may restore its policy later.
+// `lookup_wanted` is set, without a response, for an authorized
+// wireguard.resolveApiAddresses: the caller makes its DNS lookup without the
+// request gate (DispatchAdmitted).
 std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
                               bool* shutdown_requested,
                               HANDLE wireguard_status,
                               HANDLE openvpn_status,
                               bool allow_shutdown,
-                              bool caller_is_administrator = false) {
+                              bool caller_is_administrator = false,
+                              HANDLE client_token = nullptr,
+                              bool* lookup_wanted = nullptr) {
   EncodedMethodResult result;
   if (!fuzevpn_ipc::ValidateMethodRequest(request.data(), request.size())) {
     result.Error("invalid_request", "Invalid broker request.");
@@ -1068,6 +1197,12 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
 
   const std::string& name = call->method_name();
   WriteSafeOperation(name, "started");
+  // A request refused before it reaches an engine ends in the log as well.
+  const auto refused = [&result, &name] {
+    WriteSafeDiagnostic(name, result.error_code());
+    WriteSafeOperation(name, "failed");
+    return result.Take();
+  };
   if (name == "broker.shutdown") {
     fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
     if (allow_shutdown) {
@@ -1089,7 +1224,7 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
   const std::string user = ProtectedStoreUserId();
   if (user.empty()) {
     result.Error("runtime_status_unavailable", "Windows account is unavailable.");
-    return result.Take();
+    return refused();
   }
   if (name == "diagnostics.collectSnapshot") {
     // Authenticated, query-only, and never reserves/releases tunnel ownership.
@@ -1102,28 +1237,51 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
     } catch (...) {
       result.Error("runtime_status_unavailable", "Windows diagnostics are unavailable.");
     }
+    RecordStatusRead(user, name, result.error_code());
     return result.Take();
   }
-  const bool is_status = IsRuntimeStatusMethod(name);
+  const bool is_status = fuzevpn_ipc::IsRuntimeStatusMethod(name);
   if (fuzevpn_maintenance::IsBlocked() && !is_status && !IsRuntimeReleaseMethod(name)) {
     result.Error("maintenance_in_progress", "FuzeVPN is being updated. Retry after setup completes.");
-    return result.Take();
+    return refused();
   }
   if (is_status && !IsNetworkProtectionStateKnown()) {
     result.Error("runtime_status_unavailable",
                  "Windows could not verify the VPN filtering policy.");
+    RecordStatusRead(user, name, result.error_code());
     return result.Take();
   }
   const bool is_resolver = name == "wireguard.resolveApiAddresses";
-  const bool had_owner = runtime_ownership.HasOwner();
-  if (name == "wireguard.networkProtectionStatus" ||
-      name == "openvpn.networkProtectionStatus") {
-    result.IncludeOwnership(runtime_ownership.OwnedByAnotherUser(user));
+  const bool reads_ownership = name == "wireguard.networkProtectionStatus" ||
+      name == "openvpn.networkProtectionStatus";
+  bool owned_by_another_user = runtime_ownership.OwnedByAnotherUser(user);
+  // A runtime its owner lost is offered to the other accounts. Reading that
+  // changes nothing: only their own attempt stops what is left of it. A
+  // Disconnect is no attempt, and is still refused.
+  if (owned_by_another_user &&
+      (reads_ownership || (!is_status && !IsRuntimeReleaseMethod(name))) && OwnerLostRuntime()) {
+    owned_by_another_user = false;
+    if (!is_status && !is_resolver) {
+      fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
+      EncodedMethodResult stopped;
+      ReleaseRuntimeTunnels(&stopped);
+      PublishTunnelStatus(wireguard_status, openvpn_status);
+      // An unconfirmed stop keeps the owner: the request is refused below.
+      runtime_ownership.ReleaseIfIdle(RuntimeConfirmedIdle());
+    }
   }
-  if (is_resolver && runtime_ownership.OwnedByAnotherUser(user)) {
+  const bool had_owner = runtime_ownership.HasOwner();
+  if (reads_ownership)
+    result.IncludeOwnership(owned_by_another_user, runtime_ownership.OwnedByAnotherUser(user),
+                            runtime_ownership.AdministratorRelease(user));
+  if (is_resolver && owned_by_another_user) {
     result.Error("runtime_owned_by_another_user",
                  "The VPN is managed by another Windows account.");
     return result.Take();
+  }
+  if (is_resolver && lookup_wanted != nullptr) {
+    *lookup_wanted = true;
+    return {};
   }
   // Another account's traffic volume is never disclosed: no counters.
   if ((name == "wireguard.trafficStatistics" ||
@@ -1132,6 +1290,14 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
     result.Success();
     return result.Take();
   }
+  // An administrator released the VPN of this account during an attempt of its
+  // window: that attempt ends as a cancelled one instead of taking it back.
+  if (IsConnectionAttemptMethod(name) && !runtime_ownership.OwnedByAnotherUser(user) &&
+      runtime_ownership.AdministratorReleaseUnread(user)) {
+    result.Error("connection_cancelled", "An administrator released the VPN.");
+    return refused();
+  }
+  bool administrator_released = false;
   if (!is_status && !is_resolver) {
     using Authorization = fuzevpn::RuntimeOwnership::Authorization;
     fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
@@ -1150,13 +1316,20 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
           authorization == Authorization::another_user ?
               "runtime_owned_by_another_user" : "runtime_status_unavailable",
           "Windows could not authorize control of the VPN runtime.");
-      return result.Take();
+      return refused();
     }
-    // An administrator stopping another account's runtime leaves the policy
-    // bound to that owner until the stop is confirmed and ownership released.
-    if (authorization == Authorization::allowed && !SetNetworkProtectionUser(user)) {
-      result.Error("runtime_status_unavailable", "Windows could not bind the VPN filtering owner.");
-      return result.Take();
+    restored_block_untouched = false;
+    administrator_released = authorization == Authorization::administrator_release;
+    // A release by an administrator leaves the policy bound to the owner of
+    // the runtime until the stop is confirmed and ownership released.
+    if (authorization == Authorization::allowed) {
+      lost_runtime_watch.Reset();
+      if (IsConnectionAttemptMethod(name)) runtime_ownership.NoteAttempt();
+      if (client_token != nullptr) runtime_ownership.BindSession(client_session_account(client_token));
+      if (!SetNetworkProtectionUser(user, runtime_ownership.session_account())) {
+        result.Error("runtime_status_unavailable", "Windows could not bind the VPN filtering owner.");
+        return refused();
+      }
     }
   }
 
@@ -1174,9 +1347,20 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
   };
   const ScopedCancellableRequest cancellable(
       rejection == fuzevpn_authz::Rejection::none && IsCancellableConnectMethod(name), user);
-  // W-EnginePermit: the engine arms its policy for this authorized server's
+  // The engine arms its policy for this authorized server's
   // endpoint only, for this request only.
   const ScopedConnectEndpoint connect_endpoint(rejection == fuzevpn_authz::Rejection::none, name, arguments);
+
+  const bool amneziawg_in_the_way =
+      (name == "openvpn.importAndConnect" || name == "openvpn.reconnect" ||
+       name == "openvpn.prepareConnection") && IsAmneziaWgTunnelRunning();
+
+  // The protection about to be armed also blocks what a resolver of this PC
+  // forwards: the API address it can still give is learnt first.
+  if (rejection == fuzevpn_authz::Rejection::none && !amneziawg_in_the_way &&
+      (name == "wireguard.prepareConnection" || name == "wireguard.prepareAmneziaWgConnection" ||
+       name == "openvpn.prepareConnection"))
+    LearnApiBootstrapAddresses();
 
   if (rejection != fuzevpn_authz::Rejection::none) {
     // Same public code as an engine's own configuration refusal, which the UI
@@ -1186,9 +1370,7 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
             {flutter::EncodableValue("stage"), flutter::EncodableValue("server_authorization")},
             {flutter::EncodableValue("reason"),
              flutter::EncodableValue(fuzevpn_authz::RejectionReason(rejection))}}));
-  } else if ((name == "openvpn.importAndConnect" || name == "openvpn.reconnect" ||
-              name == "openvpn.prepareConnection") &&
-             IsAmneziaWgTunnelRunning()) {
+  } else if (amneziawg_in_the_way) {
     result.Error("tunnel_active", "Stop the AmneziaWG tunnel before connecting OpenVPN.");
   } else if (name == "broker.releaseRuntime") {
     ReleaseRuntimeTunnels(&result);
@@ -1220,11 +1402,20 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
   } else {
     result.NotImplemented();
   }
+  // A failed attempt frees the runtime as well, unless a tunnel or a block is
+  // left: the next one reserves it again, and the account may never come back.
   if (!is_status && !is_resolver &&
       (MayReleaseRuntimeOwnership(name, had_owner) ||
-       (!had_owner && !result.error_code().empty()))) {
-    runtime_ownership.ReleaseIfIdle(RuntimeConfirmedUnclaimed());
+       ((!had_owner || IsCancellableConnectMethod(name)) && !result.error_code().empty()))) {
+    // Counted from the start of Windows, so that no other release, even by
+    // another process of the service, has the same number.
+    runtime_ownership.ReleaseIfIdle(RuntimeConfirmedUnclaimed(),
+                                    administrator_released ? GetTickCount64() : 0,
+                                    IsConnectionAttemptMethod(name));
   }
+  if (is_status) RecordStatusRead(user, name, result.error_code());
+  if (reads_ownership && result.error_code().empty())
+    runtime_ownership.NoteAdministratorReleaseRead(user);
   WriteSafeDiagnostic(name, result.error_code());
   WriteSafeOperation(name,
                      result.error_code().empty() ? "succeeded" : "failed");
@@ -1333,7 +1524,7 @@ DWORD WINAPI VpnServiceControlHandler(DWORD control, DWORD event_type,
                                       void* event_data, void*) {
   if (control == SERVICE_CONTROL_SESSIONCHANGE) {
     // Queue only: the serialized worker decides whether the runtime owner has
-    // left (audit M6). The shared wake is cleared by the worker before it
+    // left. The shared wake is cleared by the worker before it
     // inspects both the idle request and this queue.
     const auto* notification = static_cast<const WTSSESSION_NOTIFICATION*>(event_data);
     if (notification == nullptr || notification->cbSize < sizeof(WTSSESSION_NOTIFICATION))
@@ -1347,6 +1538,10 @@ DWORD WINAPI VpnServiceControlHandler(DWORD control, DWORD event_type,
     } else if (event_type == WTS_SESSION_LOGON) {
       service_logoff_queue.Logon(notification->dwSessionId,
                                  fuzevpn_session::UnbiasedMilliseconds(), GetTickCount64());
+    } else if (event_type == WTS_CONSOLE_CONNECT || event_type == WTS_REMOTE_CONNECT ||
+               event_type == WTS_SESSION_UNLOCK) {
+      // An account coming back to the session it had left open never logs on.
+      service_logoff_queue.Check(fuzevpn_session::UnbiasedMilliseconds(), GetTickCount64());
     } else {
       return NO_ERROR;
     }
@@ -1356,12 +1551,12 @@ DWORD WINAPI VpnServiceControlHandler(DWORD control, DWORD event_type,
   if (control == SERVICE_CONTROL_POWEREVENT) {
     // Fast Startup and hibernation log every user off and then hibernate
     // session 0 without SERVICE_CONTROL_SHUTDOWN. A suspend cancels pending
-    // releases and a resume never restores them, so the owner's policy is
+    // releases and a resume only checks who is there, so the owner's policy is
     // still armed at the next logon screen.
     if (event_type == PBT_APMSUSPEND) {
       service_logoff_queue.Suspend();
     } else if (event_type == PBT_APMRESUMEAUTOMATIC) {  // Sent after every resume.
-      service_logoff_queue.Resume();
+      service_logoff_queue.Resume(fuzevpn_session::UnbiasedMilliseconds(), GetTickCount64());
       if (service_yield_event != nullptr) SetEvent(service_yield_event);
     }
     return NO_ERROR;
@@ -1385,26 +1580,81 @@ DWORD WINAPI VpnServiceControlHandler(DWORD control, DWORD event_type,
     service_accepts_yield.store(false);
     SetVpnServiceStatus(SERVICE_STOP_PENDING, NO_ERROR, 30000);
     SetEvent(service_stop_event);
+    CancelConnectForRuntimeStop();
   }
   return NO_ERROR;
+}
+
+// The Windows account whose portable copy asks this service to yield, empty
+// when it cannot be established.
+std::string YieldRequesterAccount() {
+  fuzevpn_handoff::ProtectedLeaseJournal journal;
+  std::optional<fuzevpn_handoff::LeaseRecord> record;
+  fuzevpn_handoff::LeaseProcessIdentity actual;
+  DWORD ignored = ERROR_SUCCESS;
+  if (!journal.Read(&record, &ignored) || !record ||
+      record->phase != fuzevpn_handoff::LeasePhase::requested) return {};
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, record->parent.pid);
+  if (process == nullptr) return {};
+  std::string account;
+  HANDLE token = nullptr;
+  if (journal.ProcessIdentity(process, &actual, &ignored) && actual == record->parent &&
+      OpenProcessToken(process, TOKEN_QUERY, &token)) {
+    account = TokenUserSidString(token);
+    CloseHandle(token);
+  }
+  CloseHandle(process);
+  return account;
+}
+// Test seams for the durable hand-off record.
+bool (*confirm_idle_yield)(DWORD*) = fuzevpn_handoff::ConfirmInstalledServiceIdleYield;
+void (*decline_idle_yield)(bool another_account) = fuzevpn_handoff::DeclineInstalledServiceIdleYield;
+void (*defer_idle_yield)() = fuzevpn_handoff::DeferInstalledServiceIdleYield;
+std::string (*yield_requester_account)() = YieldRequesterAccount;
+
+// A portable engine that was killed leaves its block behind, and its account
+// could not lift it from its portable copy otherwise. The service does not know
+// which copy armed the block it restored: any block that no command used since
+// the service started is handed over to its account, the installed copy's
+// included. Windows keeps enforcing it meanwhile. A protection armed or used
+// since then, and any tunnel, stay with the service.
+bool RestoredBlockYieldsToRequester() {
+  if (!restored_block_untouched || !IsNetworkProtectionStateKnown() ||
+      IsWireGuardTunnelStopped() != std::optional<bool>(true) || !IsOpenVpnTunnelStopped())
+    return false;
+  const std::string account = yield_requester_account();
+  if (account.empty()) return false;
+  return runtime_ownership.HasOwner() ? runtime_ownership.owner() == account
+                                      : IsRetainedNetworkProtectionUnowned();
 }
 
 // Called with the service request gate held. `clear_wake` is false on a
 // request-instance thread: the wake it leaves set is shared with session
 // notifications, which only the control thread consumes.
-bool ConsumeServiceIdleHandoff(
-    bool (*confirm_yield)(DWORD*) = fuzevpn_handoff::ConfirmInstalledServiceIdleYield,
-    bool clear_wake = true) {
+bool ConsumeServiceIdleHandoff(bool (*confirm_yield)(DWORD*) = confirm_idle_yield,
+                               bool clear_wake = true) {
   // Always clear the wake first: the handler's SetEvent may arrive after the
   // preceding request was consumed, leaving a wake with no pending request.
   // A later queue remains visible in Pending() or signals its own wake.
   if (clear_wake && service_yield_event) ResetEvent(service_yield_event);
   if (!service_idle_request.Pending()) return false;
   // A running ovpn-dco upgrade is never handed over: another runtime taking
-  // the machine lock could install the driver concurrently (audit M3).
-  const bool busy = runtime_ownership.HasOwner() || dco_upgrade_running.load();
-  const auto idle = busy ? std::optional<bool>() : RuntimeConfirmedIdle();
-  const bool accepted = service_idle_request.Consume(GetTickCount64(), busy, idle);
+  // the machine lock could install the driver concurrently. The
+  // request waits for EndDcoDriverUpgrade, within its own lifetime.
+  if (dco_upgrade_running.load()) {
+    if (clear_wake) defer_idle_yield();
+    return false;
+  }
+  const bool yields_block = RestoredBlockYieldsToRequester();
+  const bool owned = runtime_ownership.HasOwner() && !yields_block;
+  const auto idle = owned ? std::optional<bool>()
+      : yields_block ? std::optional<bool>(true) : RuntimeConfirmedIdle();
+  const bool accepted = service_idle_request.Consume(GetTickCount64(), owned, idle);
+  if (!accepted && (owned || idle == std::optional<bool>(false))) {
+    // Only its owner can stop it: the installed copy of the requester could not.
+    const std::string requester = owned ? yield_requester_account() : std::string();
+    decline_idle_yield(!requester.empty() && runtime_ownership.OwnedByAnotherUser(requester));
+  }
   if (accepted) {
     DWORD journal_error = ERROR_SUCCESS;
     if (!confirm_yield(&journal_error)) return false;
@@ -1416,9 +1666,11 @@ bool ConsumeServiceIdleHandoff(
   return accepted;
 }
 
-// Whether `owner` still has a logged-on interactive session. Every Windows
-// failure is `unknown`: the owner's policy is never released on a guess.
+// Whether `owner` still has a logged-on interactive session, and otherwise
+// whether another account is using the PC. Every Windows failure is `unknown`:
+// the owner's policy is never released on a guess.
 fuzevpn_session::OwnerPresence QueryOwnerPresence(const std::string& owner,
+                                                  const std::string& session_account,
                                                   const std::vector<DWORD>& logged_off) {
   PWTS_SESSION_INFOW sessions = nullptr;
   DWORD count = 0;
@@ -1430,6 +1682,7 @@ fuzevpn_session::OwnerPresence QueryOwnerPresence(const std::string& owner,
     if (session.State == WTSListen || session.State == WTSDown) continue;
     fuzevpn_session::SessionUser user;
     user.session = session.SessionId;
+    user.active = session.State == WTSActive;
     HANDLE token = nullptr;
     if (WTSQueryUserToken(session.SessionId, &token)) {
       user.user = TokenUserSidString(token);
@@ -1442,17 +1695,18 @@ fuzevpn_session::OwnerPresence QueryOwnerPresence(const std::string& owner,
     users.push_back(std::move(user));
   }
   WTSFreeMemory(sessions);
-  return fuzevpn_session::EvaluateOwnerPresence(owner, true, users, logged_off);
+  return fuzevpn_session::EvaluateOwnerPresence(owner, true, users, logged_off, session_account);
 }
 
 // Test seam for the WTS query above.
 fuzevpn_session::OwnerPresence (*owner_presence_query)(
-    const std::string&, const std::vector<DWORD>&) = QueryOwnerPresence;
+    const std::string&, const std::string&, const std::vector<DWORD>&) = QueryOwnerPresence;
 
-// Audit M6: once the grace after a logoff (or the short delay after another
-// account's logon) has elapsed, a runtime whose owner has no session left is
-// stopped and released exactly as the owner's own Disconnect would (tunnels
-// down, persistent policy removed). Returns true when a release was attempted.
+// Once the grace after a logoff (or the short delay after another
+// account's arrival) has elapsed, a runtime whose owner has no session left
+// while another account uses the PC is stopped and released exactly as the
+// owner's own Disconnect would (tunnels down, persistent policy removed).
+// Returns true when a release was attempted.
 bool ProcessOwnerLogoffs(HANDLE wireguard_status, HANDLE openvpn_status) {
   std::vector<DWORD> logged_off;
   const ULONGLONG now = fuzevpn_session::UnbiasedMilliseconds();
@@ -1463,7 +1717,8 @@ bool ProcessOwnerLogoffs(HANDLE wireguard_status, HANDLE openvpn_status) {
     service_logoff_queue.Retry(now, GetTickCount64());
     return false;
   }
-  const auto presence = owner_presence_query(runtime_ownership.owner(), logged_off);
+  const auto presence = owner_presence_query(runtime_ownership.owner(),
+                                             runtime_ownership.session_account(), logged_off);
   switch (fuzevpn_session::DecideOwnerLogoff(true, presence)) {
     case fuzevpn_session::LogoffAction::none:
       return false;
@@ -1484,14 +1739,24 @@ bool ProcessOwnerLogoffs(HANDLE wireguard_status, HANDLE openvpn_status) {
   return true;
 }
 
-// Second, request-free pipe of the service: it only interrupts the connect
-// the worker is dispatching (L-Cancel). Its name is the published request
-// pipe name plus kCancellationPipeSuffix, so it is as unguessable as the
-// request pipe; it has the same DACL and caller authentication.
+// The only client a portable engine serves: the interface that launched it.
+// The open process handle keeps its identifier from being reused.
+struct ParentClient {
+  HANDLE process = nullptr;
+  DWORD process_id = 0;
+  HANDLE user_token = nullptr;
+};
+
+// Second, request-free pipe of the runtime: it only interrupts the connect
+// being dispatched. Its name is the published request pipe name
+// plus kCancellationPipeSuffix, so it is as unguessable as the request pipe;
+// it has the same DACL and caller authentication. With a parent, the connect
+// also ends with that process: nobody is left to use it, and the engine keeps
+// the machine runtime until then.
 class CancellationChannel final {
  public:
   ~CancellationChannel() { Close(); }
-  CancellationChannel() = default;
+  explicit CancellationChannel(const ParentClient& parent = {}) : parent_(parent) {}
   CancellationChannel(const CancellationChannel&) = delete;
   CancellationChannel& operator=(const CancellationChannel&) = delete;
 
@@ -1527,10 +1792,17 @@ class CancellationChannel final {
  private:
   void Run() {
     for (;;) {
-      const auto listened = listener_.Wait(stop_, nullptr);
+      const auto listened = listener_.Wait(stop_, parent_.process);
       if (listened == fuzevpn_ipc::ListenResult::stopped) return;
+      if (listened == fuzevpn_ipc::ListenResult::woken) {
+        // Asked again until the runtime stops: a request read just before may
+        // still begin a connect.
+        do CancelConnectForRuntimeStop();
+        while (WaitForSingleObject(stop_, kParentEndedCancelIntervalMs) == WAIT_TIMEOUT);
+        return;
+      }
       if (listened != fuzevpn_ipc::ListenResult::connected) continue;
-      HANDLE user_token = ServiceClientToken(pipe_);
+      HANDLE user_token = ClientToken();
       if (user_token != nullptr) {
         std::vector<uint8_t> request;
         const ULONGLONG deadline = GetTickCount64() + kCancellationExchangeTimeoutMs;
@@ -1545,6 +1817,16 @@ class CancellationChannel final {
       }
       listener_.Recycle();
     }
+  }
+
+  // The connected client's account, null for a client that is not served.
+  HANDLE ClientToken() const {
+    if (parent_.process == nullptr) return ServiceClientToken(pipe_);
+    HANDLE token = nullptr;
+    if (!IsExpectedPipeClientProcess(pipe_, parent_.process_id) ||
+        !DuplicateHandle(GetCurrentProcess(), parent_.user_token, GetCurrentProcess(), &token,
+                         0, FALSE, DUPLICATE_SAME_ACCESS)) return nullptr;
+    return token;
   }
 
   static std::vector<uint8_t> Answer(const std::vector<uint8_t>& request, HANDLE user_token) {
@@ -1569,13 +1851,23 @@ class CancellationChannel final {
     return result.Take();
   }
 
+  static constexpr DWORD kParentEndedCancelIntervalMs = 100;
+
+  const ParentClient parent_;
   HANDLE pipe_ = INVALID_HANDLE_VALUE;
   HANDLE stop_ = nullptr;
   RequestPipeListener listener_;
   std::thread thread_;
 };
 
-// Audit M3: a service start moves every ovpn-dco device still bound to an
+// Wakes the control thread for a request that waited. Only after the flag: that
+// thread clears the wake before it reads the flag, so it misses neither.
+void EndDcoDriverUpgrade() {
+  dco_upgrade_running.store(false);
+  if (service_yield_event != nullptr) SetEvent(service_yield_event);
+}
+
+// A service start moves every ovpn-dco device still bound to an
 // older package (for example 2.8.7 from 1.0.6-1.0.8) to the bundled driver
 // without waiting for an OpenVPN connection. Best effort, on its own thread:
 // it never delays SERVICE_RUNNING and its failure changes nothing else.
@@ -1614,7 +1906,7 @@ class DcoDriverUpgrade final {
 
   static DWORD WINAPI Run(void*) {
     struct Running {
-      ~Running() { dco_upgrade_running.store(false); }
+      ~Running() { EndDcoDriverUpgrade(); }
     } running;
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
     std::wstring error;
@@ -1633,11 +1925,11 @@ class DcoDriverUpgrade final {
   HANDLE thread_ = nullptr;
 };
 
-// Shared by the service's request-instance threads and its control thread.
+// Shared by the request-instance threads of a runtime and its control thread.
 // `mutex` serializes every runtime decision: request dispatch, idle handoff
 // and owner-logoff release. Client I/O (authentication, request, response)
 // happens outside it, on the instance's own thread, so a silent client delays
-// nobody else (L-PipeSingleThread).
+// nobody else.
 struct ServiceRequestGate {
   // Timed so that a worker queued behind a long dispatch can notice that its
   // client gave up and return its instance and lease (ServeServiceClient).
@@ -1681,6 +1973,8 @@ fuzevpn_ipc::AccountConnectionQuota service_connection_quota(
     fuzevpn_ipc::kMaxConnectionsPerAccount);
 // How often a worker queued behind another dispatch re-checks its client.
 constexpr auto kGateClientPollInterval = std::chrono::milliseconds(50);
+// How often the control thread waiting for that dispatch looks for a stop.
+constexpr auto kStoppingGatePollInterval = std::chrono::milliseconds(250);
 
 // True while the client still waits for its response, which is exactly the
 // protocol state after its request frame: connected, and nothing more sent
@@ -1715,12 +2009,48 @@ bool LockGateForClient(ServiceRequestGate* gate, HANDLE pipe, HANDLE stop,
 // decided first, and once it is accepted no mutation may follow.
 bool AcceptQueuedIdleHandoff(ServiceRequestGate* gate) {
   if (!service_idle_request.Pending() ||
-      !ConsumeServiceIdleHandoff(fuzevpn_handoff::ConfirmInstalledServiceIdleYield, false))
+      !ConsumeServiceIdleHandoff(confirm_idle_yield, false))
     return false;
   gate->accepting = false;
   gate->yielded_idle = true;
   if (gate->yielded != nullptr) SetEvent(gate->yielded);
   return true;
+}
+
+// The end of a wireguard.resolveApiAddresses request, with the gate taken
+// again after its lookup: the VPN may have changed hands meanwhile.
+std::vector<uint8_t> AnswerApiAddressLookup(const std::vector<std::string>& addresses) {
+  EncodedMethodResult result;
+  const std::string name = "wireguard.resolveApiAddresses";
+  const std::string user = ProtectedStoreUserId();
+  if (user.empty()) {
+    result.Error("runtime_status_unavailable", "Windows account is unavailable.");
+  } else if (runtime_ownership.OwnedByAnotherUser(user) && !OwnerLostRuntime()) {
+    result.Error("runtime_owned_by_another_user",
+                 "The VPN is managed by another Windows account.");
+  } else {
+    AnswerApiAddressResolution(addresses, &result);
+  }
+  WriteSafeDiagnostic(name, result.error_code());
+  WriteSafeOperation(name, result.error_code().empty() ? "succeeded" : "failed");
+  return result.Take();
+}
+
+// Runs one request. `admit` takes the request gate into `lock` and tells
+// whether a request may still run; `dispatch` runs it. Nothing holds the gate
+// during a DNS lookup, which a silent server makes last seconds: a Disconnect
+// is served meanwhile. Empty when the request may not run.
+template <typename Admit, typename Run>
+std::vector<uint8_t> DispatchAdmitted(std::unique_lock<std::timed_mutex>* lock,
+                                      const Admit& admit, const Run& dispatch) {
+  if (!admit()) return {};
+  bool lookup_wanted = false;
+  auto response = dispatch(&lookup_wanted);
+  if (!lookup_wanted) return response;
+  lock->unlock();
+  std::vector<std::string> addresses;
+  if (!ResolveApiBootstrapAddresses(&addresses)) addresses.clear();
+  return admit() ? AnswerApiAddressLookup(addresses) : std::vector<uint8_t>();
 }
 
 // One connected client of one request instance, on that instance's thread.
@@ -1739,20 +2069,25 @@ void ServeServiceClient(HANDLE pipe, HANDLE stop, ServiceRequestGate* gate) {
   // (e.g. not a recycled client process ID).
   if (TokenUserSidString(user_token) == lease.account() &&
       ReadFrameOverlapped(pipe, stop, &request, ServerRequestDeadline())) {
-    const QuietBrokerStages quiet(fuzevpn_ipc::IsTrafficStatisticsRequest(
+    const QuietBrokerStages quiet(fuzevpn_ipc::IsRuntimeStatusRequest(
         request.data(), request.size()));
     const bool administrator = IsElevatedAdministratorToken(user_token);
     ScopedProtectedStoreUser user_scope(user_token);
     std::vector<uint8_t> response;
     {
       std::unique_lock<std::timed_mutex> lock;
-      if (LockGateForClient(gate, pipe, stop, &lock) &&
-          gate->accepting && WaitForSingleObject(stop, 0) == WAIT_TIMEOUT &&
-          !AcceptQueuedIdleHandoff(gate) && PipeClientAwaitingResponse(pipe)) {
-        bool ignored_shutdown = false;
-        response = Dispatch(request, &ignored_shutdown, gate->wireguard_status,
-                            gate->openvpn_status, false, administrator);
-      }
+      response = DispatchAdmitted(&lock,
+          [&] {
+            return LockGateForClient(gate, pipe, stop, &lock) &&
+                gate->accepting && WaitForSingleObject(stop, 0) == WAIT_TIMEOUT &&
+                !AcceptQueuedIdleHandoff(gate) && PipeClientAwaitingResponse(pipe);
+          },
+          [&](bool* lookup_wanted) {
+            bool ignored_shutdown = false;
+            return Dispatch(request, &ignored_shutdown, gate->wireguard_status,
+                            gate->openvpn_status, false, administrator, user_token,
+                            lookup_wanted);
+          });
     }
     Wipe(&request);
     if (!response.empty()) {
@@ -1772,6 +2107,19 @@ void ServeServiceClient(HANDLE pipe, HANDLE stop, ServiceRequestGate* gate) {
   }
   Wipe(&request);
   CloseHandle(user_token);
+}
+
+// Takes the request gate for the control thread. While the service stops, the
+// request that holds it is asked to end again, since a connect may have begun
+// after the first cancellation, and Windows is told that the stop progresses.
+std::unique_lock<std::timed_mutex> LockGateForControl(ServiceRequestGate* gate) {
+  std::unique_lock<std::timed_mutex> lock(gate->mutex, std::defer_lock);
+  while (!lock.try_lock_for(kStoppingGatePollInterval)) {
+    if (WaitForSingleObject(service_stop_event, 0) != WAIT_OBJECT_0) continue;
+    CancelConnectForRuntimeStop();
+    SetVpnServiceStatus(SERVICE_STOP_PENDING, NO_ERROR, 30000);
+  }
+  return lock;
 }
 
 int RunVpnServiceLoop() {
@@ -1807,9 +2155,12 @@ int RunVpnServiceLoop() {
   // current executable paths, without inheriting a stale tunnel/UI exception,
   // and recover the Windows owner before cleanup or publishing availability.
   std::string recovered_user;
-  if (!RestoreNetworkProtection(&recovered_user) ||
-      (!recovered_user.empty() && runtime_ownership.AuthorizeMutation(recovered_user, true) !=
-          fuzevpn::RuntimeOwnership::Authorization::allowed) || !StopBrokerTunnels()) {
+  std::string recovered_session_user;
+  const bool recovered = RestoreNetworkProtection(&recovered_user, &recovered_session_user) &&
+      (recovered_user.empty() || runtime_ownership.AuthorizeMutation(recovered_user, true) ==
+          fuzevpn::RuntimeOwnership::Authorization::allowed);
+  runtime_ownership.BindSession(recovered_session_user);
+  if (!recovered || !StopBrokerTunnels()) {
     CloseHandle(openvpn_status);
     CloseHandle(wireguard_status);
     CloseHandle(ready_event);
@@ -1828,6 +2179,8 @@ int RunVpnServiceLoop() {
   }
 #endif
   PublishTunnelStatus(wireguard_status, openvpn_status);
+  restored_block_untouched = IsNetworkProtectionActive(NetworkProtectionOwner::wire_guard) ||
+      IsNetworkProtectionActive(NetworkProtectionOwner::open_vpn);
   ServiceRequestGate gate;
   gate.wireguard_status = wireguard_status;
   gate.openvpn_status = openvpn_status;
@@ -1838,7 +2191,7 @@ int RunVpnServiceLoop() {
   DcoDriverUpgrade dco_upgrade;
   service_logoff_queue.Clear();
   // Every request instance and the cancellation listen are armed before the
-  // name is published and before SCM is told the service is running (M5).
+  // name is published and before SCM is told the service is running.
   const bool pipe_created = gate.yielded != nullptr &&
       endpoint.Create(kMaximumPayloadBytes, &security,
           fuzevpn_ipc::kServiceRequestPipeInstances,
@@ -1858,6 +2211,10 @@ int RunVpnServiceLoop() {
   if (serving) {
     cancellation.Start();
     SetVpnServiceStatus(SERVICE_RUNNING);
+    // Session changes are only notified from now on: an account that logged on
+    // before must not wait for its next logon behind a restored owner's block.
+    if (!recovered_user.empty())
+      service_logoff_queue.Check(fuzevpn_session::UnbiasedMilliseconds(), GetTickCount64());
     dco_upgrade.Start();
   }
   service_accepts_yield.store(serving);
@@ -1868,7 +2225,7 @@ int RunVpnServiceLoop() {
   bool yielded_idle = false;
   while (serving && WaitForSingleObject(service_stop_event, 0) == WAIT_TIMEOUT) {
     {
-      std::lock_guard<std::timed_mutex> lock(gate.mutex);
+      const auto lock = LockGateForControl(&gate);
       if (!gate.yielded_idle && ConsumeServiceIdleHandoff()) {
         gate.accepting = false;
         gate.yielded_idle = true;
@@ -1888,7 +2245,7 @@ int RunVpnServiceLoop() {
   }
   {
     // No request is dispatched once the service stops or has yielded.
-    std::lock_guard<std::timed_mutex> lock(gate.mutex);
+    const auto lock = LockGateForControl(&gate);
     gate.accepting = false;
     yielded_idle = yielded_idle || gate.yielded_idle;
   }
@@ -1900,8 +2257,12 @@ int RunVpnServiceLoop() {
   if (gate.yielded != nullptr) CloseHandle(gate.yielded);
 
   // The worker accepted the handoff only after proving both protocols and
-  // protections idle. No cleanup mutation is necessary for that transfer.
-  if (!yielded_idle) DrainBrokerTunnels(ready_event, true);
+  // protections idle. No cleanup mutation is necessary for that transfer,
+  // unless a restored block goes with it: this process then lets go of it as
+  // at any stop, and Windows keeps its persistent filters.
+  if (!yielded_idle || IsNetworkProtectionActive(NetworkProtectionOwner::wire_guard) ||
+      IsNetworkProtectionActive(NetworkProtectionOwner::open_vpn))
+    DrainBrokerTunnels(ready_event, true);
   SetVpnServiceStatus(SERVICE_STOP_PENDING, NO_ERROR, 30000);
   dco_upgrade.Finish();
   fuzevpn_diagnostics::ShutdownRuntimeSnapshots();
@@ -1939,16 +2300,21 @@ void WINAPI VpnServiceMain(DWORD, wchar_t**) {
   }
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   bool secure_installation = false;
-  fuzevpn_ipc::ExclusiveRuntimeLock runtime_lock;
+  std::optional<fuzevpn_ipc::ExclusiveRuntimeLock> runtime_lock;
   {
     const auto executable = CurrentExecutablePath();
     fuzevpn_installation::ProtectedInstallation installation;
     secure_installation = executable && IsCurrentExecutableTrusted() &&
         installation.Validate(*executable);
   }
-  const int result = secure_installation && runtime_lock.AcquireMachineRuntime()
-      ? (fuzevpn_maintenance::IsBlocked() ? ERROR_INSTALL_ALREADY_RUNNING : RunVpnServiceLoop())
-      : ERROR_ACCESS_DENIED;
+  const auto claim = secure_installation ? fuzevpn_handoff::ClaimRuntimeOrDefer(
+      [&runtime_lock] { return runtime_lock.emplace().AcquireMachineRuntime(); },
+      fuzevpn_handoff::AskForDeferredStart) : fuzevpn_handoff::RuntimeClaim::refused;
+  // Windows starts a service again and again, up to every 30 s, after any
+  // exit code but zero: the portable helper starts this one when it is done.
+  const int result = claim == fuzevpn_handoff::RuntimeClaim::deferred ? NO_ERROR
+      : claim == fuzevpn_handoff::RuntimeClaim::refused ? ERROR_ACCESS_DENIED
+      : fuzevpn_maintenance::IsBlocked() ? ERROR_INSTALL_ALREADY_RUNNING : RunVpnServiceLoop();
   CoUninitialize();
   CloseHandle(service_stop_event);
   CloseHandle(service_yield_event);
@@ -2053,9 +2419,12 @@ int InstallVpnService() {
     return EXIT_FAILURE;
   }
 
+  // As the installer does. Nothing recognizes the service by these texts.
+  const auto& texts = fuzevpn::l10n::NativeSystemCatalog(
+      fuzevpn::l10n::NativeSystemLocaleNames());
   const wchar_t dependencies[] = L"Nsi\0TcpIp\0\0";
   SC_HANDLE service = CreateServiceW(
-      manager, kVpnServiceName, kVpnServiceDisplayName, SERVICE_ALL_ACCESS,
+      manager, kVpnServiceName, texts.service_display_name, SERVICE_ALL_ACCESS,
       SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
       command.c_str(), nullptr, nullptr, dependencies, nullptr, nullptr);
   if (service == nullptr) {
@@ -2067,8 +2436,7 @@ int InstallVpnService() {
   SERVICE_DELAYED_AUTO_START_INFO delayed{};
   delayed.fDelayedAutostart = TRUE;
   SERVICE_DESCRIPTIONW description{};
-  description.lpDescription = const_cast<LPWSTR>(
-      L"Gère les tunnels de FuzeVPN.");
+  description.lpDescription = const_cast<LPWSTR>(texts.service_description);
   SC_ACTION recovery_actions[3] = {
       {SC_ACTION_RESTART, 1000},
       {SC_ACTION_RESTART, 5000},
@@ -2131,6 +2499,109 @@ int UninstallVpnService() {
   return removed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+// One connected client of the portable broker. The broker was launched for one
+// already-validated parent process, and Windows confirms that the connected
+// pipe client is exactly that process. DPAPI uses the separately duplicated
+// parent token, including when UAC credentials belong to a different
+// administrator account.
+// `shutdown` is signalled once a request to stop the runtime is answered.
+void ServeParentClient(HANDLE pipe, HANDLE stop, DWORD parent_process_id, HANDLE user_token,
+                       bool administrator, ServiceRequestGate* gate, HANDLE shutdown) {
+  ScopedProtectedStoreUser user_scope(user_token);
+  const bool expected = IsExpectedPipeClientProcess(pipe, parent_process_id);
+  std::vector<uint8_t> request;
+  const bool request_complete =
+      expected && ReadFrameOverlapped(pipe, stop, &request, ServerRequestDeadline());
+  // No stage is written before the request is known: a status read is silent.
+  const QuietBrokerStages quiet(request_complete &&
+      fuzevpn_ipc::IsRuntimeStatusRequest(request.data(), request.size()));
+  WriteSafeStage("client_connected");
+  if (!request_complete) return;
+  WriteSafeStage("request_read");
+  WriteSafeStage("client_authenticated");
+  bool shutdown_requested = false;
+  std::vector<uint8_t> response;
+  {
+    std::unique_lock<std::timed_mutex> lock;
+    response = DispatchAdmitted(&lock,
+        [&] {
+          return LockGateForClient(gate, pipe, stop, &lock) && gate->accepting &&
+              WaitForSingleObject(stop, 0) == WAIT_TIMEOUT;
+        },
+        [&](bool* lookup_wanted) {
+          auto answer = Dispatch(request, &shutdown_requested, gate->wireguard_status,
+                                 gate->openvpn_status, true, administrator, user_token,
+                                 lookup_wanted);
+          if (shutdown_requested) gate->accepting = false;
+          return answer;
+        });
+  }
+  Wipe(&request);
+  if (response.empty()) return;
+  uint32_t response_ack = 0;
+  const ULONGLONG response_deadline = ServerResponseDeadline();
+  if (WriteFrameOverlapped(pipe, stop, response, response_deadline) &&
+      ReadExactOverlapped(pipe, stop, &response_ack, sizeof(response_ack),
+                          response_deadline) &&
+      response_ack == kResponseAckMagic) {
+    // Do not close the pipe until Flutter has consumed the complete
+    // response. This removes the intermittent native-success/UI-error
+    // race for small WireGuard replies.
+    WriteSafeStage("response_acknowledged");
+  }
+  Wipe(&response);
+  if (shutdown_requested) SetEvent(shutdown);
+}
+
+// Two instances suffice here, unlike the service: this broker admits only the
+// one parent process it was launched for (IsExpectedPipeClientProcess, checked
+// before any read), which sends its commands one at a time and its API address
+// lookups beside them. Any other client is dropped at once.
+constexpr DWORD kParentRequestPipeInstances = 2;
+
+// Serves `parent` until it ends or asks the runtime to stop. False when no
+// pipe could be published and served.
+bool ServeParentRequests(const ParentClient& parent, SECURITY_ATTRIBUTES* security,
+                         HANDLE wireguard_status, HANDLE openvpn_status) {
+  ServiceRequestGate gate;
+  gate.wireguard_status = wireguard_status;
+  gate.openvpn_status = openvpn_status;
+  HANDLE shutdown = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (shutdown == nullptr) return false;
+  fuzevpn_ipc::ServicePipeEndpoint endpoint;
+  fuzevpn_ipc::PipeInstanceWorkers<> request_workers;
+  CancellationChannel cancellation(parent);
+  const bool administrator = IsElevatedAdministratorToken(parent.user_token);
+  const bool serving = endpoint.Create(kMaximumPayloadBytes, security,
+      kParentRequestPipeInstances,
+      [&](HANDLE created, const std::wstring& name) {
+        if (!request_workers.Arm(created)) return false;
+        cancellation.Create(name + kCancellationPipeSuffix, security);
+        return true;
+      },
+      [&](HANDLE) {
+        cancellation.Close();
+        request_workers.Detach();
+      }) &&
+      request_workers.Start([&](HANDLE pipe, HANDLE stop) {
+        ServeParentClient(pipe, stop, parent.process_id, parent.user_token, administrator,
+                          &gate, shutdown);
+      });
+  if (serving) {
+    cancellation.Start();
+    const HANDLE ends[] = {parent.process, shutdown};
+    WaitForMultipleObjects(2, ends, FALSE, INFINITE);
+  }
+  // The cancellation channel outlives the workers: it ends the connect one of
+  // them may still run for a parent that is gone.
+  request_workers.Stop();
+  cancellation.Close();
+  request_workers.Detach();
+  endpoint.Reset();
+  CloseHandle(shutdown);
+  return serving;
+}
+
 int RunBroker(DWORD parent_process_id, bool portable) {
   // Production policy: only the authenticated portable engine runs a broker.
   if (!portable && !fuzevpn_broker::kDevelopmentBrokerCompiled) return EXIT_FAILURE;
@@ -2138,6 +2609,7 @@ int RunBroker(DWORD parent_process_id, bool portable) {
     return EXIT_FAILURE;
   }
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::elevated_broker);
+  fuzevpn_window::SetShutdownLevel(fuzevpn_window::kEngineShutdownLevel);
   fuzevpn_ipc::ExclusiveRuntimeLock runtime_lock;
   if (!runtime_lock.AcquireMachineRuntime()) return EXIT_FAILURE;
   if (fuzevpn_maintenance::IsBlocked()) return ERROR_BUSY;
@@ -2198,9 +2670,12 @@ int RunBroker(DWORD parent_process_id, bool portable) {
   // Holding the machine lock proves that no supported broker/service owns an
   // active tunnel. Recover resources orphaned by a previous hard process exit.
   std::string recovered_user;
-  if (!RestoreNetworkProtection(&recovered_user) ||
-      (!recovered_user.empty() && runtime_ownership.AuthorizeMutation(recovered_user, true) !=
-          fuzevpn::RuntimeOwnership::Authorization::allowed) || !StopBrokerTunnels()) {
+  std::string recovered_session_user;
+  const bool recovered = RestoreNetworkProtection(&recovered_user, &recovered_session_user) &&
+      (recovered_user.empty() || runtime_ownership.AuthorizeMutation(recovered_user, true) ==
+          fuzevpn::RuntimeOwnership::Authorization::allowed);
+  runtime_ownership.BindSession(recovered_session_user);
+  if (!recovered || !StopBrokerTunnels()) {
     CloseHandle(user_token);
     CloseHandle(parent);
     return EXIT_FAILURE;
@@ -2252,65 +2727,8 @@ int RunBroker(DWORD parent_process_id, bool portable) {
   }
   PublishTunnelStatus(wireguard_status, openvpn_status);
   WriteSafeStage("broker_ready");
-  bool shutdown_requested = false;
-  // One instance suffices here, unlike the service: this broker admits only
-  // the one parent process it was launched for (IsExpectedPipeClientProcess,
-  // checked before any read), which sends its requests one at a time. Any
-  // other client is dropped at once, so it can delay nobody.
-  fuzevpn_ipc::ServicePipeEndpoint endpoint;
-  RequestPipeListener listener;
-  const bool caller_is_administrator = IsElevatedAdministratorToken(user_token);
-  const bool pipe_created = endpoint.Create(kMaximumPayloadBytes, &security,
-      [&](HANDLE created, const std::wstring&) { return listener.Arm(created); },
-      [&](HANDLE) { listener.Detach(); });
-  HANDLE pipe = endpoint.pipe();
-  while (pipe_created && !shutdown_requested &&
-         WaitForSingleObject(parent, 0) == WAIT_TIMEOUT) {
-    const auto listened = listener.Wait(parent, nullptr);
-    if (listened == fuzevpn_ipc::ListenResult::stopped) break;
-    const bool connected = listened == fuzevpn_ipc::ListenResult::connected;
-
-    if (connected) {
-      WriteSafeStage("client_connected");
-      if (IsExpectedPipeClientProcess(pipe, parent_process_id)) {
-        std::vector<uint8_t> request;
-        const bool request_complete =
-            ReadFrameOverlapped(pipe, parent, &request, ServerRequestDeadline());
-        const QuietBrokerStages quiet(request_complete &&
-            fuzevpn_ipc::IsTrafficStatisticsRequest(request.data(), request.size()));
-        if (request_complete) {
-          WriteSafeStage("request_read");
-        }
-        // The broker was launched for one already-validated parent process,
-        // and Windows confirms that the connected pipe client is exactly that
-        // process. DPAPI uses the separately duplicated parent token, including
-        // when UAC credentials belong to a different administrator account.
-        if (request_complete) {
-          WriteSafeStage("client_authenticated");
-          ScopedProtectedStoreUser user_scope(user_token);
-          std::vector<uint8_t> response =
-              Dispatch(request, &shutdown_requested, wireguard_status,
-                       openvpn_status, true, caller_is_administrator);
-          Wipe(&request);
-          uint32_t response_ack = 0;
-          const ULONGLONG response_deadline = ServerResponseDeadline();
-          if (WriteFrameOverlapped(pipe, parent, response, response_deadline) &&
-              ReadExactOverlapped(pipe, parent, &response_ack,
-                                  sizeof(response_ack), response_deadline) &&
-              response_ack == kResponseAckMagic) {
-            // Do not close the pipe until Flutter has consumed the complete
-            // response. This removes the intermittent native-success/UI-error
-            // race for small WireGuard replies.
-            WriteSafeStage("response_acknowledged");
-          }
-          Wipe(&response);
-        }
-      }
-      listener.Recycle();
-    }
-  }
-  listener.Detach();
-  endpoint.Reset();
+  const bool pipe_created = ServeParentRequests({parent, parent_process_id, user_token},
+                                                &security, wireguard_status, openvpn_status);
 
   DrainBrokerTunnels(ready_event, false);
   fuzevpn_diagnostics::ShutdownRuntimeSnapshots();
@@ -2325,7 +2743,10 @@ int RunBroker(DWORD parent_process_id, bool portable) {
   return pipe_created ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-HANDLE OpenAuthenticatedPipe(bool service) {
+// Opens the pipe of the service, or of the broker described by `launched` and
+// `engine`; `suffix` names another pipe of the same runtime.
+HANDLE OpenBrokerPipe(bool service, HANDLE launched, const std::filesystem::path& engine,
+                      const wchar_t* suffix) {
   std::wstring name;
   if (service) {
     bool running = false;
@@ -2335,26 +2756,46 @@ HANDLE OpenAuthenticatedPipe(bool service) {
     if (!running) { SetLastError(ERROR_PIPE_NOT_CONNECTED); return INVALID_HANDLE_VALUE; }
     if (!fuzevpn_ipc::ReadServicePipeName(*pid, &name)) return INVALID_HANDLE_VALUE;
   } else {
-    if (launched_broker_process == nullptr) {
+    if (launched == nullptr) {
       SetLastError(ERROR_FILE_NOT_FOUND); return INVALID_HANDLE_VALUE;
     }
-    const DWORD live = WaitForSingleObject(launched_broker_process, 0);
+    const DWORD live = WaitForSingleObject(launched, 0);
     if (live != WAIT_TIMEOUT) {
       if (live != WAIT_FAILED) SetLastError(ERROR_FILE_NOT_FOUND);
       return INVALID_HANDLE_VALUE;
     }
-    const DWORD pid = GetProcessId(launched_broker_process);
+    const DWORD pid = GetProcessId(launched);
     if (pid == 0 || !fuzevpn_ipc::ReadServicePipeName(pid, &name)) return INVALID_HANDLE_VALUE;
   }
+  name += suffix;
   HANDLE pipe = CreateFileW(name.c_str(), fuzevpn_ipc::kPipeClientAccess, 0,
       nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED |
           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
-  if (pipe != INVALID_HANDLE_VALUE && !AuthenticatePipeServer(pipe, service)) {
+  if (pipe != INVALID_HANDLE_VALUE && !AuthenticatePipeServer(pipe, service, launched, engine)) {
     CloseHandle(pipe);
     SetLastError(ERROR_ACCESS_DENIED);
     return INVALID_HANDLE_VALUE;
   }
   return pipe;
+}
+
+// With client_mutex held.
+HANDLE OpenAuthenticatedPipe(bool service) {
+  return OpenBrokerPipe(service, launched_broker_process, launched_portable_engine, L"");
+}
+
+// With client_mutex held. Takes ownership of `process`; null forgets the
+// broker launched before.
+void RetainLaunchedBroker(HANDLE process, const std::filesystem::path& engine) {
+  HANDLE previous = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(launched_broker_mutex);
+    previous = launched_broker_process;
+    launched_broker_process = process;
+    launched_portable_engine = engine;
+    launched_broker_pid.store(process == nullptr ? 0 : GetProcessId(process));
+  }
+  if (previous != nullptr) CloseHandle(previous);
 }
 
 const char* ServiceInstallerFailureCode(DWORD exit_code) {
@@ -2375,30 +2816,42 @@ void RecordServiceInstallerResult(HANDLE installer) {
   AppendNativeDiagnostic("broker", "service_install_failed", failure);
 }
 
+// The engine of a portable copy, open in another Windows session, holds the
+// runtime. The public hand-off mutex alone proves nothing, since any account
+// can create it: the engine's pipe is looked up in the protected registry
+// record that only an administrator can write.
+bool PortableEngineActive() {
+  DWORD process = 0;
+  std::wstring pipe;
+  if (!fuzevpn_ipc::ReadPublishedServicePipe(&process, &pipe) ||
+      QueryServiceProcessId() != std::optional<DWORD>(0)) return false;
+  return WaitNamedPipeW(pipe.c_str(), 1) != FALSE || GetLastError() == ERROR_SEM_TIMEOUT;
+}
+
+enum class ServiceStart { started, portable_copy_active, refused };
+
 // Starts the registered service as the calling user, without elevation. Its
 // ACL grants Users SERVICE_START (kServiceSecurity). The service checks its
 // own installation, maintenance gate and runtime lock when it starts. Any
 // failure, including a service registered by an older installer that denied
 // this right, leaves the elevated installer as the fallback.
-bool StartRegisteredService() {
+ServiceStart StartRegisteredService() {
   // A portable hand-off lease or an elevated install holds this mutex: a
   // start now could take the runtime from the portable engine. Its ACL admits
   // only administrators, so ERROR_ACCESS_DENIED also means it exists.
   HANDLE handoff = OpenMutexW(SYNCHRONIZE, FALSE, fuzevpn_handoff::kHelperMutex);
-  if (handoff != nullptr) {
-    CloseHandle(handoff);
-    return false;
-  }
-  if (GetLastError() != ERROR_FILE_NOT_FOUND) return false;
+  if (handoff != nullptr) CloseHandle(handoff);
+  if (handoff != nullptr || GetLastError() != ERROR_FILE_NOT_FOUND)
+    return PortableEngineActive() ? ServiceStart::portable_copy_active : ServiceStart::refused;
   SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-  if (manager == nullptr) return false;
+  if (manager == nullptr) return ServiceStart::refused;
   SC_HANDLE service = OpenServiceW(manager, kVpnServiceName, SERVICE_START);
   const bool started = service != nullptr &&
       (StartServiceW(service, 0, nullptr) != FALSE ||
        GetLastError() == ERROR_SERVICE_ALREADY_RUNNING);
   if (service != nullptr) CloseServiceHandle(service);
   CloseServiceHandle(manager);
-  return started;
+  return started ? ServiceStart::started : ServiceStart::refused;
 }
 
 HANDLE LaunchServiceInstaller(bool* installation_required, DWORD* elevation_error) {
@@ -2463,9 +2916,43 @@ HANDLE LaunchBroker(bool* installation_required, DWORD* elevation_error) {
 }
 #endif  // FUZEVPN_DEVELOPMENT_BROKER
 
+// What the interface can say when the portable copy got no engine, from the
+// error of the elevated helper or of its launch.
+ExchangeFailure PortableRefusal(DWORD error) {
+  switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+    case ERROR_VIRUS_INFECTED:
+    case ERROR_VIRUS_DELETED:
+    // Not the content, the version or the publisher the helper expects.
+    case ERROR_INVALID_DATA:
+    case ERROR_REVISION_MISMATCH:
+    case ERROR_INVALID_IMAGE_HASH:
+      return ExchangeFailure::kPortableFileUnavailable;
+    // A helper or the installed service that is still starting or finishing.
+    case ERROR_BUSY:
+      return ExchangeFailure::kPortableBusy;
+    case ERROR_SINGLE_INSTANCE_APP:
+      return ExchangeFailure::kPortableCopyActive;
+    case ERROR_SERVICE_ALREADY_RUNNING:
+      return ExchangeFailure::kInstalledCopyActive;
+    case fuzevpn_handoff::kHeldByAnotherAccount:
+      return ExchangeFailure::kOtherAccountActive;
+    case ERROR_ACCESS_DENIED:
+    case ERROR_ACCESS_DISABLED_BY_POLICY:
+      return ExchangeFailure::kPortableAccessDenied;
+    case ERROR_REPARSE_POINT_ENCOUNTERED:
+      return ExchangeFailure::kPortableFolderUnsupported;
+    default:
+      return ExchangeFailure::kBrokerUnavailable;
+  }
+}
+
 HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
                        bool* installation_required, DWORD* elevation_error,
-                       bool single_attempt = false) {
+                       bool single_attempt = false, ExchangeFailure* refusal = nullptr) {
   *installation_required = false;
   if (ClientCancelled()) { SetLastError(ERROR_CANCELLED); return INVALID_HANDLE_VALUE; }
   const auto mode = fuzevpn_distribution::CurrentMode();
@@ -2516,7 +3003,16 @@ HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
     if (!service_pid.has_value()) return INVALID_HANDLE_VALUE;
     // A registered but stopped service, typically before its delayed start
     // after a reboot, is started directly: no elevation prompt is needed.
-    const bool started = *service_pid == 0 && StartRegisteredService();
+    const auto start = *service_pid == 0 ? StartRegisteredService() : ServiceStart::refused;
+    const bool started = start == ServiceStart::started;
+    const auto refuse_for_portable_copy = [refusal] {
+      if (refusal != nullptr) *refusal = ExchangeFailure::kPortableCopyActive;
+      SetLastError(ERROR_BUSY);
+      return INVALID_HANDLE_VALUE;
+    };
+    // The elevated installer needs the reservation that copy holds: its
+    // prompt could only end in a failure.
+    if (start == ServiceStart::portable_copy_active) return refuse_for_portable_copy();
     HANDLE installer = *service_pid == 0 && !started
         ? LaunchServiceInstaller(installation_required, elevation_error) : nullptr;
     if (*service_pid == 0 && !started && installer == nullptr)
@@ -2539,7 +3035,12 @@ HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
     }
     if (installer != nullptr) {
       RecordServiceInstallerResult(installer);
+      // The portable copy was still starting its engine before the prompt.
+      DWORD exit_code = ERROR_SUCCESS;
+      const bool busy = pipe == INVALID_HANDLE_VALUE &&
+          GetExitCodeProcess(installer, &exit_code) && exit_code == ERROR_BUSY;
       CloseHandle(installer);
+      if (busy && PortableEngineActive()) return refuse_for_portable_copy();
     }
     // The caller reports the connection's own error, not that of a status
     // query made while waiting.
@@ -2549,30 +3050,32 @@ HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
   }
 
   if (launched_broker_process != nullptr &&
-      WaitForSingleObject(launched_broker_process, 0) != WAIT_TIMEOUT) {
-    CloseHandle(launched_broker_process);
-    launched_broker_process = nullptr;
-    launched_portable_engine.clear();
-    launched_broker_pid.store(0);
-  }
+      WaitForSingleObject(launched_broker_process, 0) != WAIT_TIMEOUT)
+    RetainLaunchedBroker(nullptr, {});
   if (launched_broker_process == nullptr) {
     if (!start_if_missing) {
       if (allow_service) SetLastError(service_pipe_error);
       return INVALID_HANDLE_VALUE;
     }
-    launched_portable_engine.clear();
+    std::filesystem::path engine;
 #if FUZEVPN_DEVELOPMENT_BROKER
-    launched_broker_process = portable
-        ? LaunchPortableRuntime(client_cancel_event, &launched_portable_engine, elevation_error)
+    HANDLE launched = portable
+        ? LaunchPortableRuntime(client_cancel_event, &engine, elevation_error)
         : LaunchBroker(installation_required, elevation_error);
 #else
     // Only the portable distribution reaches this point in production.
-    launched_broker_process = portable
-        ? LaunchPortableRuntime(client_cancel_event, &launched_portable_engine, elevation_error)
+    HANDLE launched = portable
+        ? LaunchPortableRuntime(client_cancel_event, &engine, elevation_error)
         : nullptr;
 #endif
-    if (launched_broker_process == nullptr) return INVALID_HANDLE_VALUE;
-    launched_broker_pid.store(GetProcessId(launched_broker_process));
+    if (launched == nullptr) {
+      if (portable && refusal != nullptr) {
+        *refusal = PortableRefusal(
+            *elevation_error != ERROR_SUCCESS ? *elevation_error : GetLastError());
+      }
+      return INVALID_HANDLE_VALUE;
+    }
+    RetainLaunchedBroker(launched, engine);
   }
   // A diagnostic cache poll never waits for another client's pipe transaction.
   if (single_attempt) return OpenAuthenticatedPipe(false);
@@ -2588,53 +3091,11 @@ HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
   return INVALID_HANDLE_VALUE;
 }
 
-bool Exchange(const flutter::MethodCall<flutter::EncodableValue>& call,
-              bool start_if_missing, std::vector<uint8_t>* response,
-              bool allow_service = true,
-              ExchangeFailure* exchange_failure = nullptr,
-              DWORD* windows_error = nullptr) {
-  if (windows_error != nullptr) *windows_error = ERROR_SUCCESS;
-  if (exchange_failure != nullptr) {
-    *exchange_failure = ExchangeFailure::kNone;
-  }
-  const auto& codec = flutter::StandardMethodCodec::GetInstance();
-  auto request = codec.EncodeMethodCall(call);
-  if (request == nullptr || request->empty() ||
-      request->size() > kMaximumPayloadBytes) {
-    if (exchange_failure != nullptr) {
-      *exchange_failure = ExchangeFailure::kRequestWriteFailed;
-    }
-    return false;
-  }
-
-  std::lock_guard<std::mutex> lock(client_mutex);
-  bool installation_required = false;
-  DWORD elevation_error = ERROR_SUCCESS;
-  const bool diagnostic = call.method_name() == "diagnostics.collectSnapshot";
-  HANDLE pipe = ConnectToBroker(start_if_missing, allow_service,
-      &installation_required, &elevation_error, diagnostic);
-  if (pipe == INVALID_HANDLE_VALUE) {
-    // Keep the failing worker thread's value before logging, wiping buffers or
-    // closing handles can overwrite it. Platform delivery never re-reads
-    // GetLastError() on the GUI thread.
-    const DWORD connection_error = elevation_error != ERROR_SUCCESS
-        ? elevation_error : GetLastError();
-    if (windows_error != nullptr) *windows_error = connection_error;
-    if (exchange_failure != nullptr) {
-      if (elevation_error == ERROR_CANCELLED) {
-        *exchange_failure = ExchangeFailure::kElevationCancelled;
-      } else {
-        *exchange_failure = installation_required
-            ? ExchangeFailure::kInstallationRequired
-            : ExchangeFailure::kBrokerUnavailable;
-      }
-    }
-    AppendNativeDiagnostic("broker", "connection_failed",
-                           std::to_string(connection_error));
-    Wipe(request.get());
-    return false;
-  }
-  const ULONGLONG deadline = GetTickCount64() + (diagnostic ? 1000 : kBrokerResponseTimeoutMs);
+// One request and its response on an authenticated pipe, which it closes.
+bool ExchangeFrames(HANDLE pipe, std::vector<uint8_t>* request, std::vector<uint8_t>* response,
+                    ULONGLONG timeout_ms, ExchangeFailure* exchange_failure,
+                    DWORD* windows_error) {
+  const ULONGLONG deadline = GetTickCount64() + timeout_ms;
   const bool wrote = WriteFrameOverlapped(pipe, client_cancel_event, *request,
                                          deadline);
   if (!wrote) {
@@ -2669,10 +3130,60 @@ bool Exchange(const flutter::MethodCall<flutter::EncodableValue>& call,
   // Once the full response has been read it is safe to decode it. A failed
   // acknowledgement merely makes the server observe a closed pipe; it must
   // not convert an already received success response into a UI failure.
-  const bool success = response_read;
-  Wipe(request.get());
+  Wipe(request);
   CloseHandle(pipe);
-  return success;
+  return response_read;
+}
+
+bool Exchange(const flutter::MethodCall<flutter::EncodableValue>& call,
+              bool start_if_missing, std::vector<uint8_t>* response,
+              bool allow_service = true,
+              ExchangeFailure* exchange_failure = nullptr,
+              DWORD* windows_error = nullptr) {
+  if (windows_error != nullptr) *windows_error = ERROR_SUCCESS;
+  if (exchange_failure != nullptr) {
+    *exchange_failure = ExchangeFailure::kNone;
+  }
+  const auto& codec = flutter::StandardMethodCodec::GetInstance();
+  auto request = codec.EncodeMethodCall(call);
+  if (request == nullptr || request->empty() ||
+      request->size() > kMaximumPayloadBytes) {
+    if (exchange_failure != nullptr) {
+      *exchange_failure = ExchangeFailure::kRequestWriteFailed;
+    }
+    return false;
+  }
+
+  std::lock_guard<std::mutex> lock(client_mutex);
+  bool installation_required = false;
+  auto refusal = ExchangeFailure::kBrokerUnavailable;
+  DWORD elevation_error = ERROR_SUCCESS;
+  const bool diagnostic = call.method_name() == "diagnostics.collectSnapshot";
+  HANDLE pipe = ConnectToBroker(start_if_missing, allow_service,
+      &installation_required, &elevation_error, diagnostic, &refusal);
+  if (pipe == INVALID_HANDLE_VALUE) {
+    // Keep the failing worker thread's value before logging, wiping buffers or
+    // closing handles can overwrite it. Platform delivery never re-reads
+    // GetLastError() on the GUI thread.
+    const DWORD connection_error = elevation_error != ERROR_SUCCESS
+        ? elevation_error : GetLastError();
+    if (windows_error != nullptr) *windows_error = connection_error;
+    if (exchange_failure != nullptr) {
+      if (elevation_error == ERROR_CANCELLED) {
+        *exchange_failure = ExchangeFailure::kElevationCancelled;
+      } else {
+        *exchange_failure = installation_required
+            ? ExchangeFailure::kInstallationRequired : refusal;
+      }
+    }
+    AppendNativeDiagnostic("broker", "connection_failed",
+                           std::to_string(connection_error));
+    Wipe(request.get());
+    return false;
+  }
+  return ExchangeFrames(pipe, request.get(), response,
+                        diagnostic ? 1000 : kBrokerResponseTimeoutMs, exchange_failure,
+                        windows_error);
 }
 
 }  // namespace
@@ -2753,6 +3264,34 @@ void CompletePrivilegedCall(
         code = "connection_cancelled";
         message = "Windows elevation was cancelled.";
         break;
+      case ExchangeFailure::kPortableBusy:
+        code = "broker_busy";
+        message = "The VPN helper or service is still starting or finishing.";
+        break;
+      case ExchangeFailure::kPortableCopyActive:
+        code = "runtime_owned_by_another_user";
+        message = "A portable FuzeVPN copy uses the VPN in another Windows session.";
+        break;
+      case ExchangeFailure::kInstalledCopyActive:
+        code = "installed_copy_active";
+        message = "The installed FuzeVPN service keeps the VPN or its protection.";
+        break;
+      case ExchangeFailure::kOtherAccountActive:
+        code = "runtime_owned_by_another_user";
+        message = "The installed FuzeVPN service keeps the VPN for another Windows account.";
+        break;
+      case ExchangeFailure::kPortableFolderUnsupported:
+        code = "portable_folder_unsupported";
+        message = "Move the FuzeVPN folder to a local disk of this PC.";
+        break;
+      case ExchangeFailure::kPortableFileUnavailable:
+        code = "portable_file_unavailable";
+        message = "A file of this portable FuzeVPN copy is missing, blocked or changed.";
+        break;
+      case ExchangeFailure::kPortableAccessDenied:
+        code = "permission_denied";
+        message = "Windows refused access to the portable VPN helper.";
+        break;
       case ExchangeFailure::kNone:
       case ExchangeFailure::kBrokerUnavailable: break;
     }
@@ -2814,46 +3353,82 @@ std::vector<uint8_t> NotCancelledResponse() {
       {flutter::EncodableValue("cancelled"), flutter::EncodableValue(false)}}));
 }
 
-// L-Cancel, UI side. Never takes client_mutex: the request worker holds it
-// for the whole connect being cancelled. Only the installed service has a
-// cancellation channel; elsewhere the answer is simply "not cancelled".
-HANDLE OpenAuthenticatedCancellationPipe() {
-  bool running = false;
-  const auto pid = QueryServiceProcessId(&running);
-  if (!pid.has_value()) return INVALID_HANDLE_VALUE;
-  if (*pid == 0 || !running) { SetLastError(ERROR_SERVICE_NOT_ACTIVE); return INVALID_HANDLE_VALUE; }
-  std::wstring name;
-  if (!fuzevpn_ipc::ReadServicePipeName(*pid, &name)) return INVALID_HANDLE_VALUE;
-  name += kCancellationPipeSuffix;
-  HANDLE pipe = CreateFileW(name.c_str(), fuzevpn_ipc::kPipeClientAccess, 0,
-      nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED |
-          SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
-  if (pipe != INVALID_HANDLE_VALUE && !AuthenticatePipeServer(pipe, true)) {
-    CloseHandle(pipe);
-    SetLastError(ERROR_ACCESS_DENIED);
-    return INVALID_HANDLE_VALUE;
+// Opens a pipe of the runtime this window uses without client_mutex, which the
+// request worker holds during a whole connect. A portable copy only ever
+// reaches the engine it launched, never the installed service. An installed
+// unsigned test build, whose service refuses to run, falls back to the broker it
+// launched, as ConnectToBroker does; production compiles that branch out.
+HANDLE OpenPipeBesideRequests(const wchar_t* suffix) {
+  if (fuzevpn_distribution::CurrentMode() == fuzevpn_distribution::Mode::installed) {
+    HANDLE pipe = OpenBrokerPipe(true, nullptr, {}, suffix);
+    const DWORD error = pipe == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    if (pipe != INVALID_HANDLE_VALUE || error == ERROR_ACCESS_DENIED ||
+        !IsUnsignedDevelopmentPair()) {
+      SetLastError(error);
+      return pipe;
+    }
   }
+  HANDLE launched = nullptr;
+  std::filesystem::path engine;
+  {
+    std::lock_guard<std::mutex> lock(launched_broker_mutex);
+    if (launched_broker_process != nullptr &&
+        !DuplicateHandle(GetCurrentProcess(), launched_broker_process, GetCurrentProcess(),
+                         &launched, 0, FALSE, DUPLICATE_SAME_ACCESS)) return INVALID_HANDLE_VALUE;
+    engine = launched_portable_engine;
+  }
+  HANDLE pipe = OpenBrokerPipe(false, launched, engine, suffix);
+  const DWORD error = GetLastError();
+  if (launched != nullptr) CloseHandle(launched);
+  SetLastError(error);
   return pipe;
 }
 
+// wireguard.resolveApiAddresses on its own connection: its DNS lookup may last
+// seconds, and a Disconnect must find the request worker and client_mutex
+// free. It never starts a runtime.
+bool ExchangeBesideRequests(const flutter::MethodCall<flutter::EncodableValue>& call,
+                            std::vector<uint8_t>* response, ExchangeFailure* failure,
+                            DWORD* windows_error) {
+  *failure = ExchangeFailure::kNone;
+  auto request = flutter::StandardMethodCodec::GetInstance().EncodeMethodCall(call);
+  if (request == nullptr || request->empty() || request->size() > kMaximumPayloadBytes) {
+    *failure = ExchangeFailure::kRequestWriteFailed;
+    return false;
+  }
+  const ULONGLONG deadline = GetTickCount64() + 2000;
+  HANDLE pipe = INVALID_HANDLE_VALUE;
+  for (;;) {
+    pipe = OpenPipeBesideRequests(L"");
+    *windows_error = pipe == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    if (pipe != INVALID_HANDLE_VALUE || !fuzevpn_ipc::RetryableServicePipeError(*windows_error) ||
+        ClientCancelled() || GetTickCount64() >= deadline) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(75));
+  }
+  if (pipe == INVALID_HANDLE_VALUE) {
+    *failure = ExchangeFailure::kBrokerUnavailable;
+    AppendNativeDiagnostic("broker", "connection_failed", std::to_string(*windows_error));
+    return false;
+  }
+  return ExchangeFrames(pipe, request.get(), response, kBrokerResponseTimeoutMs, failure,
+                        windows_error);
+}
+
+// The cancellation of a connect, UI side.
 bool ExchangeCancellation(std::vector<uint8_t>* response, ExchangeFailure* failure,
                           DWORD* windows_error) {
   *failure = ExchangeFailure::kNone;
   *windows_error = ERROR_SUCCESS;
-  if (fuzevpn_distribution::CurrentMode() != fuzevpn_distribution::Mode::installed) {
-    *response = NotCancelledResponse();
-    return !response->empty();
-  }
   flutter::MethodCall<flutter::EncodableValue> call("broker.cancelConnect", nullptr);
   auto request = flutter::StandardMethodCodec::GetInstance().EncodeMethodCall(call);
   if (request == nullptr || request->empty()) {
     *failure = ExchangeFailure::kRequestWriteFailed;
     return false;
   }
-  HANDLE pipe = OpenAuthenticatedCancellationPipe();
+  HANDLE pipe = OpenPipeBesideRequests(kCancellationPipeSuffix);
   if (pipe == INVALID_HANDLE_VALUE) {
     *windows_error = GetLastError();
-    // No channel (older service, stopped service): nothing to interrupt here.
+    // No channel (older service, no running engine): nothing to interrupt here.
     *response = NotCancelledResponse();
     return !response->empty();
   }
@@ -2874,10 +3449,10 @@ bool ExchangeCancellation(std::vector<uint8_t>* response, ExchangeFailure* failu
   return exchanged;
 }
 
-// M6 recovery, UI side: starts this same signed UI executable elevated with
-// kReleaseRuntimeSwitch and waits for it. Returns its exit code or the
-// Windows error that prevented it (ERROR_CANCELLED when UAC was declined).
-// Runs on its own thread, never on the FIFO worker; `owner` parents the
+// The release of another account's runtime, UI side: starts this same signed UI
+// executable elevated with kReleaseRuntimeSwitch and waits for it. Returns its
+// exit code or the Windows error that prevented it (ERROR_CANCELLED when UAC was
+// declined). Runs on its own thread, never on the FIFO worker; `owner` parents the
 // consent prompt to the FuzeVPN window so that it opens in the foreground.
 DWORD LaunchElevatedRuntimeRelease(HWND owner) {
   if (fuzevpn_distribution::CurrentMode() != fuzevpn_distribution::Mode::installed)
@@ -2935,6 +3510,24 @@ DWORD ElevatedReleaseTransportError(DWORD windows_error) {
   }
 }
 
+// The helper writes nothing in the user's profile: a program of that account
+// could redirect the file and have it written with administrator rights. This
+// unelevated process records the failure instead. An outcome the user chose or
+// the service answered needs no trace here.
+void RecordElevatedReleaseFailure(DWORD exit_code) {
+  switch (exit_code) {
+    case ERROR_SUCCESS:
+    case ERROR_CANCELLED:
+    case ERROR_OPERATION_ABORTED:
+    case ERROR_ACCESS_DENIED:
+    case ERROR_NOT_SUPPORTED:
+    case ERROR_GEN_FAILURE:
+      return;
+    default:
+      AppendNativeDiagnostic("broker", "connection_failed", std::to_string(exit_code));
+  }
+}
+
 struct PendingPrivilegedCall {
   uint64_t id;
   std::unique_ptr<flutter::MethodCall<flutter::EncodableValue>> request;
@@ -2950,31 +3543,37 @@ struct PrivilegedCompletion {
 std::mutex dispatcher_mutex;
 std::condition_variable dispatcher_ready;
 std::deque<PendingPrivilegedCall> dispatcher_requests;
+// API address lookups, exchanged one at a time beside the requests.
+std::deque<PendingPrivilegedCall> dispatcher_lookups;
 std::deque<PrivilegedCompletion> dispatcher_completions;
 std::map<uint64_t,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>> platform_results;
 std::thread dispatcher_worker;
+std::thread dispatcher_lookup_worker;
 HWND dispatcher_window = nullptr;
 bool dispatcher_stopping = false;
 uint64_t next_call_id = 0;
 
-void RunPrivilegedCallWorker() {
+void RunPrivilegedCallWorker(std::deque<PendingPrivilegedCall>* requests) {
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   while (true) {
     PendingPrivilegedCall call{};
     {
       std::unique_lock<std::mutex> lock(dispatcher_mutex);
-      dispatcher_ready.wait(lock, [] {
-        return dispatcher_stopping || !dispatcher_requests.empty();
+      dispatcher_ready.wait(lock, [requests] {
+        return dispatcher_stopping || !requests->empty();
       });
       if (dispatcher_stopping) break;
-      call = std::move(dispatcher_requests.front());
-      dispatcher_requests.pop_front();
+      call = std::move(requests->front());
+      requests->pop_front();
     }
     PrivilegedCompletion completed{
         call.id, false, ExchangeFailure::kNone, ERROR_SUCCESS, {}};
-    completed.exchanged = Exchange(*call.request, call.start_if_missing,
-        &completed.response, true, &completed.failure, &completed.windows_error);
+    completed.exchanged = requests == &dispatcher_lookups
+        ? ExchangeBesideRequests(*call.request, &completed.response, &completed.failure,
+                                 &completed.windows_error)
+        : Exchange(*call.request, call.start_if_missing, &completed.response, true,
+                   &completed.failure, &completed.windows_error);
     {
       std::lock_guard<std::mutex> lock(dispatcher_mutex);
       if (dispatcher_stopping) {
@@ -3019,7 +3618,9 @@ std::atomic<bool> elevated_release_busy{false};
 void RunElevatedRelease(uint64_t id, HWND owner) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
   PrivilegedCompletion completed{id, false, ExchangeFailure::kNone, ERROR_SUCCESS, {}};
-  completed.response = ElevatedReleaseResponse(LaunchElevatedRuntimeRelease(owner));
+  const DWORD exit_code = LaunchElevatedRuntimeRelease(owner);
+  RecordElevatedReleaseFailure(exit_code);
+  completed.response = ElevatedReleaseResponse(exit_code);
   completed.exchanged = !completed.response.empty();
   {
     std::lock_guard<std::mutex> lock(dispatcher_mutex);
@@ -3043,7 +3644,8 @@ bool InitializePrivilegedCallDispatcher(HWND window) {
   if (client_cancel_event == nullptr) return false;
   dispatcher_window = window;
   dispatcher_stopping = false;
-  dispatcher_worker = std::thread(RunPrivilegedCallWorker);
+  dispatcher_worker = std::thread(RunPrivilegedCallWorker, &dispatcher_requests);
+  dispatcher_lookup_worker = std::thread(RunPrivilegedCallWorker, &dispatcher_lookups);
   return true;
 }
 
@@ -3073,10 +3675,12 @@ void ShutdownPrivilegedCallDispatcher() {
     dispatcher_stopping = true;
     dispatcher_window = nullptr;
     dispatcher_requests.clear();
+    dispatcher_lookups.clear();
     if (client_cancel_event != nullptr) SetEvent(client_cancel_event);
   }
   dispatcher_ready.notify_all();
   if (dispatcher_worker.joinable()) dispatcher_worker.join();
+  if (dispatcher_lookup_worker.joinable()) dispatcher_lookup_worker.join();
   // Bounded by kCancellationExchangeTimeoutMs and aborted by the cancel event.
   if (cancellation_worker.joinable()) cancellation_worker.join();
   // The helper wait is aborted by the cancel event; an open UAC prompt is
@@ -3132,6 +3736,8 @@ void RequestElevatedRuntimeRelease(
   elevated_release_worker = std::thread(RunElevatedRelease, id, owner);
 }
 
+static int RequestRuntimeReleaseAsHelper();
+
 std::optional<int> RunElevatedRuntimeReleaseIfRequested() {
   int argument_count = 0;
   LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
@@ -3143,6 +3749,11 @@ std::optional<int> RunElevatedRuntimeReleaseIfRequested() {
   // The service decides from this process's own token; checking here only
   // avoids a pointless request from a filtered token.
   if (!IsElevated()) return static_cast<int>(ERROR_ACCESS_DENIED);
+  return RequestRuntimeReleaseAsHelper();
+}
+
+static int RequestRuntimeReleaseAsHelper() {
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::release_helper);
   if (fuzevpn_distribution::CurrentMode() != fuzevpn_distribution::Mode::installed)
     return static_cast<int>(ERROR_NOT_SUPPORTED);
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -3196,10 +3807,12 @@ void ForwardPrivilegedCall(
     const uint64_t id = ++next_call_id;
     platform_results.emplace(id, std::move(result));
     {
+      const bool lookup = request->method_name() == "wireguard.resolveApiAddresses";
       std::lock_guard<std::mutex> lock(dispatcher_mutex);
-      dispatcher_requests.push_back({id, std::move(request), start_if_missing});
+      (lookup ? dispatcher_lookups : dispatcher_requests)
+          .push_back({id, std::move(request), start_if_missing});
     }
-    dispatcher_ready.notify_one();
+    dispatcher_ready.notify_all();
     return;
   }
 #endif
@@ -3282,8 +3895,5 @@ void ShutdownPrivilegedBroker() {
   Exchange(call, false, &response, false);
   Wipe(&response);
   std::lock_guard<std::mutex> lock(client_mutex);
-  if (launched_broker_process != nullptr) CloseHandle(launched_broker_process);
-  launched_broker_process = nullptr;
-  launched_portable_engine.clear();
-  launched_broker_pid.store(0);
+  RetainLaunchedBroker(nullptr, {});
 }

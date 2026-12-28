@@ -8,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/connection_state_machine.dart';
+import 'package:fuzevpn_windows/core/diagnostics_models.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
 import 'package:fuzevpn_windows/core/secure_store.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 
@@ -168,7 +170,9 @@ void main() {
       } else {
         store.failMarkerClear = true;
       }
-      await controller.resumeLocationMigration();
+      await fixture.signInAgain(controller);
+      // Finished once the sign-in is over.
+      await controller.pollLocationMigrationNow();
       expect(controller.isLocationMigrationActive, isTrue);
       expect(
         controller.locationMigrationError,
@@ -343,19 +347,85 @@ void main() {
         ..vpnStatus = VpnStatus.blocked
         ..vpnProtocol = VpnProtocol.openVpn
         ..activeProtocol = VpnProtocol.openVpn;
-      await controller.quickConnect();
+      await controller.disconnectVpn();
       expect(controller.requiresExplicitDisconnect, isTrue);
       expect(controller.vpnStatus, VpnStatus.blocked);
       expect(native.protectionActive, isTrue);
       expect(controller.errorMessage, contains('nettoyage du tunnel OpenVPN'));
       expect(controller.errorMessage, contains('Réessayez la déconnexion'));
       native.disconnectFailureCode = null;
-      await controller.quickConnect();
+      await controller.disconnectVpn();
       expect(controller.vpnStatus, VpnStatus.disconnected);
       expect(controller.requiresExplicitDisconnect, isFalse);
       expect(native.protectionActive, isFalse);
     },
   );
+
+  test(
+    'AUDIT8516-369 a stop the installed copy refuses says where to stop',
+    () async {
+      final native = _OpenVpn()
+        ..protectionActive = true
+        ..disconnectFailureCode = 'installed_copy_active';
+      final controller = _controller(openVpn: native)
+        ..vpnStatus = VpnStatus.blocked
+        ..vpnProtocol = VpnProtocol.openVpn
+        ..activeProtocol = VpnProtocol.openVpn;
+      await controller.disconnectVpn();
+      expect(controller.vpnStatus, VpnStatus.blocked);
+      expect(controller.requiresExplicitDisconnect, isTrue);
+      expect(
+        controller.errorMessage,
+        allOf(
+          contains('version installée de FuzeVPN'),
+          contains('Quittez cette copie portable'),
+          contains('Déconnecter'),
+        ),
+      );
+    },
+  );
+
+  test(
+    'AUDIT8516-369 a stop refused for another account does not send to a copy '
+    'that would refuse it too',
+    () async {
+      final native = _OpenVpn()
+        ..protectionActive = true
+        ..disconnectFailureCode = 'runtime_owned_by_another_user';
+      final controller = _controller(openVpn: native)
+        ..vpnStatus = VpnStatus.blocked
+        ..vpnProtocol = VpnProtocol.openVpn
+        ..activeProtocol = VpnProtocol.openVpn;
+      await controller.disconnectVpn();
+      expect(controller.vpnStatus, VpnStatus.blocked);
+      expect(controller.requiresExplicitDisconnect, isTrue);
+      expect(controller.errorMessage, contains('autre session Windows'));
+    },
+  );
+
+  for (final entry in {
+    'installed_copy_active': 'Quittez cette copie portable',
+    'portable_file_unavailable': 'quarantaine de votre antivirus',
+    // AUDIT8516-304
+    'portable_folder_unsupported': 'déplacez son dossier',
+  }.entries) {
+    test(
+      'AUDIT8516-305 a stop refused with ${entry.key} says what to do',
+      () async {
+        final native = _OpenVpn()
+          ..protectionActive = true
+          ..disconnectFailureCode = entry.key;
+        final controller = _controller(openVpn: native)
+          ..vpnStatus = VpnStatus.blocked
+          ..vpnProtocol = VpnProtocol.openVpn
+          ..activeProtocol = VpnProtocol.openVpn;
+        await controller.disconnectVpn();
+        expect(controller.vpnStatus, VpnStatus.blocked);
+        expect(controller.requiresExplicitDisconnect, isTrue);
+        expect(controller.errorMessage, contains(entry.value));
+      },
+    );
+  }
 
   for (final entry in {
     'openvpn_dns_configuration_failed': 'configurer le DNS du tunnel OpenVPN',
@@ -364,6 +434,13 @@ void main() {
     'openvpn_cleanup_failed': 'nettoyage du tunnel OpenVPN',
     'openvpn_driver_restart_required': 'redémarrage de Windows',
     'installation_required': 'dossier protégé',
+    // AUDIT8516-369
+    'installed_copy_active': 'version installée de FuzeVPN',
+    'runtime_owned_by_another_user': 'autre session Windows',
+    // AUDIT8516-305
+    'portable_file_unavailable': 'quarantaine de votre antivirus',
+    // AUDIT8516-304
+    'portable_folder_unsupported': 'disque de cet ordinateur',
   }.entries) {
     test(
       'retained protection preserves the actionable ${entry.key} diagnostic',
@@ -379,6 +456,66 @@ void main() {
         expect(controller.errorMessage, contains(entry.value));
       },
     );
+  }
+
+  for (final killSwitch in [true, false]) {
+    test('AUDIT8516-304 retained protection keeps the advice of a copy opened '
+        'from a network share (kill switch: $killSwitch)', () async {
+      final actual = applicationPath;
+      applicationPath = r'\\server\share\FuzeVPN\fuzevpn_windows.exe';
+      addTearDown(() => applicationPath = actual);
+      final native = _OpenVpn()
+        ..protectionActive = true
+        ..appliedKillSwitch = killSwitch
+        ..connectFailureCode = 'broker_unavailable';
+      final controller = _controller(openVpn: native)
+        ..killSwitchEnabled = killSwitch
+        ..vpnProtocol = VpnProtocol.openVpn
+        ..protocolPreference = VpnProtocolPreference.openVpn;
+      await controller.quickConnect();
+      expect(
+        controller.vpnStatus,
+        killSwitch ? VpnStatus.blocked : VpnStatus.error,
+      );
+      expect(controller.requiresExplicitDisconnect, isTrue);
+      expect(controller.errorMessage, portableFolderUnsupportedMessage);
+    });
+  }
+
+  // AUDIT8516-271: what the user must do is said, kill switch or not.
+  for (final entry in {
+    'split_tunnel_dns_port_in_use': 'port DNS',
+    'split_tunnel_dns_client_stopped': 'Client DNS',
+    splitTunnelDomainsFailedCode: 'programmes qui gèrent le DNS',
+  }.entries) {
+    for (final protocol in [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
+      for (final killSwitch in [true, false]) {
+        test('AUDIT8516-271 ${entry.key} over ${protocol.name}, '
+            'kill switch ${killSwitch ? 'on' : 'off'}', () async {
+          final wireguard = _WireGuard()
+            ..connectFailureCode = entry.key
+            ..releaseOnFailure = !killSwitch;
+          final openVpn = _OpenVpn()
+            ..connectFailureCode = entry.key
+            ..releaseOnFailure = !killSwitch;
+          final controller =
+              _controller(wireguard: wireguard, openVpn: openVpn)
+                ..vpnProtocol = protocol
+                ..protocolPreference = protocol == VpnProtocol.openVpn
+                    ? VpnProtocolPreference.openVpn
+                    : VpnProtocolPreference.wireGuard;
+          await controller.quickConnect();
+          expect(
+            controller.vpnStatus,
+            killSwitch ? VpnStatus.blocked : VpnStatus.error,
+          );
+          expect(controller.errorMessage, contains(entry.value));
+          expect(controller.errorMessage, contains('tunnel fractionné'));
+          // Reports keep a category that their schema knows.
+          expect(diagnosticCode(entry.key), 'network_protection_failed');
+        });
+      }
+    }
   }
 
   group('F12 atomic migration persistence', () {
@@ -549,6 +686,43 @@ void main() {
       },
     );
 
+    test('AUDIT8516-134 l’heure du dernier tunnel partage l’enregistrement '
+        'sans le modifier', () async {
+      final store = SecureStore();
+      final clock = DateTime.utc(2026, 12, 23, 8, 30, 15);
+      expect(await store.tunnelClock(), isNull);
+      await store.saveOpenVpnRenewalDeviceId('device-1');
+      await store.saveTunnelClock(clock);
+      expect(await store.tunnelClock(), clock);
+      expect((await store.locationMigration())?.migrationId, 'legacy-1');
+      expect(await store.openVpnRenewalDeviceId(), 'device-1');
+
+      await store.saveLocationMigration(_marker);
+      await store.clearLocationMigration();
+      await store.clearOpenVpnRenewalDeviceId();
+      expect(await store.tunnelClock(), clock);
+      disk['location_migration_state'] =
+          '{"version":1,"migration":null,"tunnel_clock":"demain"}';
+      expect(await store.tunnelClock(), isNull);
+    });
+
+    test('AUDIT8516-134 the AmneziaWG key has a clock of its own', () async {
+      final store = SecureStore();
+      final clock = DateTime.utc(2026, 12, 23, 8, 30, 15);
+      final amneziaWgClock = DateTime.utc(2026, 12, 24, 9);
+      await store.saveTunnelClock(clock);
+      expect(await store.amneziaWgTunnelClock(), isNull);
+      await store.saveAmneziaWgTunnelClock(amneziaWgClock);
+      expect(await store.tunnelClock(), clock);
+      expect(await store.amneziaWgTunnelClock(), amneziaWgClock);
+
+      // Forgotten with its key, and only it.
+      await store.saveAmneziaWgTunnelClock(null);
+      expect(await store.amneziaWgTunnelClock(), isNull);
+      expect(await store.tunnelClock(), clock);
+      expect((await store.locationMigration())?.migrationId, 'legacy-1');
+    });
+
     test(
       'an unreadable record is never replaced by the renewal marker',
       () async {
@@ -601,6 +775,41 @@ void main() {
         'version': 1,
         'migration': null,
       });
+    });
+
+    test('AUDIT8516-156 the account of the device shares the record and goes '
+        'with the binding', () async {
+      disk['current_device_id'] = 'device-1';
+      final store = SecureStore();
+      expect(await store.deviceAccount('device-1'), isNull);
+      await store.saveDeviceAccount('device-1', 'user-1');
+      expect(await store.deviceAccount('device-1'), 'user-1');
+      // Another device's record says nothing about this one.
+      expect(await store.deviceAccount('device-2'), isNull);
+      expect((await store.locationMigration())?.migrationId, 'legacy-1');
+
+      // Saving the same account again writes nothing.
+      calls.clear();
+      await store.saveDeviceAccount('device-1', 'user-1');
+      expect(calls.where((call) => call.method == 'write'), isEmpty);
+
+      await store.saveOpenVpnRenewalDeviceId('device-1');
+      await store.saveLocationMigration(_marker);
+      await store.clearOpenVpnRenewalDeviceId();
+      expect(await store.deviceAccount('device-1'), 'user-1');
+
+      await store.clearCurrentDeviceId();
+      expect(disk.containsKey('current_device_id'), isFalse);
+      expect(await store.deviceAccount('device-1'), isNull);
+      expect((await store.locationMigration())?.migrationId, 'migration-1');
+
+      // Nothing to erase, or an unreadable record: the binding still goes.
+      calls.clear();
+      await store.clearCurrentDeviceId();
+      expect(calls.where((call) => call.method == 'write'), isEmpty);
+      disk['location_migration_state'] = '{"version":2}';
+      await store.clearCurrentDeviceId();
+      expect(disk['location_migration_state'], '{"version":2}');
     });
 
     test('a record holding entries this version no longer reads stays '
@@ -699,7 +908,6 @@ class _Api extends fixture.MigrationApi {
 
 class _Store extends fixture.MigrationStore {
   bool failPreference = false;
-  bool failMarkerClear = false;
   Future<void> _save() async {
     if (failPreference) throw PlatformException(code: 'storage_io_error');
   }
@@ -725,6 +933,17 @@ class _WireGuard extends fixture.MigrationWireGuard {
   Completer<void>? resetGate;
   final resetStarted = Completer<void>();
   bool failStatus = false;
+  String? connectFailureCode;
+  bool releaseOnFailure = false;
+  @override
+  Future<void> connect(DeviceConfiguration configuration) async {
+    if (connectFailureCode case final code?) {
+      if (releaseOnFailure) protectionActive = false;
+      throw PlatformException(code: code);
+    }
+    await super.connect(configuration);
+  }
+
   @override
   Future<void> resetIdentity() async {
     if (!resetStarted.isCompleted) resetStarted.complete();
@@ -742,6 +961,7 @@ class _WireGuard extends fixture.MigrationWireGuard {
 class _OpenVpn extends fixture.MigrationOpenVpn {
   String? disconnectFailureCode;
   String? connectFailureCode;
+  bool releaseOnFailure = false;
   @override
   Future<void> disconnect() async {
     if (disconnectFailureCode case final code?) {
@@ -753,6 +973,7 @@ class _OpenVpn extends fixture.MigrationOpenVpn {
   @override
   Future<void> importAndConnect(OpenVpnActivation activation) async {
     if (connectFailureCode case final code?) {
+      if (releaseOnFailure) protectionActive = false;
       throw PlatformException(code: code);
     }
     await super.importAndConnect(activation);

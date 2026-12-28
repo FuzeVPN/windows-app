@@ -76,6 +76,8 @@ jobs:
           - broker_protocol
           - broker_codec
           - dns_response
+          - split_dns
+          - connection_request
           - network_text
           - zip_archive
           - portable_manifest
@@ -153,7 +155,7 @@ jobs:
             .toolchain/downloads
             .toolchain/vcpkg-binary-cache
             .toolchain/pub-cache
-          key: native-${{ runner.os }}-x64-${{ hashFiles('tools/dependency-pins.json', 'third_party/openvpn3-core/vcpkg.json', 'third_party/openvpn3-core/vcpkg-configuration.json', 'third_party/openvpn3-core/fuzevpn-vcpkg-overlays/**', 'pubspec.lock') }}
+          key: native-${{ runner.os }}-x64-${{ hashFiles('tools/dependency-pins.json', 'third_party/openvpn3-core/vcpkg.json', 'third_party/openvpn3-core/vcpkg-configuration.json', 'third_party/openvpn3-core/fuzevpn-vcpkg-overlays/**', 'tools/vcpkg-triplets/**', 'pubspec.lock') }}
 
       - name: Prepare pinned public dependencies
         shell: pwsh

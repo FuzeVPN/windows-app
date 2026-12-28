@@ -37,7 +37,12 @@ void Prefix(const std::string& text) {
 
 bool ProfileLine(const std::string& line) {
   static const char* const kStarts[] = {"route ", "route-ipv6 "};
-  if (line == "pull-filter ignore \"redirect-gateway\"") return true;
+  static const char* const kFilters[] = {
+      "pull-filter ignore \"redirect-gateway\"", "pull-filter ignore \"redirect-private\"",
+      "pull-filter accept \"route-gateway\"",
+      "pull-filter accept \"route-metric\"", "pull-filter ignore \"route\""};
+  for (const char* filter : kFilters)
+    if (line == filter) return true;
   for (const char* start : kStarts) {
     if (line.rfind(start, 0) != 0) continue;
     for (char c : line.substr(std::strlen(start)))

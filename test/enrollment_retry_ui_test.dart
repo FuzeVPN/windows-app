@@ -41,6 +41,11 @@ const _renewalIssues = [
     title: 'OpenVPN indisponible',
     message: 'Le profil OpenVPN a été révoqué. Renouvelez-le pour continuer.',
   ),
+  DeviceEnrollmentIssue(
+    kind: DeviceEnrollmentIssueKind.openVpnIdentityUnreadable,
+    title: 'OpenVPN indisponible',
+    message: 'L’identité OpenVPN locale n’a pas pu être lue.',
+  ),
 ];
 
 /// A failed attempt that still retains the kill switch: the hero offers
@@ -57,6 +62,7 @@ class _BlockedRetryController extends ConnectionUxController {
   int retries = 0;
   int renewals = 0;
   int replacements = 0;
+  // Connections and disconnections asked for by the screen.
   int toggles = 0;
   bool busy = false;
 
@@ -79,7 +85,12 @@ class _BlockedRetryController extends ConnectionUxController {
   }
 
   @override
-  Future<void> toggleConnection() async {
+  Future<void> quickConnect() async {
+    toggles++;
+  }
+
+  @override
+  Future<void> disconnectVpn() async {
     toggles++;
   }
 
@@ -232,7 +243,7 @@ void main() {
 
   for (final (unavailable, issue) in [
     for (final unavailable in ['busy', 'migration', 'signed_out'])
-      for (final issue in _renewalIssues.take(2)) (unavailable, issue),
+      for (final issue in _renewalIssues) (unavailable, issue),
   ]) {
     testWidgets('renewal is hidden when it cannot be honoured '
         '($unavailable, ${issue.kind.name})', (tester) async {

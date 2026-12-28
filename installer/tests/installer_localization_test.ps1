@@ -6,6 +6,17 @@ function Assert([bool]$condition, [string]$message) { if (-not $condition) { thr
 # Windows PowerShell 5.1 emits a JSON array as one object; unroll it.
 $locales = @(Get-Content (Join-Path $root 'l10n\locales.json') -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
 Assert ($locales.Count -eq 70) 'Installer must expose all 70 languages.'
+# AUDIT8516-340 and AUDIT8516-344: without these messages, maintenance_failure.h
+# falls back to one that does not name the cause.
+$source = Get-Content (Join-Path $root 'l10n\source.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$messages = [IO.File]::ReadAllText((Join-Path $root 'l10n\generated\installer_catalogs.h'))
+foreach ($message in @(@('native.15','{service}'), @('native.16','{path}'))) {
+  Assert ($null -ne $source.PSObject.Properties[$message[0]] -and $source.($message[0]).Contains($message[1])) "Missing installer message: $($message[0]) with $($message[1])."
+  Assert ($messages -cmatch "\b$($message[0].Replace('native.','Native'))\b") "The generated catalogs must declare $($message[0])."
+}
+# The owner is checked before the rights, and a personal administrator account
+# is refused: the message must name the group.
+Assert ($source.'native.16' -cmatch '\bgroupe Administrateurs\b') 'AUDIT8516-344: the message must say that the Administrators group has to own the object.'
 [xml]$theme = Get-Content (Join-Path $root 'FuzeVpnTheme.xml') -Raw -Encoding UTF8
 # Measure authored button text at the theme's 96-DPI, 12-pixel font size.
 # This creates only an in-memory bitmap; it never opens a window.
@@ -17,8 +28,10 @@ $font = [Drawing.Font]::new('Segoe UI', 12, [Drawing.FontStyle]::Regular, [Drawi
 try {
   foreach ($locale in $locales) {
     $catalog = Get-Content (Join-Path $root "l10n\catalogs\$($locale.code).json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    # AUDIT151-93: setup refuses folders that other accounts can modify, which a
+    # second disk does not protect. The example must be one that it accepts.
     $example = [regex]::Match($catalog.'theme.HelpText', 'InstallFolder="([^"]+)"')
-    Assert ($example.Success -and $example.Groups[1].Value -ceq 'D:\Applications\FuzeVPN') "Installer help must preserve its absolute Windows path example: $($locale.code)"
+    Assert ($example.Success -and $example.Groups[1].Value -ceq 'C:\Program Files\FuzeVPN') "Installer help must preserve its absolute Windows path example: $($locale.code)"
     foreach ($button in $theme.SelectNodes('//*[local-name()="Button"]')) {
       foreach ($match in [regex]::Matches($button.InnerText, '#\(loc\.([A-Za-z0-9_]+)\)')) {
         $key = 'theme.' + $match.Groups[1].Value
@@ -47,7 +60,7 @@ foreach ($locale in $locales) {
     [xml]$localized = Get-Content (Join-Path $root "l10n\generated\$lcid\thm.xml") -Raw -Encoding UTF8
     [xml]$strings = Get-Content (Join-Path $root "l10n\generated\$lcid\thm.wxl") -Raw -Encoding UTF8
     $help = $strings.SelectSingleNode('//*[local-name()="String" and @Id="HelpText"]')
-    Assert ($null -ne $help -and $help.Value.Contains('InstallFolder="D:\Applications\FuzeVPN"')) "Generated installer help lost its absolute Windows path example: $lcid"
+    Assert ($null -ne $help -and $help.Value.Contains('InstallFolder="C:\Program Files\FuzeVPN"')) "Generated installer help lost its absolute Windows path example: $lcid"
     Assert ($strings.DocumentElement.Language -eq [string]$lcid) "Wrong language identifier: $lcid"
     $window = $localized.SelectSingleNode('//*[local-name()="Window"]')
     $windowWidth = [int]$window.Width

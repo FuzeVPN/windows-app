@@ -46,6 +46,7 @@ void main() {
         ),
       );
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
       final app = fixtures.makeController()
         ..isInitialized = true
         ..language = AppLanguage.system;
@@ -53,10 +54,13 @@ void main() {
       addTearDown(app.dispose);
       addTearDown(controller.dispose);
       for (final pair in [
-        (const Locale('zh', 'TW'), AppLanguage.traditionalChinese),
-        (const Locale('zh', 'CN'), AppLanguage.simplifiedChinese),
+        ([const Locale('zh', 'TW')], AppLanguage.traditionalChinese),
+        ([const Locale('zh', 'CN')], AppLanguage.simplifiedChinese),
+        // The first language of Windows that the application offers.
+        ([const Locale('ca'), const Locale('es')], AppLanguage.spanish),
       ]) {
-        tester.platformDispatcher.localeTestValue = pair.$1;
+        tester.platformDispatcher.localeTestValue = pair.$1.first;
+        tester.platformDispatcher.localesTestValue = pair.$1;
         if (menus.isEmpty) await controller.initialize();
         await tester.pump();
         expect(menus, isNotEmpty);

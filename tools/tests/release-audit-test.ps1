@@ -5,7 +5,9 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $projectRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 Import-Module (Join-Path $projectRoot 'tools/ReleaseAudit.psm1') -Force
-if (-not $OutputDirectory) { $OutputDirectory=Join-Path $projectRoot ('build/release-audit-tests/'+[guid]::NewGuid().ToString('N')) }
+Import-Module (Join-Path $PSScriptRoot 'TestDirectories.psm1') -Force
+$ownDirectory=-not $OutputDirectory
+if ($ownDirectory) { $OutputDirectory=New-FuzeTestDirectory 'release-audit-tests' }
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
 $checks=0
 function Check([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};$script:checks++}
@@ -55,11 +57,12 @@ $saved=[Environment]::GetEnvironmentVariable('FUZEVPN_AUDIT_STAGE_LOG','Process'
 try {
   $env:FUZEVPN_AUDIT_STAGE_LOG=$record
   foreach($arch in @('x64','arm64','both')){Invoke-ReleaseRebuildStages -ScriptPath $stub -ProjectRoot $repo -BuildArchitecture $arch}
-}finally{[Environment]::SetEnvironmentVariable('FUZEVPN_AUDIT_STAGE_LOG',$saved,'Process')}
+}finally{if($null -eq $saved){Remove-Item -LiteralPath Env:FUZEVPN_AUDIT_STAGE_LOG}else{$env:FUZEVPN_AUDIT_STAGE_LOG=$saved}}
 $calls=@(Get-Content -LiteralPath $record | ForEach-Object {$_ | ConvertFrom-Json})
 Check ($calls.Count -eq 18) 'Every selected architecture must be forwarded to all six stages.'
 foreach($arch in @('x64','arm64','both')){
   $selected=@($calls | Where-Object BuildArchitecture -CEQ $arch)
   Check ($selected.Count -eq 6 -and @($selected | Where-Object Stage -CEQ 'Build').Count -eq 1 -and @($selected | Where-Object ProjectRoot -CNE $repo).Count -eq 0) 'The rebuild dispatcher must preserve architecture and project arguments.'
 }
+if ($ownDirectory) { Remove-FuzeTestDirectory $OutputDirectory }
 Write-Host "Release provenance and orchestration tests passed ($checks checks). No product, signing or network operation ran."

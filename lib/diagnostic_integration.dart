@@ -38,8 +38,7 @@ String _updateReportCode(String code) => switch (code) {
 class DiagnosticCheckView {
   const DiagnosticCheckView(
     this.label,
-    this.result,
-    this.ageMs, {
+    this.result, {
     this.id = 'unknown',
     this.code,
     this.windowsError,
@@ -52,7 +51,6 @@ class DiagnosticCheckView {
   final String id;
   final String label;
   final String result;
-  final int? ageMs;
   final String? code;
   final int? windowsError;
   final int? httpStatus;
@@ -67,6 +65,7 @@ class DiagnosticCheckView {
 // A local error reference is deliberately narrower than arbitrary exception
 // text. These additional native references are not part of the API v1 schema.
 const _localDiagnosticCodes = {
+  ...portableRefusalCodes,
   'api_resolver_invalid_response',
   connectionCancelledCode,
   'maintenance_in_progress',
@@ -150,11 +149,15 @@ class DiagnosticDeliveryView {
     this.status, {
     this.pending = false,
     this.retryable = false,
+    this.waiting = false,
   });
   final String id;
   final String status;
   final bool pending;
   final bool retryable;
+
+  /// [status] counts down the seconds left before the next attempt.
+  final bool waiting;
 }
 
 extension AppDiagnostics on AppController {
@@ -164,23 +167,47 @@ extension AppDiagnostics on AppController {
         report.reportId,
         diagnostics.sendingReportId == report.reportId
             ? 'Envoi en cours…'
-            : report.pausedForAuth
-            ? 'Envoi suspendu : reconnectez-vous au même compte.'
-            : report.terminalCode != null
-            ? 'Envoi arrêté. Consultez l’assistance.'
-            : report.automaticAttempts >= 5
-            ? 'Envoi suspendu : réessayez manuellement.'
-            : 'Rapport en attente d’envoi.',
+            : _suspendedDelivery(report) ??
+                  (report.terminalCode != null
+                      ? 'Envoi arrêté. Consultez l’assistance.'
+                      : _delayShown(report)
+                      ? 'Réessayez dans ${_waitSeconds(report.reportId)} secondes.'
+                      : 'Rapport en attente d’envoi.'),
         pending: true,
         retryable:
             report.terminalCode == null &&
             !report.pausedForAuth &&
             profile != null &&
             !diagnostics.isSending,
+        waiting: _delayShown(report),
       ),
     for (final receipt in diagnostics.receipts)
       DiagnosticDeliveryView(receipt.reportId, 'Rapport reçu par le serveur.'),
   ];
+
+  /// What the user must do for a queued report that no longer leaves on its
+  /// own, or null.
+  String? _suspendedDelivery(QueuedDiagnosticReport report) =>
+      diagnostics.sendingReportId == report.reportId
+      ? null
+      : report.pausedForAuth
+      ? 'Envoi suspendu : reconnectez-vous au même compte.'
+      : report.terminalCode == null &&
+            report.automaticAttempts >= 5 &&
+            diagnostics.requestedDelay(report.reportId) == null
+      ? 'Envoi suspendu : réessayez manuellement.'
+      : null;
+
+  bool _delayShown(QueuedDiagnosticReport report) =>
+      diagnostics.sendingReportId != report.reportId &&
+      !report.pausedForAuth &&
+      report.terminalCode == null &&
+      diagnostics.requestedDelay(report.reportId) != null;
+
+  int _waitSeconds(String reportId) =>
+      ((diagnostics.requestedDelay(reportId)?.inMilliseconds ?? 0) / 1000)
+          .ceil();
+
   bool get canRunDiagnostic =>
       !_disposed &&
       !diagnosticRunning &&
@@ -190,34 +217,47 @@ extension AppDiagnostics on AppController {
       !_automaticReconnectInProgress &&
       !isLocationMigrationActive;
 
-  bool get canSendPreparedDiagnostic =>
-      profile != null &&
-      preparedDiagnosticReport != null &&
-      !diagnostics.pendingReports.any(
-        (r) => r.reportId == preparedDiagnosticReport!.reportId,
-      ) &&
-      !diagnostics.receipts.any(
-        (r) => r.clientReportId == preparedDiagnosticReport!.reportId,
-      ) &&
-      !diagnosticRunning &&
-      !diagnosticRepairRunning &&
-      !_session.isSigningOut;
+  /// The failed report, unless the collection announced it itself.
+  DiagnosticsFailure? get _reportFailure {
+    final failure = diagnostics.lastFailure;
+    return const {
+          'diagnostic_collection_failed',
+          'diagnostic_collection_unavailable',
+          'diagnostic_cancelled',
+        }.contains(failure?.code)
+        ? null
+        : failure;
+  }
+
+  DiagnosticsFailure? get _shownDiagnosticFailure =>
+      _reportFailure ?? diagnostics.backgroundFailure;
 
   String? get diagnosticDeliveryError {
-    final code = diagnostics.lastFailure?.code;
-    if (code == null ||
-        code == 'diagnostic_collection_failed' ||
-        code == 'diagnostic_cancelled') {
-      return null;
+    final failure = _reportFailure;
+    if (failure == null) {
+      return switch (diagnostics.backgroundFailure?.code) {
+        null => null,
+        'diagnostic_environment_invalid' =>
+          'Windows n’a pas permis de vérifier l’installation de FuzeVPN.',
+        _ => 'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+      };
     }
-    return 'Le rapport n’a pas pu être envoyé ou enregistré. Le VPN continue de fonctionner indépendamment.';
+    return switch (failure.code) {
+      'diagnostic_queue_full' => 'Trop de rapports attendent déjà leur envoi. Annulez-en un, puis relancez le diagnostic.',
+      'diagnostic_expired' => 'Ce rapport a plus de 24 heures et ne peut plus être envoyé. Relancez le diagnostic.',
+      'diagnostic_cancel_failed' => 'Ce choix n’a pas pu être enregistré. Il pourrait être perdu au redémarrage. Réessayez.',
+      'diagnostic_preparation_failed' =>
+        'Le diagnostic est incomplet. Réessayez.',
+      _ => 'Le rapport n’a pas pu être envoyé ou enregistré. Cela ne change pas l’état du VPN.',
+    };
   }
 
   String? get diagnosticDeliveryCode {
-    final value = diagnostics.lastFailure?.code;
+    final value = _shownDiagnosticFailure?.code;
     return value == null
         ? null
         : diagnosticCodes.contains(value) ||
+              _localDiagnosticCodes.contains(value) ||
               const {
                 'invalid_diagnostic',
                 'diagnostic_conflict',
@@ -230,6 +270,14 @@ extension AppDiagnostics on AppController {
                 'diagnostic_delivery_unknown',
                 'diagnostic_rate_limited',
                 'diagnostic_queue_full',
+                'diagnostic_expired',
+                'diagnostic_consent_required',
+                'diagnostic_not_found',
+                'diagnostic_not_ready',
+                'diagnostics_busy',
+                'diagnostics_stale_session',
+                'diagnostic_account_changed',
+                'diagnostic_cancel_failed',
                 'diagnostic_environment_invalid',
                 'diagnostic_preparation_failed',
                 'diagnostic_collection_failed',
@@ -242,7 +290,7 @@ extension AppDiagnostics on AppController {
   }
 
   int? get diagnosticDeliveryHttpStatus {
-    final value = diagnostics.lastFailure?.httpStatus;
+    final value = _shownDiagnosticFailure?.httpStatus;
     return value != null && value >= 100 && value <= 599 ? value : null;
   }
 
@@ -253,7 +301,6 @@ extension AppDiagnostics on AppController {
 
   /// The complete support report merges the persisted and current app trace
   /// with native evidence; this getter remains for internal compatibility.
-  List<String> get diagnosticLocalTrace => DiagnosticLog.recentLines;
 
   String get diagnosticLocalExport =>
       diagnosticPreview ??
@@ -339,6 +386,7 @@ extension AppDiagnostics on AppController {
   Future<void> _runCompleteDiagnostic() async {
     final account = profile?.userId;
     final sessionEpoch = _session.epoch;
+    final canCheck = canRunDiagnostic;
     await collectLocalDiagnosticExport();
     if (_disposed ||
         _session.isSigningOut ||
@@ -347,17 +395,22 @@ extension AppDiagnostics on AppController {
       return;
     }
     final report = preparedDiagnosticReport;
-    if (report == null) {
-      diagnosticMessage = 'Le diagnostic est incomplet. Réessayez.';
-    } else if (account == null) {
-      diagnosticMessage = 'Diagnostic complet collecté. Connectez-vous à votre compte pour l’envoyer.';
-    } else {
+    if (report != null && account != null) {
       // The complete report (logs, traffic counters) is tagged "manual", the
       // only consent its server contract accepts: it therefore stays on this
       // device until the user explicitly sends it, whatever the automatic
       // setting, which covers only the short error reports.
       _unsentCompleteDiagnosticId = report.reportId;
       _unsentCompleteDiagnosticAccount = account;
+    }
+    if (report == null || canCheck && diagnosticResults == null) {
+      diagnosticMessage = 'Le diagnostic est incomplet. Réessayez.';
+    } else if (diagnosticResults == null) {
+      diagnosticMessage = 'Les vérifications n’ont pas pu être faites pendant l’opération en cours. Attendez qu’elle se termine, puis relancez le diagnostic.';
+    } else if (account == null) {
+      // Signing in clears this report: only a later one can be sent.
+      diagnosticMessage = 'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier. Pour en envoyer un, connectez-vous à votre compte, puis relancez le diagnostic.';
+    } else {
       diagnosticMessage = 'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier ou l’envoyer à l’assistance.';
     }
     _notifyDiagnosticView();
@@ -366,7 +419,19 @@ extension AppDiagnostics on AppController {
   /// Sends, once, the complete diagnostic just collected: only this explicit
   /// action sends it (tagged manual), whatever the automatic setting. A new
   /// diagnostic run is required to send again.
-  Future<void> sendCompleteDiagnostic() async {
+  Future<void> sendCompleteDiagnostic() =>
+      _askedOfReports(_sendCompleteDiagnostic);
+
+  /// The failure of another report stays on screen after a press that
+  /// succeeds: it is not its answer.
+  Future<void> _askedOfReports(Future<void> Function() action) =>
+      _asked(Asked.reports, () async {
+        final press = nextMoment();
+        await action();
+        if (diagnostics.lastFailureAt > press) diagnosticFailureAnswer = press;
+      });
+
+  Future<void> _sendCompleteDiagnostic() async {
     if (!canSendCompleteDiagnostic) return;
     final report = preparedDiagnosticReport!;
     final account = profile!.userId;
@@ -504,6 +569,25 @@ extension AppDiagnostics on AppController {
     });
   }
 
+  Object get _diagnosticVpnState => (
+    _connectionStateMachine.generation,
+    vpnStatus,
+    activeProtocol,
+    _retainedProtectionProtocol,
+    _retainedProtectionBlocksTraffic,
+    runtimeOwnedByAnotherUser,
+    killSwitchEnabled,
+  );
+
+  /// When the shown checks were made.
+  DateTime? get diagnosticCheckedAt =>
+      diagnosticResults == null ? null : _diagnosticObservation?.at;
+
+  /// The VPN is no longer in the state the shown checks describe.
+  bool get diagnosticOutdated =>
+      diagnosticCheckedAt != null &&
+      _diagnosticObservation!.vpn != _diagnosticVpnState;
+
   List<DiagnosticCheckView> get diagnosticChecks {
     final values = diagnosticResults?['checks'];
     if (values is! List) return const [];
@@ -519,6 +603,10 @@ extension AppDiagnostics on AppController {
     // skipped checks then prove nothing about the policy Windows enforces.
     final protectionHeld =
         requiresExplicitDisconnect && vpnStatus != VpnStatus.connected;
+    // Only a protection read as blocking may be said to block: it can also be
+    // partial, or unread after an unconfirmed disconnection.
+    final trafficBlocked =
+        vpnStatus == VpnStatus.blocked || _retainedProtectionBlocksTraffic;
     final presence = runtime is Map ? runtime['presence'] : null;
     // A skipped tunnel check proves that no tunnel is active, unless the
     // runtime belongs to another Windows user.
@@ -568,7 +656,6 @@ extension AppDiagnostics on AppController {
               _ => 'Vérification technique',
             },
             check.result,
-            check.ageMs,
             id: check.id,
             code: code,
             windowsError: failure?.windowsError,
@@ -580,8 +667,16 @@ extension AppDiagnostics on AppController {
                     'tunnel_connection' when tunnelSkipped =>
                       'Aucun tunnel VPN n’est actif.',
                     'kill_switch' || 'connectivity'
+                        when protectionHeld && !trafficBlocked =>
+                      // This account cannot disconnect another one's VPN.
+                      runtimeOwnedByAnotherUser
+                          ? AppController._otherSessionMessage
+                          : _retainedProtectionProtocol != null
+                          ? blockNotice(_partialProtectionMessage)
+                          : AppController._unknownProtectionMessage,
+                    'kill_switch' || 'connectivity'
                         when protectionHeld && !killSwitchOff =>
-                      'Trafic bloqué par le kill switch',
+                      blockNotice('Trafic bloqué par le kill switch'),
                     'kill_switch' when killSwitchOff && !protectionHeld =>
                       'Désactivé',
                     'kill_switch' ||
@@ -619,10 +714,13 @@ extension AppDiagnostics on AppController {
     if (received || diagnostics.receipts.any((r) => r.clientReportId == id)) {
       diagnosticMessage = 'Diagnostic complet transmis à l’assistance.';
     } else if (pending != null && pending.terminalCode == null) {
-      diagnosticMessage = 'Diagnostic complet conservé, en attente d’envoi.';
+      diagnosticMessage =
+          _suspendedDelivery(pending) ??
+          'Diagnostic complet conservé, en attente d’envoi.';
       return;
-    } else if (pending?.terminalCode == 'diagnostic_cancelled') {
-      diagnosticMessage = 'Annulé';
+    } else if (diagnostics.isCancelled(id)) {
+      // Not a failure: what the cancellation came to is said by itself.
+      diagnosticMessage = null;
     } else if (initial || pending != null) {
       diagnosticMessage = 'Le diagnostic complet n’a pas pu être transmis. Consultez le code d’erreur.';
     } else {
@@ -640,6 +738,7 @@ extension AppDiagnostics on AppController {
 
   void _clearDiagnosticPresentation() {
     diagnosticResults = null;
+    _diagnosticObservation = null;
     preparedDiagnosticReport = null;
     _diagnosticSupport = null;
     diagnosticMessage = null;
@@ -768,10 +867,26 @@ extension AppDiagnostics on AppController {
     _diagnosticNativeFailures[this] = null;
     try {
       final native = await _diagnosticsBridge.collectSnapshot().timeout(
-        const Duration(seconds: 8),
+        DiagnosticsBridge.snapshotTimeout,
       );
       result.addAll(native);
       final runtime = native['runtime'];
+      if (runtime is Map && runtime['collection_pending'] == true) {
+        // The service answered but its passive reads did not end in time:
+        // keep the answer, and say why the other measures are missing.
+        await DiagnosticLog.record(
+          area: 'runtime_state',
+          event: 'failed',
+          stage: 'native_snapshot',
+          code: 'request_timeout',
+        );
+        result['checks'] = <Object?>[
+          for (final check in native['checks'] as List? ?? const [])
+            check is Map && check['result'] == 'unknown'
+                ? {'code': 'request_timeout', ...check}
+                : check,
+        ];
+      }
       if (protocol != 'unknown' &&
           runtime is Map &&
           const {'openvpn', 'wireguard'}.contains(runtime['protocol'])) {
@@ -925,8 +1040,8 @@ extension AppDiagnostics on AppController {
     if (_disposed || generation != _diagnosticGeneration || isConnectionBusy) {
       throw const DiagnosticsFailure('diagnostic_cancelled');
     }
-    // While FuzeVPN's filters hold traffic they decide this request, so it
-    // says nothing about the Internet connection itself.
+    // While FuzeVPN's filters hold traffic, or may hold it, they decide this
+    // request, so it says nothing about the Internet connection itself.
     if (requiresExplicitDisconnect && vpnStatus != VpnStatus.connected) {
       connectivity = 'skipped';
       connectivityCode = null;
@@ -958,9 +1073,11 @@ extension AppDiagnostics on AppController {
     diagnosticRunning = true;
     _clearDiagnosticPresentation();
     _notifyDiagnosticView();
+    final vpn = _diagnosticVpnState;
     try {
       final snapshot = await diagnostics.runChecks();
       if (_disposed || generation != _diagnosticGeneration) return;
+      _diagnosticObservation = (at: _now(), vpn: vpn);
       final support = await _collectCompleteSupport(
         report: snapshot == null ? 'failed' : 'ok',
       );
@@ -979,8 +1096,9 @@ extension AppDiagnostics on AppController {
       preparedDiagnosticReport = diagnostics.prepareManualReport(
         snapshot: completeSnapshot,
       );
-      diagnosticMessage =
-          'Diagnostic terminé. Consultez les résultats ci-dessous.';
+      diagnosticMessage = snapshot == null
+          ? 'Le diagnostic est incomplet. Réessayez.'
+          : 'Diagnostic terminé. Consultez les résultats ci-dessous.';
       diagnosticRunning = false;
       _notifyDiagnosticView();
       if (send &&
@@ -1001,13 +1119,10 @@ extension AppDiagnostics on AppController {
     }
   }
 
-  Future<void> sendUserDiagnostic() async {
-    if (!canSendPreparedDiagnostic) return;
-    await diagnostics.sendPreparedReport(preparedDiagnosticReport!);
-  }
-
-  Future<void> retryDiagnostic(String id) => diagnostics.retry(id);
-  Future<void> cancelDiagnostic(String id) => diagnostics.cancel(id);
+  Future<void> retryDiagnostic(String id) =>
+      _askedOfReports(() => diagnostics.retry(id));
+  Future<void> cancelDiagnostic(String id) =>
+      _askedOfReports(() => diagnostics.cancel(id));
 
   Future<void> repairDiagnosticCleanup() async {
     if (!canRepairDiagnosticCleanup || diagnosticRunning) return;
@@ -1102,7 +1217,7 @@ extension AppDiagnostics on AppController {
           sessionEpoch == _session.epoch &&
           account == profile?.userId &&
           !_session.isSigningOut &&
-          _diagnosticGeneration == previousDiagnosticGeneration) {
+          diagnosticResults == null) {
         diagnosticMessage = 'Le diagnostic est incomplet. Réessayez.';
         _notifyDiagnosticView();
       }
@@ -1161,9 +1276,11 @@ extension AppDiagnostics on AppController {
         ? 'profile_create'
         : 'tunnel_start';
     final failed = event.endsWith('_failed');
+    // The installed copy keeps what it holds, on purpose: no incident either.
     final cancelled = const {
       'operation_cancelled',
       connectionCancelledCode,
+      installedCopyActiveCode,
       'permission_denied',
       'runtime_owned_by_another_user',
       'maintenance_in_progress',
@@ -1220,8 +1337,14 @@ extension AppDiagnostics on AppController {
         diagnosticRepairRunning) {
       return;
     }
-    if (_automaticReconnectTimer != null &&
+    // The failure of a Connect is reported even if the recovery goes on.
+    if (!_connectionRequestedByUser &&
+        _automaticReconnectTimer != null &&
         _automaticReconnectAttempts < AppController._reconnectDelays.length) {
+      return;
+    }
+    // The slow attempts that follow repeat a failure already reported.
+    if (_automaticReconnectAttempts > AppController._reconnectDelays.length) {
       return;
     }
     if (vpnStatus != VpnStatus.error &&
@@ -1252,6 +1375,7 @@ extension AppDiagnostics on AppController {
     if (const {
       'operation_cancelled',
       connectionCancelledCode,
+      installedCopyActiveCode,
       'permission_denied',
       'runtime_owned_by_another_user',
       'maintenance_in_progress',

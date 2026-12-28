@@ -125,7 +125,7 @@ void main() {
       addTearDown(controller.dispose);
 
       await controller.prepareLocationChange(migration.frankfurt2);
-      await controller.toggleConnection();
+      await controller.quickConnect();
 
       expect(api.startCalls, 1);
       expect(openVpn.importCalls, 1);
@@ -231,7 +231,7 @@ void main() {
       expect(controller.requiresExplicitDisconnect, isTrue);
 
       wireGuard.failDisconnect = false;
-      await controller.quickConnect();
+      await controller.disconnectVpn();
       expect(wireGuard.protectionActive, isFalse);
       expect(controller.requiresExplicitDisconnect, isFalse);
       expect(controller.takeSignInPrompt(), isFalse);
@@ -267,7 +267,8 @@ void main() {
   for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     for (final cacheAvailable in [true, false]) {
       testWidgets(
-        'native ${protocol.name} resume with cache=$cacheAvailable never calls blocked API',
+        'native ${protocol.name} resume with cache=$cacheAvailable never calls the API '
+        '${cacheAvailable ? 'at all' : 'before it prepares its protection'}',
         (tester) async {
           var now = DateTime.utc(2026, 9, 8);
           final api = _AuditApi();
@@ -291,7 +292,15 @@ void main() {
           try {
             await controller.initialize();
             final apiCalls = api.calls;
-            api.forbidCalls = true;
+            // Only the prepared policy lets this window reach the API, which
+            // does not answer here.
+            var prepared = false;
+            wireGuard.onPrepare = openVpn.onPrepare = () => prepared = true;
+            var early = 0;
+            api.apiAllowed = () {
+              if (!prepared) early++;
+              return false;
+            };
             now = now.add(const Duration(seconds: 11));
             wireGuard.connected = false;
             openVpn.connected = false;
@@ -300,7 +309,9 @@ void main() {
             await tester.pump(const Duration(seconds: 3));
             await tester.pump();
 
-            expect(api.calls, apiCalls);
+            if (cacheAvailable) expect(api.calls, apiCalls);
+            expect(early, 0);
+            expect(wireGuard.disconnectCalls + openVpn.disconnectCalls, 0);
             expect(wireGuard.reconnectCalls + openVpn.reconnectCalls, 1);
             expect(
               controller.vpnStatus,
@@ -311,8 +322,7 @@ void main() {
               expect(
                 controller.tunnelLocationId,
                 isNull,
-                reason:
-                    'A reopened interface cannot infer the native cache destination from its saved choice.',
+                reason: 'A reopened interface cannot infer the native cache destination from its saved choice.',
               );
             }
           } finally {
@@ -425,7 +435,7 @@ void main() {
       expect(controller.requiresExplicitDisconnect, isTrue);
       wireGuard.statusUnavailable = false;
       wireGuard.failDisconnect = false;
-      await controller.quickConnect();
+      await controller.disconnectVpn();
       expect(controller.vpnStatus, VpnStatus.disconnected);
       expect(controller.requiresExplicitDisconnect, isFalse);
       expect(wireGuard.connected, isFalse);
@@ -494,7 +504,14 @@ void main() {
             controller.profile,
             cacheAvailable ? migration.testProfile : isNull,
           );
-          if (!cacheAvailable) expect(api.calls, 0);
+          if (!cacheAvailable) {
+            expect(api.calls, 0);
+            // AUDIT8516-107: no advice to lift the kill switch first.
+            expect(
+              controller.errorMessage,
+              'La reconnexion automatique a échoué. Le kill switch bloque toujours le trafic réseau.',
+            );
+          }
         },
       );
     }
@@ -535,42 +552,57 @@ void main() {
     },
   );
 
-  testWidgets(
-    'F09 cached reconnect retains the confirmed destination after a new selection',
-    (tester) async {
-      var now = DateTime.utc(2026, 9, 12);
-      final native = _CachedWireGuard();
-      final window = _AuditWindow();
-      final controller = AppController(
-        api: _AuditApi(),
-        store: _AuditStore(),
-        wireguard: native,
-        openVpn: _AuditOpenVpn(),
-        window: window,
-        now: () => now,
-      );
-      try {
-        await controller.initialize();
-        await controller.quickConnect();
-        expect(controller.tunnelLocationId, 'frankfurt-01');
-        native.connected = false;
-        now = now.add(const Duration(seconds: 20));
-        await controller.checkTunnelHealthNow();
-        await controller.checkTunnelHealthNow();
-        expect(controller.vpnStatus, VpnStatus.blocked);
-        await controller.selectLocation(migration.frankfurt2);
-        await window.emit(WindowsConnectivityEvent.networkAvailable);
-        await tester.pump(const Duration(seconds: 3));
-        await tester.pump();
-        expect(native.reconnectCalls, 1);
-        expect(controller.vpnStatus, VpnStatus.connected);
-        expect(controller.selectedLocation, migration.frankfurt2);
-        expect(controller.tunnelLocationId, 'frankfurt-01');
-      } finally {
-        controller.dispose();
-      }
-    },
-  );
+  for (final chosen in [true, false]) {
+    testWidgets(
+      chosen
+          ? 'F09 a server chosen during the recovery is the one reconnected'
+          : 'F09 cached reconnect retains the confirmed destination, whatever is selected',
+      (tester) async {
+        var now = DateTime.utc(2026, 9, 12);
+        final native = _CachedWireGuard();
+        final window = _AuditWindow();
+        final api = _AuditApi();
+        final controller = AppController(
+          api: api,
+          store: _AuditStore(),
+          wireguard: native,
+          openVpn: _AuditOpenVpn(),
+          window: window,
+          now: () => now,
+        );
+        try {
+          await controller.initialize();
+          await controller.quickConnect();
+          expect(controller.tunnelLocationId, 'frankfurt-01');
+          api.device = _device(migration.frankfurt1);
+          native.connected = false;
+          now = now.add(const Duration(seconds: 20));
+          await controller.checkTunnelHealthNow();
+          await controller.checkTunnelHealthNow();
+          expect(controller.vpnStatus, VpnStatus.blocked);
+          if (chosen) {
+            await controller.selectLocation(migration.frankfurt2);
+          } else {
+            // Not a choice of the user, which the reconnection would follow.
+            controller.selectedLocation = migration.frankfurt2;
+          }
+          await window.emit(WindowsConnectivityEvent.networkAvailable);
+          await tester.pump(const Duration(seconds: 3));
+          await tester.pump();
+          // The service would have resumed the first server.
+          expect(native.reconnectCalls, chosen ? 0 : 1);
+          expect(controller.vpnStatus, VpnStatus.connected);
+          expect(controller.selectedLocation, migration.frankfurt2);
+          expect(
+            controller.tunnelLocationId,
+            chosen ? 'frankfurt-02' : 'frankfurt-01',
+          );
+        } finally {
+          controller.dispose();
+        }
+      },
+    );
+  }
 }
 
 LocationMigration _migration(LocationMigrationStatus status) =>

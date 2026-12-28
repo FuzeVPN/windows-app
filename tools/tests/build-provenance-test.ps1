@@ -6,7 +6,9 @@ Set-StrictMode -Version Latest
 $projectRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 Import-Module (Join-Path $projectRoot 'tools/BuildProvenance.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'BuildProvenanceFixtures.psm1') -Force
-if(-not $OutputDirectory){$OutputDirectory=Join-Path $projectRoot ('build/build-provenance-tests/'+[guid]::NewGuid().ToString('N'))}
+Import-Module (Join-Path $PSScriptRoot 'TestDirectories.psm1') -Force
+$ownDirectory=-not $OutputDirectory
+if($ownDirectory){$OutputDirectory=New-FuzeTestDirectory 'build-provenance-tests'}
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
 $checks=0
@@ -140,4 +142,5 @@ Check (-not (Test-Path -LiteralPath $receiptPath)) 'A new build attempt must inv
 $previous=@(Get-ChildItem -LiteralPath $build -Filter 'build-provenance.previous-*.json' -File)
 Check ($previous.Count -eq 1 -and (Get-FileHash -LiteralPath $previous[0].FullName -Algorithm SHA256).Hash -ceq $savedReceiptHash) 'The prior successful receipt must be preserved as historical evidence.'
 
+if($ownDirectory){Remove-FuzeTestDirectory $OutputDirectory}
 Write-Host "Compiled policy and build receipt tests passed ($checks checks; $($architectures -join '/'), production/development, neutral resource language). Only synthetic no-entry-point DLLs were built, never loaded as code."

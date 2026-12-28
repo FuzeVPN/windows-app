@@ -9,17 +9,28 @@ class DevicesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final signedIn = controller.profile != null;
+    // A connection also refreshes the list: the one shown stays meanwhile.
+    final listed = controller.devicesReachable && controller.devices.isNotEmpty;
     return _PageLayout(
       title: 'Appareils',
       subtitle: 'Gérez les appareils associés à votre compte.',
       maxWidth: 920,
       action: signedIn
-          ? IconButton(
-              tooltip: context.tr('Actualiser les appareils'),
-              onPressed: controller.isLoadingDevices
-                  ? null
-                  : controller.refreshDevices,
-              icon: const Icon(Icons.refresh),
+          ? SteadyFocus(
+              builder: (node) => IconButton(
+                focusNode: node,
+                tooltip: context.tr('Actualiser les appareils'),
+                onPressed: controller.isLoadingDevices
+                    ? null
+                    : controller.reloadDevices,
+                icon: controller.isLoadingDevices && listed
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+              ),
             )
           : null,
       child: !signedIn
@@ -32,7 +43,7 @@ class DevicesPage extends StatelessWidget {
                 unawaited(_showSignInDialog(context, controller));
               },
             )
-          : controller.isLoadingDevices
+          : controller.isLoadingDevices && !listed
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(72),
@@ -45,7 +56,8 @@ class DevicesPage extends StatelessWidget {
               title: 'Service indisponible',
               message: controller.deviceErrorMessage ?? 'La liste de vos appareils ne peut pas être chargée pour le moment.',
               actionLabel: 'Réessayer',
-              onAction: controller.refreshDevices,
+              onAction: controller.reloadDevices,
+              answer: controller.answers[Asked.devices],
             )
           : _DeviceList(controller: controller),
     );
@@ -92,6 +104,7 @@ class _DeviceList extends StatelessWidget {
             icon: Icons.info_outline,
             title: 'Information',
             message: controller.deviceErrorMessage!,
+            answer: controller.answers[Asked.devices],
           ),
           const SizedBox(height: 12),
         ],
@@ -188,7 +201,14 @@ class _DeviceList extends StatelessWidget {
             ),
           ),
         ],
-        if (controller.devices.isEmpty) ...[
+        if (controller.removedDeviceNotice case final notice?) ...[
+          const SizedBox(height: 12),
+          _NoticeCard(
+            icon: Icons.warning_amber_outlined,
+            title: 'À vérifier',
+            message: notice,
+          ),
+        ] else if (controller.devices.isEmpty) ...[
           const SizedBox(height: 12),
           const _NoticeCard(
             icon: Icons.devices_other_outlined,
@@ -372,6 +392,8 @@ Future<void> _confirmRevocation(
   VpnDevice device,
 ) async {
   final isCurrentDevice = controller.isCurrentDevice(device);
+  context = windowContext(context);
+  final userId = controller.profile?.userId;
   final confirmed = await _confirmVpnRemoval(
     context,
     title: context.tr('Retirer cet appareil ?'),
@@ -385,9 +407,11 @@ Future<void> _confirmRevocation(
               )
               .replaceAll('{device}', _localizedDeviceName(context, device)),
   );
-  if (confirmed != true || !context.mounted) return;
+  if (confirmed != true) return;
 
-  final result = await controller.revokeDevice(device);
+  final result = controller.profile?.userId == userId
+      ? await controller.revokeDevice(device)
+      : DeviceRevocationResult.failed;
   if (!context.mounted) return;
   final message = switch (result) {
     DeviceRevocationResult.revoked when isCurrentDevice =>
@@ -399,8 +423,8 @@ Future<void> _confirmRevocation(
     DeviceRevocationResult.failed =>
       controller.deviceErrorMessage ?? 'Cet appareil n’a pas pu être retiré.',
   };
-  ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(context.tr(message))));
+  // A refusal also stays at the top of the page.
+  showNotice(context, message);
 }
 
 Future<bool?> _confirmVpnRemoval(
@@ -416,16 +440,16 @@ Future<bool?> _confirmVpnRemoval(
     actions: [
       TextButton(
         onPressed: () => Navigator.of(dialogContext).pop(false),
-        child: Text(context.tr('Annuler')),
+        child: Text(dialogContext.tr('Annuler')),
       ),
       FilledButton.icon(
         style: FilledButton.styleFrom(
-          backgroundColor: Theme.of(context).colorScheme.error,
-          foregroundColor: Theme.of(context).colorScheme.onError,
+          backgroundColor: Theme.of(dialogContext).colorScheme.error,
+          foregroundColor: Theme.of(dialogContext).colorScheme.onError,
         ),
         onPressed: () => Navigator.of(dialogContext).pop(true),
         icon: const Icon(Icons.delete_outline),
-        label: Text(context.tr('Retirer')),
+        label: Text(dialogContext.tr('Retirer')),
       ),
     ],
   ),

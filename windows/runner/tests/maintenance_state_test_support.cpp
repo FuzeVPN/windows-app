@@ -13,12 +13,17 @@
 #include "../installation_security.h"
 #include "../service_handoff_mutex.h"
 #include "../network_protection_persistence.h"
+// Included before the Windows APIs below are redirected: maintenance_state.cpp
+// reaches the driver package only through the substitutes further down.
+#include "../split_tunnel_driver_package.h"
 
 namespace {
 const std::wstring fixture_token = L"01234567-89ab-cdef-0123-456789abcdef";
 const std::wstring other_token = L"11234567-89ab-cdef-0123-456789abcdef";
 std::wstring fixture_directory;
 std::wstring fixture_command;
+// The program registered under the name of the WireGuard tunnel service.
+std::wstring fixture_tunnel_command;
 std::wstring gate_token;
 std::wstring gate_directory;
 std::wstring waiting_event;
@@ -32,6 +37,10 @@ bool protected_creation = false;
 DWORD fixture_start_error = ERROR_SUCCESS;
 DWORD fixture_filter_cleanup_error = ERROR_SUCCESS;
 unsigned filter_cleanup_calls = 0;
+bool fixture_split_restart = false;
+unsigned split_driver_resets = 0;
+unsigned split_resets_before_cleanup = 0;
+bool filter_cleanup_shared = false;
 DWORD start_type = SERVICE_DISABLED;
 DWORD clean_stop = 1;
 unsigned start_calls = 0;
@@ -58,6 +67,13 @@ bool fixture_snapshot_self_present = true;
 ULONGLONG fixture_now = 10000;
 unsigned stop_calls = 0;
 unsigned network_checks = 0;
+// A service that is starting or stopping refuses every command, then settles.
+DWORD fixture_settled_state = SERVICE_RUNNING;
+DWORD fixture_settled_exit = ERROR_SUCCESS;
+ULONGLONG fixture_settle_ms = 0;
+ULONGLONG fixture_linger_ms = 0;  // The process outlives the STOPPED state.
+DWORD fixture_stop_error = ERROR_SUCCESS;
+DWORD fixture_engine_status = ERROR_SUCCESS;  // Windows' filtering engine.
 HKEY GateKey() { return reinterpret_cast<HKEY>(static_cast<ULONG_PTR>(10)); }
 HKEY ParentKey() { return reinterpret_cast<HKEY>(static_cast<ULONG_PTR>(11)); }
 
@@ -137,13 +153,14 @@ SC_HANDLE WINAPI MaintenanceOpenService(SC_HANDLE, LPCWSTR name, DWORD) {
   return reinterpret_cast<SC_HANDLE>(static_cast<ULONG_PTR>(13));
 }
 BOOL WINAPI MaintenanceCloseService(SC_HANDLE) { return TRUE; }
-BOOL WINAPI MaintenanceQueryConfig(SC_HANDLE, LPQUERY_SERVICE_CONFIGW output,
+BOOL WINAPI MaintenanceQueryConfig(SC_HANDLE service, LPQUERY_SERVICE_CONFIGW output,
     DWORD bytes, LPDWORD required) {
   *required = sizeof(QUERY_SERVICE_CONFIGW);
   if (!output || bytes < *required) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
   *output = {};
   output->dwServiceType = SERVICE_WIN32_OWN_PROCESS;
-  output->lpBinaryPathName = fixture_command.data();
+  output->lpBinaryPathName = service == reinterpret_cast<SC_HANDLE>(static_cast<ULONG_PTR>(14))
+      ? fixture_tunnel_command.data() : fixture_command.data();
   output->lpServiceStartName = const_cast<LPWSTR>(L"LocalSystem");
   return TRUE;
 }
@@ -205,7 +222,11 @@ BOOL WINAPI MaintenanceStatus(SC_HANDLE, LPSERVICE_STATUS state) {
   *state = {}; state->dwCurrentState = SERVICE_RUNNING; return TRUE;
 }
 BOOL WINAPI MaintenanceStop(SC_HANDLE, DWORD, LPSERVICE_STATUS) {
-  ++stop_calls; fixture_state = SERVICE_STOPPED; fixture_pid = 0; return TRUE;
+  ++stop_calls;
+  if (fixture_stop_error) { SetLastError(fixture_stop_error); return FALSE; }
+  if (fixture_settle_ms) { SetLastError(ERROR_SERVICE_CANNOT_ACCEPT_CTRL); return FALSE; }
+  if (fixture_state == SERVICE_STOPPED) { SetLastError(ERROR_SERVICE_NOT_ACTIVE); return FALSE; }
+  fixture_state = SERVICE_STOPPED; fixture_pid = 0; return TRUE;
 }
 HANDLE WINAPI MaintenanceProcess(DWORD, BOOL, DWORD) {
   if (fixture_process_open_error) { SetLastError(fixture_process_open_error); return nullptr; }
@@ -215,6 +236,15 @@ DWORD WINAPI MaintenanceWait(HANDLE, DWORD) { return WAIT_OBJECT_0; }
 HANDLE WINAPI MaintenanceOpenEvent(DWORD access, BOOL inherit, LPCWSTR name) {
   if (access != SYNCHRONIZE || inherit || name != waiting_event) return nullptr;
   return reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(18));
+}
+// Windows Installer's execution mutex: absent, held, or not readable.
+DWORD fixture_installer_error = ERROR_FILE_NOT_FOUND;
+HANDLE WINAPI MaintenanceOpenMutex(DWORD access, BOOL inherit, LPCWSTR name) {
+  if (access != SYNCHRONIZE || inherit || std::wstring(name) != L"Global\\_MSIExecute") {
+    SetLastError(ERROR_INVALID_PARAMETER); return nullptr;
+  }
+  if (fixture_installer_error) { SetLastError(fixture_installer_error); return nullptr; }
+  return reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(19));
 }
 BOOL WINAPI MaintenanceCloseHandle(HANDLE) { return TRUE; }
 HANDLE WINAPI MaintenanceSnapshot(DWORD flags, DWORD pid) {
@@ -235,7 +265,19 @@ BOOL WINAPI MaintenanceNext(HANDLE, LPPROCESSENTRY32W process) {
 }
 DWORD WINAPI MaintenanceSelfPid() { return 404; }
 ULONGLONG WINAPI MaintenanceTick() { return fixture_now; }
-void WINAPI MaintenanceSleep(DWORD value) { fixture_now += value; }
+void WINAPI MaintenanceSleep(DWORD value) {
+  fixture_now += value;
+  if (!fixture_settle_ms) {
+    if (!fixture_linger_ms) return;
+    fixture_linger_ms = fixture_linger_ms > value ? fixture_linger_ms - value : 0;
+    if (!fixture_linger_ms) fixture_pid = 0;
+    return;
+  }
+  fixture_settle_ms = fixture_settle_ms > value ? fixture_settle_ms - value : 0;
+  if (fixture_settle_ms) return;
+  fixture_state = fixture_settled_state; fixture_exit = fixture_settled_exit;
+  fixture_pid = fixture_state == SERVICE_STOPPED && !fixture_linger_ms ? 0 : 123;
+}
 void ResetMaintenance() {
   gate_exists = true; gate_token = fixture_token; gate_directory = fixture_directory;
   waiting_event.clear();
@@ -246,6 +288,7 @@ void ResetMaintenance() {
   security_calls = 0; security_denied = security_grants_user_start = false;
   fixture_service_exists = fixture_lock_available = true;
   fixture_wireguard_running = false;
+  fixture_tunnel_command = L"\"C:\\FuzeVPN\\fuzevpn-tunnel.exe\" --fuzevpn-wireguard-service \"C:\\Runtime\\FuzeVPN.conf\"";
   fixture_network_error = fixture_status_error = ERROR_SUCCESS;
   fixture_parent_create_error = fixture_service_open_error = fixture_process_open_error = ERROR_SUCCESS;
   fixture_target_valid = true;
@@ -253,6 +296,9 @@ void ResetMaintenance() {
   fixture_snapshot_initial_present = false; fixture_snapshot_self_present = true; fixture_now = 10000;
   fixture_state = SERVICE_STOPPED; fixture_exit = fixture_specific_exit = fixture_pid = 0;
   stop_calls = network_checks = 0;
+  fixture_settled_state = SERVICE_RUNNING; fixture_settled_exit = fixture_stop_error = ERROR_SUCCESS;
+  fixture_settle_ms = fixture_linger_ms = 0;
+  fixture_engine_status = ERROR_SUCCESS;
 }
 bool VerifyMaintenance(bool condition, const char* message) {
   if (!condition) std::cerr << "Maintenance regression: " << message << '\n';
@@ -281,10 +327,15 @@ class Reservation {
 }
 
 namespace fuzevpn_installation {
-bool TestMaintenanceTarget(const std::filesystem::path&) { return fixture_target_valid; }
+bool TestMaintenanceTarget(const std::filesystem::path& directory, bool uninstalling, std::wstring* rejected) {
+  if (rejected) *rejected = fixture_target_valid ? std::wstring()
+      : directory.wstring() + (uninstalling ? L"\\data" : L"\\notes.txt");
+  return fixture_target_valid;
+}
 }
 
 namespace fuzevpn_maintenance_test {
+DWORD FilteringEngineStatus() { return fixture_engine_status; }
 bool ConfirmStoppedNetworkState(const std::wstring&, DWORD* error) {
   ++network_checks;
   if (error) *error = fixture_network_error;
@@ -293,7 +344,21 @@ bool ConfirmStoppedNetworkState(const std::wstring&, DWORD* error) {
 }
 
 namespace fuzevpn_network_persistence {
-DWORD MaintenanceRemoveNetwork() { ++filter_cleanup_calls; return fixture_filter_cleanup_error; }
+DWORD MaintenanceRemoveNetwork(bool shared_sublayer) {
+  ++filter_cleanup_calls;
+  split_resets_before_cleanup = split_driver_resets;
+  filter_cleanup_shared = shared_sublayer;
+  return fixture_filter_cleanup_error;
+}
+}
+
+namespace fuzevpn::split_tunnel_package_maintenance_test {
+using fuzevpn::split_tunnel_package::UnloadResult;
+UnloadResult ResetAndUnloadOwnDriver() {
+  ++split_driver_resets;
+  return fixture_split_restart ? UnloadResult::restart_required : UnloadResult::not_loaded;
+}
+bool RestartPending() { return fixture_split_restart; }
 }
 
 #define fuzevpn_maintenance fuzevpn_maintenance_test
@@ -320,6 +385,7 @@ DWORD MaintenanceRemoveNetwork() { ++filter_cleanup_calls; return fixture_filter
 #define ControlService MaintenanceStop
 #define OpenProcess MaintenanceProcess
 #define OpenEventW MaintenanceOpenEvent
+#define OpenMutexW MaintenanceOpenMutex
 #define WaitForSingleObject MaintenanceWait
 #define CloseHandle MaintenanceCloseHandle
 #define ValidateInstallationTarget TestMaintenanceTarget
@@ -330,8 +396,11 @@ DWORD MaintenanceRemoveNetwork() { ++filter_cleanup_calls; return fixture_filter
 #define GetTickCount64 MaintenanceTick
 #define Sleep MaintenanceSleep
 #define RemoveForMaintenance MaintenanceRemoveNetwork
+#define split_tunnel_package split_tunnel_package_maintenance_test
 #include "../maintenance_state.cpp"
+#undef split_tunnel_package
 #undef OpenEventW
+#undef OpenMutexW
 #undef RemoveForMaintenance
 #undef ValidateInstallationTarget
 #undef fuzevpn_maintenance
@@ -370,6 +439,18 @@ bool TestMaintenanceRecovery() {
     gate_exists = true;
     if (!VerifyMaintenance(running.ShouldExit(image), "normal maintenance closes a running UI")) return false;
   }
+  // AUDIT151-80: the gate of an interrupted installation is not a running one.
+  ResetMaintenance();
+  if (!VerifyMaintenance(fuzevpn_maintenance_test::IsBlocked() &&
+      !fuzevpn_maintenance_test::InstallerRunning(),
+      "an interrupted installation keeps the gate without a running installer")) return false;
+  fixture_installer_error = ERROR_SUCCESS;
+  if (!VerifyMaintenance(fuzevpn_maintenance_test::InstallerRunning(),
+      "Windows Installer's execution mutex proves a running installer")) return false;
+  fixture_installer_error = ERROR_ACCESS_DENIED;
+  if (!VerifyMaintenance(fuzevpn_maintenance_test::InstallerRunning(),
+      "an unreadable execution mutex counts as a running installer")) return false;
+  fixture_installer_error = ERROR_FILE_NOT_FOUND;
   ResetMaintenance();
   if (!VerifyMaintenance(finish() && attempted && start_calls == 1 &&
       !gate_exists && start_type == SERVICE_AUTO_START, "successful relaunch")) return false;
@@ -427,6 +508,27 @@ bool TestMaintenanceRecovery() {
   if (!VerifyMaintenance(!begin() && error == ERROR_ACCESS_DENIED && stop_calls == 0 &&
       std::wstring(fuzevpn_maintenance_test::LastInstallerMaintenanceStage()) == L"target_security",
       "target security refusal is diagnosed before service mutation")) return false;
+  for (const bool uninstalling : {false, true}) {
+    ResetMaintenance(); fixture_target_valid = false;
+    std::wstring rejected;
+    if (!VerifyMaintenance(!fuzevpn_maintenance_test::BeginInstallerMaintenance(
+            fixture_token, fixture_directory, &error, uninstalling, &rejected) &&
+        rejected == fixture_directory + (uninstalling ? L"\\data" : L"\\notes.txt"),
+        "AUDIT8516-344 the refused object of an installation or an uninstallation reaches setup")) return false;
+  }
+  // With the Base Filtering Engine service disabled, the FuzeVPN service stops
+  // with an error that says nothing about the cause. A first installation has
+  // no service at all, and would install a VPN that cannot work.
+  for (const bool installed : {true, false}) {
+    ResetMaintenance(); fixture_engine_status = EPT_S_NOT_REGISTERED;
+    fixture_exit = ERROR_BUSY; fixture_network_error = EPT_S_NOT_REGISTERED;
+    fixture_service_exists = installed; gate_exists = false; gate_token.clear();
+    if (!VerifyMaintenance(!begin() && error == EPT_S_NOT_REGISTERED &&
+        std::wstring(fuzevpn_maintenance_test::LastInstallerMaintenanceStage()) == L"filtering_engine",
+        "AUDIT8516-340 a missing filtering engine is named as the cause")) return false;
+    if (!VerifyMaintenance(!gate_exists && writes == 0 && disable_calls == 0,
+        "AUDIT8516-340 setup changes nothing without the filtering engine")) return false;
+  }
   ResetMaintenance(); fixture_service_open_error = ERROR_ACCESS_DENIED;
   if (!VerifyMaintenance(!begin() && error == ERROR_ACCESS_DENIED && disable_calls == 0 && stop_calls == 0 &&
       std::wstring(fuzevpn_maintenance_test::LastInstallerMaintenanceStage()) == L"service_open",
@@ -477,6 +579,44 @@ bool TestMaintenanceRecovery() {
   ResetMaintenance(); fixture_specific_exit = 1;
   if (!VerifyMaintenance(stop() && network_checks == 1,
       "historical service-specific error also requires proof")) return false;
+  // Windows reports 1077 until the first start after a boot. Another VPN's
+  // adapter or rules then say nothing about FuzeVPN.
+  ResetMaintenance(); fixture_exit = ERROR_SERVICE_NEVER_STARTED; fixture_network_error = ERROR_BUSY;
+  if (!VerifyMaintenance(begin() && network_checks == 0 && stop_calls == 0 && start_type == SERVICE_DISABLED,
+      "AUDIT8516-341 a service not started since Windows did is a clean stop")) return false;
+  ResetMaintenance(); fixture_exit = ERROR_SERVICE_NEVER_STARTED; fixture_lock_available = false;
+  if (!VerifyMaintenance(!stop() && error == ERROR_BUSY,
+      "AUDIT8516-341 a running portable copy still blocks maintenance")) return false;
+  for (const DWORD pid : {123UL, 0UL}) {
+    ResetMaintenance(); fixture_state = SERVICE_START_PENDING; fixture_pid = pid; fixture_settle_ms = 3000;
+    if (!VerifyMaintenance(begin() && stop_calls > 1 && network_checks == 0 && clean_stop == 1,
+        "AUDIT8516-342 maintenance waits for a starting service, then stops it")) return false;
+  }
+  for (const ULONGLONG linger : {0ULL, 500ULL}) {
+    ResetMaintenance(); fixture_state = SERVICE_START_PENDING; fixture_pid = 123; fixture_settle_ms = 3000;
+    fixture_settled_state = SERVICE_STOPPED; fixture_settled_exit = ERROR_BUSY; fixture_linger_ms = linger;
+    if (!VerifyMaintenance(begin() && network_checks == 1,
+        "AUDIT8516-342 a startup that fails meanwhile needs the proof of a cached startup error")) return false;
+  }
+  ResetMaintenance(); fixture_state = SERVICE_START_PENDING; fixture_pid = 123; fixture_settle_ms = 3000;
+  fixture_settled_state = SERVICE_STOPPED; fixture_settled_exit = fixture_network_error = ERROR_BUSY;
+  if (!VerifyMaintenance(!begin() && error == ERROR_BUSY && network_checks == 1,
+      "AUDIT8516-342 a failed startup never hides surviving network state")) return false;
+  ResetMaintenance(); fixture_state = SERVICE_START_PENDING; fixture_pid = 123; fixture_settle_ms = 600000;
+  if (!VerifyMaintenance(!begin() && error == ERROR_TIMEOUT && fixture_now >= 130000,
+      "AUDIT8516-342 the wait for a starting service is bounded")) return false;
+  // The service began to stop between the state query and the command.
+  ResetMaintenance(); fixture_state = SERVICE_RUNNING; fixture_pid = 123; fixture_settle_ms = 3000;
+  fixture_settled_state = SERVICE_STOPPED;
+  if (!VerifyMaintenance(begin() && network_checks == 0,
+      "AUDIT8516-342 a service already stopping is waited for")) return false;
+  ResetMaintenance(); fixture_state = SERVICE_RUNNING; fixture_pid = 123; fixture_settle_ms = 3000;
+  fixture_settled_state = SERVICE_STOPPED; fixture_settled_exit = ERROR_BUSY;
+  if (!VerifyMaintenance(!begin() && error == ERROR_SERVICE_SPECIFIC_ERROR && network_checks == 0,
+      "AUDIT8516-342 a running service that stops with an error stays blocking")) return false;
+  ResetMaintenance(); fixture_state = SERVICE_RUNNING; fixture_pid = 123; fixture_stop_error = ERROR_ACCESS_DENIED;
+  if (!VerifyMaintenance(!begin() && error == ERROR_ACCESS_DENIED && stop_calls == 1,
+      "AUDIT8516-342 any other refusal of the stop command is still final")) return false;
   ResetMaintenance(); fixture_state = SERVICE_RUNNING; fixture_pid = 123; fixture_exit = ERROR_ACCESS_DENIED;
   if (!VerifyMaintenance(!stop() && error == ERROR_SERVICE_SPECIFIC_ERROR &&
       stop_calls == 1 && network_checks == 0,
@@ -492,9 +632,17 @@ bool TestMaintenanceRecovery() {
   ResetMaintenance(); fixture_exit = ERROR_ACCESS_DENIED; fixture_wireguard_running = true;
   if (!VerifyMaintenance(!stop() && error == ERROR_BUSY && network_checks == 0,
       "surviving WireGuard service remains blocking")) return false;
+  if (!VerifyMaintenance(std::wstring(fuzevpn_maintenance_test::LastInstallerMaintenanceStage()) == L"wireguard_state",
+      "AUDIT8516-349 a running tunnel names the stage setup explains")) return false;
+  ResetMaintenance(); fixture_wireguard_running = true;
+  fixture_tunnel_command = L"\"C:\\WireGuard\\wireguard.exe\" /tunnelservice \"C:\\Data\\FuzeVPN.conf.dpapi\"";
+  if (!VerifyMaintenance(stop(),
+      "AUDIT8516-275 the tunnel of another program with the same name does not block maintenance")) return false;
   ResetMaintenance(); fixture_exit = ERROR_ACCESS_DENIED; fixture_lock_available = false;
   if (!VerifyMaintenance(!stop() && error == ERROR_BUSY && network_checks == 0,
       "surviving broker blocks independent proof")) return false;
+  if (!VerifyMaintenance(std::wstring(fuzevpn_maintenance_test::LastInstallerMaintenanceStage()) == L"runtime_mutex",
+      "AUDIT8516-349 a held machine runtime names the stage setup explains")) return false;
   ResetMaintenance(); fixture_status_error = ERROR_ACCESS_DENIED;
   if (!VerifyMaintenance(!stop() && error == ERROR_ACCESS_DENIED && network_checks == 0,
       "unknown SCM state cannot authorize repair")) return false;
@@ -512,6 +660,13 @@ bool TestMaintenanceRecovery() {
   if (!VerifyMaintenance(!uninstall() && gate_exists && error == ERROR_ACCESS_DENIED && filter_cleanup_calls == 2,
       "failed persistent removal restores protected gate for rollback")) return false;
   fixture_filter_cleanup_error = ERROR_SUCCESS;
+  ResetMaintenance(); split_driver_resets = 0;
+  if (!VerifyMaintenance(uninstall() && split_driver_resets == 1 && split_resets_before_cleanup == 1 &&
+      !filter_cleanup_shared, "uninstall unloads FuzeVPN's split tunnel driver before removing its filters")) return false;
+  ResetMaintenance(); fixture_split_restart = true;
+  if (!VerifyMaintenance(uninstall() && split_driver_resets == 2 && filter_cleanup_shared,
+      "a driver that cannot be reset leaves the sublayer it holds to the restart")) return false;
+  fixture_split_restart = false;
   using namespace fuzevpn_maintenance_policy;
   if (!VerifyMaintenance(
       !ActiveVpnAdapter(L"OpenVPN Data Channel Offload", L"ovpn-dco", false, true, true) &&

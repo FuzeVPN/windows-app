@@ -53,6 +53,33 @@ void main() {
     },
   );
 
+  test('AUDIT8516-237 both bridges read the ranges without a route', () async {
+    Future<List<List<String>?>> ranges(Object? reported) async {
+      Future<Object?> status(MethodCall call) async => {
+        'active': true,
+        'killSwitch': true,
+        'phase': 'tunnel',
+        'splitTunnelUnroutedRanges': ?reported,
+      };
+      messenger.setMockMethodCallHandler(wireGuardChannel, status);
+      messenger.setMockMethodCallHandler(openVpnChannel, status);
+      return [
+        (await WireGuardBridge().networkProtectionStatus()).unroutedRanges,
+        (await OpenVpnBridge().networkProtectionStatus()).unroutedRanges,
+      ];
+    }
+
+    for (final (reported, read) in const [
+      // An older service.
+      (null, null),
+      (<Object?>[], <String>[]),
+      (['2001:db8::/32', 7], ['2001:db8::/32']),
+      ('2001:db8::/32', null),
+    ]) {
+      expect(await ranges(reported), [read, read], reason: '$reported');
+    }
+  });
+
   test(
     'malformed or absent native state cannot become a full-block claim',
     () async {

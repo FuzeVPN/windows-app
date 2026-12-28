@@ -10,9 +10,17 @@ part of '../app_controller.dart';
 extension AccountSessionFlow on AppController {
   Future<void> _loadProfile(String? token, {int? expectedSessionEpoch}) async {
     final sessionEpoch = expectedSessionEpoch ?? _session.epoch;
-    if (_disposed || _session.isSigningOut || sessionEpoch != _session.epoch) {
-      return;
-    }
+    final known = profile;
+    final ended = _session.endedSessions;
+    // A stop leaves this answer behind: another check may have settled the
+    // session before it comes.
+    bool superseded() =>
+        _disposed ||
+        _session.isSigningOut ||
+        sessionEpoch != _session.epoch ||
+        ended != _session.endedSessions ||
+        !identical(profile, known);
+    if (superseded()) return;
     final clock = Stopwatch()..start();
     if (token == null) {
       _traceControllerPhase(
@@ -30,9 +38,7 @@ extension AccountSessionFlow on AppController {
       final loaded = await _api.me(
         await _sessions.current(token, upgrade: true),
       );
-      if (_disposed ||
-          _session.isSigningOut ||
-          sessionEpoch != _session.epoch) {
+      if (superseded()) {
         _traceControllerPhase(
           'account',
           'session_validation',
@@ -54,12 +60,9 @@ extension AccountSessionFlow on AppController {
       _bindDiagnosticSession();
       _notify();
     } on ApiException catch (error) {
-      if (_disposed ||
-          _session.isSigningOut ||
-          sessionEpoch != _session.epoch) {
-        return;
-      }
+      if (superseded()) return;
       if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+        _session.endedSessions++;
         _session.validationPending = false;
         _session.storageUnavailable = false;
         _session.verificationErrorMessage = null;
@@ -72,6 +75,10 @@ extension AccountSessionFlow on AppController {
         await _clearRejectedSavedSessionToken(sessionEpoch);
       } else {
         _session.validationPending = true;
+        if ((error.observedHttpStatus ?? 0) >= HttpStatus.badRequest &&
+            !SessionRenewal.isTemporary(error)) {
+          _session.markRefused();
+        }
         _session.verificationErrorMessage =
             _localApiFailureMessage(error) ??
             (error.errorCode == 'api_resolution_unavailable' ||
@@ -84,16 +91,22 @@ extension AccountSessionFlow on AppController {
           error: error,
           durationMs: clock.elapsedMilliseconds,
         );
+        // The attempt that asked for it may have stopped waiting.
+        _notify();
       }
     } catch (error) {
       // An unavailable API does not invalidate the saved session. The profile
       // stays unverified until a later successful authentication check.
-      if (!_disposed &&
-          !_session.isSigningOut &&
-          sessionEpoch == _session.epoch) {
+      if (!superseded()) {
         _session.validationPending = true;
+        // The renewal reads and writes the protected store: its failure on
+        // this PC is no outage of the service.
         _session.verificationErrorMessage =
-            error is SocketException ||
+            AppController._isProtectedStorageFailure(error)
+            ? 'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.'
+            : isCertificateDateFailure(error)
+            ? windowsDateMessage
+            : error is SocketException ||
                 error is HttpException ||
                 error is HandshakeException ||
                 error is TimeoutException
@@ -104,6 +117,7 @@ extension AccountSessionFlow on AppController {
           error: error,
           durationMs: clock.elapsedMilliseconds,
         );
+        _notify();
       }
     }
   }
@@ -123,7 +137,7 @@ extension AccountSessionFlow on AppController {
       await _sessions.clear();
     } catch (_) {
       if (!_disposed && expectedEpoch == _session.epoch) {
-        errorMessage = 'La session enregistrée n’a pas pu être effacée. Réessayez la déconnexion du compte.';
+        errorMessage = AppController._staleSessionKeptMessage;
       }
     } finally {
       _session.isExpiring = false;
@@ -257,15 +271,16 @@ extension AccountSessionFlow on AppController {
       await refreshLocations(savedLocation);
       await refreshDevices();
       if (!_isCurrentSession(epoch, profile?.userId)) return;
-      if (allowAutoConnect) await _resumeStoredLocationMigration();
+      // Following a stored server change connects nothing by itself.
+      await _resumeStoredLocationMigration();
       // [allowAutoConnect] was decided before the requests above: an
       // explicit stop made meanwhile still wins over the launch connection.
       if (_isCurrentSession(epoch, profile?.userId) &&
           _canAutoConnectOnLaunch &&
           allowAutoConnect &&
           vpnStatus == VpnStatus.disconnected &&
-          !isLocationMigrationActive &&
           !isConnectionBusy) {
+        // It waits for the end of a server change that is still running.
         _deferredStartupAutoConnect = true;
         await _resumeDeferredStartupAutoConnect();
       }
@@ -292,6 +307,11 @@ extension AccountSessionFlow on AppController {
       if (!_disposed) _notify();
     }
   }
+
+  /// The server opened [session], but no sign-in uses it: it is ended there
+  /// in the background, and never delays or replaces the reason shown.
+  void _endUnusedSession(AuthSession session) =>
+      unawaited(_safe<void>(_sessions.abandon(session.accessToken)));
 
   Future<T> _browserWork<T>(Future<T> work, Completer<void> cancellation) =>
       Future.any([
@@ -324,8 +344,8 @@ extension AccountSessionFlow on AppController {
     _browserAuthStage = 'browser_auth_listener';
     _traceControllerPhase('account', 'browser_auth_listener', 'begin');
     final browserLanguage = language == AppLanguage.system
-        ? AppLanguageLocale.fromLocale(
-            WidgetsBinding.instance.platformDispatcher.locale,
+        ? AppLanguageLocale.fromLocales(
+            WidgetsBinding.instance.platformDispatcher.locales,
           )
         : language;
     _browserAuth.pageTexts = AppStrings.forLanguage(browserLanguage)
@@ -375,18 +395,23 @@ extension AccountSessionFlow on AppController {
     _traceControllerPhase('account', 'browser_auth_exchange', 'begin');
     // Do not retry this one-use code after a lost response. A fresh explicit
     // browser authorization is required instead.
-    final session = await beforeDeadline(
-      _api.exchangeWindowsBrowserCode(
-        code: code,
-        redirectUri: attempt.redirectUri,
-        codeVerifier: attempt.codeVerifier,
-      ),
+    final exchange = _api.exchangeWindowsBrowserCode(
+      code: code,
+      redirectUri: attempt.redirectUri,
+      codeVerifier: attempt.codeVerifier,
     );
-    _traceControllerPhase('account', 'browser_auth_exchange', 'completed');
-    // Once the token arrives within the authorization deadline, finalize the
-    // normal session. Do not interrupt protected storage with that deadline.
-    await _browserWork(_window.show(), cancellation);
-    return session;
+    try {
+      final session = await beforeDeadline(exchange);
+      _traceControllerPhase('account', 'browser_auth_exchange', 'completed');
+      // Once the token arrives within the authorization deadline, finalize the
+      // normal session. Do not interrupt protected storage with that deadline.
+      await _browserWork(_window.show(), cancellation);
+      return session;
+    } catch (_) {
+      // Cancelled or too late: the server may still answer with a session.
+      unawaited(exchange.then(_endUnusedSession, onError: (Object _) {}));
+      rethrow;
+    }
   }
 
   /// Passive read of both tunnels and protections after an identity change
@@ -402,9 +427,28 @@ extension AccountSessionFlow on AppController {
     if (!_disposed) _notify();
   }
 
+  /// What stopped the preparation of this PC's identity, when [code] tells.
+  String _identityFailureMessage(String code) {
+    final message = switch (code) {
+      // Windows's elevation prompt was dismissed: no connection was asked for.
+      connectionCancelledCode => _wireGuardPlatformErrorMessage(
+        'permission_denied',
+      ),
+      // Its text speaks of a tunnel that did not start.
+      'tunnel_failure' => wireGuardUnidentifiedErrorMessage,
+      _ => _wireGuardPlatformErrorMessage(code),
+    };
+    return message == wireGuardUnidentifiedErrorMessage
+        ? AppController._identityNotPreparedMessage
+        : message;
+  }
+
+  /// [replaceIdentity] erases this PC's lost WireGuard identity once the
+  /// account is confirmed again and no tunnel or protection remains.
   Future<bool> _performSignIn(
     Future<AuthSession> Function() authenticate, {
     bool browser = false,
+    bool replaceIdentity = false,
   }) async {
     if (_session.isSigningOut ||
         _session.isExpiring ||
@@ -432,6 +476,8 @@ extension AccountSessionFlow on AppController {
       return false;
     }
     _session.signInInProgress = true;
+    final awaiting = _session.awaitingIdentity;
+    _session.awaitingIdentity = null;
     // Nothing queued for the session being replaced may start a command
     // while the identity changes (see [_runConnectionCommand]), nor after
     // it for the next account: no automatic reconnect, no reconnect after a
@@ -451,8 +497,11 @@ extension AccountSessionFlow on AppController {
     var credentialsAccepted = false;
     var profileLoaded = false;
     var signInStage = 'account_authentication';
+    AuthSession? accepted;
+    var sessionSaved = false;
     try {
       final session = await authenticate();
+      accepted = session;
       if (!current()) return false;
       credentialsAccepted = true;
       signInStage = 'session_validation';
@@ -460,6 +509,17 @@ extension AccountSessionFlow on AppController {
       if (!current()) return false;
       profileLoaded = true;
       signInStage = 'local_identity';
+      if (replaceIdentity) {
+        // The state may be older than this window's last command: only a new
+        // passive read confirms that nothing uses the identity any more.
+        await _observeNativeStateAfterIdentityChange();
+        if (!current()) return false;
+        if (_runtimeVerificationPending) {
+          errorMessage = _runtimeVerificationFailureMessage;
+          _notify();
+          return false;
+        }
+      }
 
       // A local WireGuard identity belongs to one VPN account only. The
       // native runner compares its protected account binding, removes any
@@ -474,6 +534,20 @@ extension AccountSessionFlow on AppController {
       }
       final identityClock = Stopwatch()..start();
       _traceControllerPhase('account', 'local_identity', 'begin');
+      if (replaceIdentity) {
+        // Refused natively while a tunnel or a protection remains.
+        await _wireguard.resetIdentity();
+        unawaited(
+          DiagnosticLog.record(
+            area: 'wireguard',
+            event: 'identity_reset_completed',
+          ),
+        );
+        // The device enrolled with the lost key can never connect again.
+        await _retireUnreadableDevice(session.accessToken);
+        await _forgetCurrentDeviceBinding();
+        if (!current()) return false;
+      }
       await _wireguard.prepareIdentityForAccount(nextProfile.userId);
       _traceControllerPhase(
         'account',
@@ -481,6 +555,12 @@ extension AccountSessionFlow on AppController {
         'completed',
         durationMs: identityClock.elapsedMilliseconds,
       );
+      // Another account's device lost its key with that request: its server
+      // change can no longer be followed on this PC.
+      final leftover = await _safe(_store.locationMigration());
+      if (leftover != null && leftover.userId != nextProfile.userId) {
+        await _safe<void>(_store.clearLocationMigration());
+      }
       if (!current()) return false;
       // The identity request may have stopped a tunnel or released a
       // protection this window never recorded: the displayed state is the
@@ -502,6 +582,7 @@ extension AccountSessionFlow on AppController {
       } finally {
         if (identical(_session.tokenWrite, writing)) _session.tokenWrite = null;
       }
+      sessionSaved = true;
       if (!current()) return false;
       profile = nextProfile;
       _pendingSignIn = null;
@@ -516,6 +597,11 @@ extension AccountSessionFlow on AppController {
       // nothing: the binding is kept, so this PC is never enrolled twice.
       await refreshDevices();
       if (!current()) return false;
+      // After the devices: a loaded catalogue may enroll this PC at once.
+      await _reloadMissingLocations(current);
+      if (!current()) return false;
+      // Written when the session expired: this sign-in answers it.
+      if (!isLocationMigrationActive) locationMigrationError = null;
       await _resumeStoredLocationMigration();
       if (!current()) return false;
       errorMessage = null;
@@ -607,14 +693,23 @@ extension AccountSessionFlow on AppController {
           connectedAt = null;
         }
       }
+      // The stored identity can never be read again, so another attempt would
+      // fail the same way: the person may replace it (see
+      // [AppController.signInWithNewIdentity]).
+      final identityLost =
+          signInStage == 'local_identity' && error.code == 'key_unavailable';
+      if (identityLost) _session.awaitingIdentity = accepted;
       errorMessage = error.code == AppController._tunnelActiveCode
           ? AppController._disconnectBeforeSignInMessage
-          : error.code.startsWith('storage_') ||
-                error.code.startsWith('secure_storage_')
+          : identityLost
+          ? AppController._localIdentityUnavailableMessage
+          : AppController._isProtectedStorageFailure(error)
           ? 'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.'
           : error.code == 'runtime_owned_by_another_user'
           ? AppController._otherSessionMessage
-          : 'Impossible de préparer l’identité VPN sécurisée de cet appareil.';
+          : signInStage == 'local_identity'
+          ? _identityFailureMessage(error.code)
+          : AppController._identityNotPreparedMessage;
       _notify();
       return false;
     } catch (error) {
@@ -624,19 +719,29 @@ extension AccountSessionFlow on AppController {
         browser && !credentialsAccepted ? _browserAuthStage : signInStage,
         error,
       );
-      errorMessage = AppController._signInFailureMessage(
-        credentialsAccepted: credentialsAccepted,
-        profileLoaded: profileLoaded,
-        networkFailure:
-            error is SocketException ||
-            error is HttpException ||
-            error is HandshakeException ||
-            error is TimeoutException,
-      );
+      errorMessage = isCertificateDateFailure(error)
+          ? windowsDateMessage
+          : AppController._signInFailureMessage(
+              credentialsAccepted: credentialsAccepted,
+              profileLoaded: profileLoaded,
+              networkFailure:
+                  error is SocketException ||
+                  error is HttpException ||
+                  error is HandshakeException ||
+                  error is TimeoutException,
+            );
       _notify();
       return false;
     } finally {
       _session.signInInProgress = false;
+      for (final session in {?awaiting, ?accepted}) {
+        if (!identical(session, _session.awaitingIdentity) &&
+            !(sessionSaved && identical(session, accepted))) {
+          _endUnusedSession(session);
+        }
+      }
+      // What ended this sign-in was told while it still seemed to run.
+      if (!current()) _notify();
       _scheduleSavedSessionVerificationRetry();
     }
   }
@@ -646,10 +751,21 @@ extension AccountSessionFlow on AppController {
     _session.isExpiring = true;
     try {
       _cancelStartupAutoConnect();
-      _suspendDiagnostics(purge: false);
       _session.epoch++;
       final expiringEpoch = _session.epoch;
-      final runningConnection = _connectionCommand;
+      // A command that only disconnects accepts nothing from the account, and
+      // still has to confirm what it releases: a late refusal leaves it alone.
+      final runningConnection = _connectionCommandCancellable
+          ? _connectionCommand
+          : null;
+      // Before the listeners hear of anything below. The block that this
+      // connection prepared itself may not have been read yet.
+      if (runningConnection != null &&
+          (_retainedProtectionBlocksTraffic ||
+              (killSwitchEnabled && _retainedProtectionProtocol != null))) {
+        _expiredConnectionEpoch = expiringEpoch;
+      }
+      _suspendDiagnostics(purge: false);
       if (runningConnection != null) {
         // An expired account must not accept a configuration or activation still
         // in flight. Native work already sent may finish, so retain uncertainty
@@ -670,9 +786,15 @@ extension AccountSessionFlow on AppController {
       _session.verificationErrorMessage = null;
       _cancelSavedSessionVerificationRetry();
       _cancelAutomaticReconnect();
+      if (_migrationReconnects && runningConnection == null) {
+        _noteLocationChangeLostTunnel();
+        _locationChangeSessionExpired = true;
+        _noteLocationMigrationEndedWithoutReconnect();
+      }
       _migration.clear();
       currentDeviceId = null;
       profile = null;
+      _forgetStealthActivation();
       devices = const [];
       // The old refresh can no longer clear its spinner after the epoch bump.
       isLoadingDevices = false;
@@ -697,7 +819,7 @@ extension AccountSessionFlow on AppController {
         cleanupFailed = true;
       }
       if (cleanupFailed && !_disposed && expiringEpoch == _session.epoch) {
-        errorMessage = 'La session enregistrée n’a pas pu être effacée. Réessayez la déconnexion du compte.';
+        errorMessage = AppController._staleSessionKeptMessage;
         _notify();
       }
     } finally {
@@ -709,15 +831,32 @@ extension AccountSessionFlow on AppController {
     Future<void> running,
     int expectedEpoch,
   ) async {
-    await _safe<void>(running);
-    // An explicit stop in progress disconnects and confirms on its own: the
-    // observation reads what it leaves, never a state in the middle of it.
-    final stopping = _stopRequest;
-    if (stopping != null) await _safe<void>(stopping);
-    if (_disposed || _session.isSigningOut || expectedEpoch != _session.epoch) {
-      return;
+    try {
+      await _safe<void>(running);
+      // An explicit stop in progress disconnects and confirms on its own: the
+      // observation reads what it leaves, never a state in the middle of it.
+      final stopping = _stopRequest;
+      if (stopping != null) await _safe<void>(stopping);
+      if (_disposed ||
+          _session.isSigningOut ||
+          expectedEpoch != _session.epoch) {
+        return;
+      }
+      await _loadTunnelState(observationOnly: true);
+      if (stopping == null &&
+          isSettlingExpiredConnection &&
+          vpnStatus == VpnStatus.blocked &&
+          !runtimeOwnedByAnotherUser) {
+        // Nothing connects any more: as after a server change whose session
+        // expired, the user has to be told.
+        _noteLocationChangeLostTunnel();
+        _locationChangeSessionExpired = true;
+      }
+    } finally {
+      if (_expiredConnectionEpoch == expectedEpoch) {
+        _expiredConnectionEpoch = null;
+      }
     }
-    await _loadTunnelState(observationOnly: true);
     if (!_disposed && expectedEpoch == _session.epoch) _notify();
   }
 }

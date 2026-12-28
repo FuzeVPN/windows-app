@@ -366,7 +366,7 @@ void main() {
       await controller.quickConnect();
       wireGuard.loseDisconnectAcknowledgement = true;
 
-      await controller.quickConnect();
+      await controller.disconnectVpn();
 
       expect(controller.vpnStatus, VpnStatus.disconnected);
       expect(controller.activeProtocol, isNull);
@@ -388,7 +388,7 @@ void main() {
       await controller.quickConnect();
       openVpn.loseDisconnectAcknowledgement = true;
 
-      await controller.quickConnect();
+      await controller.disconnectVpn();
 
       expect(controller.vpnStatus, VpnStatus.disconnected);
       expect(controller.activeProtocol, isNull);
@@ -452,7 +452,7 @@ void main() {
     for (var cycle = 0; cycle < 100; cycle++) {
       await controller.quickConnect();
       expect(controller.vpnStatus, VpnStatus.connected);
-      await controller.quickConnect();
+      await controller.disconnectVpn();
       expect(controller.vpnStatus, VpnStatus.disconnected);
     }
 
@@ -474,7 +474,7 @@ void main() {
     for (var cycle = 0; cycle < 100; cycle++) {
       await controller.quickConnect();
       expect(controller.vpnStatus, VpnStatus.connected);
-      await controller.quickConnect();
+      await controller.disconnectVpn();
       expect(controller.vpnStatus, VpnStatus.disconnected);
     }
 

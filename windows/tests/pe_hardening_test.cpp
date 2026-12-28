@@ -6,13 +6,28 @@
 // (/guard:ehcont). It never loads or starts the inspected images.
 //
 // Usage: fuzevpn_pe_hardening_test
-//            [[--cet|--no-cet] [--ehcont] [--no-go-tunnel] [--kernel32-only] <image>]...
+//            [[--cet|--no-cet] [--ehcont] [--no-go-tunnel] [--kernel32-only]
+//             [--system32-dlls] [--no-console] [--no-crash-heap] [--dpi-aware]
+//             [--late-shutdown] <image>]...
 //   --cet            the next image must be CET shadow-stack compatible
 //   --no-cet         the next image must not be (it hosts a foreign runtime)
 //   --ehcont         the next image must carry an EH continuation table
 //   --no-go-tunnel   the next image must not name tunnel.dll's Go entry point
 //   --kernel32-only  the next image must import (statically or delay-loaded)
 //                    nothing but KERNEL32.dll
+//   --system32-dlls  the next image (started elevated) must take its DLLs from
+//                    System32 only: /DEPENDENTLOADFLAG:0x800, a call to
+//                    SetDefaultDllDirectories, and no static import outside
+//                    Windows' KnownDLLs
+//   --no-console     the next image must not attach to a console: closing the
+//                    window it was started from, or Ctrl+C there, would end it
+//                    (published builds; a Debug build keeps it)
+//   --no-crash-heap  the next image must restrict what Windows writes to its
+//                    crash reports (crash_reports.h)
+//   --dpi-aware      the next image shows windows: its manifest must declare
+//                    per-monitor DPI awareness, or Windows stretches them
+//   --late-shutdown  the next image must set its place in the end of a Windows
+//                    session (shutdown_order.h)
 // The test executable always checks itself first (it is built with the same
 // global flags) and proves the parser rejects images missing each flag.
 #include <windows.h>
@@ -52,6 +67,8 @@ struct PeFacts {
   bool cet_compatible = false;
   // Static and delay-load import module names, as written in the image.
   std::vector<std::string> imports;
+  std::size_t static_imports = 0;  // the first ones: loaded before the entry point
+  WORD dependent_load_flags = 0;
   std::uint64_t characteristics_offset = 0;
   std::uint64_t guard_flags_offset = 0;
   std::uint64_t cet_offset = 0;
@@ -157,6 +174,12 @@ bool Inspect(const std::vector<unsigned char>& image, PeFacts* facts, std::strin
       *error = "unreadable load configuration";
       return false;
     }
+    if (declared >= offsetof(IMAGE_LOAD_CONFIG_DIRECTORY64, DependentLoadFlags) + sizeof(WORD) &&
+        !ReadAt(image, offset + offsetof(IMAGE_LOAD_CONFIG_DIRECTORY64, DependentLoadFlags),
+                &facts->dependent_load_flags)) {
+      *error = "truncated load configuration";
+      return false;
+    }
     constexpr DWORD kGuardFlagsEnd = static_cast<DWORD>(
         offsetof(IMAGE_LOAD_CONFIG_DIRECTORY64, GuardFlags) + sizeof(DWORD));
     if (declared >= kGuardFlagsEnd) {
@@ -198,6 +221,7 @@ bool Inspect(const std::vector<unsigned char>& image, PeFacts* facts, std::strin
                        &facts->imports, error)) {
     return false;
   }
+  facts->static_imports = facts->imports.size();
   if (headers.OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT &&
       !ReadImportNames(image, sections, section_count,
                        headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT],
@@ -250,6 +274,17 @@ struct Expectation {
   // The image imports KERNEL32 only (no SHELL32, hence no user32 mapped, and
   // no AppInit_DLLs, before the image sets its own mitigations).
   bool kernel32_only = false;
+  // The image may start elevated beside files other programs can write: no DLL
+  // may be searched there (elevated_dll_search.h).
+  bool system32_dlls = false;
+  // The image outlives the console it was started from.
+  bool no_console = false;
+  // The process holds the session token or VPN keys.
+  bool no_crash_heap = false;
+  // The process shows a window or a dialog.
+  bool dpi_aware = false;
+  // The process must outlive the interface at the end of a session.
+  bool late_shutdown = false;
 };
 
 bool IsKernel32(const std::string& name) {
@@ -266,7 +301,28 @@ std::string ForeignImports(const PeFacts& facts) {
   return foreign;
 }
 
+// Windows maps these DLLs, and what they import, from \KnownDlls: loading them
+// before the entry point never searches the application folder.
+std::string EarlyForeignImports(const PeFacts& facts) {
+  constexpr const char* known[] = {"kernel32.dll", "advapi32.dll", "gdi32.dll", "ole32.dll",
+      "rpcrt4.dll", "shell32.dll", "user32.dll", "ws2_32.dll"};
+  std::string foreign;
+  for (std::size_t index = 0; index < facts.static_imports && index < facts.imports.size(); ++index) {
+    const auto& name = facts.imports[index];
+    if (std::any_of(std::begin(known), std::end(known),
+                    [&name](const char* item) { return _stricmp(name.c_str(), item) == 0; })) continue;
+    if (!foreign.empty()) foreign += ' ';
+    foreign += name;
+  }
+  return foreign;
+}
+
+constexpr char kDllSearchRestriction[] = "SetDefaultDllDirectories";
 constexpr char kGoTunnelEntryPoint[] = "WireGuardTunnelService";
+constexpr char kConsoleAttachment[] = "AttachConsole";
+constexpr char kCrashReportFlags[] = "WerSetFlags";
+constexpr char kDpiAwareness[] = ">PerMonitorV2</dpiAwareness>";
+constexpr char kShutdownOrder[] = "SetProcessShutdownParameters";
 
 bool ContainsAscii(const std::vector<unsigned char>& image, const char* text) {
   const auto* begin = reinterpret_cast<const unsigned char*>(text);
@@ -293,6 +349,11 @@ std::string Missing(const PeFacts& facts, Expectation expected) {
   if (expected.kernel32_only) {
     const std::string foreign = ForeignImports(facts);
     if (!foreign.empty()) add(("KERNEL32-only imports (also imports " + foreign + ")").c_str());
+  }
+  if (expected.system32_dlls) {
+    if (facts.dependent_load_flags != LOAD_LIBRARY_SEARCH_SYSTEM32) add("DEPENDENTLOADFLAG System32");
+    const std::string foreign = EarlyForeignImports(facts);
+    if (!foreign.empty()) add(("delay loading of " + foreign).c_str());
   }
   return missing;
 }
@@ -337,7 +398,22 @@ bool CheckImage(const std::wstring& path, Expectation expected, WORD expected_ma
   Check(facts.machine == expected_machine, Narrow(path) + ": machine differs from this build");
   const bool go_tunnel = expected.no_go_tunnel && ContainsAscii(image, kGoTunnelEntryPoint);
   Check(!go_tunnel, Narrow(path) + ": references tunnel.dll's Go entry point outside fuzevpn-tunnel.exe");
-  return missing.empty() && facts.machine == expected_machine && !go_tunnel;
+  const bool unrestricted = expected.system32_dlls && !ContainsAscii(image, kDllSearchRestriction);
+  Check(!unrestricted, Narrow(path) + ": never calls SetDefaultDllDirectories (AUDIT8516-104)");
+#ifdef _DEBUG
+  const bool console = false;
+#else
+  const bool console = expected.no_console && ContainsAscii(image, kConsoleAttachment);
+#endif
+  Check(!console, Narrow(path) + ": attaches to the console it is started from (AUDIT8516-320)");
+  const bool crash_heap = expected.no_crash_heap && !ContainsAscii(image, kCrashReportFlags);
+  Check(!crash_heap, Narrow(path) + ": its heap can go into Windows crash reports (AUDIT8516-327)");
+  const bool blurred = expected.dpi_aware && !ContainsAscii(image, kDpiAwareness);
+  Check(!blurred, Narrow(path) + ": its windows are blurred on a scaled screen (AUDIT8516-322)");
+  const bool early_end = expected.late_shutdown && !ContainsAscii(image, kShutdownOrder);
+  Check(!early_end, Narrow(path) + ": Windows may end it before the interface (AUDIT8516-314)");
+  return missing.empty() && facts.machine == expected_machine && !go_tunnel && !unrestricted && !console &&
+      !crash_heap && !blurred && !early_end;
 }
 
 void CheckParserRejections(const std::vector<unsigned char>& own, const PeFacts& facts) {
@@ -407,6 +483,21 @@ void CheckParserRejections(const std::vector<unsigned char>& own, const PeFacts&
             std::string::npos,
         "a SHELL32 import breaks KERNEL32-only");
 
+  // AUDIT8516-104: an elevated image that loads crypt32.dll before its entry
+  // point, or whose own imports are searched beside it, is detected.
+  PeFacts elevated = facts;
+  const Expectation system32{Cet::any, false, false, false, true};
+  elevated.imports = {"KERNEL32.dll", "SHELL32.dll", "CRYPT32.dll"};
+  elevated.static_imports = 2;
+  elevated.dependent_load_flags = LOAD_LIBRARY_SEARCH_SYSTEM32;
+  Check(Missing(elevated, system32).empty(), "a delay-loaded crypt32.dll satisfies the elevated DLL rules");
+  elevated.static_imports = 3;
+  Check(Missing(elevated, system32).find("CRYPT32.dll") != std::string::npos,
+        "a crypt32.dll loaded before the entry point breaks the elevated DLL rules");
+  elevated.static_imports = 2;
+  elevated.dependent_load_flags = 0;
+  Check(!Missing(elevated, system32).empty(), "an image without DEPENDENTLOADFLAG breaks the elevated DLL rules");
+
   // This test carries the entry-point name itself; a header-only prefix does not.
   Check(ContainsAscii(own, kGoTunnelEntryPoint), "a referenced Go tunnel entry point is detected");
   copy.assign(own.begin(), own.begin() + 64);
@@ -467,12 +558,37 @@ int wmain(int argc, wchar_t** argv) {
       flagged = true;
       continue;
     }
+    if (argument == L"--system32-dlls") {
+      pending.system32_dlls = true;
+      flagged = true;
+      continue;
+    }
+    if (argument == L"--no-console") {
+      pending.no_console = true;
+      flagged = true;
+      continue;
+    }
+    if (argument == L"--no-crash-heap") {
+      pending.no_crash_heap = true;
+      flagged = true;
+      continue;
+    }
+    if (argument == L"--dpi-aware") {
+      pending.dpi_aware = true;
+      flagged = true;
+      continue;
+    }
+    if (argument == L"--late-shutdown") {
+      pending.late_shutdown = true;
+      flagged = true;
+      continue;
+    }
     CheckImage(argument, pending, own_facts.machine);
     pending = {};
     flagged = false;
     ++images;
   }
-  Check(!flagged, "--cet, --no-cet, --ehcont, --no-go-tunnel and --kernel32-only must precede an image path");
+  Check(!flagged, "--cet, --no-cet, --ehcont, --no-go-tunnel, --kernel32-only, --system32-dlls, --no-console, --no-crash-heap, --dpi-aware and --late-shutdown must precede an image path");
   if (failures) return 1;
   std::cout << images << " image(s) carry ASLR, DEP and Control Flow Guard"
             << (expect_ehcont ? ", EH continuation metadata" : "")

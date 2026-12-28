@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ໄຟລ໌ທີ່ກຳລັງໃຊ້" />
   <String Id="HelpCloseButton" Value="ປິດ" />
   <String Id="HelpHeader" Value="ຊ່ວຍເຫຼືອ" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ຕິດຕັ້ງ, ສ້ອມແປງ, ຖອນການຕິດຕັ້ງ. /quiet: ໂໝດງຽບ. /norestart: ບໍ່ຣີສະຕາດ. DesktopShortcut=1: ທາງລັດໜ້າຈໍ. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: ໂຟນເດີເລີ່ມຕົ້ນ. ການອັບເດດຈະຮັກສາໂຟນເດີທີ່ຕິດຕັ້ງໄວ້." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ຕິດຕັ້ງ, ສ້ອມແປງ, ຖອນການຕິດຕັ້ງ. /quiet: ໂໝດງຽບ. /norestart: ບໍ່ຣີສະຕາດ. DesktopShortcut=1: ທາງລັດໜ້າຈໍ. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: ໂຟນເດີເລີ່ມຕົ້ນ, ມີແຕ່ຜູ້ເບິ່ງແຍງລະບົບເທົ່ານັ້ນທີ່ແກ້ໄຂໄດ້. ການອັບເດດຈະຮັກສາໂຟນເດີທີ່ຕິດຕັ້ງໄວ້." />
   <String Id="InstallAcceptCheckbox" Value="ຂ້ອຍ&amp;ຍອມຮັບເງື່ອນໄຂໃບອະນຸຍາດ" />
   <String Id="InstallCancelButton" Value="ຍົກເລີກ" />
   <String Id="InstallHeader" Value="ຍິນດີຕ້ອນຮັບ" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="ລຸ້ນ [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="ຍົກເລີກ" />
   <String Id="ModifyHeader" Value="ການບຳລຸງຮັກສາ" />
+  <String Id="ModifyKeepsDataText" Value="ການຖອນການຕິດຕັ້ງ FuzeVPN ຈະຮັກສາເຊດຊັນ, ການຕັ້ງຄ່າ ແລະ ບັນທຶກຂອງທ່ານໄວ້ໃນບັນຊີ Windows ຂອງທ່ານ. ເພື່ອລຶບ PC ນີ້ອອກຈາກບັນຊີ FuzeVPN ຂອງທ່ານນຳ, ໃຫ້ເປີດແອັບກ່ອນ ແລ້ວເລືອກ “ອອກຈາກລະບົບ ແລະ ລືມອຸປະກອນນີ້”." />
   <String Id="ModifyRepairButton" Value="ສ້ອມແປງ" />
   <String Id="ModifyUninstallButton" Value="ຖອນການຕິດຕັ້ງ" />
   <String Id="OptionsBrowseButton" Value="ເລືອກ" />

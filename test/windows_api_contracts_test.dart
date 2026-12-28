@@ -13,6 +13,14 @@ import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'support/audit_fixtures.dart' as audit;
 import 'device_enrollment_error_test.dart' as enrollment;
 
+const _openVpnTarget = Location(
+  id: 'target',
+  city: 'Target',
+  countryCode: 'DE',
+  displayName: 'Target',
+  supportedProtocols: {VpnProtocol.openVpn},
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -57,16 +65,21 @@ void main() {
           addTearDown(controller.dispose);
           if (path == 'enrollment') {
             api.enrollmentFailure = error;
-            await controller.toggleConnection();
+            await controller.quickConnect();
             expect(api.registerCalls, 1);
           } else if (path == 'migration') {
             api.migrationFailure = error;
-            controller.pendingTargetLocation = audit.target;
-            await controller.startPreparedLocationMigration();
+            controller
+              ..openVpnRuntimeAvailable = true
+              ..protocolPreference = VpnProtocolPreference.openVpn
+              ..vpnProtocol = VpnProtocol.openVpn
+              ..locations = const [_openVpnTarget]
+              ..selectedLocation = _openVpnTarget;
+            await controller.quickConnect();
             expect(api.migrationCalls, 1);
           } else {
             api.releaseFailure = error;
-            await controller.toggleConnection();
+            await controller.quickConnect();
             expect(api.releaseCalls, 1);
             expect(api.registerCalls, 1);
           }
@@ -164,7 +177,7 @@ void main() {
       final wg = _ContractWireGuard();
       final controller = _signedInController(api: api, wg: wg);
       addTearDown(controller.dispose);
-      await controller.toggleConnection();
+      await controller.quickConnect();
       expect(api.registerCalls, 1);
       expect(api.releaseCalls, 0);
       expect(wg.identityResetCalls, 0);
@@ -192,7 +205,7 @@ void main() {
         )
         ..openVpnRuntimeAvailable = true;
       addTearDown(controller.dispose);
-      await controller.toggleConnection();
+      await controller.quickConnect();
       expect(api.openVpnCalls, 1);
       expect(controller.profile, audit.account);
       // A user retry is one more request, never an automatic replay.
@@ -214,7 +227,7 @@ void main() {
           ..structuredStatusAvailable = protection != 'unknown';
         final controller = _signedInController(api: api, wg: wg);
         addTearDown(controller.dispose);
-        await controller.toggleConnection();
+        await controller.quickConnect();
         expect(controller.errorMessage, contains('nom du serveur WireGuard'));
         expect(
           controller.errorMessage,
@@ -342,6 +355,35 @@ void main() {
       'Ordinateur 🔐 漢字',
     );
   });
+
+  for (final body in ['[]', '"text"', 'not json']) {
+    test('AUDIT8516-240 an enrollment answer without a JSON object is an '
+        'invalid configuration ($body)', () async {
+      final server = await _serve((request) async {
+        await request.drain<void>();
+        request.response.statusCode = HttpStatus.created;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(body);
+        await request.response.close();
+      });
+      final api = _localClient(server);
+      await expectLater(
+        api.registerDevice(
+          token: 'synthetic-session',
+          name: 'Synthetic device',
+          publicKey: 'synthetic-key',
+          locationId: 'source',
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.errorCode,
+            'code',
+            'invalid_device_configuration',
+          ),
+        ),
+      );
+    });
+  }
 
   test(
     'an interrupted successful POST response does not replay enrollment',

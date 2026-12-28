@@ -27,7 +27,7 @@ enum WindowsUpdateStatus {
   disabledForTesting,
 }
 
-enum _UpdateOperation { check, prepare, install, discard }
+enum _UpdateOperation { check, prepare, install }
 
 class WindowsUpdateController extends ChangeNotifier {
   WindowsUpdateController({ApiClient? api, WindowsUpdateBridge? bridge})
@@ -52,28 +52,61 @@ class WindowsUpdateController extends ChangeNotifier {
   bool get installationModeKnown => canUseInstaller || isPortable;
 
   /// Reads the installation mode when no update check has loaded it yet: the
-  /// Quit dialog needs it, because a portable copy stops the VPN before it
-  /// closes. A failure leaves it unknown.
+  /// Quit dialog and the end of the Windows session need it, because a
+  /// portable copy stops the VPN before it closes. A failure leaves it
+  /// unknown.
   Future<void> ensureInstallationMode() async {
-    if (_disposed || installationModeKnown || isBusy) return;
-    final generation = _generation;
+    if (_disposed || installationModeKnown) return;
+    // Past its own read, an update operation owns the environment, including
+    // its package choice.
+    if (isBusy && _environmentRead == null) return;
     try {
-      final value = await _bridge.getEnvironment();
-      // A newer check owns the environment, including its package choice.
-      if (!_current(generation) || installationModeKnown) return;
+      final value = await _readEnvironment();
+      if (_disposed || installationModeKnown) return;
       _setEnvironment(value);
       notifyListeners();
     } catch (_) {
-      // Still unknown: the Quit dialog then stops before closing.
+      // Still unknown: Quit and the session end then stop the VPN first.
     }
   }
+
+  Future<WindowsUpdateEnvironment>? _environmentRead;
+
+  /// The native read in flight is shared, never started twice.
+  Future<WindowsUpdateEnvironment> _readEnvironment() =>
+      _environmentRead ??= _bridge
+          .getEnvironment()
+          .then((value) {
+            _trace(
+              'environment_distribution',
+              code: WindowsUpdateTraceCodes.installationMode(
+                value.installationMode.name,
+              ),
+              stage: 'environment',
+            );
+            _trace(
+              'environment_architecture',
+              code: const {'x64', 'arm64'}.contains(value.arch)
+                  ? value.arch
+                  : 'unsupported',
+              stage: 'environment',
+            );
+            return value;
+          })
+          .whenComplete(() => _environmentRead = null);
 
   bool get canUseInstaller =>
       _environment?.installationMode == WindowsInstallationMode.installed;
   bool get canUpdate => canUseInstaller || isPortable;
+
+  /// This copy cannot replace itself: only the website is left.
+  bool get automaticUpdateRefused => const {
+    'update_portable_manual',
+    'update_installer_manual',
+  }.contains(_error?.code);
   bool get canAutomaticallyUpdate =>
       canUpdate &&
-      _error?.code != 'update_portable_manual' &&
+      !automaticUpdateRefused &&
       (_release?.supportsAutomaticUpdate ?? false) &&
       (_release?.minWindowsBuild ?? 0) <= _environment!.windowsBuild;
   bool get requiresManualInstallation =>
@@ -87,8 +120,7 @@ class WindowsUpdateController extends ChangeNotifier {
     WindowsUpdateEnvironment environment,
   })?
   _prepared;
-  WindowsUpdateRelease? get preparedRelease => _prepared?.release;
-  WindowsUpdateVersion? get preparedVersion => _prepared?.release.version;
+  @visibleForTesting
   bool get hasPreparedUpdate => _prepared != null;
   bool get isBusy => _operation != null;
   Future<dynamic>? _operation;
@@ -165,7 +197,6 @@ class WindowsUpdateController extends ChangeNotifier {
       _UpdateOperation.check => 'update_check',
       _UpdateOperation.prepare => 'prepare_update',
       _UpdateOperation.install => 'install_update',
-      _UpdateOperation.discard => 'discard_update',
     };
     if (_disposed || _status == WindowsUpdateStatus.launched) {
       _trace(
@@ -215,7 +246,6 @@ class WindowsUpdateController extends ChangeNotifier {
             _UpdateOperation.check => 'update_request_failed',
             _UpdateOperation.prepare => 'update_prepare_failed',
             _UpdateOperation.install => 'update_install_failed',
-            _UpdateOperation.discard => 'update_storage_failed',
           },
           stage: stage,
         );
@@ -281,21 +311,7 @@ class WindowsUpdateController extends ChangeNotifier {
     }
     await _tracePhase<void>('environment', 'environment', () async {
       try {
-        final value = await _bridge.getEnvironment();
-        _trace(
-          'environment_distribution',
-          code: WindowsUpdateTraceCodes.installationMode(
-            value.installationMode.name,
-          ),
-          stage: 'environment',
-        );
-        _trace(
-          'environment_architecture',
-          code: const {'x64', 'arm64'}.contains(value.arch)
-              ? value.arch
-              : 'unsupported',
-          stage: 'environment',
-        );
+        final value = await _readEnvironment();
         if (_current(generation)) _setEnvironment(value);
       } on FormatException {
         throw const WindowsUpdateFailure(
@@ -707,21 +723,6 @@ class WindowsUpdateController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> discardPreparedUpdate() => _run<void>(
-    _UpdateOperation.discard,
-    WindowsUpdateStatus.checking,
-    (generation) async {
-      await _discardPrepared();
-      if (!_current(generation)) return;
-      _status = _release == null || _environment == null || !_isNewer(_release)
-          ? WindowsUpdateStatus.noUpdate
-          : !_supported(_release) || !_automaticPackageSupported(_release!)
-          ? WindowsUpdateStatus.unsupported
-          : WindowsUpdateStatus.available;
-    },
-    null,
-  );
-
   static WindowsUpdateFailure _failure(
     Object error, {
     String fallback = 'update_request_failed',
@@ -840,6 +841,7 @@ class WindowsUpdateController extends ChangeNotifier {
         'update_not_prepared',
         'update_install_failed',
         'update_vpn_cleanup_failed',
+        'runtime_status_unavailable',
         'update_environment_unavailable',
         'update_package_mode_mismatch',
         'update_archive_invalid',
@@ -850,6 +852,7 @@ class WindowsUpdateController extends ChangeNotifier {
         'update_portable_target_invalid',
         'update_portable_replace_failed',
         'update_portable_manual',
+        'update_installer_manual',
         'update_version_invalid',
         'update_storage_failed',
         'update_installation_unprotected',

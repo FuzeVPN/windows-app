@@ -1,13 +1,39 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "portable_update.h"
+#include <aclapi.h>
 #include <bcrypt.h>
+#include <commctrl.h>
+#include <sddl.h>
+#include <shellapi.h>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+
+// AUDIT151-5: the updater's own PrivateCandidate. Its entry point is renamed
+// and never called; no dialog and no distribution lookup can run.
+#include "distribution_mode.h"
+#include "elevated_dll_search.h"
+#include "installation_security.h"
+#include "runtime_architecture.h"
+namespace fuzevpn_fixture {
+inline HRESULT WINAPI NoDialog(const TASKDIALOGCONFIG*, int*, int*, BOOL*) { return S_OK; }
+}  // namespace fuzevpn_fixture
+#define TaskDialogIndirect fuzevpn_fixture::NoDialog
+#include "native_dialog_localization.h"
+#undef TaskDialogIndirect
+namespace fuzevpn_distribution { Mode CurrentMode() { return Mode::unavailable; } }
+namespace fuzevpn_update_main {
+#define wWinMain FixtureUpdateMain
+#include "../runner/update_main.cpp"
+#undef wWinMain
+}  // namespace fuzevpn_update_main
 
 namespace {
 using Bytes = std::vector<BYTE>;
@@ -265,6 +291,84 @@ void RunPortablePurgeCases(Fixtures* fixtures) {
   fuzevpn_update::PurgeOldPackages(root, false);
   Require(!std::filesystem::exists(active), "released helper or archive remained after later purge");
 }
+// AUDIT8516-310: an update that Windows interrupted leaves its new files
+// beside the copy.
+void RunOldCandidateCases(Fixtures* fixtures) {
+  using namespace fuzevpn_portable_update;
+  const auto root = fixtures->root() / L"candidates";
+  std::filesystem::create_directory(root);
+  const auto target = root / L"FuzeVPN";
+  PortableFolder(target, "old");
+  const auto name = [](std::wstring_view prefix, wchar_t digit) { return std::wstring(prefix) + std::wstring(32, digit); };
+  const auto leave = [&](const std::wstring& folder, bool closed, bool aged = true) {
+    const auto path = root / folder;
+    Require(closed ? fuzevpn_update_main::PrivateCandidate(path) : std::filesystem::create_directory(path),
+        "candidate fixture");
+    std::filesystem::create_directory(path / L"data");
+    WriteText(path / L"data" / L"app.so", "partial");
+    if (aged) AgeDirectory(path);
+    return path;
+  };
+  const auto first = leave(name(kCandidatePrefix, L'a'), true), second = leave(name(kCandidatePrefix, L'b'), true);
+  const auto current = leave(name(kCandidatePrefix, L'c'), true, false);  // of another copy
+  // Launched by a person, from its private folder: no helper waits for it.
+  const auto used = leave(name(kCandidatePrefix, L'd'), true);
+  WriteText(used / L"fuzevpn.portable", "FuzeVPN portable v1\n");
+  CompletePortableStart({}, used);
+  const auto backup = leave(name(kBackupPrefix, L'a'), true);
+  const auto longer = leave(name(kCandidatePrefix, L'a') + L"a", true);
+  const auto named = leave(std::wstring(kCandidatePrefix) + L"notes", true);
+  RemoveOldCandidates(target);
+  Require(!std::filesystem::exists(first) && !std::filesystem::exists(second),
+      "AUDIT8516-310: interrupted updates pile up beside the copy");
+  for (const auto& kept : {current, used, backup, longer, named, target})
+    Require(std::filesystem::exists(kept), "AUDIT8516-310: a folder that is not an old candidate was removed");
+  const auto running = leave(name(kCandidatePrefix, L'e'), true);
+  RemoveOldCandidates(running);
+  Require(std::filesystem::exists(running / L"data" / L"app.so"), "AUDIT8516-310: the copy to update was removed");
+}
+// AUDIT8516-308: the new files are prepared in a folder with a longer name
+// than the copy. The longest folder accepted must hold the longest path.
+void RunDeepFolderCases() {
+  using namespace fuzevpn_portable_update;
+  std::wstring temporary(32768, L'\0');
+  temporary.resize(GetLongPathNameW(std::filesystem::temp_directory_path().c_str(), temporary.data(),
+      static_cast<DWORD>(temporary.size())));
+  const auto root = std::filesystem::path(temporary) / (L"fuzevpn-deep-" + std::to_wstring(GetCurrentProcessId()));
+  std::filesystem::create_directory(root);
+  struct Cleanup {
+    const std::filesystem::path& root;
+    ~Cleanup() { std::error_code ignored; std::filesystem::remove_all(root, ignored); }
+  } cleanup{root};
+  constexpr size_t longest = MAX_PATH - 1 - kMaximumBundlePath - 1 - (kCandidatePrefix.size() + 32) - 1;
+  const auto copy = [&](size_t length) {
+    const auto parent = root / std::wstring(length - root.native().size() - 1, L'd');
+    std::filesystem::create_directory(parent);
+    PortableFolder(parent / L"FuzeVPN", "old");
+    return parent / L"FuzeVPN";
+  };
+  Failure failure;
+  const auto accepted = copy(longest);
+  Require(CanReplaceTarget(accepted, false, &failure) && failure.code.empty(), "a folder that is short enough is refused");
+  std::string path = "data/flutter_assets/assets/branding/";
+  path += std::string(kMaximumBundlePath - path.size(), 'f');
+  const auto bytes = Zip({Entry("FuzeVPN/" + path)});
+  Write(root / L"archive.zip", bytes);
+  const auto candidate = accepted.parent_path() / (std::wstring(kCandidatePrefix) + std::wstring(32, L'a'));
+  Require(fuzevpn_update_main::PrivateCandidate(candidate), "deep candidate");
+  {
+    fuzevpn_update::PinnedFile archive;
+    Require(archive.Open(root / L"archive.zip", true) && ExtractArchive(archive, Hash(bytes), candidate, &failure) &&
+        ReadText(candidate / path) == "hello", "AUDIT8516-308: an accepted folder is too deep for the new files");
+  }
+  Require(!CanReplaceTarget(copy(longest + 1), false, &failure) && failure.code == "update_portable_manual" &&
+      failure.stage == "environment" && failure.windows_error == ERROR_FILENAME_EXCED_RANGE,
+      "AUDIT8516-308: a folder that is too deep is accepted");
+  // AUDIT151-6: the helper refuses these rights, after the download.
+  Require(!CanReplaceTarget(accepted, true, &failure) && failure.code == "update_portable_manual" &&
+      failure.stage == "environment" && failure.windows_error == ERROR_ACCESS_DENIED,
+      "AUDIT151-6: a copy started as administrator is accepted");
+}
 void RunCases(Fixtures* fixtures) {
   using namespace fuzevpn_portable_update;
   Failure failure;
@@ -437,6 +541,213 @@ void RunHelperAttemptCases(Fixtures* fixtures) {
       ReadText(destination) == ReadText(source_path), "retry stayed poisoned after helper exit");
   Require(!CopyHelperForAttempt(source, source_path, &failure), "helper copy replaced its source");
 }
+// AUDIT151-5: this process's token without its own user identifier and its
+// Administrators group: what another ordinary account of the PC would have.
+class OtherAccount {
+ public:
+  OtherAccount() {
+    HANDLE own = nullptr, restricted = nullptr;
+    Require(OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &own),
+        "own token");
+    DWORD size = 0;
+    GetTokenInformation(own, TokenUser, nullptr, 0, &size);
+    Bytes user(size), administrators(SECURITY_MAX_SID_SIZE);
+    DWORD administrators_size = SECURITY_MAX_SID_SIZE;
+    if (GetTokenInformation(own, TokenUser, user.data(), size, &size) &&
+        CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators.data(), &administrators_size)) {
+      SID_AND_ATTRIBUTES disabled[] = {{reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid, 0},
+                                       {administrators.data(), 0}};
+      if (CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 2, disabled, 0, nullptr, 0, nullptr, &restricted))
+        DuplicateTokenEx(restricted, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                         TokenImpersonation, &token_);
+    }
+    if (restricted) CloseHandle(restricted);
+    CloseHandle(own);
+    Require(token_ != nullptr, "restricted token");
+  }
+  ~OtherAccount() { CloseHandle(token_); }
+  OtherAccount(const OtherAccount&) = delete;
+  OtherAccount& operator=(const OtherAccount&) = delete;
+  bool Reads(const std::filesystem::path& folder) const {
+    return Opens(folder) && Opens(folder / L"generation.txt") && Opens(folder / L"data" / L"nested.txt");
+  }
+
+ private:
+  bool Opens(const std::filesystem::path& path) const {
+    Require(SetThreadToken(nullptr, token_) != FALSE, "impersonation");
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    SetThreadToken(nullptr, nullptr);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    return file != INVALID_HANDLE_VALUE;
+  }
+  HANDLE token_ = nullptr;
+};
+std::wstring Access(const std::filesystem::path& path) {
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  LPWSTR text = nullptr;
+  Require(GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+      nullptr, nullptr, &descriptor) == ERROR_SUCCESS && ConvertSecurityDescriptorToStringSecurityDescriptorW(
+      descriptor, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &text, nullptr), "access list unreadable");
+  std::wstring result(text);
+  LocalFree(text);
+  LocalFree(descriptor);
+  // "Auto-inherited" is bookkeeping, not a right: Windows sets it on every list
+  // it recomputes, even if the original had been created without it.
+  if (result.rfind(L"D:AI", 0) == 0) result.erase(2, 2);
+  return result;
+}
+// Removes the inherited rights, as "disable inheritance" in Explorer does.
+void Restrict(const std::filesystem::path& path) {
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  PACL list = nullptr;
+  BOOL present = FALSE, defaulted = FALSE;
+  Require(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)",
+      SDDL_REVISION_1, &descriptor, nullptr) && GetSecurityDescriptorDacl(descriptor, &present, &list, &defaulted) &&
+      SetNamedSecurityInfoW(const_cast<wchar_t*>(path.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION |
+          PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, list, nullptr) == ERROR_SUCCESS, "restriction");
+  LocalFree(descriptor);
+}
+void Fill(const std::filesystem::path& root, const std::string& value) {
+  WriteText(root / L"fuzevpn.portable", "FuzeVPN portable v1\n");
+  WriteText(root / L"generation.txt", value);
+  std::filesystem::create_directory(root / L"data");
+  WriteText(root / L"data" / L"nested.txt", value);
+}
+// The accounts that used a portable copy still can after its update.
+void RunSharedFolderCases(Fixtures* fixtures) {
+  using namespace fuzevpn_portable_update;
+  const OtherAccount other;
+  // As on a data volume: authenticated users may change what the folder holds.
+  const auto shared = fixtures->root() / L"shared";
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  Require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+      L"D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;AU)", SDDL_REVISION_1, &descriptor, nullptr),
+      "shared descriptor");
+  SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
+  const bool created = CreateDirectoryW(shared.c_str(), &security) != FALSE;
+  LocalFree(descriptor);
+  Require(created, "shared folder");
+  Failure failure;
+  const auto backup_name = [](char digit) { return fuzevpn_update::Wide(".FuzeVPN-backup-" + std::string(32, digit)); };
+  const auto place = [&](const wchar_t* name) {
+    std::filesystem::create_directory(shared / name);
+    return shared / name / L"FuzeVPN";
+  };
+  const auto update = [&](const std::filesystem::path& target, char digit) {
+    const auto candidate = target.parent_path() / L"candidate";
+    Require(fuzevpn_update_main::PrivateCandidate(candidate), "private candidate");
+    Fill(candidate, "new");
+    Require(!other.Reads(candidate), "the candidate must stay private until the replacement");
+    Require(ReplaceDirectory(target, candidate, target.parent_path() / backup_name(digit), &failure) &&
+        ReadText(target / L"generation.txt") == "new", "replacement");
+  };
+
+  const auto ordinary = place(L"ordinary");
+  std::filesystem::create_directory(ordinary);
+  Fill(ordinary, "old");
+  Require(other.Reads(ordinary), "another account reads the copy before the update");
+  auto before = Access(ordinary);
+  auto before_file = Access(ordinary / L"data" / L"nested.txt");
+  update(ordinary, 'a');
+  Require(other.Reads(ordinary), "AUDIT151-5: another account lost the copy after a portable update");
+  Require(Access(ordinary) == before && Access(ordinary / L"data" / L"nested.txt") == before_file,
+      "AUDIT151-5: the updated copy has other rights than the previous one");
+
+  const auto restricted = place(L"restricted");
+  std::filesystem::create_directory(restricted);
+  Fill(restricted, "old");
+  Restrict(restricted);
+  before = Access(restricted);
+  Require(!other.Reads(restricted), "restricted fixture");
+  update(restricted, 'a');
+  Require(!other.Reads(restricted) && Access(restricted) == before,
+      "AUDIT151-5: an update opened a folder its owner had restricted");
+
+  // A copy already closed by an older helper: its own list is not a reference.
+  const auto close = [&](const std::filesystem::path& target) {
+    Require(fuzevpn_update_main::PrivateCandidate(target), "closed fixture");
+    Fill(target, "closed");
+    Require(!other.Reads(target), "closed fixture is open");
+  };
+  const auto closed = place(L"closed");
+  close(closed);
+  update(closed, 'a');
+  Require(other.Reads(closed), "AUDIT151-5: a copy closed by an earlier update stays closed");
+  // The new interface, restarted by such a helper, repairs its own folder.
+  const auto restarted = place(L"restarted");
+  close(restarted);
+  Require(RepairUpdatedFolderAccess(restarted) && other.Reads(restarted) &&
+      ReadText(restarted / L"generation.txt") == "closed", "AUDIT151-5: the running copy stays closed");
+  before = Access(restarted);
+  Require(RepairUpdatedFolderAccess(restarted) && Access(restarted) == before, "a repaired copy changed again");
+  Require(RepairUpdatedFolderAccess(restricted) && !other.Reads(restricted),
+      "AUDIT151-5: the repair opened a folder its owner had restricted");
+  // The backup kept by that helper still has the owner's restriction.
+  const auto known = place(L"known");
+  close(known);
+  const auto kept = known.parent_path() / backup_name('b');
+  std::filesystem::create_directory(kept);
+  Fill(kept, "old");
+  Restrict(kept);
+  Require(RepairUpdatedFolderAccess(known) && !other.Reads(known) && Access(known) == Access(kept),
+      "AUDIT151-5: the repair ignored the original rights kept with the backup");
+}
+// The portable engine's helper, started from the folder to replace, still
+// runs for a moment after the interface has closed.
+void RunClosingEngineCases(Fixtures* fixtures) {
+  using namespace fuzevpn_portable_update;
+  const auto root = fixtures->root() / L"closing-engine";
+  std::filesystem::create_directory(root);
+  const auto target = root / L"FuzeVPN", candidate = root / L"candidate", backup = root / L"backup";
+  PortableFolder(target, "old"); PortableFolder(candidate, "new");
+  WriteText(target / L"fuzevpn-runtime.exe", "inert helper fixture, never executed");
+  // The sharing of a running image, without any process.
+  HANDLE image = CreateFileW((target / L"fuzevpn-runtime.exe").c_str(), GENERIC_READ, FILE_SHARE_READ,
+      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  Require(image != INVALID_HANDLE_VALUE, "closing engine fixture");
+  std::thread closing([image] { Sleep(7000); CloseHandle(image); });
+  Failure failure;
+  const bool replaced = ReplaceDirectory(target, candidate, backup, &failure);
+  closing.join();
+  Require(replaced && ReadText(target / L"generation.txt") == "new" &&
+      ReadText(backup / L"generation.txt") == "old",
+      "AUDIT151-7: the update gives up while the portable engine is still closing");
+}
+BOOL WINAPI FullDisk(HANDLE, LPCVOID, DWORD, LPDWORD written, LPOVERLAPPED) {
+  *written = 0;
+  SetLastError(ERROR_DISK_FULL);
+  return FALSE;
+}
+BOOL WINAPI ShortWrite(HANDLE file, LPCVOID bytes, DWORD size, LPDWORD written, LPOVERLAPPED overlapped) {
+  return WriteFile(file, bytes, size - 1, written, overlapped);
+}
+// A disk that cannot take the files is not a damaged archive.
+void RunFullDiskCases(Fixtures* fixtures) {
+  const auto root = fixtures->root() / L"full-disk";
+  std::filesystem::create_directory(root);
+  Entry stored("FuzeVPN/file.txt"), deflated("FuzeVPN/file.txt");
+  deflated.method = 8; deflated.compressed = {0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00};
+  unsigned index = 0;
+  for (const auto& entry : {stored, deflated}) {
+    const auto bytes = Zip({entry});
+    const auto archive = root / (std::to_wstring(++index) + L".zip");
+    Write(archive, bytes);
+    fuzevpn_update::PinnedFile file;
+    Require(file.Open(archive, true), "full disk fixture");
+    const auto extract = [&](const wchar_t* name, decltype(&WriteFile) write, Failure* failure) {
+      const auto output = root / (std::to_wstring(index) + name);
+      std::filesystem::create_directory(output);
+      return fuzevpn_portable_update::ExtractArchive(file, Hash(bytes), output, failure, write);
+    };
+    Failure failure;
+    Require(extract(L"-ok", WriteFile, &failure), "the same archive is extracted when the disk has room");
+    Require(!extract(L"-full", FullDisk, &failure) && failure.code == "update_archive_extract_failed" &&
+        failure.windows_error == ERROR_DISK_FULL, "AUDIT151-9: a full disk is reported as a damaged archive");
+    Require(!extract(L"-short", ShortWrite, &failure) && failure.code == "update_archive_extract_failed" &&
+        failure.windows_error == ERROR_WRITE_FAULT, "AUDIT151-9: a short write is reported as a damaged archive");
+  }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -494,6 +805,11 @@ int main(int argc, char** argv) {
     RunHelperAttemptCases(&fixtures);
     RunPortableLifecycleCases(&fixtures);
     RunPortablePurgeCases(&fixtures);
+    RunOldCandidateCases(&fixtures);
+    RunDeepFolderCases();
+    RunSharedFolderCases(&fixtures);
+    RunFullDiskCases(&fixtures);
+    RunClosingEngineCases(&fixtures);
     std::cout << "Portable ZIP, inventory, retries, delayed cleanup, AUDIT-N1 and early-exit rollback passed\n";
     return 0;
   } catch (const std::exception& error) {

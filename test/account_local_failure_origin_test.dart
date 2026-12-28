@@ -67,7 +67,8 @@ class _Api extends fixtures.ProbeApi {
 }
 
 class _Store extends fixtures.ProbeStore {
-  String savedToken = 'synthetic-saved-session';
+  String? savedToken = 'synthetic-saved-session';
+  bool failClear = false;
   int clears = 0;
   @override
   Future<String?> token() async => savedToken;
@@ -79,6 +80,8 @@ class _Store extends fixtures.ProbeStore {
   @override
   Future<void> clearToken() async {
     clears++;
+    if (failClear) throw PlatformException(code: 'storage_error');
+    savedToken = null;
   }
 }
 
@@ -179,6 +182,46 @@ void main() {
           windowsError: 50,
         ),
       ];
+  for (final atLaunch in [true, false]) {
+    test('AUDIT8516-169 an expired session that stays on this PC '
+        '${atLaunch ? 'at launch' : 'in use'} only advises what is possible', () async {
+      const refused = ApiException(
+        statusCode: HttpStatus.unauthorized,
+        observedHttpStatus: HttpStatus.unauthorized,
+        errorCode: 'unauthorized',
+      );
+      final api = _Api();
+      final store = _Store()..failClear = true;
+      final app = _controller(api, store, _Diagnostics());
+      addTearDown(app.dispose);
+      if (atLaunch) {
+        api.profileFailure = refused;
+        await app.initialize();
+      } else {
+        await app.initialize();
+        expect(app.profile, isNotNull);
+        api
+          ..profileFailure = refused
+          ..billingFailure = refused;
+        await app.refreshSubscription();
+      }
+      // Without a profile, the account has no sign-out to try again.
+      expect(app.profile, isNull);
+      expect(store.savedToken, isNotNull);
+      expect(
+        app.errorMessage,
+        'La session enregistrée n’a pas pu être effacée. Relancez FuzeVPN pour réessayer.',
+      );
+
+      // The next launch does erase it.
+      store.failClear = false;
+      final next = _controller(api, store, _Diagnostics());
+      addTearDown(next.dispose);
+      await next.initialize();
+      expect(store.savedToken, isNull);
+      expect(next.errorMessage, isNull);
+    });
+  }
   for (final cause in causes) {
     final failure = ApiException(
       statusCode: 503,
@@ -280,6 +323,56 @@ void main() {
         },
       );
     }
+  }
+  const unusableService =
+      'Le service VPN local est indisponible. Fermez puis rouvrez FuzeVPN. Si le problème persiste, réinstallez FuzeVPN.';
+  for (final (code, message) in const [
+    ('broker_write_failed', unusableService),
+    ('broker_response_timeout', unusableService),
+    ('broker_protocol_error', unusableService),
+    ('permission_denied', 'Windows n’a pas autorisé cette action. Réessayez.'),
+    (
+      'runtime_unavailable',
+      'Un fichier de FuzeVPN manque sur cet ordinateur. Vérifiez la quarantaine de votre antivirus, puis réinstallez FuzeVPN depuis son site.',
+    ),
+  ]) {
+    test('AUDIT8516-236 $code names no VPN protocol for an account action '
+        'nor an OpenVPN connection', () async {
+      final failure = ApiException(
+        statusCode: 503,
+        errorCode: 'api_resolution_unavailable',
+        localErrorCode: code,
+        windowsError: 5,
+      );
+      final api = _Api()
+        ..loginFailure = failure
+        ..billingFailure = failure
+        ..enrollmentFailure = failure;
+      final app = _controller(api, _Store(), _Diagnostics())
+        ..locations = [_location]
+        ..selectedLocation = _location
+        ..vpnProtocol = VpnProtocol.openVpn
+        ..protocolPreference = VpnProtocolPreference.openVpn
+        ..openVpnRuntimeAvailable = true
+        ..isInitialized = true
+        ..isLoadingLocations = false;
+      addTearDown(app.dispose);
+
+      await app.signIn(email: 'synthetic@example.invalid', password: 'x');
+      expect(app.errorMessage, message);
+
+      app.profile = fixtures.account;
+      await app.refreshSubscription();
+      expect(app.subscriptionErrorMessage, message);
+
+      final start = DiagnosticLog.recentLines.length;
+      await app.quickConnect();
+      expect(app.errorMessage, message);
+      expect(
+        DiagnosticLog.recentLines.skip(start).join('\n'),
+        contains('code=$code '),
+      );
+    });
   }
   for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
     test(

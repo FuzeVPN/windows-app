@@ -4,12 +4,12 @@ param()
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot '../BuildSupport.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'TestDirectories.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot '../../installer/InstallerTools.psm1') -Force
 $root = Get-FuzeProjectRoot
 $pins = Get-FuzeDependencyPins
 Assert-FuzeDcoDependency
-$fixture = Join-Path $root ('build/dco-dependency-tests/' + [guid]::NewGuid().ToString('N'))
-[void][IO.Directory]::CreateDirectory($fixture)
+$fixture = New-FuzeTestDirectory 'dco-dependency-tests'
 foreach ($arch in @('x64','arm64')) {
   $vendorArch = if ($arch -eq 'x64') { 'amd64' } else { 'arm64' }
   $release = Join-Path $fixture $arch
@@ -35,4 +35,5 @@ Copy-Item -LiteralPath (Join-Path $legacy 'openvpn-dco/win10/ovpn-dco.sys') -Des
 $rejected = $false
 try { Assert-DcoPayload -ReleaseDirectory $mixed -Architecture x64 } catch { $rejected = $true }
 if (-not $rejected) { throw 'A stale DCO SYS paired with a current INF must be refused.' }
+Remove-FuzeTestDirectory $fixture
 Write-Host 'DCO dependency verified: pinned source and 12 payload hashes, signed x64/ARM64 packages, PE architecture, legacy and mixed-version rejection. No driver was installed or executed.'

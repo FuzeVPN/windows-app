@@ -8,8 +8,8 @@
 // test builds (tools/build-windows-multiarch.ps1 -DevTest: ON) from the
 // production policy of released builds (OFF, the default). Development-only
 // code is enclosed in `#if FUZEVPN_DEVELOPMENT_BROKER`, so a production-policy
-// binary does not contain it at all (audit 1.3.1, section 5): no unsigned
-// elevated broker, no `--fuzevpn-privileged-broker` command line.
+// binary does not contain it at all: no unsigned elevated broker, no
+// `--fuzevpn-privileged-broker` command line.
 #if defined(FUZEVPN_ALLOW_PORTABLE_DEV) && FUZEVPN_ALLOW_PORTABLE_DEV
 #define FUZEVPN_DEVELOPMENT_BROKER 1
 #else

@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Amadosiye arakoreshwa" />
   <String Id="HelpCloseButton" Value="Funga" />
   <String Id="HelpHeader" Value="Ubufasha" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: shyiraho, sana, kuraho. /quiet: uburyo butuje. /norestart: ntukongere gutangiza. DesktopShortcut=1: akamenyetso gafungura porogaramu kuri ecran y&apos;ibanze. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: ububiko bw&apos;ibanze. Amavugurura agumana ububiko bwashyizwemo." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: shyiraho, sana, kuraho. /quiet: uburyo butuje. /norestart: ntukongere gutangiza. DesktopShortcut=1: akamenyetso gafungura porogaramu kuri ecran y&apos;ibanze. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: ububiko bw&apos;ibanze, bushobora guhindurwa n&apos;umuyobozi (administrator) gusa. Amavugurura agumana ububiko bwashyizwemo." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Nemera amabwiriza n&apos;ibisabwa by&apos;uruhushya" />
   <String Id="InstallCancelButton" Value="Hagarika" />
   <String Id="InstallHeader" Value="Murakaza neza" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Verisiyo [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Hagarika" />
   <String Id="ModifyHeader" Value="Kubungabunga" />
+  <String Id="ModifyKeepsDataText" Value="Gukuraho FuzeVPN bisiga amakuru yo gukomeza gukoresha konti yawe, igenamiterere ryawe n&apos;inyandiko zawe muri konti yawe ya Windows. Kugira ngo ukure n&apos;iyi mudasobwa kuri konti yawe ya FuzeVPN, banza ufungure porogaramu uhitemo “Sohoka kandi wibagirwe iki gikoresho”." />
   <String Id="ModifyRepairButton" Value="Sana" />
   <String Id="ModifyUninstallButton" Value="Kuraho" />
   <String Id="OptionsBrowseButton" Value="Shakisha" />

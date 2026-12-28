@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ጥቅም ላይ ያሉ ፋይሎች" />
   <String Id="HelpCloseButton" Value="ዝጋ" />
   <String Id="HelpHeader" Value="እገዛ" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall፦ ጫን፣ ጠግን፣ አራግፍ። /quiet፦ ጸጥታ ሁነታ። /norestart፦ እንደገና አታስጀምር። DesktopShortcut=1፦ የዴስክቶፕ አቋራጭ። InstallFolder=&quot;D:\Applications\FuzeVPN&quot;፦ የመጀመሪያ አቃፊ። ዝማኔዎች የተጫነበትን አቃፊ ያቆያሉ።" />
+  <String Id="HelpText" Value="/install, /repair, /uninstall፦ ጫን፣ ጠግን፣ አራግፍ። /quiet፦ ጸጥታ ሁነታ። /norestart፦ እንደገና አታስጀምር። DesktopShortcut=1፦ የዴስክቶፕ አቋራጭ። InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;፦ አስተዳዳሪ ብቻ ሊቀይረው የሚችል የመጀመሪያ አቃፊ። ዝማኔዎች የተጫነበትን አቃፊ ያቆያሉ።" />
   <String Id="InstallAcceptCheckbox" Value="በፈቃዱ ውሎችና ሁኔታዎች &amp;እስማማለሁ" />
   <String Id="InstallCancelButton" Value="ሰርዝ" />
   <String Id="InstallHeader" Value="እንኳን ደህና መጡ" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="ስሪት [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="ሰርዝ" />
   <String Id="ModifyHeader" Value="ጥገና" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN ን ቢያራግፉም ክፍለ ጊዜዎ፣ ቅንብሮችዎ እና ምዝግቦችዎ በWindows መለያዎ ውስጥ ይቆያሉ። ይህን ኮምፒውተር ከFuzeVPN መለያዎም ለማስወገድ፣ መጀመሪያ መተግበሪያውን ይክፈቱና “ውጣ እና ይህን መሣሪያ እርሳ” የሚለውን ይምረጡ።" />
   <String Id="ModifyRepairButton" Value="ጠግን" />
   <String Id="ModifyUninstallButton" Value="አራግፍ" />
   <String Id="OptionsBrowseButton" Value="ፈልግ" />

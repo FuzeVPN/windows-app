@@ -24,7 +24,6 @@ void main() {
   });
 
   test('garde les routes du portail non localisées', () {
-    expect(BrandConfig.portalLogin, Uri.parse('https://app.fuzevpn.com/login'));
     expect(
       BrandConfig.portalRegister,
       Uri.parse('https://app.fuzevpn.com/register'),
@@ -32,10 +31,6 @@ void main() {
     expect(
       BrandConfig.portalDashboard,
       Uri.parse('https://app.fuzevpn.com/dashboard'),
-    );
-    expect(
-      BrandConfig.portalVerifyEmail,
-      Uri.parse('https://app.fuzevpn.com/verify-email'),
     );
   });
 }

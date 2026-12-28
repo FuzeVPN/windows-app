@@ -3,6 +3,8 @@
 #define RUNNER_WIREGUARD_CONFIG_STORAGE_H_
 #include "installation_security.h"
 
+#include <iterator>
+
 namespace fuzevpn_installation {
 // A WireGuard configuration contains the device's private key. Overwrite it
 // with zeros before unlinking it so that the deleted file does not leave the
@@ -50,6 +52,46 @@ inline bool ScrubAndDeleteWireGuardConfiguration(const std::filesystem::path& pa
   if (DeleteFileW(path.c_str())) return true;
   const DWORD error = GetLastError();
   return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+}
+
+// Whether the engine that wrote a temporary configuration may still be at work.
+// The calls of this process are serialized, so a file under its own identifier
+// comes from an earlier one. An identifier reused since the file belongs to
+// another process too. An unanswered question spares the file until later.
+inline bool TemporaryConfigurationInUse(DWORD writer, const FILETIME& file_created) {
+  if (writer == GetCurrentProcessId()) return false;
+  const HANDLE process =
+      OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, writer);
+  if (process == nullptr) return GetLastError() != ERROR_INVALID_PARAMETER;
+  FILETIME created{}, exited{}, kernel{}, user{};
+  const bool gone = WaitForSingleObject(process, 0) == WAIT_OBJECT_0 ||
+      (GetProcessTimes(process, &created, &exited, &kernel, &user) &&
+       CompareFileTime(&created, &file_created) > 0);
+  CloseHandle(process);
+  return !gone;
+}
+
+// Removes the temporary configurations, with their private key, that a crash
+// or a power cut left before their rename. Returns true once none remains but
+// those another engine is writing.
+inline bool RemoveAbandonedWireGuardConfigurations(const std::filesystem::path& directory,
+                                                   bool require_overwrite = false) {
+  static constexpr wchar_t kPrefix[] = L"FuzeVPN.conf.tmp.";
+  WIN32_FIND_DATAW entry{};
+  const HANDLE search = FindFirstFileW((directory / (std::wstring(kPrefix) + L"*")).c_str(), &entry);
+  if (search == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+  bool removed = true;
+  do {
+    const wchar_t* number = entry.cFileName + std::size(kPrefix) - 1;
+    wchar_t* end = nullptr;
+    const DWORD writer = std::wcstoul(number, &end, 10);
+    if (end == number || *end != L'.' || TemporaryConfigurationInUse(writer, entry.ftCreationTime))
+      continue;
+    if (!ScrubAndDeleteWireGuardConfiguration(directory / entry.cFileName, require_overwrite))
+      removed = false;
+  } while (FindNextFileW(search, &entry));
+  FindClose(search);
+  return removed;
 }
 
 inline bool WriteWireGuardConfiguration(const std::string& configuration,

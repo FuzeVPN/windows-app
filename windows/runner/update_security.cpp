@@ -44,8 +44,10 @@ bool PinDirectory(const std::filesystem::path& path, std::vector<HANDLE>* handle
   if (handle == INVALID_HANDLE_VALUE) return false;
   BY_HANDLE_FILE_INFORMATION info{};
   bool valid = GetFileInformationByHandle(handle, &info) &&
-      (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
-      (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 && SamePath(path, handle);
+      (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+  const bool indirect = valid &&
+      ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || !SamePath(path, handle));
+  valid = valid && !indirect;
   if (valid && protected_directory) {
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     valid = GetSecurityInfo(handle, SE_FILE_OBJECT,
@@ -54,7 +56,11 @@ bool PinDirectory(const std::filesystem::path& path, std::vector<HANDLE>* handle
         fuzevpn_installation::IsProtectedDescriptor(descriptor, true, ancestor);
     if (descriptor) LocalFree(descriptor);
   }
-  if (!valid) { CloseHandle(handle); return false; }
+  if (!valid) {
+    CloseHandle(handle);
+    if (indirect) SetLastError(ERROR_REPARSE_POINT_ENCOUNTERED);
+    return false;
+  }
   handles->push_back(handle);
   return true;
 }
@@ -88,6 +94,23 @@ std::wstring UserSid() {
   LocalFree(sid);
   return result;
 }
+// The real location of a folder reached through a junction. Its ancestors are
+// then pinned as usual. The path is returned as is when Windows has no local
+// path for it.
+std::filesystem::path RealPath(const std::filesystem::path& path) {
+  HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) return path;
+  std::wstring value(32768, L'\0');
+  const DWORD length = GetFinalPathNameByHandleW(handle, value.data(),
+      static_cast<DWORD>(value.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  CloseHandle(handle);
+  if (length == 0 || length >= value.size()) return path;
+  value.resize(length);
+  if (value.rfind(L"\\\\?\\", 0) != 0 || value.rfind(L"\\\\?\\UNC\\", 0) == 0) return path;
+  return value.substr(4);
+}
 int Hex(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -96,7 +119,7 @@ int Hex(char c) {
 }
 }  // namespace
 
-void PurgeOldPackages(const std::filesystem::path& root, bool machine) {
+void PurgeOldPackages(const std::filesystem::path& root, bool machine, RemoveTree remove_extraction) {
   if (!root.is_absolute() || root == root.root_path()) return;
   WIN32_FIND_DATAW entry{};
   HANDLE enumeration = FindFirstFileW((root / L"*").c_str(), &entry);
@@ -139,6 +162,7 @@ void PurgeOldPackages(const std::filesystem::path& root, bool machine) {
     if (!machine) {
       remove_inactive(L"fuzevpn-update.exe");
       remove_inactive(L"FuzeVPN-Portable.zip");
+      if (remove_extraction) remove_extraction(directory / L"portable");
     }
     for (HANDLE pin : pins) CloseHandle(pin);
     RemoveDirectoryW(directory.c_str()); // succeeds only if empty
@@ -338,13 +362,14 @@ PrivateDirectory::~PrivateDirectory() {
   for (HANDLE directory : directories_) CloseHandle(directory);
   if (!keep_ && !path_.empty()) RemoveDirectoryW(path_.c_str());
 }
-bool PrivateDirectory::Create(bool machine) {
+bool PrivateDirectory::Create(bool machine, RemoveTree remove_extraction) {
   if (!directories_.empty()) return false;
   PWSTR known = nullptr;
   if (FAILED(SHGetKnownFolderPath(machine ? FOLDERID_ProgramData : FOLDERID_LocalAppData,
       0, nullptr, &known))) return false;
   std::filesystem::path root(known);
   CoTaskMemFree(known);
+  if (!machine) root = RealPath(root);
   if (!PinAncestors(root, &directories_, machine)) return false;
   const std::wstring sid = machine ? L"" : UserSid();
   if (!machine && sid.empty()) return false;
@@ -366,7 +391,7 @@ bool PrivateDirectory::Create(bool machine) {
         (!renamed || CreateDirectoryW(root.c_str(), &security)) &&
         PinDirectory(root, &directories_, machine);
   }
-  if (valid) PurgeOldPackages(root, machine);
+  if (valid) PurgeOldPackages(root, machine, remove_extraction);
   const std::string token = NewToken();
   if (token.empty()) valid = false;
   if (valid) {
@@ -444,7 +469,7 @@ bool TrustedPublisher(const PinnedFile& file, std::vector<BYTE>* publisher,
   bool valid = false;
   LONG reason = status != ERROR_SUCCESS ? status : CERT_E_UNTRUSTEDROOT;
   if (status == ERROR_SUCCESS && require_revocation_status && !SignerRevocationKnown(trust)) {
-    // Offline or unanswered revocation: never install; the caller retries later.
+    // Offline or unanswered revocation: never install; the user starts it again.
     reason = CERT_E_REVOCATION_FAILURE;
   } else if (status == ERROR_SUCCESS) {
     const auto* signer = PrimarySigner(trust);
@@ -573,7 +598,8 @@ bool VerifyBundle(const PinnedFile& file, const std::string& hash,
   LONG trust_status = ERROR_SUCCESS;
   // A downloaded package needs a definitive revocation answer. Offline, the
   // stable code/stage stay unchanged and trust_status is
-  // CERT_E_REVOCATION_FAILURE; nothing is installed and the update is retried.
+  // CERT_E_REVOCATION_FAILURE; nothing is installed until the user
+  // starts the update again.
   if (!TrustedPublisher(file, &subject, &trust_status, true, true))
     return fail("update_signature_invalid", "package_signature", trust_status);
   if (!SamePublisher(subject, publisher))

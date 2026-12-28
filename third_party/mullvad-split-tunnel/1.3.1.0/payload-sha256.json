@@ -1,0 +1,32 @@
+{
+    "Version":  "1.3.1.0",
+    "SourceCommit":  "81ada9f3ca1e0233f8cf41617d5aecc8c812089b",
+    "BinariesCommit":  "123905c561566a4da4610a1e04f2380fe55c5afa",
+    "Release":  "https://github.com/mullvad/win-split-tunnel/releases/tag/v1.3.1.0",
+    "Files":  [
+                  {
+                      "Path":  "amd64/mullvad-split-tunnel.cat",
+                      "Sha256":  "e66e76ca48b8ff83e466c31504d8d310c49b7790676d12b6d4d7cc2eeaf0a2ba"
+                  },
+                  {
+                      "Path":  "amd64/mullvad-split-tunnel.inf",
+                      "Sha256":  "03f2d717ce829cad5a322f178b52ecd71587df35a42434b25aa67ba481f5c6a9"
+                  },
+                  {
+                      "Path":  "amd64/mullvad-split-tunnel.sys",
+                      "Sha256":  "b5c6d9a1c5b467dd82cb4fdb78aaa5314cb8df945088b4457d95d14c03061654"
+                  },
+                  {
+                      "Path":  "arm64/mullvad-split-tunnel.cat",
+                      "Sha256":  "ef71663bc46b6fdf731ac12ff13e303f762453c09d003625aca6dafd1813fe0c"
+                  },
+                  {
+                      "Path":  "arm64/mullvad-split-tunnel.inf",
+                      "Sha256":  "5ef04193cb43a250f6173833608144bc0cd758f7fc497ea86f81cb9df5dab4fd"
+                  },
+                  {
+                      "Path":  "arm64/mullvad-split-tunnel.sys",
+                      "Sha256":  "59308fd088a27fe86bc65a6036b065eca2816838230bf86c88ab07ec3dfd6757"
+                  }
+              ]
+}

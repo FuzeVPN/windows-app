@@ -3,6 +3,7 @@
 
 #include "network_protection.h"
 #include "split_tunnel_arguments.h"
+#include "split_tunnel_resolve.h"
 #include "network_protection_channel.h"
 #include "privileged_broker.h"
 #include "traffic_statistics.h"
@@ -50,7 +51,10 @@ bool ProtectionOptions(const flutter::EncodableMap& args,
   protection->web_rtc_protection =
       FlagOrDefault(args, "webRtcProtection", true);
   protection->ipv4_only = FlagOrDefault(args, "ipv4Only", false);
-  return fuzevpn::DecodeSplitTunnelArguments(args, &protection->split);
+  // Excluded applications are resolved here, in the service, outside every
+  // policy lock: the driver matches device paths.
+  return fuzevpn::DecodeSplitTunnelArguments(args, &protection->split) &&
+         fuzevpn::ResolveSplitTunnelApps(&protection->split);
 }
 bool StringList(const flutter::EncodableMap& args, const char* name,
                 std::vector<std::string>* values, bool required) {
@@ -71,6 +75,11 @@ void Fail(std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result
   result->Error(code, "OpenVPN operation failed.");
 }
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+// A key lost for good is told apart: only a renewal replaces it, while another
+// try can be enough for any other failure.
+const char* CsrFailureCode(bool unreadable) {
+  return unreadable ? "openvpn_local_identity_failed" : "openvpn_signer_unavailable";
+}
 bool Activation(const flutter::EncodableMap& args, OpenVpnActivationInput* input) {
   const auto* certificate = Text(args, "certificatePem"); const auto* ca = Text(args, "caCertificatePem");
   const auto* tls_crypt = Text(args, "tlsCryptV2ClientKey"); const auto* endpoint = Text(args, "endpoint");
@@ -103,6 +112,18 @@ void WipeActivation(OpenVpnActivationInput* input) {
   for (auto& cipher : input->ciphers) wipe(&cipher); input->ciphers.clear();
   for (auto& dns : input->dns) wipe(&dns); input->dns.clear();
 }
+void ReportConnectionFailure(flutter::MethodResult<flutter::EncodableValue>* result) {
+  const auto code = OpenVpnCoreFailureCode();
+  const auto stage = OpenVpnCoreFailureStage();
+  if (code == "network_protection_failed") {
+    result->Error(code, "OpenVPN operation failed.", NetworkProtectionFailureDetails());
+  } else if (!stage.empty()) {
+    result->Error(code, "OpenVPN operation failed.", flutter::EncodableValue(flutter::EncodableMap{
+        {flutter::EncodableValue("stage"), flutter::EncodableValue(stage)}}));
+  } else {
+    result->Error(code, "OpenVPN operation failed.");
+  }
+}
 #endif
 }  // namespace
 
@@ -119,6 +140,20 @@ bool IsOpenVpnTunnelStopped() {
   std::lock_guard<std::mutex> lock(channel_mutex);
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
   return OpenVpnCoreStopped();
+#else
+  return true;
+#endif
+}
+
+bool StopOpenVpnEngine() {
+  std::lock_guard<std::mutex> lock(channel_mutex);
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+  try {
+    return OpenVpnCoreStopped() || OpenVpnCoreSuspendForMigration();
+  } catch (...) {
+    // The engine may still run: the caller must not start beside it.
+    return false;
+  }
 #else
   return true;
 #endif
@@ -174,19 +209,21 @@ void HandleOpenVpnPrivilegedCall(
   }
   if (call.method_name() == "reconnect") {
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
-    std::optional<bool> ipv4_only;
-    if (const auto* args = Args(call)) {
-      if (const auto* flag = FlagValue(*args, "ipv4Only")) ipv4_only = *flag;
+    ReconnectProtection requested;
+    const auto* args = Args(call);
+    if (args && !fuzevpn::DecodeReconnectProtection(*args, &requested)) {
+      result->Error("invalid_configuration", "OpenVPN operation failed.");
+      return;
     }
     bool cache_available = false;
-    const bool connected = OpenVpnCoreReconnect(&cache_available, ipv4_only);
+    std::vector<fuzevpn::IpPrefix> unrouted;
+    const bool connected = OpenVpnCoreReconnect(&cache_available, requested, &unrouted);
     if (cache_available && !connected) {
-      const auto code = OpenVpnCoreFailureCode();
-      if (code == "network_protection_failed")
-        result->Error(code, "OpenVPN operation failed.", NetworkProtectionFailureDetails());
-      else result->Error(code, "OpenVPN operation failed.");
+      ReportConnectionFailure(result);
+    } else if (connected) {
+      result->Success(fuzevpn::SplitTunnelConnectReply(unrouted, GetSplitTunnelAppsState(), true));
     } else {
-      result->Success(flutter::EncodableValue(connected));
+      result->Success(flutter::EncodableValue(false));
     }
 #else
     result->Success(flutter::EncodableValue(false));
@@ -230,11 +267,11 @@ void HandleOpenVpnPrivilegedCall(
     const auto* account = args ? Text(*args, "accountId") : nullptr;
     const auto* device = args ? Text(*args, "deviceId") : nullptr;
     std::string csr;
+    bool unreadable = false;
     if (!account || !device ||
         !OpenVpnCoreGetCsr(*account, *device,
-                           call.method_name() == "renewCsr", &csr)) {
-      result->Error("openvpn_signer_unavailable",
-                    "OpenVPN operation failed.");
+                           call.method_name() == "renewCsr", &csr, &unreadable)) {
+      result->Error(CsrFailureCode(unreadable), "OpenVPN operation failed.");
       return;
     }
     result->Success(flutter::EncodableValue(csr));
@@ -250,36 +287,19 @@ void HandleOpenVpnPrivilegedCall(
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
     const auto* args = Args(call);
     OpenVpnActivationInput input;
+    std::vector<fuzevpn::IpPrefix> unrouted;
     const bool connected =
-        args && Activation(*args, &input) && OpenVpnCoreConnect(input);
-    // M9: without IPv6 in the tunnel, included IPv6 ranges get no route; the
+        args && Activation(*args, &input) && OpenVpnCoreConnect(input, &unrouted);
+    // Without IPv6 in the tunnel, included IPv6 ranges get no route; the
     // service policy blocks them off-tunnel. Reported, not a failure.
-    const std::vector<std::string> full = input.ipv6_enabled
-        ? std::vector<std::string>{"0.0.0.0/0", "::/0"}
-        : std::vector<std::string>{"0.0.0.0/0"};
-    const auto unrouted = connected
-        ? fuzevpn::SplitTunnelUnroutedPrefixes(full, input.protection.split)
-        : std::vector<fuzevpn::IpPrefix>{};
+    const auto apps = connected && !input.protection.split.apps.empty()
+        ? GetSplitTunnelAppsState() : fuzevpn::SplitAppsState::none;
     WipeActivation(&input);
     if (!connected) {
-      const std::string code = OpenVpnCoreFailureCode();
-      if (code == "network_protection_failed")
-        result->Error(code, "OpenVPN operation failed.", NetworkProtectionFailureDetails());
-      else result->Error(code, "OpenVPN operation failed.");
+      ReportConnectionFailure(result);
       return;
     }
-    if (unrouted.empty()) {
-      result->Success();
-    } else {
-      flutter::EncodableList ranges;
-      for (const auto& prefix : unrouted)
-        ranges.emplace_back(fuzevpn::FormatIpPrefix(prefix));
-      result->Success(flutter::EncodableValue(flutter::EncodableMap{
-          {flutter::EncodableValue("code"),
-           flutter::EncodableValue(std::string(fuzevpn::kSplitTunnelUnroutedRangesCode))},
-          {flutter::EncodableValue("splitTunnelUnroutedRanges"),
-           flutter::EncodableValue(std::move(ranges))}}));
-    }
+    result->Success(fuzevpn::SplitTunnelConnectReply(unrouted, apps));
     return;
 #else
     result->Error("openvpn_signer_unavailable",
@@ -300,7 +320,7 @@ void RegisterOpenVpnChannel(flutter::FlutterEngine* engine) {
       return;
     }
     if (call.method_name() == "cancelConnect") {
-      // L-Cancel: answered out of band, never queued behind the connect.
+      // Answered out of band, never queued behind the connect.
       RequestPrivilegedConnectCancellation(std::move(result));
       return;
     }
@@ -348,7 +368,8 @@ void RegisterOpenVpnChannel(flutter::FlutterEngine* engine) {
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
       std::lock_guard<std::mutex> lock(channel_mutex);
       const auto* args = Args(call); const auto* account = args ? Text(*args, "accountId") : nullptr; const auto* device = args ? Text(*args, "deviceId") : nullptr; std::string csr;
-      if (!account || !device || !OpenVpnCoreGetCsr(*account, *device, call.method_name() == "renewCsr", &csr)) { Fail(std::move(result), "openvpn_signer_unavailable"); return; }
+      bool unreadable = false;
+      if (!account || !device || !OpenVpnCoreGetCsr(*account, *device, call.method_name() == "renewCsr", &csr, &unreadable)) { Fail(std::move(result), CsrFailureCode(unreadable)); return; }
       result->Success(flutter::EncodableValue(csr)); SecureZeroMemory(csr.data(), csr.size()); return;
 #else
       Fail(std::move(result), "openvpn_signer_unavailable"); return;

@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Ginagamit na mga file" />
   <String Id="HelpCloseButton" Value="Isara" />
   <String Id="HelpHeader" Value="Tulong" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: mag-install, mag-ayos, mag-uninstall. /quiet: tahimik na mode. /norestart: huwag mag-restart. DesktopShortcut=1: desktop shortcut. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: paunang folder. Pinapanatili ng mga update ang naka-install na folder." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: mag-install, mag-ayos, mag-uninstall. /quiet: tahimik na mode. /norestart: huwag mag-restart. DesktopShortcut=1: desktop shortcut. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: paunang folder na administrator lang ang makapagbabago. Pinapanatili ng mga update ang naka-install na folder." />
   <String Id="InstallAcceptCheckbox" Value="Sumasang-ayon ako sa mga tuntunin at kondisyon ng lisensya" />
   <String Id="InstallCancelButton" Value="Kanselahin" />
   <String Id="InstallHeader" Value="Maligayang pagdating" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Bersyon [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Kanselahin" />
   <String Id="ModifyHeader" Value="Maintenance" />
+  <String Id="ModifyKeepsDataText" Value="Kapag in-uninstall ang FuzeVPN, maiiwan ang iyong session, mga setting at mga log sa iyong Windows account. Para alisin din ang PC na ito sa iyong FuzeVPN account, buksan muna ang app at piliin ang “Mag-sign out at kalimutan ang device na ito”." />
   <String Id="ModifyRepairButton" Value="Ayusin" />
   <String Id="ModifyUninstallButton" Value="I-uninstall" />
   <String Id="OptionsBrowseButton" Value="Mag-browse" />

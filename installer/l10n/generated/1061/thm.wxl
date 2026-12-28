@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Failid on kasutusel" />
   <String Id="HelpCloseButton" Value="Sulge" />
   <String Id="HelpHeader" Value="Abi" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: installimine, parandamine, desinstallimine. /quiet: vaikne režiim. /norestart: ära taaskäivita. DesktopShortcut=1: töölaua otsetee. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: algkaust. Värskendused säilitavad installitud kausta." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: installimine, parandamine, desinstallimine. /quiet: vaikne režiim. /norestart: ära taaskäivita. DesktopShortcut=1: töölaua otsetee. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: algkaust, mida saab muuta ainult administraator. Värskendused säilitavad installitud kausta." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Nõustun litsentsitingimustega" />
   <String Id="InstallCancelButton" Value="Tühista" />
   <String Id="InstallHeader" Value="Tere tulemast" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versioon [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Tühista" />
   <String Id="ModifyHeader" Value="Hooldus" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN-i desinstallimisel jäävad teie seanss, sätted ja logid teie Windowsi kontole alles. Kui soovite ka selle arvuti oma FuzeVPN-i kontolt eemaldada, avage kõigepealt rakendus ja valige „Logi välja ja unusta see seade“." />
   <String Id="ModifyRepairButton" Value="Paranda" />
   <String Id="ModifyUninstallButton" Value="Desinstalli" />
   <String Id="OptionsBrowseButton" Value="Sirvi" />

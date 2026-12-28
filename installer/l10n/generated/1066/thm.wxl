@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Tệp đang được sử dụng" />
   <String Id="HelpCloseButton" Value="Đóng" />
   <String Id="HelpHeader" Value="Trợ giúp" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: cài đặt, sửa chữa, gỡ cài đặt. /quiet: chế độ im lặng. /norestart: không khởi động lại. DesktopShortcut=1: lối tắt trên màn hình. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: thư mục ban đầu. Bản cập nhật giữ nguyên thư mục đã cài đặt." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: cài đặt, sửa chữa, gỡ cài đặt. /quiet: chế độ im lặng. /norestart: không khởi động lại. DesktopShortcut=1: lối tắt trên màn hình. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: thư mục ban đầu, chỉ quản trị viên mới có thể sửa đổi. Bản cập nhật giữ nguyên thư mục đã cài đặt." />
   <String Id="InstallAcceptCheckbox" Value="Tôi &amp;đồng ý với các điều khoản và điều kiện cấp phép" />
   <String Id="InstallCancelButton" Value="Hủy" />
   <String Id="InstallHeader" Value="Chào mừng" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Phiên bản [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Hủy" />
   <String Id="ModifyHeader" Value="Bảo trì" />
+  <String Id="ModifyKeepsDataText" Value="Khi gỡ cài đặt FuzeVPN, phiên, cài đặt và nhật ký của bạn vẫn được giữ lại trong tài khoản Windows của bạn. Để gỡ cả PC này khỏi tài khoản FuzeVPN, trước tiên hãy mở ứng dụng và chọn “Đăng xuất và quên thiết bị này”." />
   <String Id="ModifyRepairButton" Value="Sửa chữa" />
   <String Id="ModifyUninstallButton" Value="Gỡ cài đặt" />
   <String Id="OptionsBrowseButton" Value="Duyệt" />

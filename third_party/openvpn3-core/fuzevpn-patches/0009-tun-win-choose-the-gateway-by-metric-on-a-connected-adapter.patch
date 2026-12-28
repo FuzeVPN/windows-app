@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: choose the gateway by metric, on a connected adapter
+
+BestGateway kept the first matching route of the table without its metric, so
+no other route of the same prefix length could ever replace it: with two
+default routes, the server route could go to the adapter Windows does not use.
+Record the metric of that route, and skip interfaces that are not connected,
+whose gateways stay in the table.
+
+diff --git a/openvpn/tun/win/tunutil.hpp b/openvpn/tun/win/tunutil.hpp
+index 4389d1e..ffae7d2 100644
+--- a/openvpn/tun/win/tunutil.hpp
++++ b/openvpn/tun/win/tunutil.hpp
+@@ -41,6 +41,7 @@
+ #include <cstdint> // for std::uint32_t
+ #include <memory>
+ #include <new>
++#include <optional>
+ 
+ #include <tap-windows.h>
+ 
+@@ -1011,7 +1012,7 @@ class BestGateway
+             OPENVPN_THROW(tun_win_util, "Failed to get routing table");
+         }
+ 
+-        std::map<NET_IFINDEX, ULONG> metric_per_iface;
++        std::map<NET_IFINDEX, std::optional<ULONG>> metric_per_iface;
+         ULONG gw_metric = 0;
+ 
+         const MIB_IPFORWARD_ROW2 *gw = nullptr;
+@@ -1022,9 +1023,14 @@ class BestGateway
+             IP::Addr dst = IP::Addr::from_sockaddr((const sockaddr *)&row->DestinationPrefix.Prefix);
+             bool default_gw = dst.all_zeros() && row->DestinationPrefix.PrefixLength == 0;
+ 
+-            ULONG metric = row->Metric + get_iface_metric(metric_per_iface, row->InterfaceIndex, af);
++            if (!default_gw)
++                continue;
++            const auto iface_metric = get_iface_metric(metric_per_iface, row->InterfaceIndex, af);
++            if (!iface_metric)
++                continue;
++            const ULONG metric = row->Metric + *iface_metric;
+ 
+-            if (default_gw && (!gw || metric < gw_metric))
++            if (!gw || metric < gw_metric)
+             {
+                 gw = row;
+                 gw_metric = metric;
+@@ -1117,7 +1123,7 @@ class BestGateway
+ 
+         // find the best route excluding VPN interface
+         const MIB_IPFORWARD_ROW2 *gw = nullptr;
+-        std::map<NET_IFINDEX, ULONG> metric_per_iface;
++        std::map<NET_IFINDEX, std::optional<ULONG>> metric_per_iface;
+         ULONG gw_metric = 0;
+         for (size_t i = 0; i < rt2->NumEntries; ++i)
+         {
+@@ -1137,16 +1143,13 @@ class BestGateway
+                     continue;
+                 }
+ 
+-                if (!gw)
+-                {
+-                    gw = row;
++                const auto iface_metric = get_iface_metric(metric_per_iface, row->InterfaceIndex, af);
++                if (!iface_metric)
+                     continue;
+-                }
+-
+-                ULONG metric = row->Metric + get_iface_metric(metric_per_iface, row->InterfaceIndex, af);
++                const ULONG metric = row->Metric + *iface_metric;
+ 
+                 // use new gateway if it has longer prefix OR the same prefix but lower metric
+-                if ((row->DestinationPrefix.PrefixLength > gw->DestinationPrefix.PrefixLength) || ((row->DestinationPrefix.PrefixLength == gw->DestinationPrefix.PrefixLength) && (metric < gw_metric)))
++                if (!gw || (row->DestinationPrefix.PrefixLength > gw->DestinationPrefix.PrefixLength) || ((row->DestinationPrefix.PrefixLength == gw->DestinationPrefix.PrefixLength) && (metric < gw_metric)))
+                 {
+                     gw = row;
+                     gw_metric = metric;
+@@ -1195,15 +1198,19 @@ class BestGateway
+                     << " for destination " << dest);
+     }
+ 
+-    static ULONG get_iface_metric(std::map<NET_IFINDEX, ULONG> &metric_per_iface, NET_IFINDEX iface, ADDRESS_FAMILY af)
++    // The metric of an interface, or nothing if it cannot carry traffic: the
++    // routing table keeps the gateways of unplugged adapters.
++    static std::optional<ULONG> get_iface_metric(std::map<NET_IFINDEX, std::optional<ULONG>> &metric_per_iface, NET_IFINDEX iface, ADDRESS_FAMILY af)
+     {
+         if (!metric_per_iface.contains(iface))
+         {
+             MIB_IPINTERFACE_ROW ir{};
+             ir.InterfaceIndex = iface;
+             ir.Family = af;
+-            ::GetIpInterfaceEntry(&ir);
+-            metric_per_iface[iface] = ir.Metric;
++            if (::GetIpInterfaceEntry(&ir) == NO_ERROR && ir.Connected)
++                metric_per_iface[iface] = ir.Metric;
++            else
++                metric_per_iface[iface] = std::nullopt;
+         }
+         return metric_per_iface[iface];
+     }

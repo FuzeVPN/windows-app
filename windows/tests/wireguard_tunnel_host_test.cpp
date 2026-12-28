@@ -21,12 +21,20 @@ void Check(bool condition, const char* message) {
   }
 }
 
+// What CommandLineToArgvW makes of a command line the host accepts.
+std::optional<std::wstring> FromArguments(int count, const wchar_t* const* arguments) {
+  if (count != 3 || arguments[1] != std::wstring(fuzevpn_tunnel_host::kServiceSwitch) ||
+      !fuzevpn_tunnel_host::QuotableAbsolutePath(arguments[2]))
+    return std::nullopt;
+  return arguments[2];
+}
+
 // Parses a command line exactly as the host does.
 std::optional<std::wstring> Parse(const std::wstring& command_line) {
   int count = 0;
   LPWSTR* arguments = CommandLineToArgvW(command_line.c_str(), &count);
   if (arguments == nullptr) return std::nullopt;
-  auto result = fuzevpn_tunnel_host::ServiceConfigurationArgument(count, arguments);
+  auto result = FromArguments(count, arguments);
   LocalFree(arguments);
   // The host itself parses the raw line without SHELL32; both must agree.
   const auto raw = fuzevpn_tunnel_host::ServiceConfigurationFromCommandLine(command_line.c_str());
@@ -49,7 +57,6 @@ extern "C" __declspec(dllexport) BOOL __cdecl WireGuardTunnelService(LPCWSTR) { 
 int wmain() {
   using fuzevpn_tunnel_host::ExecutableBeside;
   using fuzevpn_tunnel_host::ServiceCommandLine;
-  using fuzevpn_tunnel_host::ServiceConfigurationArgument;
 
   const std::filesystem::path broker = L"C:\\Program Files\\FuzeVPN\\fuzevpn-service.exe";
   const auto host = ExecutableBeside(broker);
@@ -69,6 +76,18 @@ int wmain() {
   const auto parsed = Parse(command);
   Check(parsed.has_value() && *parsed == config.wstring(),
         "the host recovers exactly the configuration path the broker registered");
+
+  // The service name is also that of a tunnel named "FuzeVPN" in WireGuard for
+  // Windows. Up to 1.3.1, the FuzeVPN image was the broker itself.
+  using fuzevpn_tunnel_host::IsForeignServiceCommand;
+  Check(!IsForeignServiceCommand(command) &&
+            !IsForeignServiceCommand(L"\"C:\\Program Files\\FuzeVPN\\fuzevpn-service.exe\" "
+                                     L"--fuzevpn-wireguard-service \"C:\\ProgramData\\FuzeVPN.conf\"") &&
+            !IsForeignServiceCommand(L""),
+        "a FuzeVPN registration, old or unreadable, is not one of another program");
+  Check(IsForeignServiceCommand(L"\"C:\\Program Files\\WireGuard\\wireguard.exe\" /tunnelservice "
+                                L"\"C:\\Program Files\\WireGuard\\Data\\FuzeVPN.conf.dpapi\""),
+        "AUDIT8516-275 a tunnel of WireGuard for Windows is not ours");
 
   const std::filesystem::path spaced_config = L"C:\\Program Data\\Fuze VPN\\FuzeVPN.conf";
   const auto spaced = Parse(ServiceCommandLine(L"C:\\A B\\fuzevpn-tunnel.exe", spaced_config));
@@ -96,9 +115,6 @@ int wmain() {
         "a relative configuration is refused before tunnel.dll is mapped");
   Check(!Parse(L"fuzevpn-tunnel.exe --fuzevpn-wireguard-service \"\"").has_value(),
         "an empty configuration is refused");
-  const wchar_t* missing[] = {L"fuzevpn-tunnel.exe", L"--fuzevpn-wireguard-service", nullptr};
-  Check(!ServiceConfigurationArgument(3, missing).has_value(), "a null argument is refused");
-  Check(!ServiceConfigurationArgument(3, nullptr).has_value(), "a null argument vector is refused");
 
   // The host's own raw parser (no CommandLineToArgvW, hence no SHELL32/user32
   // before its mitigations): exactly the broker's shape, nothing looser.

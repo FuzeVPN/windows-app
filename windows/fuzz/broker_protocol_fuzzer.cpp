@@ -10,9 +10,9 @@ namespace {
 
 void CheckRequest(const uint8_t* data, size_t size) {
   const bool valid = fuzevpn_ipc::ValidateMethodRequest(data, size);
-  const bool traffic = fuzevpn_ipc::IsTrafficStatisticsRequest(data, size);
+  const bool status = fuzevpn_ipc::IsRuntimeStatusRequest(data, size);
   // Quiet (stage-less) handling is only allowed for an otherwise valid frame.
-  FUZEVPN_FUZZ_CHECK(!traffic || valid, "traffic shortcut accepted an invalid request");
+  FUZEVPN_FUZZ_CHECK(!status || valid, "status shortcut accepted an invalid request");
   if (!valid) return;
   FUZEVPN_FUZZ_CHECK(size <= 1024 * 1024, "request above the frame budget accepted");
   // A valid request is exactly framed: no strict prefix or extension of it

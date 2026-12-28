@@ -1,6 +1,8 @@
 #include "../desktop_preference.h"
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -13,7 +15,8 @@ struct Product { UINT query_error = ERROR_SUCCESS; INSTALLSTATE state = INSTALLS
 struct Fixture {
   std::vector<Product> products;
   UINT enumerate_error = ERROR_SUCCESS;
-  size_t enumerations = 0, queries = 0;
+  size_t enumerations = 0, queries = 0, shortcut_checks = 0;
+  bool shortcut_removed = false;
   fuzevpn::installer::DesktopPreference Resolve(std::wstring_view supplied = L"-1") {
     return fuzevpn::installer::ResolveDesktopPreference(supplied,
         [this](const wchar_t* upgrade, DWORD reserved, DWORD index, wchar_t* product) -> UINT {
@@ -37,7 +40,8 @@ struct Fixture {
           const auto& item = products[std::stoul(product)];
           *state = item.state;
           return item.query_error;
-        });
+        },
+        [this] { ++shortcut_checks; return shortcut_removed; });
   }
 };
 void IsValue(const fuzevpn::installer::DesktopPreference& result, const wchar_t* value) {
@@ -80,5 +84,30 @@ int main() {
   const auto bounded_result = bounded.Resolve();
   Require(bounded_result.error == ERROR_BAD_CONFIGURATION && bounded.enumerations == 256,
       "Corrupt product enumeration must be bounded.");
+  // AUDIT8516-347: the component's key path is a registry value, so MSI still
+  // reports it as installed after the user deleted the shortcut.
+  Fixture deleted{{{ERROR_SUCCESS, INSTALLSTATE_LOCAL}}};
+  deleted.shortcut_removed = true;
+  IsValue(deleted.Resolve(), L"0");
+  Require(deleted.shortcut_checks == 1, "AUDIT8516-347: the shortcut file was not checked.");
+  Fixture requested{{{ERROR_SUCCESS, INSTALLSTATE_LOCAL}}};
+  requested.shortcut_removed = true;
+  Require(requested.Resolve(L"1").value == nullptr && requested.shortcut_checks == 0,
+      "AUDIT8516-347: an explicit request for a shortcut must not depend on the old one.");
+  const auto folder = std::filesystem::temp_directory_path() /
+      (L"fuzevpn-desktop-" + std::to_wstring(GetCurrentProcessId()));
+  std::filesystem::create_directories(folder);
+  const auto shortcut = folder / fuzevpn::installer::kDesktopShortcutFile;
+  std::ofstream(shortcut).put('x');
+  const bool present = !fuzevpn::installer::ShortcutRemoved(shortcut);
+  std::filesystem::remove(shortcut);
+  const bool removed_file = fuzevpn::installer::ShortcutRemoved(shortcut);
+  std::filesystem::remove(folder);
+  Require(present, "AUDIT8516-347: an existing shortcut must be recreated by an update.");
+  Require(removed_file && fuzevpn::installer::ShortcutRemoved(shortcut),
+      "AUDIT8516-347: a deleted shortcut or a missing desktop folder must be recognized.");
+  // ERROR_INVALID_NAME stands for any answer other than "not found".
+  Require(!fuzevpn::installer::ShortcutRemoved(std::filesystem::temp_directory_path() / L"a|b.lnk"),
+      "AUDIT8516-347: a desktop that cannot be read must not drop the preference.");
   std::cout << "Desktop preference metadata, defaults and caller overrides passed.\n";
 }

@@ -87,7 +87,10 @@ void main() {
         expect(
           ApiException.fromResponse(
             statusCode: 429,
-            body: jsonEncode({'retry_after_seconds': value}),
+            body: jsonEncode({
+              'error': 'rate_limited',
+              'retry_after_seconds': value,
+            }),
           ).retryAfterSeconds,
           expected,
         );
@@ -101,14 +104,19 @@ void main() {
     expect(
       ApiException.fromResponse(
         statusCode: 503,
-        body: jsonEncode({'retry_after_seconds': overflow}),
+        body: jsonEncode({
+          'error': 'diagnostics_unavailable',
+          'retry_after_seconds': overflow,
+        }),
       ).retryAfterSeconds,
       86400,
     );
     expect(
       ApiException.fromResponse(
         statusCode: 503,
-        body: '{"retry_after_seconds":9223372036854775807}',
+        body:
+            '{"error":"diagnostics_unavailable",'
+            '"retry_after_seconds":9223372036854775807}',
       ).retryAfterSeconds,
       86400,
     );
@@ -119,7 +127,10 @@ void main() {
       expect(
         ApiException.fromResponse(
           statusCode: 429,
-          body: jsonEncode({'retry_after_seconds': value}),
+          body: jsonEncode({
+            'error': 'rate_limited',
+            'retry_after_seconds': value,
+          }),
         ).retryAfterSeconds,
         isNull,
       );
@@ -127,7 +138,7 @@ void main() {
     expect(
       ApiException.fromResponse(
         statusCode: 429,
-        body: '{"retry_after_seconds":1e999}',
+        body: '{"error":"rate_limited","retry_after_seconds":1e999}',
       ).retryAfterSeconds,
       isNull,
     );

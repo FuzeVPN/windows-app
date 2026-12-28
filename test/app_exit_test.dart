@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/app_exit.dart';
 import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/l10n/app_localizations.dart';
 import 'package:fuzevpn_windows/l10n/framework_localizations.dart';
@@ -166,8 +167,12 @@ Future<void> _advance(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 350));
 }
 
-Future<void> _open(WidgetTester tester, _Controller controller) async {
-  await tester.pumpWidget(_host(controller));
+Future<void> _open(
+  WidgetTester tester,
+  _Controller controller, {
+  Locale locale = const Locale('en'),
+}) async {
+  await tester.pumpWidget(_host(controller, locale: locale));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Open exit confirmation'));
   await _advance(tester);
@@ -325,6 +330,61 @@ void main() {
     await _close(tester, controller);
   });
 
+  final range = SplitTunnelRange.tryParse('198.51.100.0/24')!;
+  for (final (name, settings, expected) in [
+    (
+      'inclusion',
+      SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        mode: SplitTunnelMode.include,
+        includedRanges: [range],
+      ),
+      'Le kill switch reste actif. Déconnecter lève le blocage.',
+    ),
+    (
+      'exclusion',
+      SplitTunnelSettings.disabled.copyWith(
+        enabled: true,
+        excludedRanges: [range],
+      ),
+      'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.',
+    ),
+    (
+      'a full tunnel',
+      SplitTunnelSettings.disabled,
+      'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.',
+    ),
+  ]) {
+    testWidgets('installed: the blocked exit dialog claims only what $name '
+        'covers', (tester) async {
+      final controller = _Controller()
+        ..splitTunnel = settings
+        ..block();
+      await _open(tester, controller, locale: const Locale('fr'));
+      expect(find.textContaining('Le kill switch'), findsOneWidget);
+      expect(find.text(expected), findsOneWidget);
+      await _close(tester, controller);
+    });
+  }
+
+  testWidgets('installed: the exit dialog names no kill switch when another '
+      'protection stays', (tester) async {
+    final controller = _Controller()
+      ..killSwitchEnabled = false
+      ..block()
+      ..vpnStatus = VpnStatus.error;
+    expect(controller.retainsBlockingProtection, isTrue);
+    await _open(tester, controller, locale: const Locale('fr'));
+    expect(find.textContaining('kill switch'), findsNothing);
+    expect(
+      find.text(
+        'FuzeVPN va se fermer. Le VPN peut rester actif si le service Windows est installé.',
+      ),
+      findsOneWidget,
+    );
+    await _close(tester, controller);
+  });
+
   testWidgets('installed: a failed Disconnect shows its reason, can be '
       'retried and never closes the application', (tester) async {
     final controller = _Controller()..block();
@@ -436,6 +496,7 @@ void main() {
       findsOneWidget,
     );
 
+    await tester.pump(const Duration(seconds: 1));
     await tester.tap(_quit);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
@@ -522,6 +583,7 @@ void main() {
     await _advance(tester);
     expect(quitCalls, 0);
 
+    await tester.pump(const Duration(seconds: 1));
     await tester.tap(_quit);
     await _advance(tester);
 
@@ -532,6 +594,82 @@ void main() {
     controller.stopSucceeds();
     await tester.pumpAndSettle();
     expect(quitCalls, 1);
+    await _close(tester, controller);
+  });
+
+  testWidgets('AUDIT8516-206 the stop, its failure and what stays blocked '
+      'are read aloud', (tester) async {
+    const warning =
+        'If you quit now, the kill switch may keep blocking the Internet after FuzeVPN closes. Restart FuzeVPN and choose Disconnect to remove it.';
+    List<String> spoken() => [
+      for (final announcement in tester.takeAnnouncements())
+        announcement.message,
+    ];
+    final controller = _Controller(portable: true)..block();
+    await _open(tester, controller);
+    expect(spoken(), isEmpty);
+
+    await tester.tap(_quit);
+    await _advance(tester);
+    // Windows keeps only the last announcement: both texts share one.
+    expect(spoken(), ['$_stoppingText\n$warning']);
+
+    controller.stopFails();
+    await tester.pumpAndSettle();
+    expect(spoken(), ['$_stillBlockedText\n$warning']);
+    await _close(tester, controller);
+  });
+
+  testWidgets('AUDIT8516-211 portable: a double click on Quit never closes '
+      'before the stop, even when it fails at once', (tester) async {
+    final controller = _Controller(portable: true)..block();
+    await _open(tester, controller);
+    await tester.tap(_quit);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(_quit);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(quitCalls, 0);
+    controller.stopFails();
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(_quit);
+    await _advance(tester);
+
+    // The warning is on screen and nothing has closed.
+    expect(quitCalls, 0);
+    expect(controller.stopRequests, 1);
+    expect(
+      find.byKey(const ValueKey('exit-protection-persists')),
+      findsOneWidget,
+    );
+    await _close(tester, controller);
+  });
+
+  testWidgets('AUDIT8516-211 portable: Enter pressed twice or held on Quit '
+      'only starts the stop', (tester) async {
+    final controller = _Controller(portable: true)..block();
+    await _open(tester, controller);
+    Focus.of(tester.element(find.text('Quit FuzeVPN'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(controller.stopRequests, 1);
+
+    // Held down, Windows repeats the key for as long as it stays pressed.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 33));
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(quitCalls, 0);
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    // A new press, once the warning could be read, is a decision.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _advance(tester);
+    expect(quitCalls, 1);
+    expect(controller.stopRequests, 1);
     await _close(tester, controller);
   });
 

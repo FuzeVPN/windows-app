@@ -215,6 +215,40 @@ void TestDirectoryRepair(const std::filesystem::path& root) {
   Require(RemoveDirectoryW(link.c_str()) != FALSE && RemoveDirectoryW(target.c_str()) != FALSE,
       "junction fixture cleanup");
 }
+// A portable copy started through a junction is refused, and the person can act
+// on it: this reason must differ from a missing or unreadable file.
+void RunIndirectPathCases(const std::filesystem::path& root) {
+  const auto target = root / fuzevpn_update::Wide(fuzevpn_update::NewToken());
+  const auto link = root / fuzevpn_update::Wide(fuzevpn_update::NewToken());
+  Require(CreateDirectoryW(target.c_str(), nullptr) != FALSE, "indirect path fixture");
+  { std::ofstream(target / L"app.exe", std::ios::binary) << "app"; }
+  Junction(link, target);
+  bool direct = false, indirect = false, missing = false;
+  DWORD indirect_error = 0, missing_error = 0;
+  {
+    fuzevpn_update::PinnedFile file;
+    direct = file.Open(target / L"app.exe", true);
+  }
+  {
+    fuzevpn_update::PinnedFile file;
+    SetLastError(ERROR_SUCCESS);
+    indirect = file.Open(link / L"app.exe", true);
+    indirect_error = GetLastError();
+  }
+  {
+    fuzevpn_update::PinnedFile file;
+    SetLastError(ERROR_SUCCESS);
+    missing = file.Open(target / L"absent.exe", true);
+    missing_error = GetLastError();
+  }
+  const bool cleaned = RemoveDirectoryW(link.c_str()) && DeleteFileW((target / L"app.exe").c_str()) &&
+      RemoveDirectoryW(target.c_str());
+  Require(direct, "a file reached directly is pinned");
+  Require(!indirect && indirect_error == ERROR_REPARSE_POINT_ENCOUNTERED,
+      "AUDIT8516-304 a file reached through a junction is refused with its reason");
+  Require(!missing && missing_error == ERROR_FILE_NOT_FOUND, "a missing file keeps its own reason");
+  Require(cleaned, "indirect path fixture cleanup");
+}
 void PeFixture(const std::filesystem::path& path, USHORT machine, bool pe64 = true,
                LONG offset = static_cast<LONG>(sizeof(IMAGE_DOS_HEADER)), bool truncated = false) {
   IMAGE_DOS_HEADER dos{};
@@ -451,6 +485,7 @@ int main(int argc, char** argv) {
     { PinnedFile linked; Require(!linked.Open(path), "multiply-linked file rejected"); }
     Require(DeleteFileW(alias.c_str()) && DeleteFileW(path.c_str()) && RemoveDirectoryW(directory.c_str()), "fixture cleanup");
     TestDirectoryRepair(root);
+    RunIndirectPathCases(root);
     std::cout << "Update policy, publisher identity, SHA256 and immutable file tests passed\n";
     return 0;
   } catch (const std::exception& error) {

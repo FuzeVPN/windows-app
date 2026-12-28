@@ -2,6 +2,7 @@
 // The connection page always offers the stop of what is running or
 // blocking: Cancel before anything is armed, Disconnect afterwards.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/models.dart';
@@ -25,14 +26,27 @@ class _HeroController extends ConnectionUxController {
   bool retained = false;
   bool commandRunning = false;
   bool otherSession = false;
+  bool planned = false;
+  bool recovering = false;
+  bool blockedAmneziaWg = false;
   int stopRequests = 0;
   int connectRequests = 0;
   int retryRequests = 0;
+  int connectionRetries = 0;
+  VoidCallback? onConnect;
+  VoidCallback? onRetryConnection;
 
   @override
   bool get isConnectionBusy => busy || stopping;
   @override
   bool get canCancelConnection => cancellable && !stopping && !otherSession;
+  @override
+  bool get canCancelPlannedConnection => planned && !isConnectionBusy;
+  @override
+  bool get canCancelAutomaticConnection => recovering && !isConnectionBusy;
+  @override
+  bool get canSwitchFromBlockedAmneziaWg =>
+      blockedAmneziaWg && !isConnectionBusy;
   @override
   bool get isStoppingVpn => stopping;
   @override
@@ -61,11 +75,50 @@ class _HeroController extends ConnectionUxController {
   @override
   Future<void> quickConnect() async {
     connectRequests++;
+    onConnect?.call();
   }
 
   @override
   Future<void> retryRuntimeVerification({bool automatic = false}) async {
     retryRequests++;
+  }
+
+  @override
+  Future<void> retryConnection() async {
+    connectionRetries++;
+    onRetryConnection?.call();
+  }
+
+  @override
+  Future<void> chooseAmneziaWgAlternative(VpnProtocolPreference value) async {
+    protocolPreference = value;
+    await retryConnection();
+  }
+
+  @override
+  Future<void> retryAfterIdentityReset({bool replaceCurrentDevice = false}) =>
+      retryConnection();
+
+  @override
+  Future<LocationChangePreparation> prepareLocationChange(
+    Location target,
+  ) async => LocationChangePreparation.confirmationRequired;
+  @override
+  Future<void> confirmPreparedLocationChange() => retryConnection();
+
+  /// A failed connection, or a recovery between two attempts, whose kill
+  /// switch still blocks traffic.
+  void failUnderKillSwitch({DeviceEnrollmentIssueKind? issue}) {
+    activeProtocol = null;
+    vpnStatus = VpnStatus.blocked;
+    errorMessage = _blockedFailure;
+    if (issue != null) {
+      deviceEnrollmentIssue = DeviceEnrollmentIssue(
+        kind: issue,
+        title: 'Synthetic title',
+        message: _blockedFailure,
+      );
+    }
   }
 
   /// A connection, reconnection or renewal in progress.
@@ -84,7 +137,11 @@ class _HeroController extends ConnectionUxController {
   }
 }
 
+const _blockedFailure =
+    'La connexion VPN a échoué. Le kill switch bloque toujours le trafic réseau.';
+
 final _primary = find.byKey(const ValueKey('connection-primary-action'));
+final _retry = find.byKey(const ValueKey('connection-retry'));
 final _forced = find.byKey(const ValueKey('connection-force-disconnect'));
 
 Future<void> _pump(WidgetTester tester, _HeroController app) async {
@@ -115,6 +172,120 @@ void main() {
     tester.view.physicalSize = size;
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
+  }
+
+  testWidgets('AUDIT8516-137 une connexion prévue après un changement de '
+      'serveur propose Annuler', (tester) async {
+    window(tester, const Size(1080, 640));
+    final app = _HeroController()
+      ..planned = true
+      ..vpnStatus = VpnStatus.disconnected;
+    await _pump(tester, app);
+
+    expect(_primaryLabel(tester), 'Annuler');
+    expect(_primaryIcon(tester), Icons.close);
+    expect(_primaryEnabled(tester), isTrue);
+    expect(_forced, findsNothing);
+    await tester.tap(_primary);
+    await tester.pumpAndSettle();
+    expect(app.stopRequests, 1);
+    expect(app.connectRequests, 0);
+    await _dispose(tester, app);
+  });
+
+  for (final size in const [Size(1080, 640), Size(480, 720)]) {
+    testWidgets('AUDIT8516-139 sous « Trafic bloqué », Réessayer relance la '
+        'connexion sans lever le blocage (${size.width.round()} px)', (
+      tester,
+    ) async {
+      window(tester, size);
+      final app = _HeroController()..failUnderKillSwitch();
+      expect(app.canRetryConnection, isTrue);
+      await _pump(tester, app);
+
+      expect(_primaryLabel(tester), 'Déconnecter');
+      expect(_retry, findsOneWidget);
+      expect(
+        find.descendant(of: _retry, matching: find.text('Réessayer')),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(_retry);
+      await tester.tap(_retry);
+      await tester.pumpAndSettle();
+      expect(app.connectionRetries, 1);
+      expect(app.stopRequests, 0);
+      expect(app.connectRequests, 0);
+
+      // Not the second press of a double click.
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.ensureVisible(_primary);
+      await tester.tap(_primary);
+      await tester.pumpAndSettle();
+      expect(app.stopRequests, 1);
+      expect(app.connectionRetries, 1);
+      await _dispose(tester, app);
+    });
+  }
+
+  testWidgets('AUDIT8516-139 Réessayer disparaît quand la nouvelle tentative '
+      'n’est pas possible', (tester) async {
+    for (final arrange in <void Function(_HeroController app)>[
+      // The attempt itself runs: Disconnect stops it.
+      (app) => app.runOperation(VpnStatus.preparing, protectionArmed: true),
+      (app) => app.otherSession = true,
+      (app) => app.stopping = true,
+      (app) => app.simulateMigration(),
+      // Not blocked: a partial or unknown protection, or a tunnel.
+      (app) => app
+        ..vpnStatus = VpnStatus.error
+        ..retained = true,
+      (app) => app.vpnStatus = VpnStatus.connected,
+    ]) {
+      window(tester, const Size(1080, 640));
+      final app = _HeroController()..failUnderKillSwitch();
+      arrange(app);
+      await _pump(tester, app);
+      expect(_retry, findsNothing);
+      await _dispose(tester, app);
+    }
+  });
+
+  for (final (kind, offered, label) in const [
+    // These cards already offer the same retry.
+    (DeviceEnrollmentIssueKind.unknown, false, 'Réessayer'),
+    (DeviceEnrollmentIssueKind.rateLimited, false, 'Réessayer'),
+    (DeviceEnrollmentIssueKind.openVpnOperationPending, false, 'Réessayer'),
+    // It adds this PC to the account again, which only the card says.
+    (DeviceEnrollmentIssueKind.deviceRemoved, false, 'Ajouter ce PC'),
+    // Only a new identity can solve this one.
+    (
+      DeviceEnrollmentIssueKind.deviceIdentityRevoked,
+      false,
+      'Créer une nouvelle identité',
+    ),
+    // Only the renewal prepares another key beside the lost one.
+    (
+      DeviceEnrollmentIssueKind.openVpnIdentityUnreadable,
+      false,
+      'Renouveler le profil',
+    ),
+    // Once a device is removed, or another server chosen, the connection is
+    // tried again.
+    (DeviceEnrollmentIssueKind.deviceLimit, true, 'Gérer mes appareils'),
+    (DeviceEnrollmentIssueKind.serverFull, true, 'Choisir un emplacement'),
+  ]) {
+    testWidgets('AUDIT8516-139 Réessayer n’est proposé que s’il est utile, '
+        'et une seule fois (${kind.name})', (tester) async {
+      window(tester, const Size(1080, 640));
+      // The renewal is offered for a known device only.
+      final app = _HeroController()
+        ..currentDeviceId = 'synthetic-device'
+        ..failUnderKillSwitch(issue: kind);
+      await _pump(tester, app);
+      expect(find.text(label), findsWidgets);
+      expect(_retry, offered ? findsOneWidget : findsNothing);
+      await _dispose(tester, app);
+    });
   }
 
   for (final status in [VpnStatus.preparing, VpnStatus.connecting]) {
@@ -164,6 +335,443 @@ void main() {
     await tester.pump();
     expect(app.stopRequests, 1);
     expect(app.connectRequests, 0);
+    await _dispose(tester, app);
+  });
+
+  /// The connection starts at once, as with the real controller.
+  _HeroController startsAtOnce(
+    WidgetTester tester, {
+    required bool protectionArmed,
+  }) {
+    window(tester, const Size(1080, 640));
+    final app = _HeroController()..activeProtocol = null;
+    app.onConnect = () {
+      app
+        ..errorMessage = null
+        ..runOperation(VpnStatus.preparing, protectionArmed: protectionArmed)
+        ..selectSection(AppSection.connection);
+    };
+    return app;
+  }
+
+  for (final (name, protectionArmed, failedBefore) in [
+    ('', false, false),
+    (' under the kill switch', true, false),
+    // The notice of the last failure goes away and the button moves.
+    (' after a failure', false, true),
+  ]) {
+    testWidgets('AUDIT8516-210 a double click starts the connection and does '
+        'not cancel it$name', (tester) async {
+      final app = startsAtOnce(tester, protectionArmed: protectionArmed);
+      if (failedBefore) app.errorMessage = 'La connexion VPN a échoué.';
+      await _pump(tester, app);
+      await tester.tap(_primary);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(app.connectRequests, 1);
+      expect(
+        _primaryLabel(tester),
+        protectionArmed ? 'Déconnecter' : 'Annuler',
+      );
+      expect(_primaryEnabled(tester), isTrue);
+      await tester.tap(_primary);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(app.stopRequests, 0);
+
+      // A moment later the same button stops it.
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_primary);
+      await tester.pump();
+      expect(app.stopRequests, 1);
+      expect(app.connectRequests, 1);
+      await _dispose(tester, app);
+    });
+  }
+
+  for (final key in [
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+    LogicalKeyboardKey.space,
+  ]) {
+    testWidgets('AUDIT8516-210 holding ${key.debugName} starts the connection '
+        'and does not cancel it', (tester) async {
+      final app = startsAtOnce(tester, protectionArmed: false);
+      await _pump(tester, app);
+      Focus.of(
+        tester.element(
+          find.descendant(of: _primary, matching: find.byType(Text)),
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyDownEvent(key);
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+        await tester.sendKeyRepeatEvent(key);
+      }
+      await tester.sendKeyUpEvent(key);
+      await tester.pump();
+      expect(app.connectRequests, 1);
+      expect(app.stopRequests, 0);
+
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+      expect(app.stopRequests, 1);
+      await _dispose(tester, app);
+    });
+  }
+
+  for (final (name, size) in const [
+    ('side by side', Size(1080, 640)),
+    ('stacked', Size(480, 720)),
+  ]) {
+    testWidgets('AUDIT8516-139 210 a double click on Retry does not lift the '
+        'block ($name)', (tester) async {
+      window(tester, size);
+      final app = _HeroController()..failUnderKillSwitch();
+      app.onRetryConnection = () {
+        app
+          ..errorMessage = null
+          ..runOperation(VpnStatus.preparing, protectionArmed: true)
+          ..selectSection(AppSection.connection);
+      };
+      await _pump(tester, app);
+      await tester.ensureVisible(_retry);
+      await tester.pumpAndSettle();
+      await tester.tap(_retry);
+      await tester.pump();
+      expect(app.connectionRetries, 1);
+      expect(_retry, findsNothing);
+      expect(_primaryLabel(tester), 'Déconnecter');
+      // Wherever the second press falls, Disconnect included.
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.ensureVisible(_primary);
+      await tester.tap(_primary);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(app.stopRequests, 0);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_primary);
+      await tester.pump();
+      expect(app.stopRequests, 1);
+      expect(app.connectionRetries, 1);
+      await _dispose(tester, app);
+    });
+  }
+
+  Future<void> focusOn(WidgetTester tester, Finder label) async {
+    bool focused() => Focus.of(tester.element(label)).hasPrimaryFocus;
+    for (var press = 0; press < 40 && !focused(); press++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(focused(), isTrue);
+  }
+
+  for (final narrow in [false, true]) {
+    testWidgets('AUDIT8516-412 an automatic attempt that takes Retry away does '
+        'not give its focus to Disconnect (${narrow ? 480 : 1080} px)', (
+      tester,
+    ) async {
+      window(tester, narrow ? const Size(480, 720) : const Size(1080, 640));
+      final app = _HeroController()..failUnderKillSwitch();
+      await _pump(tester, app);
+      await focusOn(
+        tester,
+        find.descendant(of: _retry, matching: find.byType(Text)),
+      );
+      app
+        ..errorMessage = null
+        ..runOperation(VpnStatus.preparing, protectionArmed: true)
+        ..selectSection(AppSection.connection);
+      await tester.pump();
+      expect(_retry, findsNothing);
+      expect(_primaryLabel(tester), 'Déconnecter');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(seconds: 1));
+      app
+        ..busy = app.cancellable = app.commandRunning = app.retained = false
+        ..failUnderKillSwitch()
+        ..selectSection(AppSection.connection);
+      await tester.pump();
+      expect(_retry, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(seconds: 1));
+      expect(app.stopRequests, 0);
+      expect(app.section, AppSection.connection);
+      // Tab goes on from there.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        Focus.of(
+          tester.element(
+            find.descendant(of: _primary, matching: find.byType(Text)),
+          ),
+        ).hasPrimaryFocus,
+        isTrue,
+      );
+      await _dispose(tester, app);
+    });
+  }
+
+  // What shows each button that can be beside the main one.
+  final beside = <String, (Finder, void Function(_HeroController app))>{
+    'Cancel': (
+      find.byKey(const ValueKey('connection-cancel-automatic')),
+      (app) => app
+        ..recovering = true
+        ..vpnStatus = VpnStatus.error,
+    ),
+    'Disconnect': (_forced, (app) => app.showUnknownState(withNotice: false)),
+    'Retry': (_retry, (app) => app.failUnderKillSwitch()),
+  };
+  for (final narrow in [false, true]) {
+    for (final MapEntry(key: name, value: (button, arrange))
+        in beside.entries) {
+      for (final next in ['nothing', ...beside.keys]) {
+        if (next == name) continue;
+        testWidgets('AUDIT8516-414 $name that goes away for $next gives its '
+            'focus to no other button (${narrow ? 480 : 1080} px)', (
+          tester,
+        ) async {
+          window(tester, narrow ? const Size(480, 720) : const Size(1080, 640));
+          final app = _HeroController()..activeProtocol = null;
+          arrange(app);
+          await _pump(tester, app);
+          await focusOn(
+            tester,
+            find.descendant(of: button, matching: find.byType(Text)),
+          );
+          app
+            ..recovering = app.unknown = false
+            ..errorMessage = null
+            ..vpnStatus = VpnStatus.disconnected;
+          beside[next]?.$2(app);
+          app.selectSection(AppSection.connection);
+          await tester.pump();
+          expect(button, findsNothing);
+          for (final wait in [100, 1000]) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await tester.pump(Duration(milliseconds: wait));
+          }
+          expect(app.stopRequests, 0);
+          expect(app.connectRequests, 0);
+          expect(app.connectionRetries, 0);
+          expect(app.retryRequests, 0);
+          expect(app.section, AppSection.connection);
+          // Tab goes on from there.
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(
+            Focus.of(
+              tester.element(
+                find.descendant(of: _primary, matching: find.byType(Text)),
+              ),
+            ).hasPrimaryFocus,
+            isTrue,
+          );
+          await _dispose(tester, app);
+        });
+      }
+    }
+  }
+
+  final chooseLocation = find.byKey(
+    const ValueKey('connection-location-action'),
+  );
+  for (final (dialog, opener, choice, arrange)
+      in <(String, String, String, void Function(_HeroController app))>[
+        (
+          'another protocol',
+          'Protocole VPN',
+          'OpenVPN',
+          (app) => app
+            ..blockedAmneziaWg = true
+            ..openVpnRuntimeAvailable = true
+            ..failUnderKillSwitch(),
+        ),
+        (
+          'an unavailable server',
+          'Voir les options',
+          'Réessayer',
+          (app) => app.failUnderKillSwitch(
+            issue: DeviceEnrollmentIssueKind.nodeUnavailable,
+          ),
+        ),
+        (
+          'a new identity',
+          'Créer une nouvelle identité',
+          'Continuer',
+          (app) => app.failUnderKillSwitch(
+            issue: DeviceEnrollmentIssueKind.deviceIdentityRevoked,
+          ),
+        ),
+        (
+          'another server',
+          'Allemagne',
+          'Connecter',
+          (app) => app
+            ..failUnderKillSwitch()
+            ..section = AppSection.locations,
+        ),
+      ]) {
+    for (final size in const [
+      Size(1280, 800),
+      Size(1080, 640),
+      Size(480, 720),
+    ]) {
+      for (final under in ['Disconnect', 'the choice of a server']) {
+        testWidgets('AUDIT8516-415 a double click on the choice of $dialog '
+            'starts the connection and does nothing to $under '
+            '(${size.width.round()} px)', (tester) async {
+          window(tester, size);
+          final app = _HeroController()
+            ..activeProtocol = null
+            ..locations = const [
+              Location(
+                id: 'de-1',
+                city: 'Frankfurt',
+                countryCode: 'DE',
+                displayName: 'Frankfurt 1',
+                supportedProtocols: {
+                  VpnProtocol.wireGuard,
+                  VpnProtocol.openVpn,
+                },
+              ),
+            ];
+          app.selectedLocation = app.locations.first;
+          arrange(app);
+          app.onRetryConnection = () {
+            app
+              ..errorMessage = null
+              ..deviceEnrollmentIssue = null
+              ..runOperation(VpnStatus.preparing, protectionArmed: true)
+              ..selectSection(AppSection.connection);
+          };
+          await _pump(tester, app);
+          final open = find.text(opener).last;
+          await tester.ensureVisible(open);
+          await tester.pumpAndSettle();
+          await tester.tap(open);
+          await tester.pumpAndSettle();
+          final start = find.text(choice).last;
+          await tester.ensureVisible(start);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.tap(start);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(app.connectionRetries, 1);
+          expect(app.section, AppSection.connection);
+          expect(_primaryLabel(tester), 'Déconnecter');
+          // Wherever the second press falls.
+          final second = under == 'Disconnect' ? _primary : chooseLocation;
+          await tester.ensureVisible(second);
+          await tester.tap(second);
+          await tester.pump(const Duration(milliseconds: 150));
+          expect(app.stopRequests, 0);
+          expect(app.connectRequests, 0);
+          expect(app.connectionRetries, 1);
+          expect(app.section, AppSection.connection);
+
+          // A moment later the page answers again.
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.tap(second);
+          await tester.pumpAndSettle();
+          if (under == 'Disconnect') {
+            expect(app.stopRequests, 1);
+          } else {
+            expect(app.section, AppSection.locations);
+          }
+          await _dispose(tester, app);
+        });
+      }
+    }
+  }
+
+  for (final size in const [Size(1280, 800), Size(1080, 640), Size(480, 720)]) {
+    for (final killSwitch in [true, false]) {
+      for (final keyboard in [true, false]) {
+        for (final outcome in ['running', 'refused', 'failed']) {
+          testWidgets('AUDIT8516-413 a double press on the Retry of a refusal '
+              'only retries (${size.width.round()} px, '
+              '${keyboard ? 'keyboard' : 'mouse'}, attempt $outcome, kill '
+              'switch ${killSwitch ? 'on' : 'off'})', (tester) async {
+            window(tester, size);
+            final app = _HeroController()
+              ..failUnderKillSwitch(
+                issue: DeviceEnrollmentIssueKind.rateLimited,
+              );
+            if (!killSwitch) app.vpnStatus = VpnStatus.error;
+            app.onRetryConnection = () {
+              app
+                ..errorMessage = null
+                ..deviceEnrollmentIssue = null;
+              switch (outcome) {
+                case 'running':
+                  app.runOperation(
+                    VpnStatus.preparing,
+                    protectionArmed: killSwitch,
+                  );
+                case 'refused':
+                  app.failUnderKillSwitch(
+                    issue: DeviceEnrollmentIssueKind.serverFull,
+                  );
+                case 'failed':
+                  app.errorMessage = 'La connexion VPN a échoué.';
+              }
+              app.selectSection(AppSection.connection);
+            };
+            await _pump(tester, app);
+            final label = find.text('Réessayer');
+            expect(label, findsOneWidget);
+            await tester.ensureVisible(label);
+            await tester.pumpAndSettle();
+            final place = tester.getCenter(label);
+            if (keyboard) await focusOn(tester, label);
+            Future<void> press() => keyboard
+                ? tester.sendKeyEvent(LogicalKeyboardKey.enter)
+                : tester.tapAt(place);
+            await press();
+            await tester.pump(const Duration(milliseconds: 150));
+            expect(app.connectionRetries, 1);
+            await press();
+            await tester.pump(const Duration(milliseconds: 150));
+            expect(app.section, AppSection.connection);
+            expect(app.connectionRetries, 1);
+            expect(app.connectRequests, 0);
+            expect(app.stopRequests, 0);
+
+            // A moment later the page answers again.
+            await tester.pump(const Duration(milliseconds: 400));
+            final choose = find.byKey(
+              const ValueKey('connection-location-action'),
+            );
+            await tester.ensureVisible(choose);
+            await tester.pumpAndSettle();
+            await tester.tap(choose);
+            await tester.pumpAndSettle();
+            expect(app.section, AppSection.locations);
+            await _dispose(tester, app);
+          });
+        }
+      }
+    }
+  }
+
+  testWidgets('AUDIT8516-210 a Disconnect is never held back', (tester) async {
+    window(tester, const Size(1080, 640));
+    final app = _HeroController()..vpnStatus = VpnStatus.blocked;
+    await _pump(tester, app);
+    await tester.tap(_primary);
+    await tester.pump();
+    expect(app.stopRequests, 1);
+    // The stop failed, and an automatic attempt started meanwhile.
+    app
+      ..runOperation(VpnStatus.preparing, protectionArmed: true)
+      ..selectSection(AppSection.connection);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(_primary);
+    await tester.pump();
+    expect(app.stopRequests, 2);
     await _dispose(tester, app);
   });
 
@@ -378,8 +986,7 @@ void main() {
         ..runOperation(VpnStatus.preparing, protectionArmed: false),
       'disconnect beside a notice': (app) => app
         ..runOperation(VpnStatus.blocked, protectionArmed: true)
-        ..errorMessage =
-            'La préparation OpenVPN continue. Le kill switch bloque le trafic jusqu’à la connexion ou une déconnexion explicite.',
+        ..errorMessage = 'La préparation OpenVPN continue. Le kill switch bloque le trafic jusqu’à la connexion ou une déconnexion explicite.',
       'unknown with its notice': (app) =>
           app.showUnknownState(withNotice: true),
       'unknown without notice': (app) =>

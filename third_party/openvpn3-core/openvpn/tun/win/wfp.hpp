@@ -13,7 +13,10 @@
 
 #pragma once
 
+#include <initializer_list>
 #include <ostream>
+#include <string>
+#include <vector>
 
 #include <openvpn/common/rc.hpp>
 #include <openvpn/common/wstring.hpp>
@@ -448,7 +451,116 @@ class WFP : public RC<thread_unsafe_refcount>
             add_filter(&filter, NULL, &filterid);
             log << "block IPv6 DNS requests to loopback from other apps\n";
         }
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+        if (block_type == Block::All || block_type == Block::AllButLocalDns)
+            permit_host_configuration(log);
+#endif
     }
+
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+    /**
+     * @brief Let Windows keep its network configuration while all else is blocked
+     *
+     * A permit of the FuzeVPN service has no effect on a block of this
+     * sublayer: without these, the physical adapter loses its address at the
+     * end of its DHCP lease, and the internal virtual networks get none. The
+     * service still blocks them in its own sublayer where it does not allow
+     * them, for example a DHCP server outside the internal networks.
+     *
+     * @param log   the log ostream to use for diagnostics
+     */
+    void permit_host_configuration(std::ostream &log)
+    {
+        std::wstring service_host(MAX_PATH, L'\0');
+        const UINT length = ::GetSystemDirectoryW(service_host.data(), static_cast<UINT>(service_host.size()));
+        if (!length || length >= service_host.size())
+            throw wfp_error("GetSystemDirectoryW failed");
+        service_host.resize(length);
+        service_host += L"\\svchost.exe";
+        const unique_ptr_del<FWP_BYTE_BLOB> service_host_id = get_app_id_blob(service_host);
+
+        const auto number = [](const GUID &field, const UINT16 value)
+        {
+            FWPM_FILTER_CONDITION0 condition = {};
+            condition.fieldKey = field;
+            condition.matchType = FWP_MATCH_EQUAL;
+            condition.conditionValue.type = FWP_UINT16;
+            condition.conditionValue.uint16 = value;
+            return condition;
+        };
+        const auto protocol = [](const UINT8 value)
+        {
+            FWPM_FILTER_CONDITION0 condition = {};
+            condition.fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+            condition.matchType = FWP_MATCH_EQUAL;
+            condition.conditionValue.type = FWP_UINT8;
+            condition.conditionValue.uint8 = value;
+            return condition;
+        };
+        const auto permit = [&](const GUID &layer, std::initializer_list<FWPM_FILTER_CONDITION0> conditions)
+        {
+            std::vector<FWPM_FILTER_CONDITION0> list(conditions);
+            FWPM_FILTER0 filter = {};
+            filter.subLayerKey = subLayerGUID;
+            filter.displayData.name = const_cast<wchar_t *>(L"OpenVPN");
+            filter.layerKey = layer;
+            filter.weight.type = FWP_UINT8;
+            filter.weight.uint8 = 0xF;
+            filter.action.type = FWP_ACTION_PERMIT;
+            filter.filterCondition = list.data();
+            filter.numFilterConditions = static_cast<UINT32>(list.size());
+            UINT64 filterid = 0;
+            add_filter(&filter, NULL, &filterid);
+        };
+
+        FWPM_FILTER_CONDITION0 match_service = {};
+        match_service.fieldKey = FWPM_CONDITION_ALE_APP_ID;
+        match_service.matchType = FWP_MATCH_EQUAL;
+        match_service.conditionValue.type = FWP_BYTE_BLOB_TYPE;
+        match_service.conditionValue.byteBlob = service_host_id.get();
+
+        // The DHCP client, then the DHCP server of the internal networks. The
+        // DNS proxy of these networks only answers, on flows it did not open.
+        permit(FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+               {match_service, protocol(IPPROTO_UDP), number(FWPM_CONDITION_IP_LOCAL_PORT, 68), number(FWPM_CONDITION_IP_REMOTE_PORT, 67)});
+        permit(FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+               {match_service, protocol(IPPROTO_UDP), number(FWPM_CONDITION_IP_LOCAL_PORT, 67), number(FWPM_CONDITION_IP_REMOTE_PORT, 68)});
+
+        FWP_V6_ADDR_AND_MASK link_local = {};
+        link_local.addr[0] = 0xfe;
+        link_local.addr[1] = 0x80;
+        link_local.prefixLength = 10;
+        FWPM_FILTER_CONDITION0 match_link_local = {};
+        match_link_local.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+        match_link_local.matchType = FWP_MATCH_EQUAL;
+        match_link_local.conditionValue.type = FWP_V6_ADDR_MASK;
+        match_link_local.conditionValue.v6AddrMask = &link_local;
+        const auto address = [](FWP_BYTE_ARRAY16 &value)
+        {
+            FWPM_FILTER_CONDITION0 condition = {};
+            condition.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+            condition.matchType = FWP_MATCH_EQUAL;
+            condition.conditionValue.type = FWP_BYTE_ARRAY16_TYPE;
+            condition.conditionValue.byteArray16 = &value;
+            return condition;
+        };
+        FWP_BYTE_ARRAY16 dhcp_servers = {{0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2}};
+        FWP_BYTE_ARRAY16 routers = {{0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}};
+
+        // DHCPv6 on the link: conditions on the same field are alternatives.
+        permit(FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+               {match_service, protocol(IPPROTO_UDP), number(FWPM_CONDITION_IP_LOCAL_PORT, 546), number(FWPM_CONDITION_IP_REMOTE_PORT, 547), address(dhcp_servers), match_link_local});
+
+        // Neighbor discovery: router solicitation, then neighbor solicitation
+        // and advertisement. ALE gives ICMP type and code as the two ports.
+        permit(FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+               {protocol(IPPROTO_ICMPV6), number(FWPM_CONDITION_ICMP_TYPE, 133), number(FWPM_CONDITION_ICMP_CODE, 0), address(routers)});
+        for (const UINT16 type : {UINT16(135), UINT16(136)})
+            permit(FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+                   {protocol(IPPROTO_ICMPV6), number(FWPM_CONDITION_ICMP_TYPE, type), number(FWPM_CONDITION_ICMP_CODE, 0)});
+        log << "permit DHCP and neighbor discovery of Windows\n";
+    }
+#endif
 
     /**
      * @brief Remove WFP block filters

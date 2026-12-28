@@ -28,6 +28,12 @@ void HandleOpenVpnPrivilegedCall(
 bool IsOpenVpnTunnelConnected();
 bool IsOpenVpnTunnelStopped();
 
+// Completely stops an engine left running, before another protocol connects: a
+// tunnel lost by itself keeps retrying here, and an interface opened since
+// cannot tell. The network protection stays, whoever owns it, but the saved
+// session is gone. True once no engine is left.
+bool StopOpenVpnEngine();
+
 // Best-effort cleanup used when the app exits.
 #ifndef FUZEVPN_SERVICE_PROCESS
 void StopOpenVpnTunnel();

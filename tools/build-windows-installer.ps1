@@ -94,6 +94,7 @@ try {
   & (Join-Path $PSScriptRoot 'prepare-portable-runtime.ps1') -Architecture $Architecture -CheckBuildModeOnly -ReleaseDirectory $ReleaseDirectory -DevTest:$DevTest | Out-Null
   [void](Assert-ReleasePeArchitecture $ReleaseDirectory $projectRoot $Architecture)
   Assert-DcoPayload $ReleaseDirectory -Architecture $Architecture
+  Assert-SplitTunnelPayload $ReleaseDirectory -Architecture $Architecture
   if (Test-Path -LiteralPath (Join-Path $ReleaseDirectory 'fuzevpn.portable')) { throw 'An installer cannot contain the portable archive marker.' }
   foreach ($required in @('fuzevpn_windows.exe','fuzevpn-service.exe','fuzevpn-update.exe','fuzevpn-runtime.exe','fuzevpn-tunnel.exe','fuzevpn-amneziawg.exe','wintun.dll','flutter_windows.dll','wireguard.dll','tunnel.dll',
       'fuzevpn_tray.ico','THIRD_PARTY_NOTICES.md','licenses\OpenVPN3-corresponding-source.zip','licenses\OpenVPN3-MPL-2.0.txt','licenses\Flutter-BSD-3-Clause.txt',

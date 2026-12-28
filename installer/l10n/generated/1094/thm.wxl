@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ਵਰਤੀਆਂ ਜਾ ਰਹੀਆਂ ਫਾਈਲਾਂ" />
   <String Id="HelpCloseButton" Value="ਬੰਦ ਕਰੋ" />
   <String Id="HelpHeader" Value="ਮਦਦ" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall : ਇੰਸਟਾਲ, ਮੁਰੰਮਤ, ਅਣਇੰਸਟਾਲ। /quiet : ਚੁੱਪ ਮੋਡ। /norestart : ਮੁੜ ਚਾਲੂ ਨਾ ਕਰੋ। DesktopShortcut=1 : ਡੈਸਕਟਾਪ ਸ਼ਾਰਟਕੱਟ। InstallFolder=&quot;D:\Applications\FuzeVPN&quot; : ਸ਼ੁਰੂਆਤੀ ਫੋਲਡਰ। ਅੱਪਡੇਟ ਇੰਸਟਾਲ ਕੀਤਾ ਫੋਲਡਰ ਬਰਕਰਾਰ ਰੱਖਦੇ ਹਨ।" />
+  <String Id="HelpText" Value="/install, /repair, /uninstall : ਇੰਸਟਾਲ, ਮੁਰੰਮਤ, ਅਣਇੰਸਟਾਲ। /quiet : ਚੁੱਪ ਮੋਡ। /norestart : ਮੁੜ ਚਾਲੂ ਨਾ ਕਰੋ। DesktopShortcut=1 : ਡੈਸਕਟਾਪ ਸ਼ਾਰਟਕੱਟ। InstallFolder=&quot;C:\Program Files\FuzeVPN&quot; : ਸ਼ੁਰੂਆਤੀ ਫੋਲਡਰ, ਜਿਸ ਵਿੱਚ ਸਿਰਫ਼ ਪ੍ਰਸ਼ਾਸਕ ਬਦਲਾਅ ਕਰ ਸਕਦਾ ਹੈ। ਅੱਪਡੇਟ ਇੰਸਟਾਲ ਕੀਤਾ ਫੋਲਡਰ ਬਰਕਰਾਰ ਰੱਖਦੇ ਹਨ।" />
   <String Id="InstallAcceptCheckbox" Value="ਮੈਂ ਲਾਇਸੈਂਸ ਦੀਆਂ ਸ਼ਰਤਾਂ ਨਾਲ &amp;ਸਹਿਮਤ ਹਾਂ" />
   <String Id="InstallCancelButton" Value="ਰੱਦ ਕਰੋ" />
   <String Id="InstallHeader" Value="ਜੀ ਆਇਆਂ ਨੂੰ" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="ਸੰਸਕਰਣ [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="ਰੱਦ ਕਰੋ" />
   <String Id="ModifyHeader" Value="ਰੱਖ-ਰਖਾਅ" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN ਅਣਇੰਸਟਾਲ ਕਰਨ &apos;ਤੇ ਤੁਹਾਡਾ ਸੈਸ਼ਨ, ਸੈਟਿੰਗਾਂ ਅਤੇ ਲੌਗ ਤੁਹਾਡੇ Windows ਖਾਤੇ ਵਿੱਚ ਰਹਿੰਦੇ ਹਨ। ਇਸ PC ਨੂੰ ਆਪਣੇ FuzeVPN ਖਾਤੇ ਤੋਂ ਵੀ ਹਟਾਉਣ ਲਈ, ਪਹਿਲਾਂ ਐਪ ਖੋਲ੍ਹੋ ਅਤੇ “ਸਾਈਨ ਆਉਟ ਕਰੋ ਅਤੇ ਇਹ ਡਿਵਾਈਸ ਭੁੱਲ ਜਾਓ” ਚੁਣੋ।" />
   <String Id="ModifyRepairButton" Value="ਮੁਰੰਮਤ ਕਰੋ" />
   <String Id="ModifyUninstallButton" Value="ਅਣਇੰਸਟਾਲ ਕਰੋ" />
   <String Id="OptionsBrowseButton" Value="ਬਰਾਊਜ਼ ਕਰੋ" />

@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Àwọn fáìlì ń ṣiṣẹ́ lọ́wọ́" />
   <String Id="HelpCloseButton" Value="Tì í" />
   <String Id="HelpHeader" Value="Ìrànlọ́wọ́" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: fi sílẹ̀, tún ṣe, yọ kúrò. /quiet: ipò ìdákẹ́jẹ́. /norestart: má tún bẹ̀rẹ̀. DesktopShortcut=1: ọ̀nà abuja ojú-iṣẹ́. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: fódà ìbẹ̀rẹ̀. Àwọn ìmúdójúìwọ̀n máa ń pa fódà tí a fi sílẹ̀ mọ́." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: fi sílẹ̀, tún ṣe, yọ kúrò. /quiet: ipò ìdákẹ́jẹ́. /norestart: má tún bẹ̀rẹ̀. DesktopShortcut=1: ọ̀nà abuja ojú-iṣẹ́. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: fódà ìbẹ̀rẹ̀, tí alábòójútó nìkan lè yí padà. Àwọn ìmúdójúìwọ̀n máa ń pa fódà tí a fi sílẹ̀ mọ́." />
   <String Id="InstallAcceptCheckbox" Value="Mo &amp;gbà àwọn òfin àti ipò ìwé àṣẹ" />
   <String Id="InstallCancelButton" Value="Fagilé" />
   <String Id="InstallHeader" Value="Ẹ káàbọ̀" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Ẹ̀dà [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Fagilé" />
   <String Id="ModifyHeader" Value="Ìtọ́jú" />
+  <String Id="ModifyKeepsDataText" Value="Bí o bá yọ FuzeVPN kúrò, ìgbà ìwọlé rẹ, àwọn ètò rẹ àti àwọn àkọsílẹ̀ rẹ yóò ṣì wà nínú àkọọ́lẹ̀ Windows rẹ. Láti yọ PC yìí kúrò nínú àkọọ́lẹ̀ FuzeVPN rẹ pẹ̀lú, kọ́kọ́ ṣí ohun èlò náà kí o sì yan “Jáde kí o sì gbàgbé ẹ̀rọ yìí”." />
   <String Id="ModifyRepairButton" Value="Tún ṣe" />
   <String Id="ModifyUninstallButton" Value="Yọ kúrò" />
   <String Id="OptionsBrowseButton" Value="Ṣàwárí" />

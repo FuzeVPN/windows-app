@@ -4,11 +4,16 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
+import 'package:fuzevpn_windows/core/diagnostic_log.dart';
+import 'package:fuzevpn_windows/core/local_diagnostic_trace.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/openvpn_bridge.dart';
 import 'package:fuzevpn_windows/core/secure_store.dart';
 import 'package:fuzevpn_windows/core/split_tunnel.dart';
+import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/core/wireguard_bridge.dart';
+
+import 'support/audit_fixtures.dart' as fixture;
 
 SplitTunnelRange _range(String text) => SplitTunnelRange.tryParse(text)!;
 
@@ -31,6 +36,88 @@ int _storageVersion(String value) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('AUDIT canonically equivalent names must select one domain', () {
+    final nfc = _domain('caf\u00e9.example');
+    final nfd = _domain('cafe\u0301.example');
+    expect(nfd.name, nfc.name);
+    expect(nfc.name, 'xn--caf-dma.example');
+    final settings = SplitTunnelSettings.disabled.withAddedDomain(
+      'café.example',
+      error: fail,
+    )!;
+    String? error;
+    expect(
+      settings.withAddedDomain('cafe\u0301.example', error: (e) => error = e),
+      isNull,
+    );
+    expect(error, SplitTunnelDomain.duplicateError);
+    expect(_domain('faß.de').name, 'xn--fa-hia.de');
+    expect(_domain('XN--FA-HIA.de').displayName, 'faß.de');
+  });
+
+  test('AUDIT invalid A-label cannot select a destination', () {
+    for (final name in [
+      'xn--0.pt',
+      'xn--a.pt',
+      'xn--cafe-yvc.example',
+      '\u0301.pt',
+      'a\u200Db.net',
+    ]) {
+      expect(SplitTunnelDomain.tryParse(name), isNull, reason: name);
+    }
+  });
+
+  test('AUDIT do not partially restore an invalid inclusion list', () {
+    const json =
+        '{"v":1,"enabled":true,"mode":"include","exclude":[],'
+        '"include":["192.0.2.1/32","bad"],"lan":false}';
+    final restored = SplitTunnelSettings.tryParse(json);
+    expect(
+      restored?.channelArguments ?? const {},
+      isEmpty,
+      reason: 'A damaged inclusion list must not silently become narrower.',
+    );
+  });
+
+  for (final version in [1, 2, 3]) {
+    test('inclusion v$version rejects lost entries but accepts duplicates', () {
+      SplitTunnelSettings? restore(
+        List<Object> ranges, [
+        List<Object> domains = const [],
+      ]) => SplitTunnelSettings.tryParse(
+        jsonEncode({
+          'v': version,
+          'enabled': true,
+          'mode': 'include',
+          'lan': false,
+          'exclude': ['bad'],
+          'include': ranges,
+          if (version >= 2) 'excludeDomains': [],
+          if (version >= 2) 'includeDomains': domains,
+          if (version == 3) 'excludeApps': [],
+        }),
+      );
+      const ip = '192.0.2.1';
+      final full = [for (var i = 1; i <= 16; i++) '192.0.2.$i'];
+      expect(restore([ip, 42]), isNull);
+      expect(restore([ip, 'bad']), isNull);
+      expect(restore([...full, ip])?.includedRanges, hasLength(16));
+      expect(restore([...full, '192.0.2.17']), isNull);
+      if (version >= 2) {
+        expect(restore([ip], ['ok.org', 'xn--0.pt']), isNull);
+        expect(restore([ip], ['ok.org', 42]), isNull);
+        expect(
+          restore([ip], ['ok.org', 'a.ok.org', 'ok.org'])?.includedDomains,
+          hasLength(1),
+        );
+        expect(
+          restore([ip], [for (var i = 0; i < 17; i++) 'site$i.example']),
+          isNull,
+        );
+      }
+    });
+  }
 
   group('plages', () {
     test('normalise IPv4, IPv6 et les adresses seules', () {
@@ -261,6 +348,43 @@ void main() {
       expect(error, SplitTunnelDomain.invalidError);
     });
 
+    test('AUDIT8516-244 un domaine en lettres hexadécimales suivi d’un port '
+        'reste un domaine', () {
+      String? error;
+      for (final (input, name) in [
+        ('cafe.be:8443', 'cafe.be'),
+        ('abc.de:443', 'abc.de'),
+        ('example.com:8443', 'example.com'),
+      ]) {
+        error = null;
+        final next = SplitTunnelSettings.disabled.withAddedEntry(
+          input,
+          error: (value) => error = value,
+        );
+        expect(error, isNull, reason: input);
+        expect(next?.excludedDomains, [_domain(name)], reason: input);
+        expect(next?.excludedRanges, isEmpty, reason: input);
+      }
+      expect(
+        SplitTunnelSettings.disabled
+            .withAddedEntry('2001:db8::/32', error: (value) => error = value)
+            ?.excludedRanges,
+        [_range('2001:db8::/32')],
+      );
+      for (final input in ['fe80::1%3', '10.0.0.1:80', 'cafe:8443']) {
+        error = null;
+        expect(
+          SplitTunnelSettings.disabled.withAddedEntry(
+            input,
+            error: (value) => error = value,
+          ),
+          isNull,
+          reason: input,
+        );
+        expect(error, SplitTunnelDomain.invalidError, reason: input);
+      }
+    });
+
     test('ajoutent, refusent les doublons, limitent et retirent des '
         'domaines', () {
       String? error;
@@ -416,6 +540,181 @@ void main() {
     });
   });
 
+  group('applications', () {
+    String? appError(String path) {
+      String? error;
+      SplitTunnelApp.tryParse(path, error: (value) => error = value);
+      return error;
+    }
+
+    test('acceptent un exécutable local et refusent le reste', () {
+      final app = SplitTunnelApp.tryParse(r'C:\Games\Steam\steam.exe')!;
+      expect(app.path, r'C:\Games\Steam\steam.exe');
+      expect(app.fileName, 'steam.exe');
+      expect(
+        SplitTunnelApp.tryParse(r'c:\GAMES\steam\STEAM.EXE'),
+        app,
+        reason: 'Windows ignore la casse',
+      );
+      for (final path in [
+        '',
+        'steam.exe',
+        r'\\server\share\app.exe',
+        r'\\?\C:\app.exe',
+        r'C:steam.exe',
+        r'C:/Games/steam.exe',
+        r'C:\Games\..\steam.exe',
+        r'C:\Games\.\steam.exe',
+        r'C:\Games\\steam.exe',
+        r'C:\Games \steam.exe',
+        r'C:\Games.\steam.exe',
+        r'C:\Games\steam.exe.',
+        r'C:\Games\steam.txt',
+        r'C:\Games\.exe',
+        r'C:\Games\st*am.exe',
+        r'C:\Games\st:am.exe',
+        'C:\\Games\\st\u0001am.exe',
+        'C:\\${'a' * 1020}.exe',
+        r'C:\Windows\System32\svchost.exe',
+        r'C:\Windows\explorer.exe',
+        r'C:\Windows\System32\cmd.exe',
+        r'C:\Program Files\PowerShell\7\pwsh.exe',
+        r'C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\WindowsTerminal.exe',
+        r'C:\Program Files\FuzeVPN\FUZEVPN-SERVICE.EXE',
+      ]) {
+        expect(appError(path), SplitTunnelApp.invalidError, reason: path);
+      }
+    });
+
+    test('s’ajoutent sans doublon, dans la limite de 16', () {
+      final errors = <String>[];
+      var settings = SplitTunnelSettings.disabled.copyWith(enabled: true);
+      expect(settings.effectiveMode, 'off');
+      settings = settings.withAddedApp(
+        r'C:\Games\steam.exe',
+        error: errors.add,
+      )!;
+      expect(settings.effectiveMode, 'exclude');
+      expect(
+        settings.withAddedApp(r'C:\GAMES\STEAM.EXE', error: errors.add),
+        isNull,
+      );
+      expect(errors, [SplitTunnelApp.duplicateError]);
+      for (var index = 1; index < SplitTunnelApp.maximumCount; index++) {
+        settings = settings.withAddedApp(
+          'C:\\Apps\\app$index.exe',
+          error: errors.add,
+        )!;
+      }
+      expect(settings.excludedApps, hasLength(SplitTunnelApp.maximumCount));
+      expect(
+        settings.withAddedApp(r'C:\Apps\extra.exe', error: errors.add),
+        isNull,
+      );
+      expect(errors.last, SplitTunnelApp.limitError);
+      final removed = settings.withoutApp(settings.excludedApps.first);
+      expect(removed.excludedApps, hasLength(SplitTunnelApp.maximumCount - 1));
+      expect(removed.excludedApps.first.fileName, 'app1.exe');
+    });
+
+    test('ne partent qu’en mode exclusion', () {
+      final settings = SplitTunnelSettings.disabled
+          .copyWith(enabled: true)
+          .withAddedApp(r'D:\Tools\game.exe', error: (_) {})!;
+      expect(settings.channelArguments, {
+        'splitTunnelMode': 'exclude',
+        'splitTunnelRoutes': <String>[],
+        'splitTunnelLan': false,
+        'splitTunnelApps': [r'D:\Tools\game.exe'],
+      });
+      final include = settings.copyWith(
+        mode: SplitTunnelMode.include,
+        includedRanges: [_range('198.51.100.0/24')],
+      );
+      expect(include.channelArguments.containsKey('splitTunnelApps'), isFalse);
+      expect(settings.copyWith(enabled: false).channelArguments, isEmpty);
+    });
+
+    test('passent en version 3 de stockage et y survivent', () {
+      final settings = SplitTunnelSettings.disabled
+          .copyWith(enabled: true, excludedDomains: [_domain('example.com')])
+          .withAddedApp(r'C:\Games\steam.exe', error: (_) {})!;
+      expect(_storageVersion(settings.toStorageValue()), 3);
+      final restored = SplitTunnelSettings.tryParse(settings.toStorageValue())!;
+      expect(restored.excludedApps, settings.excludedApps);
+      expect(restored.excludedDomains, settings.excludedDomains);
+      expect(
+        _storageVersion(settings.withoutApp(settings.excludedApps.single)
+            .toStorageValue()),
+        2,
+      );
+
+      final cleaned = SplitTunnelSettings.tryParse(
+        '{"v":3,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+        '"lan":false,"excludeDomains":[],"includeDomains":[],'
+        r'"excludeApps":["C:\\A\\a.exe","C:\\a\\A.EXE",7,'
+        r'"C:\\Windows\\explorer.exe","relative.exe"]}',
+      )!;
+      expect(cleaned.excludedApps.map((app) => app.path), [r'C:\A\a.exe']);
+      expect(
+        SplitTunnelSettings.tryParse(
+          '{"v":3,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+          '"lan":false,"excludeDomains":[],"includeDomains":[]}',
+        ),
+        isNull,
+        reason: 'la version 3 exige sa liste d’applications',
+      );
+      final older = SplitTunnelSettings.tryParse(
+        '{"v":2,"enabled":true,"mode":"exclude","exclude":[],"include":[],'
+        '"lan":false,"excludeDomains":[],"includeDomains":[],'
+        r'"excludeApps":["C:\\A\\a.exe"]}',
+      )!;
+      expect(older.excludedApps, isEmpty);
+    });
+
+    test('lisent la disponibilité et l’avis du service', () {
+      expect(splitTunnelAppsUnavailableFromReply(null), isFalse);
+      expect(
+        splitTunnelAppsUnavailableFromReply({
+          'splitTunnelAppsUnavailable': 'true',
+        }),
+        isFalse,
+      );
+      expect(
+        splitTunnelAppsUnavailableFromReply({
+          'splitTunnelAppsUnavailable': true,
+        }),
+        isTrue,
+      );
+      expect(
+        SplitTunnelAppsAvailability.fromReply(null).status,
+        SplitTunnelAppsStatus.unknown,
+      );
+      expect(
+        SplitTunnelAppsAvailability.fromReply({'status': 'available'})
+            .available,
+        isTrue,
+      );
+      final conflict = SplitTunnelAppsAvailability.fromReply({
+        'status': 'conflict',
+        'products': ['Mullvad VPN', '', 3, 'Other VPN'],
+      });
+      expect(conflict.status, SplitTunnelAppsStatus.conflict);
+      expect(conflict.products, ['Mullvad VPN', 'Other VPN']);
+      for (final entry in {
+        'not_bundled': SplitTunnelAppsStatus.notBundled,
+        'portable': SplitTunnelAppsStatus.portable,
+        'restart_required': SplitTunnelAppsStatus.restartRequired,
+        'later': SplitTunnelAppsStatus.unknown,
+      }.entries) {
+        expect(
+          SplitTunnelAppsAvailability.fromReply({'status': entry.key}).status,
+          entry.value,
+        );
+      }
+    });
+  });
+
   group('stockage sécurisé', () {
     const channel = MethodChannel('com.fuzevpn/windows_secure_store');
     late Map<String, String> disk;
@@ -451,6 +750,21 @@ void main() {
       final restored = await SecureStore().splitTunnelSettings();
       expect(restored.excludedRanges, value.excludedRanges);
     });
+
+    test(
+      'preserves the original record after a partial inclusion error',
+      () async {
+        const record =
+            '{"v":1,"enabled":true,"mode":"include","exclude":[],'
+            '"include":["192.0.2.1","bad"],"lan":false}';
+        disk['split_tunnel_settings'] = record;
+        await expectLater(
+          SecureStore().splitTunnelSettings(),
+          throwsFormatException,
+        );
+        expect(disk['split_tunnel_settings'], record);
+      },
+    );
 
     test('un enregistrement corrompu est une erreur', () async {
       disk['split_tunnel_settings'] = 'not json';
@@ -580,7 +894,141 @@ void main() {
       expect(controller.splitTunnel.isActive, isFalse);
       expect(controller.splitTunnelSettingsError, isNotNull);
     });
+
+    const unreadable =
+        'Les réglages du tunnel fractionné enregistrés sont illisibles. Il reste désactivé.';
+    final list = SplitTunnelSettings.disabled.copyWith(
+      enabled: true,
+      excludedRanges: [_range('192.168.1.0/24')],
+    );
+
+    for (final code in [
+      'storage_io_error',
+      'storage_access_denied',
+      'storage_corrupt',
+      'storage_decryption_failed',
+    ]) {
+      test('AUDIT8516-243 une lecture en échec ($code) est annoncée et '
+          'journalisée', () async {
+        final store = _UnreadableSplitStore(list)
+          ..failure = PlatformException(code: code);
+        final start = DiagnosticLog.recentLines.length;
+        final app = await _start(store);
+        expect(app.splitTunnel.isActive, isFalse);
+        expect(app.splitTunnelSettingsError, unreadable);
+        final traced = DiagnosticLog.recentLines
+            .skip(start)
+            .singleWhere((line) => line.contains('preferences_split_tunnel'));
+        expect(traced, contains('event=failed'));
+        expect(traced, contains('code=$code'));
+        // The line reaches the support report, in the backend's own words.
+        final report = await LocalDiagnosticTrace.collect(
+          path: '',
+          currentLines: [traced],
+        );
+        expect(report['discarded_lines'], 0);
+        expect(
+          LocalDiagnosticTrace.supportEvent(
+            (report['events']! as List).single as Map<Object?, Object?>,
+          ),
+          containsPair('stage', 'preferences_security'),
+        );
+      });
+    }
+
+    test('AUDIT8516-243 un contenu abîmé est journalisé aussi', () async {
+      final store = _UnreadableSplitStore(list)
+        ..failure = const FormatException('synthétique');
+      final start = DiagnosticLog.recentLines.length;
+      final app = await _start(store);
+      expect(app.splitTunnelSettingsError, unreadable);
+      expect(
+        DiagnosticLog.recentLines.skip(start).join('\n'),
+        contains('stage=preferences_split_tunnel'),
+      );
+    });
+
+    test(
+      'AUDIT8516-243 une liste peut-être intacte n’est pas écrasée',
+      () async {
+        final store = _UnreadableSplitStore(list)
+          ..failure = PlatformException(code: 'storage_io_error');
+        final app = await _start(store);
+        await app.setSplitTunnel(app.splitTunnel.copyWith(enabled: true));
+        expect(store.saved, isEmpty);
+        expect(app.splitTunnel.isActive, isFalse);
+        expect(
+          app.splitTunnelSettingsError,
+          'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.',
+        );
+
+        // The file is readable again: the change applies to the saved list.
+        store.failure = null;
+        await app.setSplitTunnel(app.splitTunnel.copyWith(enabled: true));
+        expect(app.splitTunnelSettingsError, isNull);
+        expect(app.splitTunnel.toStorageValue(), list.toStorageValue());
+        expect(store.saved.single.toStorageValue(), list.toStorageValue());
+
+        // From there on, a change replaces the list as before.
+        await app.setSplitTunnel(SplitTunnelSettings.disabled);
+        expect(
+          store.saved.last.toStorageValue(),
+          SplitTunnelSettings.disabled.toStorageValue(),
+        );
+      },
+    );
+
+    test('AUDIT8516-243 une liste perdue peut être remplacée', () async {
+      final store = _UnreadableSplitStore(list)
+        ..failure = PlatformException(code: 'storage_decryption_failed');
+      final app = await _start(store);
+      final next = app.splitTunnel.copyWith(
+        enabled: true,
+        allowLocalNetwork: true,
+      );
+      await app.setSplitTunnel(next);
+      expect(store.saved.single.toStorageValue(), next.toStorageValue());
+      expect(app.splitTunnel.isActive, isTrue);
+      expect(app.splitTunnelSettingsError, isNull);
+    });
   });
+}
+
+Future<AppController> _start(SecureStore store) async {
+  final app = AppController(
+    api: fixture.ProbeApi(),
+    store: store,
+    wireguard: fixture.ProbeWireGuard(),
+    openVpn: fixture.ProbeOpenVpn(),
+    window: fixture.ProbeWindow(),
+    updates: _NoUpdates(),
+  );
+  addTearDown(app.dispose);
+  await app.initialize();
+  return app;
+}
+
+class _NoUpdates extends WindowsUpdateController {
+  @override
+  Future<void> checkForUpdates() async {}
+}
+
+class _UnreadableSplitStore extends fixture.ProbeStore {
+  _UnreadableSplitStore(this.stored);
+
+  final SplitTunnelSettings stored;
+  final saved = <SplitTunnelSettings>[];
+  Exception? failure;
+
+  @override
+  Future<SplitTunnelSettings> splitTunnelSettings() async {
+    if (failure case final error?) throw error;
+    return stored;
+  }
+
+  @override
+  Future<void> saveSplitTunnelSettings(SplitTunnelSettings value) async =>
+      saved.add(value);
 }
 
 class _SplitStore extends SecureStore {

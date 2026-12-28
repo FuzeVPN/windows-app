@@ -34,9 +34,8 @@ Flutter dependencies are locked separately by the application pubspec.yaml
 and pubspec.lock, using the bundled Flutter 3.47.9 and Dart 3.13.7.
 The supported Flutter SDK range is >=3.47.8 <3.48.0.
 
-ARM64 dependencies were rebuilt for FuzeVPN 1.0.1 from the same pinned vcpkg
-source commit and overlays listed above. Direct runtime port versions match
-the locked graph. Build mode: isolated classic install, arm64-windows, dynamic
-CRT and libraries. Compiler: MSVC 14.50.35717 Hostx64/arm64; OpenSSL assembly
-compiler: official LLVM 21.1.8. No AMD64 dependency files were replaced.
-Build evidence: build/release-1.0.1/native-dependencies/vcpkg-arm64-build.log.
+The arm64-windows dependencies come from the same vcpkg commit, locked graph
+and overlay ports. tools/bootstrap-windows.ps1 cross-compiles them on an x64
+host with the triplet in tools/vcpkg-triplets (dynamic CRT and libraries), in
+an install root of their own, separate from the x64 one. OpenSSL assembly is
+compiled with the official LLVM release pinned in tools/dependency-pins.json.

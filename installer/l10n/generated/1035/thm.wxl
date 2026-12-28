@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Tiedostot ovat käytössä" />
   <String Id="HelpCloseButton" Value="Sulje" />
   <String Id="HelpHeader" Value="Ohje" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: asenna, korjaa, poista asennus. /quiet: hiljainen tila. /norestart: älä käynnistä uudelleen. DesktopShortcut=1: työpöydän pikakuvake. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: asennuksen aloituskansio. Päivitykset säilyttävät asennuskansion." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: asenna, korjaa, poista asennus. /quiet: hiljainen tila. /norestart: älä käynnistä uudelleen. DesktopShortcut=1: työpöydän pikakuvake. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: asennuksen aloituskansio, jota vain järjestelmänvalvoja voi muokata. Päivitykset säilyttävät asennuskansion." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Hyväksyn käyttöoikeusehdot" />
   <String Id="InstallCancelButton" Value="Peruuta" />
   <String Id="InstallHeader" Value="Tervetuloa" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versio [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Peruuta" />
   <String Id="ModifyHeader" Value="Ylläpito" />
+  <String Id="ModifyKeepsDataText" Value="Kun FuzeVPN:n asennus poistetaan, istuntosi, asetuksesi ja lokisi jäävät Windows-tilillesi. Jos haluat poistaa myös tämän tietokoneen FuzeVPN-tililtäsi, avaa ensin sovellus ja valitse ”Kirjaudu ulos ja unohda tämä laite”." />
   <String Id="ModifyRepairButton" Value="Korjaa" />
   <String Id="ModifyUninstallButton" Value="Poista asennus" />
   <String Id="OptionsBrowseButton" Value="Selaa" />

@@ -27,9 +27,11 @@
 #include <functional>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -90,6 +92,7 @@ class FakeMachine {
     return driver_ok;
   }
   bool DriverRestartRequired() { return restart_required; }
+  const char* DriverFailure() { return "scripted refusal"; }
   bool StopEngine() {
     calls_.push_back("stop_engine");
     protection_at_stop.push_back(protection);
@@ -111,7 +114,8 @@ class FakeCore {
 
   // Script.
   const char* profile_failure = nullptr;
-  bool start_ok = true, commit_identity_ok = true;
+  bool start_ok = true, commit_identity_ok = true, cancelled_early = false;
+  bool tunnel_answers = true, cancelled_while_asked = false;
   Outcome outcome = Outcome::connected;
   std::uint64_t adapter_luid = 0x0006000000000042ULL;
   const char* classified = "openvpn_handshake_failed";  // AttemptFailure classification
@@ -135,6 +139,8 @@ class FakeCore {
   }
   void EraseRemoteMaterial() { calls.push_back("erase_remote"); }
   void BuildProfile() { calls.push_back("build_profile"); }
+  void RecordDriverFailure(const char* cause) { calls.push_back(std::string("driver_diagnostic:") + cause); }
+  bool Cancelled() { return cancelled_early; }
   bool StartAttempt() {
     calls.push_back("start");
     return start_ok;
@@ -196,6 +202,11 @@ class FakeCore {
     token.End();
     worker_failed_ = worker_failed;
     return connected;
+  }
+  bool TunnelAnswers(bool* cancelled) {
+    calls.push_back("answers");
+    *cancelled = cancelled_while_asked;
+    return tunnel_answers;
   }
   bool WorkerFailed() { return worker_failed_; }
   std::string AttemptFailure(bool worker_exception) {
@@ -262,6 +273,8 @@ inline void ConnectAttempts() {
           core.Called("erase_remote") && !core.Called("build_profile") && core.machine.stops == 0 &&
           !core.Called("start") && KeptBlocking(core.machine, Protection::prepared),
           "a driver failure keeps the prepared policy and reports the restart case");
+      Check(core.Called("driver_diagnostic:scripted refusal"),
+          "AUDIT8516-335 a driver failure is recorded with its cause");
     }
   }
   {  // The previous session cannot be stopped, or the configuration is refused.
@@ -279,6 +292,13 @@ inline void ConnectAttempts() {
     Check(!refused.Connect() && refused.failure == "openvpn_profile_rejected" && !refused.Called("wait") &&
         refused.machine.stops == 1 && KeptBlocking(refused.machine, Protection::prepared),
         "a configuration Core refuses never starts the transport");
+  }
+  {  // Cancelled before the engine starts.
+    FakeCore core;
+    core.cancelled_early = true;
+    Check(!core.Connect() && core.failure == "connection_cancelled" && !core.Called("start") &&
+        core.machine.stops == 1 && KeptBlocking(core.machine, Protection::prepared),
+        "AUDIT151-28 a request cancelled during the preparation starts no engine and keeps the prepared policy");
   }
   {  // Cancellation ends the wait early, stops the attempt and keeps the policy.
     FakeCore core;
@@ -331,7 +351,7 @@ inline void ConnectAttempts() {
     Check(core.Connect(), "a connected and promoted attempt succeeds");
     Check(core.calls == Calls{"fail:openvpn_connection_failed", "profile", "prepare", "driver",
                               "build_profile", "stop_engine", "start", "wait", "promote",
-                              "commit_identity", "commit"},
+                              "answers", "commit_identity", "commit"},
         "protection is prepared before the driver, the previous tunnel's stop and the transport");
     Check(core.machine.protection == Protection::promoted &&
         core.machine.promoted_luid == core.adapter_luid && core.machine.promotes == 1 &&
@@ -341,6 +361,54 @@ inline void ConnectAttempts() {
         core.machine.releases == 1 && core.machine.protection == Protection::open &&
         core.machine.stops == 2 && core.machine.protection_at_stop.back() == Protection::promoted,
         "the explicit disconnect stops the engine under the policy, then releases it (the double sees releases)");
+  }
+  {  // The promoted protection cut what carried the tunnel.
+    for (const bool cancelled : {false, true}) {
+      FakeCore core;
+      core.tunnel_answers = false;
+      core.cancelled_while_asked = cancelled;
+      Check(!core.Connect() &&
+          core.failure == (cancelled ? "connection_cancelled" : "openvpn_no_server_response") &&
+          core.Called("diagnostic") && !core.Called("commit_identity") && core.machine.stops == 2 &&
+          core.machine.protection_at_stop.back() == Protection::promoted &&
+          KeptBlocking(core.machine, Protection::prepared),
+          "AUDIT8516-283 a tunnel that no longer answers is stopped, then its attempt keeps the prepared policy");
+    }
+    FakeCore unstopped;
+    unstopped.tunnel_answers = false;
+    unstopped.machine.stop_failures = {nullptr, "openvpn_stop_timeout"};
+    Check(!unstopped.Connect() && unstopped.failure == "openvpn_stop_timeout" &&
+        KeptBlocking(unstopped.machine, Protection::promoted),
+        "AUDIT8516-283 a silent tunnel that cannot be stopped keeps its confinement");
+  }
+  {  // What proves that a tunnel carries nothing.
+    using Counters = std::pair<std::uint64_t, std::uint64_t>;  // received, sent
+    int questions = 0;
+    const auto answers = [&questions](std::vector<std::optional<Counters>> readings, bool connected = true,
+                                      bool cancelled = false) {
+      std::size_t next = 0;
+      questions = 0;
+      return fuzevpn::OpenVpnTunnelAnswers(std::chrono::milliseconds(100), [&] { ++questions; },
+          [&](std::uint64_t* received, std::uint64_t* sent) {
+            const auto& reading = readings[(std::min)(next++, readings.size() - 1)];
+            if (reading) std::tie(*received, *sent) = *reading;
+            return reading.has_value();
+          },
+          [&] { return connected; },
+          [&](unsigned) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); return !cancelled; });
+    };
+    Check(!answers({Counters{900, 40}, Counters{900, 80}}) && questions > 0,
+        "AUDIT8516-283 bytes that leave without any answer prove that the tunnel is cut");
+    Check(answers({Counters{900, 40}, Counters{900, 80}, Counters{901, 80}}),
+        "AUDIT8516-283 one byte received since the promotion is enough");
+    Check(answers({Counters{900, 40}}) && answers({std::nullopt}),
+        "AUDIT8516-283 still or unreadable counters prove nothing");
+    Check(answers({Counters{900, 40}, Counters{900, 80}, std::nullopt}),
+        "AUDIT8516-283 counters that can no longer be read prove nothing");
+    Check(answers({std::nullopt, Counters{900, 40}}),
+        "AUDIT8516-283 what was received before the first reading is no answer");
+    Check(!answers({std::nullopt}, false) && !answers({Counters{900, 40}}, true, true),
+        "AUDIT8516-283 a connection lost or cancelled meanwhile is not kept");
   }
   {  // The pending identity cannot become active after the connection.
     FakeCore core;
@@ -408,7 +476,7 @@ inline void ProductionMachineBinding(const std::filesystem::path& module_path) {
   // exactly once and inside the machine block.
   for (const char* call : {"PrepareNetworkProtection(", "PromoteNetworkProtection(",
                            "DisableNetworkProtection(", "EnsureBundledOpenVpnDcoDriver(",
-                           "OpenVpnDcoDriverRestartRequired("}) {
+                           "OpenVpnDcoDriverRestartRequired(", "LastOpenVpnDcoDriverFailure("}) {
     const auto at = unique(call);
     Check(at != std::string::npos && at > begin && at < end,
         "a protection or driver call of openvpn_core_module.cpp lies outside CoreProtectionMachine");

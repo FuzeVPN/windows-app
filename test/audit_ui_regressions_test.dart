@@ -195,7 +195,7 @@ void main() {
         if (killSwitch) {
           expect(controller.vpnStatus, VpnStatus.blocked);
           expect(_dialogs, findsNothing);
-          await controller.quickConnect();
+          await controller.disconnectVpn();
           await tester.pumpAndSettle();
         }
         expect(_dialogs, findsOneWidget);

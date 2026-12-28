@@ -74,7 +74,6 @@ void main() {
         BrowserAuthException.denied,
         BrowserAuthException.callbackUnavailable,
         BrowserAuthException.launchFailed,
-        BrowserAuthException.invalidResponse,
       ]) {
         await DiagnosticLog.recordFailure(
           area: 'account',
@@ -84,6 +83,7 @@ void main() {
         );
       }
       for (final code in [
+        'browser_auth_invalid_response',
         'desktop_auth_invalid_request',
         'desktop_auth_invalid_grant',
         'desktop_auth_unavailable',

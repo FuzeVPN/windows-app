@@ -79,16 +79,19 @@ class _Delivery extends DiagnosticsController {
   final sent = <FrozenDiagnosticReport>[];
   bool consent;
   bool receive = true;
+  bool checksFail = false;
   @override
   bool get automaticConsent => consent;
   @override
-  Future<Map<String, Object?>?> runChecks() async => {
-    'protocol': 'wireguard',
-    'state': 'disconnected',
-    'checks': [
-      {'id': 'api_reachability', 'result': 'passed'},
-    ],
-  };
+  Future<Map<String, Object?>?> runChecks() async => checksFail
+      ? null
+      : {
+          'protocol': 'wireguard',
+          'state': 'disconnected',
+          'checks': [
+            {'id': 'api_reachability', 'result': 'passed'},
+          ],
+        };
   @override
   Future<bool> sendPreparedReport(FrozenDiagnosticReport report) async {
     sent.add(FrozenDiagnosticReport.fromBytes(report.bytes));
@@ -405,7 +408,7 @@ void main() {
       expect(signedOut.preparedDiagnosticReport, isNotNull);
       expect(
         signedOut.diagnosticMessage,
-        'Diagnostic complet collecté. Connectez-vous à votre compte pour l’envoyer.',
+        'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier. Pour en envoyer un, connectez-vous à votre compte, puis relancez le diagnostic.',
       );
       expect(signedOut.hasUnsentCompleteDiagnostic, isFalse);
       await signedOut.sendCompleteDiagnostic();
@@ -444,6 +447,31 @@ void main() {
     expect(controller.vpnStatus, VpnStatus.connecting);
   });
 
+  for (final signedIn in [true, false]) {
+    test('AUDIT8516-197 a report without checks is not called complete '
+        '(${signedIn ? 'signed in' : 'signed out'})', () async {
+      final busy = _BusyController(_Bridge(), _Delivery())
+        ..vpnStatus = VpnStatus.connecting;
+      addTearDown(busy.dispose);
+      final failed = app(_Bridge(), delivery: _Delivery()..checksFail = true);
+      for (final (controller, message) in [
+        (
+          busy,
+          'Les vérifications n’ont pas pu être faites pendant l’opération en cours. Attendez qu’elle se termine, puis relancez le diagnostic.',
+        ),
+        (failed, 'Le diagnostic est incomplet. Réessayez.'),
+      ]) {
+        if (signedIn) controller.profile = fixtures.account;
+        await controller.runCompleteDiagnostic();
+        expect(controller.diagnosticChecks, isEmpty);
+        expect(controller.diagnosticMessage, message);
+        // What was collected can still be copied, and sent on request.
+        expect(controller.preparedDiagnosticReport, isNotNull);
+        expect(controller.hasUnsentCompleteDiagnostic, signedIn);
+      }
+    });
+  }
+
   test(
     'native collection failure preserves checks and app chronology explicitly',
     () async {
@@ -457,7 +485,7 @@ void main() {
       expect(controller.preparedDiagnosticReport!.json['checks'], isNotEmpty);
       expect(
         controller.diagnosticMessage,
-        'Diagnostic complet collecté. Connectez-vous à votre compte pour l’envoyer.',
+        'Diagnostic complet collecté sur cet appareil. Vous pouvez le copier. Pour en envoyer un, connectez-vous à votre compte, puis relancez le diagnostic.',
       );
       expect(controller.diagnostics.pendingReports, isEmpty);
     },

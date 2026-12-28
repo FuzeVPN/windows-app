@@ -15,6 +15,7 @@
 #include <codecvt>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <vector>
 #include "tray_icon_state.h"
@@ -44,6 +45,16 @@ bool ProcessIsElevated() {
       elevation.TokenIsElevated != 0;
   CloseHandle(token);
   return elevated;
+}
+
+// The size of the icon on the screen that shows the taskbar (FuzeVPN patch).
+SIZE TaskbarIconSize() {
+  const HMONITOR monitor = MonitorFromWindow(
+      FindWindowW(L"Shell_TrayWnd", nullptr), MONITOR_DEFAULTTOPRIMARY);
+  return fuzevpn_tray::IconSize(
+      FlutterDesktopGetDpiForMonitor(monitor),
+      reinterpret_cast<fuzevpn_tray::MetricsForDpi>(GetProcAddress(
+          GetModuleHandleW(L"user32.dll"), "GetSystemMetricsForDpi")));
 }
 
 // The icon with [badge] drawn over it, owned by the caller; a plain copy for
@@ -156,6 +167,8 @@ class TrayManagerPlugin : public flutter::Plugin {
   // Windows refuses to display them, so that a retry, a resume or an
   // Explorer restart can show them later.
   HICON base_icon = nullptr;
+  std::wstring icon_path;
+  SIZE icon_size{};
   fuzevpn_tray::Badge badge = fuzevpn_tray::Badge::none;
   bool retry_pending = false;
   HWND retry_window = nullptr;
@@ -167,11 +180,19 @@ class TrayManagerPlugin : public flutter::Plugin {
   // callback were let through to.
   bool process_elevated = false;
   HWND message_filter_window = nullptr;
+  // FuzeVPN: the hidden window that owns the menu while it is open.
+  HWND menu_owner = nullptr;
+  bool menu_right_to_left = false;
+  std::optional<POINT> hovered;
+  std::optional<POINT> menu_anchor;
 
   // The ID of the WindowProc delegate registration.
   int window_proc_id = -1;
 
   void TrayManagerPlugin::_CreateMenu(HMENU menu, flutter::EncodableMap args);
+  bool TrayManagerPlugin::_LoadIcon(const std::wstring& path, SIZE size);
+  bool TrayManagerPlugin::_ReloadIconForScale();
+  POINT TrayManagerPlugin::_MenuAnchor();
   bool TrayManagerPlugin::_ApplyIcon(bool announce_success = false);
   void TrayManagerPlugin::_ScheduleRetry();
   void TrayManagerPlugin::_StopRetry();
@@ -253,6 +274,7 @@ TrayManagerPlugin::~TrayManagerPlugin() {
   if (nid.hIcon != nullptr) DestroyIcon(nid.hIcon);
   if (base_icon != nullptr) DestroyIcon(base_icon);
   if (hMenu != nullptr) DestroyMenu(hMenu);
+  if (menu_owner != nullptr) DestroyWindow(menu_owner);
   registrar->UnregisterTopLevelWindowProcDelegate(window_proc_id);
 }
 
@@ -325,28 +347,33 @@ std::optional<LRESULT> TrayManagerPlugin::HandleWindowProc(HWND hWnd,
       nid.hIcon = nullptr;
       tray_icon_setted = false;
     }
-  } else if (message == WM_COMMAND) {
-    flutter::EncodableMap eventData = flutter::EncodableMap();
-    eventData[flutter::EncodableValue("id")] =
-        flutter::EncodableValue((int)wParam);
-
-    channel->InvokeMethod("onTrayMenuItemClick",
-                          std::make_unique<flutter::EncodableValue>(eventData));
   } else if (message == tray_callback_message_id) {
-    switch (lParam) {
-      case WM_LBUTTONUP:
+    if (lParam == WM_MOUSEMOVE) {
+      POINT pointer{};
+      if (GetCursorPos(&pointer)) hovered = pointer;
+    }
+    switch (fuzevpn_tray::ActionFor(lParam)) {
+      case fuzevpn_tray::IconAction::open:
         channel->InvokeMethod("onTrayIconMouseDown",
                               std::make_unique<flutter::EncodableValue>());
         break;
-      case WM_RBUTTONUP:
+      case fuzevpn_tray::IconAction::open_menu:
+        // Read now: the pointer may move on while Dart answers.
+        menu_anchor = _MenuAnchor();
         channel->InvokeMethod("onTrayIconRightMouseDown",
                               std::make_unique<flutter::EncodableValue>());
         break;
-      default:
+      case fuzevpn_tray::IconAction::none:
         return DefWindowProc(hWnd, message, wParam, lParam);
     };
+  } else if (message == WM_DISPLAYCHANGE || message == WM_SETTINGCHANGE ||
+             message == WM_DPICHANGED) {
+    // WM_DPICHANGED only follows this window's own screen: the two others
+    // also come when the screen of the taskbar changes.
+    if (_ReloadIconForScale()) _ApplyIcon();
   } else if (message == windows_taskbar_created_message_id) {
     if (windows_taskbar_created_message_id != 0 && nid.hIcon != nullptr) {
+      _ReloadIconForScale();
       // Restore the icon with the existing resource, including one that was
       // never displayed because its first addition failed. Dart refreshes
       // the tooltip and menu on success; a failure is retried.
@@ -407,34 +434,48 @@ void TrayManagerPlugin::SetIcon(
 
   std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
 
-  const HICON replacement = static_cast<HICON>(
-      LoadImage(nullptr, (LPCWSTR)(converter.from_bytes(iconPath).c_str()),
-                IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
-                GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE));
-
-  if (replacement == nullptr) {
-    result->Error("tray_icon_load_failed", "The tray icon could not be loaded.");
-    return;
-  }
-  const HICON displayed = ComposeBadgedIcon(replacement, badge);
-  if (displayed == nullptr) {
-    DestroyIcon(replacement);
+  if (!_LoadIcon(converter.from_bytes(iconPath), TaskbarIconSize())) {
     result->Error("tray_icon_load_failed", "The tray icon could not be loaded.");
     return;
   }
   // The new icon is kept even when Windows refuses to display it now: a
   // failed first addition (Explorer not ready at sign-in) is retried, and
   // restored on TaskbarCreated, instead of leaving no icon to restore.
-  if (base_icon != nullptr) DestroyIcon(base_icon);
-  base_icon = replacement;
-  if (nid.hIcon != nullptr) DestroyIcon(nid.hIcon);
-  nid.hIcon = displayed;
   if (!_ApplyIcon()) {
     result->Error("tray_icon_unavailable", "Windows could not display the tray icon.");
     return;
   }
 
   result->Success(flutter::EncodableValue(true));
+}
+
+// Replaces the icon by the one in [path], without displaying it yet. False
+// changes nothing.
+bool TrayManagerPlugin::_LoadIcon(const std::wstring& path, SIZE size) {
+  const HICON replacement = static_cast<HICON>(LoadImageW(
+      nullptr, path.c_str(), IMAGE_ICON, size.cx, size.cy, LR_LOADFROMFILE));
+  if (replacement == nullptr) return false;
+  const HICON displayed = ComposeBadgedIcon(replacement, badge);
+  if (displayed == nullptr) {
+    DestroyIcon(replacement);
+    return false;
+  }
+  if (base_icon != nullptr) DestroyIcon(base_icon);
+  base_icon = replacement;
+  if (nid.hIcon != nullptr) DestroyIcon(nid.hIcon);
+  nid.hIcon = displayed;
+  icon_path = path;
+  icon_size = size;
+  return true;
+}
+
+// True when the scale of the taskbar asked for another size, now loaded. The
+// image is otherwise stretched by Windows, and blurred.
+bool TrayManagerPlugin::_ReloadIconForScale() {
+  if (base_icon == nullptr) return false;
+  const SIZE size = TaskbarIconSize();
+  if (size.cx == icon_size.cx && size.cy == icon_size.cy) return false;
+  return _LoadIcon(std::wstring(icon_path), size);
 }
 
 void TrayManagerPlugin::SetIconBadge(
@@ -502,7 +543,7 @@ bool TrayManagerPlugin::_ApplyIcon(bool announce_success) {
     if (!reported_unavailable) {
       reported_unavailable = true;
       // Also works before Dart subscribes or when Explorer recovery fails.
-      ShowWindow(GetMainWindow(), SW_SHOWNORMAL);
+      ShowWindow(window, fuzevpn_tray::ShowCommand(IsIconic(window) != FALSE));
       channel->InvokeMethod("onTrayIconUnavailable",
                             std::make_unique<flutter::EncodableValue>());
     }
@@ -566,8 +607,20 @@ void TrayManagerPlugin::SetContextMenu(
 
   _CreateMenu(hMenu, std::get<flutter::EncodableMap>(
                          args.at(flutter::EncodableValue("menu"))));
+  const auto* right_to_left =
+      std::get_if<bool>(ValueOrNull(args, "rightToLeft"));
+  menu_right_to_left = right_to_left != nullptr && *right_to_left;
 
   result->Success(flutter::EncodableValue(true));
+}
+
+POINT TrayManagerPlugin::_MenuAnchor() {
+  POINT pointer{};
+  GetCursorPos(&pointer);
+  RECT icon{};
+  const bool located = Shell_NotifyIconGetRect(&niif, &icon) == S_OK;
+  return fuzevpn_tray::MenuAnchor(pointer, hovered ? &*hovered : nullptr,
+                                  located ? &icon : nullptr);
 }
 
 void TrayManagerPlugin::PopUpContextMenu(
@@ -579,26 +632,29 @@ void TrayManagerPlugin::PopUpContextMenu(
   bool bringAppToFront =
       std::get<bool>(args.at(flutter::EncodableValue("bringAppToFront")));
 
-  HWND hWnd = GetMainWindow();
-
-  double x, y;
-
-  // RECT rect;
-  // Shell_NotifyIconGetRect(&niif, &rect);
-
-  // x = rect.left + ((rect.right - rect.left) / 2);
-  // y = rect.top + ((rect.bottom - rect.top) / 2);
-
-  POINT cursorPos;
-  GetCursorPos(&cursorPos);
-  x = cursorPos.x;
-  y = cursorPos.y;
-
-  if (bringAppToFront) {
-    SetForegroundWindow(hWnd);
+  if (menu_owner == nullptr) {
+    // Hidden, and a tool window: it never shows in the taskbar or Alt+Tab.
+    menu_owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0,
+                                 0, 0, 0, nullptr, nullptr,
+                                 GetModuleHandleW(nullptr), nullptr);
   }
-  TrackPopupMenu(hMenu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, static_cast<int>(x),
-                 static_cast<int>(y), 0, hWnd, NULL);
+  const HWND window = GetMainWindow();
+  if (bringAppToFront) {
+    SetForegroundWindow(window);
+  }
+  const POINT anchor = menu_anchor ? *menu_anchor : _MenuAnchor();
+  menu_anchor.reset();
+  // Runs its own message loop until the menu closes.
+  const UINT chosen = fuzevpn_tray::RunMenu(
+      hMenu, menu_owner != nullptr ? menu_owner : window, anchor,
+      menu_right_to_left);
+  if (chosen != 0) {
+    flutter::EncodableMap eventData = flutter::EncodableMap();
+    eventData[flutter::EncodableValue("id")] =
+        flutter::EncodableValue(static_cast<int>(chosen));
+    channel->InvokeMethod("onTrayMenuItemClick",
+                          std::make_unique<flutter::EncodableValue>(eventData));
+  }
   result->Success(flutter::EncodableValue(true));
 }
 

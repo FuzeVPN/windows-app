@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Naudojami failai" />
   <String Id="HelpCloseButton" Value="Uždaryti" />
   <String Id="HelpHeader" Value="Pagalba" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: įdiegti, pataisyti, pašalinti. /quiet: tylusis režimas. /norestart: nepaleisti iš naujo. DesktopShortcut=1: darbalaukio nuoroda. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: pradinis aplankas. Naujinant įdiegtos programos aplankas išsaugomas." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: įdiegti, pataisyti, pašalinti. /quiet: tylusis režimas. /norestart: nepaleisti iš naujo. DesktopShortcut=1: darbalaukio nuoroda. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: pradinis aplankas, kurį keisti gali tik administratorius. Naujinant įdiegtos programos aplankas išsaugomas." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Sutinku su licencijos sąlygomis" />
   <String Id="InstallCancelButton" Value="Atšaukti" />
   <String Id="InstallHeader" Value="Sveiki" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versija [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Atšaukti" />
   <String Id="ModifyHeader" Value="Priežiūra" />
+  <String Id="ModifyKeepsDataText" Value="Pašalinus FuzeVPN, jūsų seansas, nustatymai ir žurnalai lieka jūsų Windows paskyroje. Jei norite pašalinti šį kompiuterį ir iš FuzeVPN paskyros, pirmiausia atidarykite programą ir pasirinkite „Atsijungti ir pamiršti šį įrenginį“." />
   <String Id="ModifyRepairButton" Value="Taisyti" />
   <String Id="ModifyUninstallButton" Value="Pašalinti" />
   <String Id="OptionsBrowseButton" Value="Naršyti" />

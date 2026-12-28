@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "portable_runtime.h"
+#include "elevated_dll_search.h"
 #include "installation_security.h"
 #include "runtime_architecture.h"
 #include "portable_service_lease.h"
 #include "portable_engine_job.h"
+#include "shutdown_order.h"
 #include "runtime_network_recovery.h"
 #include <shellapi.h>
 #include <array>
@@ -137,6 +139,7 @@ DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
   using namespace fuzevpn_portable;
   using fuzevpn_update::PinnedFile;
   if (!Elevated()) return ERROR_ELEVATION_REQUIRED;
+  fuzevpn_window::SetShutdownLevel(fuzevpn_window::kHelperShutdownLevel);
   if (parent_pid == GetCurrentProcessId()) return ERROR_INVALID_PARAMETER;
   Handle parent;
   {
@@ -158,16 +161,27 @@ DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
   PinnedFile self, gui, source_service;
   Manifest manifest;
   DWORD error = ERROR_SUCCESS;
+  // Each refusal keeps its own error: the interface names a missing or
+  // blocked file, and only then a refused access.
+  const auto open = [&error](PinnedFile* file, const std::filesystem::path& path) {
+    SetLastError(ERROR_SUCCESS);
+    if (file->Open(path, true)) return true;
+    error = GetLastError();
+    return false;
+  };
+  const auto same_publisher = [&](const PinnedFile& file) {
+    if (ValidatePublisherPair(self, file, manifest.version, &error)) return true;
+    error = WrongFileError(error);
+    return false;
+  };
   // The portable folder is user-writable: fuzevpn-runtime.exe can be renamed
   // away and replaced after UAC approved this image. The authorization comes
   // only from the running image: its own in-memory manifest, and its own file
   // (proved by file id) as the publisher every other executable must match.
-  if (!self.Open(self_path, true) || !IsRunningImage(self, &error) ||
-      !gui.Open(gui_path, true) ||
-      !ReadModuleManifest(GetModuleHandleW(nullptr), &manifest, &error) ||
-      !ValidatePublisherPair(self, gui, manifest.version, &error) ||
-      !source_service.Open(self_path.parent_path() / L"fuzevpn-service.exe", true) ||
-      !ValidatePublisherPair(self, source_service, manifest.version, &error)) return error ? error : ERROR_ACCESS_DENIED;
+  if (!open(&self, self_path) || !IsRunningImage(self, &error) || !open(&gui, gui_path) ||
+      !ReadModuleManifest(GetModuleHandleW(nullptr), &manifest, &error) || !same_publisher(gui) ||
+      !open(&source_service, self_path.parent_path() / L"fuzevpn-service.exe") ||
+      !same_publisher(source_service)) return error ? error : ERROR_ACCESS_DENIED;
   const auto name = BootstrapPipeName(parent_pid, nonce);
   // Identification-only prevents a malicious pipe server from impersonating
   // the elevated bootstrap token. The server must also be the held GUI process.
@@ -255,6 +269,7 @@ DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
 } // namespace
 
 int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
+  if (!RestrictDllSearchToSystem32()) return static_cast<int>(GetLastError());
   if (!fuzevpn_architecture::NativeSystemMatchesBuild()) return ERROR_BAD_EXE_FORMAT;
   int count = 0;
   wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);

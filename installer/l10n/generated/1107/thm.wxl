@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ឯកសារកំពុងប្រើប្រាស់" />
   <String Id="HelpCloseButton" Value="បិទ" />
   <String Id="HelpHeader" Value="ជំនួយ" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ដំឡើង ជួសជុល លុបការដំឡើង។ /quiet: របៀបស្ងាត់។ /norestart: កុំចាប់ផ្ដើមឡើងវិញ។ DesktopShortcut=1: ផ្លូវកាត់លើផ្ទៃតុ។ InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: ថតដំបូង។ ការធ្វើបច្ចុប្បន្នភាពរក្សាទុកថតដែលបានដំឡើង។" />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ដំឡើង ជួសជុល លុបការដំឡើង។ /quiet: របៀបស្ងាត់។ /norestart: កុំចាប់ផ្ដើមឡើងវិញ។ DesktopShortcut=1: ផ្លូវកាត់លើផ្ទៃតុ។ InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: ថតដំបូង ដែលមានតែអ្នកគ្រប់គ្រងប៉ុណ្ណោះអាចកែប្រែបាន។ ការធ្វើបច្ចុប្បន្នភាពរក្សាទុកថតដែលបានដំឡើង។" />
   <String Id="InstallAcceptCheckbox" Value="ខ្ញុំ&amp;យល់ព្រមនឹងលក្ខខណ្ឌអាជ្ញាបណ្ណ" />
   <String Id="InstallCancelButton" Value="បោះបង់" />
   <String Id="InstallHeader" Value="សូមស្វាគមន៍" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="កំណែ [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="បោះបង់" />
   <String Id="ModifyHeader" Value="ការថែទាំ" />
+  <String Id="ModifyKeepsDataText" Value="ការលុបការដំឡើង FuzeVPN ទុកសម័យ ការកំណត់ និងកំណត់ហេតុរបស់អ្នកនៅក្នុងគណនី Windows របស់អ្នក។ ដើម្បីដក PC នេះចេញពីគណនី FuzeVPN របស់អ្នកផងដែរ សូមបើកកម្មវិធីជាមុនសិន ហើយជ្រើសរើស “ចេញ ហើយបំភ្លេចឧបករណ៍នេះ”។" />
   <String Id="ModifyRepairButton" Value="ជួសជុល" />
   <String Id="ModifyUninstallButton" Value="លុបការដំឡើង" />
   <String Id="OptionsBrowseButton" Value="រកមើល" />

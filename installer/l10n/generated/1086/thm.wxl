@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Fail sedang digunakan" />
   <String Id="HelpCloseButton" Value="Tutup" />
   <String Id="HelpHeader" Value="Bantuan" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: pasang, baiki, nyahpasang. /quiet: mod senyap. /norestart: jangan mulakan semula. DesktopShortcut=1: pintasan desktop. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: folder awal. Kemas kini mengekalkan folder yang dipasang." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: pasang, baiki, nyahpasang. /quiet: mod senyap. /norestart: jangan mulakan semula. DesktopShortcut=1: pintasan desktop. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: folder awal, yang hanya boleh diubah oleh pentadbir. Kemas kini mengekalkan folder yang dipasang." />
   <String Id="InstallAcceptCheckbox" Value="Saya bersetuju dengan terma dan syarat lesen" />
   <String Id="InstallCancelButton" Value="Batal" />
   <String Id="InstallHeader" Value="Selamat datang" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versi [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Batal" />
   <String Id="ModifyHeader" Value="Penyelenggaraan" />
+  <String Id="ModifyKeepsDataText" Value="Menyahpasang FuzeVPN mengekalkan sesi, tetapan dan log anda dalam akaun Windows anda. Untuk turut mengalih keluar PC ini daripada akaun FuzeVPN anda, buka aplikasi dahulu dan pilih “Log keluar dan lupakan peranti ini”." />
   <String Id="ModifyRepairButton" Value="Baiki" />
   <String Id="ModifyUninstallButton" Value="Nyahpasang" />
   <String Id="OptionsBrowseButton" Value="Semak imbas" />

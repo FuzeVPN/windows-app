@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="الملفات قيد الاستخدام" />
   <String Id="HelpCloseButton" Value="إغلاق" />
   <String Id="HelpHeader" Value="مساعدة" />
-  <String Id="HelpText" Value="/install و/repair و/uninstall: تثبيت وإصلاح وإلغاء التثبيت. /quiet: الوضع الصامت. /norestart: عدم إعادة التشغيل. DesktopShortcut=1: اختصار سطح المكتب. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: المجلد الأولي. تحتفظ التحديثات بالمجلد المثبت." />
+  <String Id="HelpText" Value="/install و/repair و/uninstall: تثبيت وإصلاح وإلغاء التثبيت. /quiet: الوضع الصامت. /norestart: عدم إعادة التشغيل. DesktopShortcut=1: اختصار سطح المكتب. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: المجلد الأولي، ولا يمكن لغير المسؤول تعديله. تحتفظ التحديثات بالمجلد المثبت." />
   <String Id="InstallAcceptCheckbox" Value="أوافق على شروط وأحكام الترخيص" />
   <String Id="InstallCancelButton" Value="إلغاء" />
   <String Id="InstallHeader" Value="مرحبًا" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="الإصدار [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="إلغاء" />
   <String Id="ModifyHeader" Value="الصيانة" />
+  <String Id="ModifyKeepsDataText" Value="يُبقي إلغاء تثبيت FuzeVPN جلستك وإعداداتك وسجلاتك في حسابك على Windows. لإزالة هذا الكمبيوتر أيضًا من حسابك في FuzeVPN، افتح التطبيق أولًا واختر «تسجيل الخروج ونسيان هذا الجهاز»." />
   <String Id="ModifyRepairButton" Value="إصلاح" />
   <String Id="ModifyUninstallButton" Value="إلغاء التثبيت" />
   <String Id="OptionsBrowseButton" Value="استعراض" />

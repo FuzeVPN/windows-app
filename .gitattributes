@@ -7,3 +7,4 @@ windows/flutter/generated_plugins.cmake text eol=lf
 
 # Vendor driver payloads are hash-pinned and covered by signed catalogs.
 third_party/openvpn-dco/** -text
+third_party/mullvad-split-tunnel/** -text

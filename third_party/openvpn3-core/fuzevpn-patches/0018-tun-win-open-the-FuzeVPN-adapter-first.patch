@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: open the FuzeVPN adapter first
+
+tap_open() took the first ovpn-dco adapter that was free, in the order of the
+registry. With an adapter of another OpenVPN product listed before ours, the
+tunnel held that one, and the other product could not connect any more. Try the
+adapters that carry the FuzeVPN mark first, and the others only after them.
+
+diff --git a/openvpn/tun/win/tunutil.hpp b/openvpn/tun/win/tunutil.hpp
+index ffae7d2..32917ab 100644
+--- a/openvpn/tun/win/tunutil.hpp
++++ b/openvpn/tun/win/tunutil.hpp
+@@ -64,6 +64,7 @@
+ #include <openvpn/win/cmd.hpp>
+ #include <openvpn/win/winerr.hpp>
+ #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
++#include <algorithm>
+ #include <openvpn/win/fuze_network_journal.hpp>
+ #endif
+ 
+@@ -405,6 +406,9 @@ struct DeviceInstanceIdInterfacePair
+ {
+     std::string net_cfg_instance_id;
+     std::string device_interface;
++#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
++    bool fuzevpn_owned = false;
++#endif
+ };
+ 
+ class DevInfoSetHelper
+@@ -437,6 +441,17 @@ class DevInfoSetHelper
+     HDEVINFO handle;
+ };
+ 
++#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
++inline bool fuzevpn_owned_adapter(HDEVINFO devices, SP_DEVINFO_DATA &device)
++{
++    DEVPROPTYPE type = DEVPROP_TYPE_EMPTY;
++    DEVPROP_BOOLEAN value = DEVPROP_FALSE;
++    return SetupDiGetDevicePropertyW(devices, &device, &Win::kFuzeVpnOwnerKey, &type, reinterpret_cast<PBYTE>(&value),
++                                     sizeof(value), nullptr, 0)
++           && type == DEVPROP_TYPE_BOOLEAN && value == DEVPROP_TRUE;
++}
++#endif
++
+ struct DeviceInstanceIdInterfaceList : public std::vector<DeviceInstanceIdInterfacePair>
+ {
+     DeviceInstanceIdInterfaceList()
+@@ -514,6 +529,9 @@ struct DeviceInstanceIdInterfaceList : public std::vector<DeviceInstanceIdInterf
+                 DeviceInstanceIdInterfacePair pair;
+                 pair.net_cfg_instance_id = str_net_cfg_instance_id;
+                 pair.device_interface = std::string(dev_if);
++#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
++                pair.fuzevpn_owned = fuzevpn_owned_adapter(device_info_set, dev_info_data);
++#endif
+                 push_back(pair);
+ 
+                 dev_if += strlen(dev_if) + 1;
+@@ -540,8 +558,20 @@ inline HANDLE tap_open(const Type tun_type,
+     if (tun_type != TapWindows6)
+         inst_id_interface_list.reset(new DeviceInstanceIdInterfaceList());
+ 
++    TapNameGuidPairList ordered(guids);
++#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
++    // Our own adapter comes first: another VPN product cannot connect while we
++    // hold the only one it has.
++    if (tun_type == OvpnDco)
++        std::stable_partition(ordered.begin(), ordered.end(), [&](const TapNameGuidPair &tap)
++                              { return std::any_of(inst_id_interface_list->begin(),
++                                                   inst_id_interface_list->end(),
++                                                   [&](const DeviceInstanceIdInterfacePair &pair)
++                                                   { return pair.fuzevpn_owned && pair.net_cfg_instance_id == tap.guid; }); });
++#endif
++
+     // iterate over list of TAP adapters on system
+-    for (TapNameGuidPairList::const_iterator i = guids.begin(); i != guids.end(); i++)
++    for (TapNameGuidPairList::const_iterator i = ordered.begin(); i != ordered.end(); i++)
+     {
+         const TapNameGuidPair &tap = *i;
+ 
+diff --git a/openvpn/win/dco_adapter_reuse.hpp b/openvpn/win/dco_adapter_reuse.hpp
+index bf4fbcb..097325d 100644
+--- a/openvpn/win/dco_adapter_reuse.hpp
++++ b/openvpn/win/dco_adapter_reuse.hpp
+@@ -7,9 +7,15 @@
+ #include <ws2tcpip.h>
+ #include <windows.h>
+ #include <iphlpapi.h>
++#include <devpropdef.h>
+ #include <span>
+ 
+ namespace openvpn::Win {
++// The device property FuzeVPN sets on the adapters it creates, the same as in
++// windows/runner/openvpn_dco_package.h.
++inline constexpr DEVPROPKEY kFuzeVpnOwnerKey{
++    {0x6f1c3a52, 0x9d2e, 0x4b7a, {0x8e, 0x41, 0x2c, 0x5f, 0x93, 0xa7, 0x10, 0xd4}}, 2};
++
+ enum class DcoAdapterReuse { eligible, configured_address, foreign_route };
+ 
+ inline bool AutomaticDcoAddress(const MIB_UNICASTIPADDRESS_ROW& row) {

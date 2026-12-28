@@ -70,7 +70,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
     }
   }
   // Intentionally no application single-instance mutex, RunBroker,
-  // ShutdownPrivilegedBroker, StopWireGuardTunnel, or tunnel cleanup call.
+  // ShutdownPrivilegedBroker or tunnel cleanup call.
   CoUninitialize();
   return result;
 }

@@ -20,14 +20,23 @@
     <util:ComponentSearch Id="InstalledFolder" Variable="InstallFolder"
         Guid="{7BFDFB64-AEB8-4957-8C31-F4B4C62EE911}" Result="directory"
         After="InstalledProduct" Condition="InstallLocationExists" />
+    <!-- Burn has no variable for the common desktop. If its path cannot be
+         read, the file is not searched and the shortcut counts as present. -->
+    <Variable Name="DesktopShortcutPresent" Type="numeric" Value="1" />
+    <util:RegistrySearch Id="PublicDesktopFolder" Variable="PublicDesktop" Root="HKLM" Bitness="always64"
+        Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" Value="Common Desktop"
+        Result="value" ExpandEnvironmentVariables="yes" After="InstalledProduct" Condition="InstallLocationExists" />
+    <util:FileSearch Id="DesktopShortcutFile" Variable="DesktopShortcutPresent"
+        Path="[PublicDesktop]\FuzeVPN.lnk" Result="exists" After="PublicDesktopFolder" Condition="PublicDesktop" />
     <Variable Name="PreviousDesktopShortcutState" Type="numeric" Value="0" />
     <util:ComponentSearch Id="InstalledDesktopShortcut" Variable="PreviousDesktopShortcutState"
         Guid="{816C5662-8421-4DA8-8B3E-1B2D17C1E117}" Result="state"
-        After="InstalledProduct" Condition="InstallLocationExists AND DesktopShortcut = -1" />
+        After="DesktopShortcutFile" Condition="InstallLocationExists AND DesktopShortcut = -1" />
     <!-- MSI LOCAL is 3 and ABSENT is 2; neither can be passed directly to a
-         checkbox or to DESKTOP_SHORTCUT. Explicit command-line 0/1 take priority. -->
+         checkbox or to DESKTOP_SHORTCUT. Explicit command-line 0/1 take priority.
+         The state stays LOCAL after the user deletes the shortcut. -->
     <SetVariable Id="RestoreDesktopShortcut" Variable="DesktopShortcut" Type="numeric" Value="1"
-        After="InstalledDesktopShortcut" Condition="DesktopShortcut = -1 AND PreviousDesktopShortcutState = 3" />
+        After="InstalledDesktopShortcut" Condition="DesktopShortcut = -1 AND PreviousDesktopShortcutState = 3 AND DesktopShortcutPresent" />
     <SetVariable Id="DefaultDesktopShortcut" Variable="DesktopShortcut" Type="numeric" Value="0"
         After="RestoreDesktopShortcut" Condition="DesktopShortcut = -1" />
     <Variable Name="BuildNotice" Type="string" Value="$(var.BuildNotice)" />

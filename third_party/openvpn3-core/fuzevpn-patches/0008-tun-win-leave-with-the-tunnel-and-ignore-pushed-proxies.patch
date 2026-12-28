@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FuzeVPN local changes <fuzevpn-local@invalid>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] tun/win: leave with the tunnel and ignore pushed proxies
+
+Call CommandControl::tunnel_closing before the tunnel's addresses and routes
+are removed: RECONNECTING comes only after the restart delay, and never after
+a fatal error. Create NRPT rules as volatile registry keys, so that a power
+loss leaves none behind. Never apply a pushed proxy to the Windows account.
+Route the IPv6 subnet of the validated address, not of the pushed gateway, and
+refuse in split tunneling a pushed subnet that reaches public addresses.
+
+diff --git a/openvpn/tun/win/client/tunsetup.hpp b/openvpn/tun/win/client/tunsetup.hpp
+index 3ca9b00..f8f6270 100644
+--- a/openvpn/tun/win/client/tunsetup.hpp
++++ b/openvpn/tun/win/client/tunsetup.hpp
+@@ -270,6 +270,8 @@ class Setup : public SetupBase
+         if (remove_cmds)
+         {
+             if (remove_cmds->destruction_enabled()) {
++                if (Win::command_control && Win::command_control->tunnel_closing)
++                    Win::command_control->tunnel_closing();
+                 auto failed = remove_cmds->execute_failures(os);
+                 remove_cmds->enable_destroy(false);
+                 if (!failed.empty() && Win::command_control) {
+@@ -773,9 +775,11 @@ class Setup : public SetupBase
+                 create.add(new WinCmd("netsh interface ipv6 set address " + tap_index_name + ' ' + local6->address + " store=active"));
+             destroy.add(new WinCmd("netsh interface ipv6 delete address " + tap_index_name + ' ' + local6->address + " store=active"));
+ 
+-            Win::AddOwnedRoutePair(create, destroy, local6->gateway, local6->prefix_length,
++            // The subnet of the validated address, not of the pushed gateway: the
++            // server could otherwise bring any range into the tunnel.
++            Win::AddOwnedRoutePair(create, destroy, local6->address, local6->prefix_length,
+                 tap.index, ipv6_next_hop, (std::numeric_limits<ULONG>::max)(),
+-                "netsh interface ipv6 add route " + local6->gateway + '/' + to_string(local6->prefix_length) + ' ' + tap_index_name + ' ' + ipv6_next_hop + " store=active");
++                "netsh interface ipv6 add route " + local6->address + '/' + to_string(local6->prefix_length) + ' ' + tap_index_name + ' ' + ipv6_next_hop + " store=active");
+         }
+ 
+         // Process Routes
+@@ -1124,9 +1128,12 @@ class Setup : public SetupBase
+             }
+         }
+ 
++#ifndef FUZEVPN_ENABLE_OPENVPN3_CORE
++        // FuzeVPN never lets a server write the proxy of a Windows account.
+         OPENVPN_LOG("proxy_auto_config_url " << pull.proxy_auto_config_url.url);
+         if (pull.proxy_auto_config_url.defined())
+             ProxySettings::add_actions<WinProxySettings>(pull, create, destroy);
++#endif
+     }
+ 
+     void adapter_config_l2(HANDLE th,
+diff --git a/openvpn/tun/win/nrpt.hpp b/openvpn/tun/win/nrpt.hpp
+index d36a71d..aaaa2ae 100644
+--- a/openvpn/tun/win/nrpt.hpp
++++ b/openvpn/tun/win/nrpt.hpp
+@@ -88,7 +88,13 @@ class Nrpt
+         {
+             throw nrpt_error("cannot open NRPT base key");
+         }
++#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
++        // Volatile: after a power loss, a kept rule would send every name to a
++        // VPN DNS server that is gone. The parent key stays as it is.
++        typename REG::Key rule_key(nrpt(), wstring::from_utf8(rule_id), true, REG_OPTION_VOLATILE);
++#else
+         typename REG::Key rule_key(nrpt(), wstring::from_utf8(rule_id), true);
++#endif
+         if (!rule_key.defined())
+         {
+             throw nrpt_error("cannot create NRPT rule subkey");
+diff --git a/openvpn/win/activation_network_contract.hpp b/openvpn/win/activation_network_contract.hpp
+index ecddb72..3968c6b 100644
+--- a/openvpn/win/activation_network_contract.hpp
++++ b/openvpn/win/activation_network_contract.hpp
+@@ -15,6 +15,8 @@ namespace openvpn::Win {
+ // PUSH_REPLY. A server cannot make a missing family disappear from validation.
+ struct ActivationNetworkContract {
+     bool enabled = false;
++    // Split tunneling: the pushed interface subnet is a route too.
++    bool local_routes_only = false;
+     NetworkPostcondition expected;
+     std::vector<unsigned> address_prefixes;
+ };
+@@ -87,9 +89,26 @@ inline bool SetActivationContractRoutes(const std::vector<std::string>& routes,
+         next.push_back(address + "/" + std::to_string(prefix));
+     }
+     contract->expected.routes = std::move(next);
++    contract->local_routes_only = true;
+     return true;
+ }
+ 
++// Shortest pushed subnet around an allocated address that stays out of the
++// public ranges: a wider one would bring public addresses into the tunnel.
++inline unsigned PrivateSubnetPrefix(const std::string& address) {
++    IN6_ADDR parsed6{};
++    if (InetPtonA(AF_INET6, address.c_str(), &parsed6) == 1)
++        return (parsed6.u.Byte[0] & 0xfe) == 0xfc ? 1 : 64;  // fc00::/7 is far from 2000::/3
++    IN_ADDR parsed{};
++    if (InetPtonA(AF_INET, address.c_str(), &parsed) != 1) return 32;
++    const auto value = ntohl(parsed.s_addr);
++    if (value >> 24 == 10) return 8;
++    if (value >> 20 == 0xac1) return 12;   // 172.16.0.0/12
++    if (value >> 16 == 0xc0a8) return 16;  // 192.168.0.0/16
++    if (value >> 22 == 0x191) return 10;   // 100.64.0.0/10
++    return 24;
++}
++
+ inline unsigned ActivationNetworkContractFailures(const ActivationNetworkContract& contract,
+                                                   const NetworkPostcondition& pushed,
+                                                   const std::vector<unsigned>& prefixes) {
+@@ -116,6 +135,8 @@ inline unsigned ActivationNetworkContractFailures(const ActivationNetworkContrac
+         for (size_t index = 0; index < prefixes.size(); ++index) {
+             const auto bits = canonical.addresses[index].find(':') == std::string::npos ? 32u : 128u;
+             valid_prefixes &= prefixes[index] > 0 && prefixes[index] <= bits;
++            if (contract.local_routes_only)
++                valid_prefixes &= prefixes[index] >= PrivateSubnetPrefix(canonical.addresses[index]);
+         }
+     }
+     if (contract.expected.addresses != canonical.addresses || !valid_prefixes)
+diff --git a/openvpn/win/command_context.hpp b/openvpn/win/command_context.hpp
+index 4d0e1fc..65aa8ec 100644
+--- a/openvpn/win/command_context.hpp
++++ b/openvpn/win/command_context.hpp
+@@ -86,6 +86,9 @@ struct CommandControl {
+     std::atomic<DWORD> last_cleanup_code{ERROR_SUCCESS};
+     std::atomic<unsigned> cleanup_failure_count{0};
+     std::uint64_t connection_deadline = 0;
++    // Set before the worker starts. Called each time Core is about to remove
++    // the tunnel's addresses and routes, before any event reports it.
++    std::function<void()> tunnel_closing;
+     // Populated only on the worker, then retried after that worker is joined.
+     std::vector<std::function<bool()>> cleanup_actions;
+ };
+diff --git a/openvpn/win/reg.hpp b/openvpn/win/reg.hpp
+index 9859bcf..5773f13 100644
+--- a/openvpn/win/reg.hpp
++++ b/openvpn/win/reg.hpp
+@@ -55,8 +55,9 @@ struct Reg
+          * @param key       the key handle which the subkey is relative to
+          * @param subkey    the subkey to open for the object
+          * @param create    whether the subkey will be created if it doesn't exist
++         * @param options   RegCreateKeyExW options of a created subkey
+          */
+-        Key(HKEY key, const std::wstring &subkey, bool create = false)
++        Key(HKEY key, const std::wstring &subkey, bool create = false, DWORD options = 0)
+         {
+             LSTATUS error;
+             if (create)
+@@ -65,7 +66,7 @@ struct Reg
+                                           subkey.c_str(),
+                                           0,
+                                           nullptr,
+-                                          0,
++                                          options,
+                                           KEY_ALL_ACCESS,
+                                           nullptr,
+                                           &key_,

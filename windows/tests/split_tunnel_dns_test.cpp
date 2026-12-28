@@ -245,6 +245,7 @@ void ResponseParsing() {
             HasAddress(answer, "192.0.2.10") && HasAddress(answer, "192.0.2.11") &&
             !HasAddress(answer, "198.51.100.1"),
         "alias chain addresses wrong or unrelated record trusted");
+  Check(answer.incomplete, "AUDIT151-36: an address under another name goes unnoticed");
 
   Check(!dns::ParseResponse(bytes.data(), bytes.size(), 8, question, &answer), "wrong ID accepted");
   Check(!dns::ParseResponse(bytes.data(), bytes.size(), 7, Q("www.example.org", dns::kTypeA), &answer),
@@ -259,7 +260,7 @@ void ResponseParsing() {
   bytes = Response(9, "example.com", dns::kTypeAaaa,
       {{"example.com", dns::kTypeAaaa, {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}}});
   Check(dns::ParseResponse(bytes.data(), bytes.size(), 9, aaaa_question, &answer) &&
-            answer.has_ipv6 && HasAddress(answer, "2001:db8::1"),
+            answer.has_ipv6 && HasAddress(answer, "2001:db8::1") && !answer.incomplete,
         "AAAA answer wrong");
 
   bytes = Response(9, "example.com", dns::kTypeA, {{"example.com", dns::kTypeA, {192, 0, 2}}});
@@ -279,7 +280,7 @@ void ResponseParsing() {
   bytes = Response(10, "example.com", dns::kTypeHttps, {{"example.com", dns::kTypeHttps, https}});
   Check(dns::ParseResponse(bytes.data(), bytes.size(), 10, Q("example.com", dns::kTypeHttps), &answer) &&
             HasAddress(answer, "203.0.113.5") && HasAddress(answer, "203.0.113.6") &&
-            HasAddress(answer, "2001:db8::2"),
+            HasAddress(answer, "2001:db8::2") && answer.lifetime == 60,
         "HTTPS address hints missed");
   Bytes bad_hint = https;
   bad_hint[6] = 0;
@@ -319,6 +320,18 @@ void ResponseParsing() {
   Check(!dns::ParseResponse(forward.data(), forward.size(), 13, Q("example.com", dns::kTypeA), &answer),
         "forward compression pointer accepted");
 
+  // The longest lifetime among the addresses used, aliases and strangers aside.
+  auto lifetimes = Response(16, "example.com", dns::kTypeA,
+      {{"example.com", dns::kTypeA, {192, 0, 2, 1}}, {"example.com", dns::kTypeA, {192, 0, 2, 2}},
+       {"unrelated.example.org", dns::kTypeA, {198, 51, 100, 1}}});
+  const std::size_t stranger = lifetimes.size() - 10;
+  const std::size_t last = stranger - (Response(16, "unrelated.example.org", dns::kTypeA, {}).size() - 12 - 4) - 14;
+  lifetimes[stranger] = 1;
+  lifetimes[last + 1] = 1;
+  Check(dns::ParseResponse(lifetimes.data(), lifetimes.size(), 16, Q("example.com", dns::kTypeA), &answer) &&
+            answer.addresses.size() == 2 && answer.lifetime == (1u << 16) + 60,
+        "AUDIT8516-123: answer lifetime wrong");
+
   // An answer section claiming more records than present.
   auto lying = Response(14, "example.com", dns::kTypeA, {{"example.com", dns::kTypeA, {192, 0, 2, 1}}});
   lying[7] = 2;
@@ -330,8 +343,76 @@ void ResponseParsing() {
     many.push_back({"example.com", dns::kTypeA, {10, 0, 0, static_cast<std::uint8_t>(index)}});
   bytes = Response(15, "example.com", dns::kTypeA, many);
   Check(dns::ParseResponse(bytes.data(), bytes.size(), 15, Q("example.com", dns::kTypeA), &answer) &&
-            answer.addresses.size() == dns::kMaxAddressesPerAnswer,
-        "addresses per answer not bounded");
+            answer.addresses.size() == dns::kMaxAddressesPerAnswer && answer.incomplete,
+        "addresses per answer not bounded, or AUDIT151-36: those left out go unnoticed");
+  // As many as the limit, one of them twice.
+  many.resize(dns::kMaxAddressesPerAnswer);
+  many.push_back(many.front());
+  bytes = Response(15, "example.com", dns::kTypeA, many);
+  Check(dns::ParseResponse(bytes.data(), bytes.size(), 15, Q("example.com", dns::kTypeA), &answer) &&
+            answer.addresses.size() == dns::kMaxAddressesPerAnswer && !answer.incomplete,
+        "AUDIT151-36: a full answer is taken for a partial one");
+}
+
+// AUDIT8516-269: what an application may read of an included name's answer.
+void SteeredSections() {
+  const Bytes server = NameData("sip.example.com"), joined{198, 51, 100, 77}, edns{0, 0, 41, 4, 0xD0, 0, 0, 0, 0, 0, 0};
+  Bytes srv{0, 1, 0, 1, 0x13, 0xC4};
+  srv.insert(srv.end(), server.begin(), server.end());
+  const auto append = [](Bytes* reply, std::uint8_t section, const Record& record) {
+    const auto alone = Response(0, "", 0, {record});
+    reply->insert(reply->end(), alone.begin() + 17, alone.end());
+    ++(*reply)[section];
+  };
+  constexpr std::uint8_t kAuthority = 9, kAdditional = 11;
+  const auto question = Q("_sip._tcp.example.com", 33);
+  const auto keep = [&](Bytes* reply, const dns::Question& asked) {
+    dns::Answer answer;
+    Check(dns::ParseResponse(reply->data(), reply->size(), 7, asked, &answer), "AUDIT8516-269: valid response refused");
+    dns::KeepSteeredSections(reply, answer);
+    Check(dns::ParseResponse(reply->data(), reply->size(), 7, asked, &answer), "AUDIT8516-269: the rest stays valid");
+  };
+  const auto positive = Response(7, "_sip._tcp.example.com", 33, {{"_sip._tcp.example.com", 33, srv}});
+  auto expected = positive;
+  expected.insert(expected.end(), edns.begin(), edns.end());
+  expected[kAdditional] = 1;
+
+  auto reply = positive;
+  append(&reply, kAdditional, {"sip.example.com", dns::kTypeA, joined});
+  reply.insert(reply.end(), edns.begin(), edns.end());
+  ++reply[kAdditional];
+  append(&reply, kAdditional, {"sip.example.com", dns::kTypeAaaa, Bytes(16, 1)});
+  keep(&reply, question);
+  Check(reply == expected, "AUDIT8516-269: joined addresses leave, the answer and EDNS stay");
+
+  // Name servers without an address stay, with one the whole section leaves.
+  reply = positive;
+  append(&reply, kAuthority, {"example.com", 2, server});
+  const auto servers = reply;
+  keep(&reply, question);
+  Check(reply == servers, "AUDIT8516-269: an authority section without address stays");
+  append(&reply, kAuthority, {"sip.example.com", dns::kTypeA, joined});
+  keep(&reply, question);
+  Check(reply == positive, "AUDIT8516-269: one with an address leaves");
+
+  // The SOA of a negative answer bounds how long it may be cached.
+  const auto missing = Q("nothing.example.com", dns::kTypeA);
+  reply = Response(7, "nothing.example.com", dns::kTypeA, {}, 0x8183);
+  append(&reply, kAuthority, {"example.com", 6, Bytes(22, 0)});
+  const auto negative = reply;
+  keep(&reply, missing);
+  Check(reply == negative, "AUDIT8516-269: a negative answer is unchanged");
+
+  // Records that cannot be read are not handed over.
+  reply = positive;
+  reply[kAdditional] = 1;
+  reply.insert(reply.end(), {0xC0, 0x0C, 0, 1});
+  keep(&reply, question);
+  Check(reply == positive, "AUDIT8516-269: an unreadable section leaves");
+  reply = positive;
+  reply.insert(reply.end(), joined.begin(), joined.end());
+  keep(&reply, question);
+  Check(reply == positive, "AUDIT8516-269: trailing bytes leave");
 }
 
 void Replies() {
@@ -458,6 +539,20 @@ void CleanupRetries() {
         "a deleted rule still needs a successful notification, even with no key left to scan");
 }
 
+// AUDIT8516-123: which learned addresses may make room for new ones.
+void ReplacedAddresses() {
+  struct Learned { std::uint64_t unused_after; };
+  std::map<std::string, Learned> learned{{"a", {300}}, {"b", {100}}, {"c", {200}}, {"d", {50}}, {"e", {501}}};
+  const auto unused = [&](std::uint64_t now, std::size_t count) {
+    return dns::UnusedAddresses(learned, now, count, [](const std::string& key) { return key == "d"; });
+  };
+  using Keys = std::vector<std::string>;
+  Check(unused(99, 5).empty() && unused(500, 0).empty(), "AUDIT8516-123: an address still in use was replaced");
+  Check(unused(500, 5) == Keys{"b", "c", "a"},
+        "AUDIT8516-123: expired addresses go first, connected ones never");
+  Check(unused(500, 2) == Keys{"b", "c"}, "AUDIT8516-123: more addresses replaced than needed");
+}
+
 void Steering() {
   const std::vector<IpPrefix> addresses{P("192.0.2.1"),  P("10.1.2.3"),     P("169.254.1.1"),
                                         P("127.0.0.1"),  P("198.51.100.7"), P("2001:db8::5"),
@@ -465,19 +560,39 @@ void Steering() {
   const std::vector<IpPrefix> vpn_dns{P("203.0.113.53")};
   const std::vector<IpPrefix> endpoints{P("198.51.100.7")};
   const auto include = dns::SteerableSplitTunnelAddresses(addresses, SplitTunnelMode::include, false,
-                                                          vpn_dns, endpoints);
+                                                          vpn_dns, endpoints, {});
   // Inclusion: no local, link-local, loopback, endpoint or IPv6 without tunnel IPv6.
   Check(include.size() == 2 && fuzevpn::SameIpPrefix(include[0], P("192.0.2.1")) &&
             fuzevpn::SameIpPrefix(include[1], P("203.0.113.53")),
         "inclusion steering wrong");
-  const auto exclude = dns::SteerableSplitTunnelAddresses(addresses, SplitTunnelMode::exclude, true,
-                                                          vpn_dns, endpoints);
-  // Exclusion: private addresses may leave, VPN DNS never does.
+  fuzevpn::SplitTunnelPolicy policy;
+  policy.mode = SplitTunnelMode::exclude;
+  policy.allow_lan = true;
+  const auto steered = [&](const std::vector<IpPrefix>& answered) {
+    return dns::SteerableSplitTunnelAddresses(answered, SplitTunnelMode::exclude, true, vpn_dns, endpoints,
+                                              fuzevpn::BlockedLocalNetworkPrefixes(policy));
+  };
+  const auto exclude = steered(addresses);
+  // Exclusion: private addresses may leave with the local network, VPN DNS never does.
   Check(exclude.size() == 4 && fuzevpn::SameIpPrefix(exclude[0], P("192.0.2.1")) &&
             fuzevpn::SameIpPrefix(exclude[1], P("10.1.2.3")) &&
             fuzevpn::SameIpPrefix(exclude[2], P("198.51.100.7")) &&
             fuzevpn::SameIpPrefix(exclude[3], P("2001:db8::5")),
         "exclusion steering wrong");
+  // Without local network access they get neither route nor permit: the local
+  // network block would win over the permit anyway.
+  policy.allow_lan = false;
+  const auto closed = steered(addresses);
+  Check(closed.size() == 3 && fuzevpn::SameIpPrefix(closed[0], P("192.0.2.1")) &&
+            fuzevpn::SameIpPrefix(closed[1], P("198.51.100.7")) &&
+            fuzevpn::SameIpPrefix(closed[2], P("2001:db8::5")),
+        "AUDIT8516-262: an excluded domain never opens a closed local network");
+  Check(steered({P("192.168.1.50"), P("fd00::50"), P("172.31.0.1")}).empty(),
+        "AUDIT8516-262: no private range is steered");
+  // A local range excluded by hand stays open, for a domain as for an address.
+  policy.prefixes = {P("10.1.0.0/16")};
+  Check(steered(addresses).size() == 4 && steered({P("10.2.0.1")}).empty(),
+        "AUDIT8516-262: a local range excluded explicitly keeps its domains");
 }
 }  // namespace
 
@@ -486,9 +601,11 @@ int main() {
   PolicyDecoding();
   QueryParsing();
   ResponseParsing();
+  SteeredSections();
   Replies();
   UpstreamFailover();
   CleanupRetries();
+  ReplacedAddresses();
   Steering();
   std::cout << "split tunnel DNS tests passed\n";
   return EXIT_SUCCESS;

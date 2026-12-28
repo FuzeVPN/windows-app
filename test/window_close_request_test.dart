@@ -75,23 +75,33 @@ void main() {
       await native('networkAvailable');
       await native('closeRequested');
       await native('systemResumed');
+      await native('userResumed');
       expect(requests, 1, reason: 'closeFirst=$closeFirst');
       expect(events, [
         WindowsConnectivityEvent.networkAvailable,
         WindowsConnectivityEvent.systemResumed,
+        WindowsConnectivityEvent.userResumed,
       ], reason: 'closeFirst=$closeFirst');
 
       // A disposed controller stops listening: quitting must stay possible.
       bridge.stopConnectivityListener();
       await native('networkAvailable');
       await native('closeRequested');
-      expect(events, hasLength(2));
+      expect(events, hasLength(3));
       expect(requests, 2);
 
       bridge.setCloseRequestHandler(null);
       await native('closeRequested');
       expect(requests, 2);
     }
+  });
+
+  test('AUDIT8516-328 the end of modern standby has its own event', () async {
+    if (!Platform.isWindows) return;
+    final events = <WindowsConnectivityEvent>[];
+    bridge.startConnectivityListener((event) async => events.add(event));
+    await native('standbyEnded');
+    expect(events, [WindowsConnectivityEvent.standbyEnded]);
   });
 
   test('the native call never waits for the confirmation, nor fails with '

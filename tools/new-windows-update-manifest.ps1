@@ -35,6 +35,8 @@ if ($PackageKind -eq 'portable') {
 if ((Get-Item -LiteralPath $bundle).Length -gt 512MB) { throw 'The updater accepts bundles of at most 512 MiB.' }
 $hash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($hash -cne $reportedHash) { throw 'The bundle changed after packaging; regenerate and verify the package report.' }
+# Installed applications accept an update from this publisher only.
+$publisher = 'CN=FuzeVPN, O=FuzeVPN, L=Valenciennes, S=Nord, C=FR'
 if ($PackageKind -eq 'portable') {
   if ($report.architecture -notin @('x64','arm64') -or $report.portable_development -ne $false) { throw 'A production portable report with a native Windows architecture is required.' }
   $staging = Assert-ProjectPath (Join-Path ([IO.Path]::GetDirectoryName($bundle)) 'FuzeVPN') $projectRoot
@@ -47,7 +49,6 @@ if ($PackageKind -eq 'portable') {
   $runtimeManifest = Join-Path $staging 'portable-runtime.manifest'
   if ((Get-FileHash -LiteralPath $runtimeManifest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $report.manifest_sha256 -or
       (Get-Content -LiteralPath $runtimeManifest -TotalCount 2)[1] -cne "version=$version") { throw 'Portable runtime manifest version/hash mismatch.' }
-  $publisher = 'CN=FuzeVPN, O=FuzeVPN, L=Valenciennes, S=Nord, C=FR'
   $policy = [pscustomobject]@{ Mode='artifact-signing'; CertificateThumbprint=''; ExpectedPublisherSubject=$publisher }
   $peFiles = @(Get-ReleasePeFiles $staging $projectRoot)
   [void]@(Get-ReleasePeSigningEvidence $policy $peFiles $report.architecture)
@@ -78,7 +79,7 @@ if ($PackageKind -eq 'portable') {
     }
   } finally { $archive.Dispose() }
 } else {
-  [void](Assert-SignedFile $bundle $report.signed_by -TimestampRequired)
+  [void](Assert-SignedFile $bundle $report.signed_by -ExpectedPublisherSubject $publisher -TimestampRequired)
   Assert-BundleUpdaterVersion -Path $bundle -Version $version
   $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($bundle)
   if ($info.ProductName -cne 'FuzeVPN' -or ('{0}.{1}.{2}.{3}' -f $info.FileMajorPart,$info.FileMinorPart,$info.FileBuildPart,$info.FilePrivatePart) -ne "$version.0") { throw 'Bundle product/version mismatch.' }

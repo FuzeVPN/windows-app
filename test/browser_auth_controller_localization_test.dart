@@ -60,9 +60,9 @@ void main() {
     (
       AppLanguage.system,
       const Locale('zz', 'ZZ'),
-      'fr',
+      'en',
       false,
-      'Autorisation reçue',
+      'Authorization received',
     ),
   ]) {
     test(

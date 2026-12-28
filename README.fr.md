@@ -45,6 +45,10 @@ ZIP portables. Choisissez l'architecture de votre installation Windows.
 Conservez le dossier portable complet, notamment ses notices, licences et
 pilotes. Vérifiez les téléchargements avec les empreintes fournies.
 
+Mettez à jour une version installée avec le même type de paquet, `.exe` ou
+`.msi`. [Les mélanger](docs/distribution.md#updates) peut laisser deux entrées
+FuzeVPN dans la liste des applications installées.
+
 > **Vous utilisez une copie portable 1.4.4 ou de version inconnue ?**
 > Déconnectez le VPN et quittez le client. Sauvegardez vos fichiers personnels
 > hors du dossier de l’application, puis extrayez le ZIP vérifié dans un
@@ -52,18 +56,35 @@ pilotes. Vérifiez les téléchargements avec les empreintes fournies.
 > peut supprimer des fichiers avant le démarrage de la nouvelle version.
 > Suivez la [procédure de première mise à jour](docs/distribution.md#first-upgrade-from-an-earlier-portable-helper).
 
-## Changements dans les sources 1.4.6
+## Versions Windows
+
+[FuzeVPN 1.5.2](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.2)
+corrige les défauts trouvés par une relecture complète de la 1.5.1.
+Les paquets signés sont disponibles sur la page de la
+[dernière version](https://github.com/FuzeVPN/windows-app/releases/latest).
+Consultez la [politique de prise en charge](SECURITY.md#supported-versions).
+
+### Changements introduits en 1.4.6
 
 Le client conserve l’emplacement choisi quand la liste des serveurs est
 temporairement indisponible. Se réidentifier pour consulter son compte ne
 déclenche plus de connexion VPN. Un changement de protocole annule la reprise
 en attente. Les mises à jour portables lancées depuis la 1.4.6 conservent
 l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
-Consultez la [liste des versions prises en charge](SECURITY.md#supported-versions).
+
+### Version 1.5.2
+
+Cette version corrige les défauts trouvés par une relecture complète de
+la 1.5.1 : kill switch et reconnexion, plusieurs comptes Windows sur un même
+PC, portails captifs, doubles clics, usage au clavier et au lecteur d’écran, et
+installeur.
+
+### Version 1.5.1
 
 Les sources actuelles incluent aussi le tunnel fractionné par domaine pour
-WireGuard et OpenVPN, et le réglage **IPv4 uniquement** pour tous les modes
-Windows. Sur un emplacement proposant AmneziaWG, le client peut passer
+WireGuard et OpenVPN, l’exclusion d’applications choisies du VPN (version
+installée, au moyen du pilote signé de tunnel fractionné de Mullvad) et le
+réglage **IPv4 uniquement** pour tous les modes Windows. Sur un emplacement proposant AmneziaWG, le client peut passer
 d’AmneziaWG à WireGuard et revenir sur le même appareil, en conservant sa place
 dans le quota. Voir la [protection réseau](docs/network-protection-recovery.md)
 et la [qualification AmneziaWG](docs/development.md#amneziawg-windows-qualification).

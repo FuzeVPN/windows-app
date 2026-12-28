@@ -19,12 +19,12 @@
 namespace fuzevpn_ipc {
 
 // The service's request pipe has this many instances, each served by its own
-// thread (audit 1.3.1, L-PipeSingleThread): an admitted client that stays
-// silent holds only its instance, for at most the server's short I/O
-// deadlines, while other clients connect to the remaining instances. Every
-// instance has the same name, security descriptor, caller authentication and
-// ownership checks; the privileged work itself stays serialized by the caller.
-constexpr DWORD kServiceRequestPipeInstances = 4;
+// thread: an admitted client that stays silent holds only its instance, for at
+// most the server's short I/O deadlines, while other clients connect to the
+// remaining instances. Every instance has the same name, security descriptor,
+// caller authentication and ownership checks; the privileged work itself stays
+// serialized by the caller.
+constexpr DWORD kServiceRequestPipeInstances = 6;
 // At most this many of those instances serve one Windows account at a time.
 // The account is identified from the client process's token BEFORE the
 // (expensive) caller authentication, and the lease covers authentication,
@@ -35,7 +35,13 @@ constexpr DWORD kServiceRequestPipeInstances = 4;
 // kServiceRequestPipeInstances - kMaxConnectionsPerAccount instances remain
 // for the others. Several accounts together can still fill every instance;
 // each of those connections is bounded by the server's short I/O deadlines.
-constexpr unsigned kMaxConnectionsPerAccount = 2;
+//
+// A window needs four: it sends its commands one at a time and its API address
+// lookups, each lasting seconds, one at a time beside them, and an answered
+// request keeps its instance while its last stage is written in a profile that
+// may be slow. A connection over the limit is dropped, which its client reports
+// as a failure of the VPN service.
+constexpr unsigned kMaxConnectionsPerAccount = 4;
 static_assert(kMaxConnectionsPerAccount < kServiceRequestPipeInstances,
               "one account alone must never hold every instance");
 
@@ -94,7 +100,7 @@ class AccountConnectionQuota final {
 
 // Serves several instances of one server pipe concurrently: one thread and
 // one PipeListener per instance. Instances are armed with Arm() as soon as
-// they exist, before the pipe name is published (audit M5); Start() then
+// they exist, before the pipe name is published; Start() then
 // serves them. `handler(pipe, stop)` serves one connected client and must
 // bound its own I/O (`stop` cancels it); the instance is recycled after it
 // returns. The caller keeps ownership of the pipe handles and closes them

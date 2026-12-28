@@ -3,7 +3,7 @@
 /// Closed references shared by update trace producers and diagnostic exports.
 /// Never derive an exported reference from arbitrary failure text.
 abstract final class WindowsUpdateTraceCodes {
-  static const _operations = {'check', 'prepare', 'install', 'discard'};
+  static const _operations = {'check', 'prepare', 'install'};
   static const _installationModes = {'installed', 'portable', 'unavailable'};
   static const _statuses = {
     'idle': 'idle',
@@ -29,9 +29,10 @@ abstract final class WindowsUpdateTraceCodes {
     ..._operations,
     ..._installationModes,
     ..._statuses.values,
-    // Older application logs used lowercased enum names for these outcomes.
+    // Older application logs hold these outcomes and this operation.
     'noupdate',
     'disabledfortesting',
+    'discard',
     'unknown',
     'already_launched',
     'operation_in_progress',

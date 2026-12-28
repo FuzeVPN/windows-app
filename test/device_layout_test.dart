@@ -40,6 +40,14 @@ class _DeviceController extends AppController {
 
   final revoked = <String>[];
 
+  /// The local cleanup that follows the removal of this PC.
+  Duration? localCleanup;
+
+  void change(void Function() update) {
+    update();
+    notifyListeners();
+  }
+
   @override
   Future<void> initialize() async {}
 
@@ -52,6 +60,15 @@ class _DeviceController extends AppController {
   @override
   Future<DeviceRevocationResult> revokeDevice(VpnDevice device) async {
     revoked.add(device.deviceId);
+    if (localCleanup case final duration?) {
+      change(
+        () => devices = [
+          for (final other in devices)
+            if (other.deviceId != device.deviceId) other,
+        ],
+      );
+      await Future<void>.delayed(duration);
+    }
     return DeviceRevocationResult.revoked;
   }
 }
@@ -177,4 +194,143 @@ void main() {
       controller.dispose();
     },
   );
+
+  group('AUDIT8516-177 a removal confirmed', () {
+    late _DeviceController controller;
+    final confirm = find.widgetWithText(FilledButton, 'Retirer');
+    final propagating = find.text(
+      'Appareil retiré. La révocation est en cours de propagation.',
+    );
+
+    Future<void> ask(WidgetTester tester) async {
+      _setSize(tester, const Size(1080, 640));
+      controller = _DeviceController();
+      await tester.pumpWidget(FuzeVpnApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('device-remove-device-1')));
+      await tester.pumpAndSettle();
+      expect(confirm, findsOneWidget);
+    }
+
+    Future<void> answer(WidgetTester tester) async {
+      await tester.tap(confirm);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }
+
+    for (final during in [false, true]) {
+      testWidgets('${during ? 'while' : 'after'} the list loads again is '
+          'carried out', (tester) async {
+        await ask(tester);
+        controller.change(() => controller.isLoadingDevices = true);
+        await tester.pump();
+        if (!during) {
+          controller.change(() => controller.isLoadingDevices = false);
+          await tester.pump();
+        }
+        await answer(tester);
+        expect(controller.revoked, ['device-1']);
+        expect(propagating, findsOneWidget);
+        await close(tester);
+      });
+    }
+
+    testWidgets('once the list is gone is carried out', (tester) async {
+      await ask(tester);
+      controller.change(() => controller.devicesReachable = false);
+      await tester.pump();
+      expect(find.text('Service indisponible'), findsOneWidget);
+      // The window moves to another screen: the question is drawn again.
+      _setSize(tester, const Size(900, 700));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await answer(tester);
+      expect(controller.revoked, ['device-1']);
+      expect(propagating, findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('for the former account is not sent for another', (
+      tester,
+    ) async {
+      await ask(tester);
+      controller.change(
+        () => controller.profile = const UserProfile(
+          userId: 'another-user',
+          email: 'another@example.invalid',
+          firstName: 'Test',
+          emailVerified: true,
+        ),
+      );
+      await tester.pump();
+      await answer(tester);
+      expect(controller.revoked, isEmpty);
+      expect(find.text('Cet appareil n’a pas pu être retiré.'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('leaves the list in place while it loads', (tester) async {
+      _setSize(tester, const Size(1080, 640));
+      controller = _DeviceController();
+      await tester.pumpWidget(FuzeVpnApp(controller: controller));
+      await tester.pumpAndSettle();
+      controller.change(() => controller.isLoadingDevices = true);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('device-row-device-3')), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      // Nothing to show yet, or a list that could not be read: only progress.
+      for (final update in [
+        () => controller.devicesReachable = false,
+        () => controller
+          ..devicesReachable = true
+          ..devices = const [],
+      ]) {
+        controller.change(update);
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('device-row-device-3')),
+          findsNothing,
+        );
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      }
+      await close(tester);
+    });
+  });
+
+  for (final alone in [true, false]) {
+    testWidgets('AUDIT8516-178 the removal of this PC is confirmed when it is '
+        '${alone ? 'the only device' : 'listed last'}', (tester) async {
+      _setSize(tester, const Size(1080, 640));
+      final controller = _DeviceController()
+        ..localCleanup = const Duration(seconds: 2);
+      controller.devices = [
+        if (!alone) controller.devices[1],
+        controller.devices[0],
+      ];
+      await tester.pumpWidget(FuzeVpnApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('device-remove-device-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Retirer'));
+      await tester.pumpAndSettle();
+      final removed = find.text(
+        'Appareil retiré et identité VPN locale supprimée.',
+      );
+      expect(find.byKey(const ValueKey('device-row-device-0')), findsNothing);
+      // Said once the local cleanup is over, not before.
+      expect(removed, findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(removed, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    });
+  }
 }

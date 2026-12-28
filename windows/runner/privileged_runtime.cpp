@@ -22,3 +22,9 @@ bool IsVpnServiceRuntime() {
   return runtime_kind.load(std::memory_order_acquire) ==
          PrivilegedRuntimeKind::vpn_service;
 }
+
+bool MustSelectProfileUser() {
+  const auto kind = runtime_kind.load(std::memory_order_acquire);
+  return kind == PrivilegedRuntimeKind::vpn_service ||
+         kind == PrivilegedRuntimeKind::release_helper;
+}

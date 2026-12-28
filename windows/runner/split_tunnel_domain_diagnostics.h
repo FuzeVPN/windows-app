@@ -13,6 +13,8 @@ namespace fuzevpn {
 
 // OpenVPN attaches the resolver on a worker without a protected-store user.
 // Keep its events in the client until the broker request thread can write them.
+// The resolver does the same for its own threads. A flush inside another scope
+// hands the events over to it.
 class SplitTunnelDomainDiagnostics {
  public:
   class Scope {
@@ -46,7 +48,7 @@ class SplitTunnelDomainDiagnostics {
         std::lock_guard<std::mutex> lock(mutex_);
         lines.swap(lines_);
       }
-      for (const auto& line : lines) WriteUserDiagnostic("native_diagnostic.log", line, true);
+      for (auto& line : lines) Record(std::move(line));
     } catch (...) {
       // Logging cannot change the connection or cleanup result.
     }

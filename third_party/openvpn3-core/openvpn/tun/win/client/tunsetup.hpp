@@ -105,6 +105,12 @@ class Setup : public SetupBase
             // tap has already been opened
             return INVALID_HANDLE_VALUE;
 
+        // FuzeVPN: a session that reconnects may still hold a failed removal.
+        // An address left on the adapter would make tap_open() refuse it, and
+        // that error ends the session.
+        if (Win::command_control && !Win::CommandCancelled())
+            Win::RetryCommandCleanup(Win::command_control);
+
         // enumerate available TAP adapters
         Util::TapNameGuidPairList guids(tun_type_);
         os << "TAP ADAPTERS:\n"
@@ -270,9 +276,13 @@ class Setup : public SetupBase
         if (remove_cmds)
         {
             if (remove_cmds->destruction_enabled()) {
+                if (Win::command_control && Win::command_control->tunnel_closing)
+                    Win::command_control->tunnel_closing();
                 auto failed = remove_cmds->execute_failures(os);
                 remove_cmds->enable_destroy(false);
-                if (!failed.empty() && Win::command_control) {
+                const bool dns_stale = Win::command_control &&
+                    std::exchange(Win::command_control->dns_refresh_failed, false);
+                if ((!failed.empty() || dns_stale) && Win::command_control) {
                     ActionList::Ptr pending(new ActionList());
                     for (const auto& action : failed) pending->add(action);
                     Win::command_control->cleanup_actions.emplace_back([pending]() mutable {
@@ -282,8 +292,8 @@ class Setup : public SetupBase
                         // A prior successful notification predates any DNS
                         // action that only succeeded during this retry.
                         if (pending->empty()) {
-                            DNS::ActionApply().execute(ignored);
-                            WinCmd("ipconfig /flushdns").execute(ignored);
+                            ActionRefreshRemovedDns(new DNS::ActionApply()).execute(ignored);
+                            ActionRefreshRemovedDns(new WinCmd("ipconfig /flushdns")).execute(ignored);
                         }
                         return pending->empty();
                     });
@@ -345,6 +355,41 @@ class Setup : public SetupBase
     }
 
   private:
+    // Tells the DNS client that a removal took DNS settings away. Without this
+    // service, stopped or failing, there is nothing left to undo: the failure
+    // is recorded, and tried again when the session ends, but it never makes
+    // the removal incomplete, which would keep the network blocked.
+    class ActionRefreshRemovedDns : public Action
+    {
+      public:
+        ActionRefreshRemovedDns(Action *refresh)
+            : refresh_(refresh)
+        {
+        }
+
+        void execute(std::ostream &os) override
+        {
+            try
+            {
+                refresh_->execute(os);
+            }
+            catch (const std::exception &e)
+            {
+                os << "NOTE: " << to_string() << " failed: " << e.what() << "\n";
+                if (Win::command_control)
+                    Win::command_control->dns_refresh_failed = true;
+            }
+        }
+
+        std::string to_string() const override
+        {
+            return refresh_->to_string();
+        }
+
+      private:
+        const Action::Ptr refresh_;
+    };
+
 #ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
     static Win::NetworkPostcondition pushed_configuration(const TunBuilderCapture& pull)
     {
@@ -500,7 +545,11 @@ class Setup : public SetupBase
             Win::Reg::Key rule(base, wstring::from_utf8(NRPT::rule_id(GetCurrentProcessId())));
             if (rule.defined()) {
                 const auto [servers, error] = Win::Reg::get_string(rule, L"GenericDNSServers");
-                if (error == ERROR_SUCCESS) {
+                // A rule for some names alone would leave the others to the
+                // resolvers of the physical adapters, which are blocked.
+                const auto [names, names_error] = Win::Reg::get_multi_string(rule, L"Name");
+                if (error == ERROR_SUCCESS && names_error == ERROR_SUCCESS &&
+                    std::find(names.begin(), names.end(), L".") != names.end()) {
                     nrpt_present = true;
                     for (const auto& server : string::split(wstring::to_utf8(servers), ';'))
                         actual.dns.push_back(IP::Addr(server).to_string());
@@ -728,9 +777,19 @@ class Setup : public SetupBase
                                               {
                         if (!error)
                         {
-                            std::ostringstream os;
-                            cmd_delroute->execute(os);
-                            cmd_setmetric->execute(os);
+                            // The tunnel works without these, and a failure
+                            // that left the event loop would end the session.
+                            // The metric stays high while the route may exist.
+                            try
+                            {
+                                std::ostringstream os;
+                                cmd_delroute->execute(os);
+                                cmd_setmetric->execute(os);
+                            }
+                            catch (const std::exception &e)
+                            {
+                                OPENVPN_LOG("delayed adapter configuration skipped: " << e.what());
+                            }
                         } });
             }
         }
@@ -773,9 +832,11 @@ class Setup : public SetupBase
                 create.add(new WinCmd("netsh interface ipv6 set address " + tap_index_name + ' ' + local6->address + " store=active"));
             destroy.add(new WinCmd("netsh interface ipv6 delete address " + tap_index_name + ' ' + local6->address + " store=active"));
 
-            Win::AddOwnedRoutePair(create, destroy, local6->gateway, local6->prefix_length,
+            // The subnet of the validated address, not of the pushed gateway: the
+            // server could otherwise bring any range into the tunnel.
+            Win::AddOwnedRoutePair(create, destroy, local6->address, local6->prefix_length,
                 tap.index, ipv6_next_hop, (std::numeric_limits<ULONG>::max)(),
-                "netsh interface ipv6 add route " + local6->gateway + '/' + to_string(local6->prefix_length) + ' ' + tap_index_name + ' ' + ipv6_next_hop + " store=active");
+                "netsh interface ipv6 add route " + local6->address + '/' + to_string(local6->prefix_length) + ' ' + tap_index_name + ' ' + ipv6_next_hop + " store=active");
         }
 
         // Process Routes
@@ -905,6 +966,8 @@ class Setup : public SetupBase
         // Block traffic on all interfaces but VPN and loopback
         const bool use_wfp = IsWindows8OrGreater();
         const bool block_local_traffic = (pull.reroute_gw.flags & RedirectGatewayFlags::RG_BLOCK_LOCAL) != 0;
+        const bool block_dns = use_wfp && !block_local_traffic
+                               && !(Win::command_control && Win::command_control->service_blocks_dns);
         if (use_wfp && block_local_traffic && !openvpn_app_path.empty())
         {
             WFP::Block block_type = (allow_local_dns_resolvers ? WFP::Block::AllButLocalDns : WFP::Block::All);
@@ -988,15 +1051,15 @@ class Setup : public SetupBase
 
                 // Apply changes to DNS settings
                 create.add(new DNS::ActionApply());
-                destroy.add(new DNS::ActionApply());
+                destroy.add(new ActionRefreshRemovedDns(new DNS::ActionApply()));
 
                 // flush DNS cache
                 create.add(new WinCmd("ipconfig /flushdns"));
-                destroy.add(new WinCmd("ipconfig /flushdns"));
+                destroy.add(new ActionRefreshRemovedDns(new WinCmd("ipconfig /flushdns")));
 
                 // Use WFP for DNS leak protection unless local traffic is blocked already.
                 // Block DNS on all interfaces except the TAP adapter.
-                if (use_wfp && pull.block_outside_dns && !block_local_traffic && !openvpn_app_path.empty())
+                if (block_dns && pull.block_outside_dns && !openvpn_app_path.empty())
                 {
                     WFP::Block block_type = (allow_local_dns_resolvers ? WFP::Block::DnsButAllowLocal : WFP::Block::Dns);
                     create.add(new WFP::ActionBlock(openvpn_app_path, tap.index, block_type, wfp));
@@ -1073,7 +1136,7 @@ class Setup : public SetupBase
 
                         // Apply changes to DNS settings
                         create.add(new DNS::ActionApply());
-                        destroy.add(new DNS::ActionApply());
+                        destroy.add(new ActionRefreshRemovedDns(new DNS::ActionApply()));
                     }
                 }
 
@@ -1090,7 +1153,7 @@ class Setup : public SetupBase
 
                 // Use WFP for DNS leak protection unless local traffic is blocked already.
                 // Block DNS on all interfaces except the TAP adapter.
-                if (use_wfp && !split_dns && !block_local_traffic
+                if (block_dns && !split_dns
                     && !openvpn_app_path.empty() && (dns.ipv4() || dns.ipv6()))
                 {
                     WFP::Block block_type = (allow_local_dns_resolvers ? WFP::Block::DnsButAllowLocal : WFP::Block::Dns);
@@ -1100,7 +1163,7 @@ class Setup : public SetupBase
 
                 // flush DNS cache
                 create.add(new WinCmd("ipconfig /flushdns"));
-                destroy.add(new WinCmd("ipconfig /flushdns"));
+                destroy.add(new ActionRefreshRemovedDns(new WinCmd("ipconfig /flushdns")));
             }
         }
 
@@ -1124,9 +1187,12 @@ class Setup : public SetupBase
             }
         }
 
+#ifndef FUZEVPN_ENABLE_OPENVPN3_CORE
+        // FuzeVPN never lets a server write the proxy of a Windows account.
         OPENVPN_LOG("proxy_auto_config_url " << pull.proxy_auto_config_url.url);
         if (pull.proxy_auto_config_url.defined())
             ProxySettings::add_actions<WinProxySettings>(pull, create, destroy);
+#endif
     }
 
     void adapter_config_l2(HANDLE th,

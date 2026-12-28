@@ -4,6 +4,7 @@ param()
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot '../BuildSupport.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'TestDirectories.psm1') -Force
 $root = Get-FuzeProjectRoot
 $pins = Get-FuzeDependencyPins
 function Check([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
@@ -26,8 +27,7 @@ function Read-ZipBytes([IO.Compression.ZipArchive]$Zip, [string]$Name) {
   try { $stream.CopyTo($buffer); return ,$buffer.ToArray() } finally { $stream.Dispose(); $buffer.Dispose() }
 }
 function Read-ZipText([IO.Compression.ZipArchive]$Zip, [string]$Name) { [Text.Encoding]::UTF8.GetString((Read-ZipBytes $Zip $Name)) }
-$wixRun = [guid]::NewGuid().ToString('N')
-$wixFixture = Join-Path $root "build/bootstrap-tools-tests/wix-$wixRun"
+$wixFixture = New-FuzeTestDirectory 'bootstrap-tools-tests' 'wix-'
 $wixZip = [IO.Compression.ZipFile]::OpenRead((Join-Path $root $pins.wix.source_archive))
 try {
   $versionProps = [xml](Read-ZipText $wixZip ($pins.wix.prefix + 'build/SomeVerInfo.props'))
@@ -44,7 +44,7 @@ try {
       'third_party/wix/wix-build-artifacts.csv','installer/FuzeVpnTheme.xml','installer/FuzeVpnTheme.wxl','installer/WiX-MS-RL.txt')) {
     $archived = (Read-ZipText $wixZip $relative).Replace("`r`n", "`n")
     $current = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $root $relative))).Replace("`r`n", "`n")
-    Check ($archived -ceq $current) "The WiX corresponding-source archive is stale for $relative; regenerate it with tools/wix/archive-wix-source.ps1."
+    Check ($archived -ceq $current) "The WiX corresponding-source archive is stale for $relative. If only FuzeVPN files changed, run tools/wix/archive-wix-source.ps1 -ProjectFilesOnly and update wix.hash; otherwise rebuild it as third_party/wix/WIX-SOURCE-BUILD.md describes."
   }
   $instructions = Read-ZipText $wixZip 'third_party/wix/WIX-SOURCE-BUILD.md'
   Check ($instructions.Contains("tag ``v$($pins.wix.version)``") -and $instructions.Contains($wixCommit) -and $instructions.Contains("dotnet-sdk-$($pins.dotnet.version)-win-x64.zip") -and $instructions.Contains($pins.dotnet.hash)) 'WIX-SOURCE-BUILD.md must document the pinned WiX tag, commit and .NET SDK.'
@@ -62,6 +62,64 @@ try {
 } finally { $wixZip.Dispose() }
 Reject { & (Join-Path $root 'tools/wix/render-wix-version.ps1') -Version '7.0' -Commit ('0'*40) -SourceRoot (Join-Path $wixFixture 'render') } 'An invalid WiX version must be rejected.'
 Reject { & (Join-Path $root 'tools/wix/render-wix-version.ps1') -Version $pins.wix.version -Commit 'abc' -SourceRoot (Join-Path $wixFixture 'render') } 'An abbreviated WiX commit must be rejected.'
+# AUDIT8516-352: the bootstrap extracts .toolchain/wix-source without .git. Git
+# then answers for the checkout around it, whose diff once replaced the patch.
+$archiveRoot = Join-Path $wixFixture 'archive'
+$archiveScript = Join-Path $archiveRoot 'tools/wix/archive-wix-source.ps1'
+foreach ($relative in @('tools/wix/build-wix-source.ps1','tools/wix/invoke-wix-build.ps1','tools/wix/archive-wix-source.ps1','tools/wix/render-wix-version.ps1',
+    'docs/distribution.md','third_party/wix/WIX-SOURCE-BUILD.md','third_party/wix/wix-source-build.patch','third_party/wix/wix-build-artifacts.csv',
+    'installer/FuzeVpnTheme.xml','installer/FuzeVpnTheme.wxl','installer/WiX-MS-RL.txt')) {
+  $copy = Join-Path $archiveRoot $relative; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($copy))
+  Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $copy
+}
+$archivePatch = Join-Path $archiveRoot 'third_party/wix/wix-source-build.patch'
+$archiveZip = Join-Path $archiveRoot "third_party/wix/wix-source-$($pins.wix.version)-fuze-x64.zip"
+[IO.File]::WriteAllText($archiveZip, 'pinned archive')
+$archiveTree = Join-Path $archiveRoot '.toolchain/wix-source'
+[void][IO.Directory]::CreateDirectory((Join-Path $archiveTree 'build'))
+foreach ($relative in @('global.json','Directory.Packages.props','build/SomeVerInfo.cs','build/SomeVerInfo.rc','wix.txt')) { [IO.File]::WriteAllText((Join-Path $archiveTree $relative), 'upstream') }
+function New-FixtureCommit([string]$Repository, [string]$File) {
+  Invoke-FuzeChecked 'git.exe' @('init','--quiet',$Repository)
+  Invoke-FuzeChecked 'git.exe' @('-C',$Repository,'-c','core.autocrlf=false','add',$File)
+  Invoke-FuzeChecked 'git.exe' @('-C',$Repository,'-c','user.name=Build fixture','-c','user.email=build@example.invalid','commit','--no-gpg-sign','--quiet','-m','Fixture')
+  [IO.File]::WriteAllText((Join-Path $Repository $File), 'changed')
+  (& git.exe -C $Repository rev-parse HEAD).Trim()
+}
+function Set-FixtureWixCommit([string]$Commit) {
+  [IO.File]::WriteAllText((Join-Path $archiveTree 'build/SomeVerInfo.props'), "<Project><PropertyGroup><PackageVersion>$($pins.wix.version)</PackageVersion><SomeVerInfoSha>$Commit</SomeVerInfoSha></PropertyGroup></Project>")
+}
+$patchBefore = [IO.File]::ReadAllText($archivePatch)
+function Test-RefusedArchive([string]$Expected) {
+  $refusal = ''
+  try { & $archiveScript | Out-Null } catch { $refusal = $_.Exception.Message }
+  Check ($refusal -like $Expected) "AUDIT8516-352: unexpected refusal: $refusal"
+  Check ([IO.File]::ReadAllText($archivePatch) -ceq $patchBefore -and [IO.File]::ReadAllText($archiveZip) -ceq 'pinned archive' -and
+    @(Get-ChildItem -LiteralPath (Join-Path $archiveRoot 'third_party/wix') -File).Count -eq 4) 'AUDIT8516-352: a refused archive must leave the pinned patch and archive unchanged.'
+}
+Set-FixtureWixCommit (New-FixtureCommit $archiveRoot 'docs/distribution.md')
+Test-RefusedArchive '*is not a clone of WiX*WIX-SOURCE-BUILD.md*'
+$wixFixtureCommit = New-FixtureCommit $archiveTree 'wix.txt'
+Test-RefusedArchive '*not at the one its version files were rendered for*'
+Set-FixtureWixCommit $wixFixtureCommit
+& $archiveScript | Out-Null
+Check ([IO.File]::ReadAllText($archivePatch).Contains('+changed') -and @(Get-ChildItem -LiteralPath (Join-Path $archiveRoot 'third_party/wix') -Filter '*.new').Count -eq 0) 'AUDIT8516-352: a WiX clone must produce the patch and leave no temporary file.'
+# FuzeVPN's own files are refreshed in the pinned archive without a clone.
+[IO.File]::WriteAllText((Join-Path $archiveRoot 'installer/FuzeVpnTheme.xml'), 'new theme')
+[IO.File]::WriteAllText((Join-Path $archiveTree 'wix.txt'), 'never archived')
+$archivePins = [pscustomobject]@{ wix = [pscustomobject]@{ version = $pins.wix.version; source_archive = $pins.wix.source_archive; hash = '0' * 64 } }
+$archivePinsPath = Join-Path $archiveRoot 'tools/dependency-pins.json'
+[IO.File]::WriteAllText($archivePinsPath, ($archivePins | ConvertTo-Json))
+$archiveHash = (Get-FileHash -LiteralPath $archiveZip).Hash
+Reject { & $archiveScript -ProjectFilesOnly } 'Only the pinned WiX archive may be refreshed.'
+Check ((Get-FileHash -LiteralPath $archiveZip).Hash -ceq $archiveHash) 'A refused refresh must leave the archive unchanged.'
+$archivePins.wix.hash = $archiveHash
+[IO.File]::WriteAllText($archivePinsPath, ($archivePins | ConvertTo-Json))
+& $archiveScript -ProjectFilesOnly | Out-Null
+$refreshed = [IO.Compression.ZipFile]::OpenRead($archiveZip)
+try {
+  Check ((Read-ZipText $refreshed 'installer/FuzeVpnTheme.xml') -ceq 'new theme' -and (Read-ZipText $refreshed '.toolchain/wix-source/wix.txt') -ceq 'changed' -and
+    (Read-ZipText $refreshed 'third_party/wix/wix-source-build.patch').Contains('+changed')) 'A refresh must replace only the FuzeVPN files and keep the archived WiX sources and patch.'
+} finally { $refreshed.Dispose() }
 # An extracted WiX tree is reused only when it comes from the pinned archive.
 function New-WixFixtureZip([string]$Path,[string]$Content) {
   $stream = [IO.File]::Create($Path)
@@ -89,7 +147,7 @@ Check (Test-Path -LiteralPath (Join-Path $wixTree 'built.txt')) 'A refused offli
 Check (Initialize-FuzeWixSource -Archive $wixB -Hash $hashB @wixArgs) 'A WiX tree from another archive must be replaced.'
 Check ((-not (Test-Path -LiteralPath (Join-Path $wixTree 'built.txt'))) -and ([IO.File]::ReadAllText((Join-Path $wixTree 'global.json')) -ceq 'second')) 'Outputs built from other WiX sources must never be reused.'
 Reject { Initialize-FuzeWixSource -Archive $wixA -Hash $hashB @wixArgs } 'A WiX archive that does not match its pin must be rejected.'
-Reject { Initialize-FuzeWixSource -Archive $wixA -Hash $hashA -Version '1.2.3' -Prefix 'prefix/' -Destination (Join-Path ([IO.Path]::GetDirectoryName($root)) "wix-$wixRun") } 'The WiX tree must stay inside this checkout.'
+Reject { Initialize-FuzeWixSource -Archive $wixA -Hash $hashA -Version '1.2.3' -Prefix 'prefix/' -Destination (Join-Path ([IO.Path]::GetDirectoryName($root)) ([IO.Path]::GetFileName($wixFixture))) } 'The WiX tree must stay inside this checkout.'
 $tunnelPins = @(Get-Content -LiteralPath (Join-Path $root 'third_party/wireguard/1.1/wireguard-tunnel-provenance.json') -Raw | ConvertFrom-Json | ForEach-Object { $_ })
 Check ($tunnelPins.Count -eq 2) 'Both WireGuard tunnel architectures must be pinned.'
 foreach ($tunnel in $tunnelPins) {
@@ -132,9 +190,7 @@ $fakeSubject = $wireGuard.PSObject.Copy(); $fakeSubject.PublisherSubject = 'CN=W
 Reject { Assert-FuzeWireGuardSignature -Path $wireGuard.Architectures['amd64'].DriverPath -Pins $fakeSubject } 'A WireGuardNT signature from another publisher subject must be rejected.'
 Reject { Assert-FuzeWireGuardSignature -Path $wireGuard.Architectures['amd64'].TunnelPath -Pins $wireGuard } 'An unsigned DLL can never pass as WireGuardNT.'
 Import-Module (Join-Path $root 'installer/InstallerTools.psm1') -Force
-$wgRun = [guid]::NewGuid().ToString('N')
-$wgRelease = Join-Path $root "build/bootstrap-tools-tests/wireguard-$wgRun"
-[void][IO.Directory]::CreateDirectory($wgRelease)
+$wgRelease = New-FuzeTestDirectory 'bootstrap-tools-tests' 'wireguard-'
 $wgTunnel = Join-Path $wgRelease 'tunnel.dll'; $wgDriver = Join-Path $wgRelease 'wireguard.dll'
 function Reset-WireGuardFixture([string]$Arch = 'amd64') {
   Copy-Item -LiteralPath $wireGuard.Architectures[$Arch].TunnelPath -Destination $wgTunnel -Force
@@ -191,14 +247,15 @@ foreach ($file in Get-ChildItem (Join-Path $root 'tools') -Recurse -File | Where
   [void][Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
   Check (-not $errors.Count) "PowerShell syntax error in $($file.Name)."
 }
-$run = [guid]::NewGuid().ToString('N')
-$fixture = Join-Path $root "build/bootstrap-tools-tests/$run"
+$fixture = New-FuzeTestDirectory 'bootstrap-tools-tests'
+$run = [IO.Path]::GetFileName($fixture)
 $seed = Join-Path $fixture 'seed'
 [void][IO.Directory]::CreateDirectory($seed)
 $name = "bootstrap-fixture-$run.bin"
 $seedFile = Join-Path $seed $name
 [IO.File]::WriteAllText($seedFile,'Test data, not a downloadable executable.')
 $pin = [pscustomobject]@{ name = $name; url = "https://example.invalid/$name"; algorithm = 'SHA256'; hash = (Get-FileHash -LiteralPath $seedFile).Hash }
+try {
 $cached = Get-FuzePinnedDownload -Pin $pin -Offline -DownloadSeeds @($seed)
 Check ((Get-FileHash -LiteralPath $cached).Hash -ceq $pin.hash) 'An offline verified seed must become a matching cache file.'
 [IO.File]::WriteAllText($cached,'Changed bytes')
@@ -498,10 +555,16 @@ Reject { Assert-FuzeNuGetPackageCache -PackagesDirectory $packageCache -Packages
 Remove-Item -LiteralPath (Join-Path $packageCache 'fixture.beta') -Recurse
 Add-CachedPackage 'unpinned.package' '1.0.0' ([Text.Encoding]::UTF8.GetBytes('unpinned'))
 Reject { Assert-FuzeNuGetPackageCache -PackagesDirectory $packageCache -Packages $fixturePackages -PrivateVersion '9.8.7' } 'An unpinned NuGet package must be refused.'
-foreach ($cachedFixture in @($toolPin.name, [IO.Path]::GetFileName($zipA), [IO.Path]::GetFileName($zipB), [IO.Path]::GetFileName($tgz), $fakeDart.name, $fakeFontsArtifact.name, $fakeEngineArtifact.name, $fakeArm64Artifact.name) + @($fixturePackages | ForEach-Object { 'nuget-' + (Get-FuzeNuGetPackageFileName $_) })) {
-  $cachedPath = Join-Path $root ".toolchain/downloads/$cachedFixture"
-  if (Test-Path -LiteralPath $cachedPath -PathType Leaf) { Remove-Item -LiteralPath $cachedPath }
+} finally {
+  # Real builds and the CI cache share this folder: remove every fixture, even
+  # after a failed check, and those that earlier versions of this test left.
+  $fixtureNames = '^(bootstrap-fixture|tree-a|tree-b|tree-tgz|dart|fonts|engine|arm64|vcpkg-fixture)-[0-9a-f]{32}\.(bin|zip|tgz|exe)$'
+  foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root '.toolchain/downloads') -File) {
+    if ($file.Name.Contains($run) -or $file.Name -like 'nuget-fixture.*' -or
+        ($file.Name -cmatch $fixtureNames -and $file.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddDays(-1))) { Remove-Item -LiteralPath $file.FullName -ErrorAction Continue }
+  }
 }
+Check (@(Get-ChildItem -LiteralPath (Join-Path $root '.toolchain/downloads') -File | Where-Object { $_.Name.Contains($run) -or $_.Name -like 'nuget-fixture.*' }).Count -eq 0) 'AUDIT8516-354: this test must leave no fixture in the download cache.'
 # The bootstrap itself must apply every verification above.
 $bootstrapText = [IO.File]::ReadAllText((Join-Path $root 'tools/bootstrap-windows.ps1'))
 foreach ($call in @('Assert-FuzeDcoDependency','Assert-FuzeWireGuardDependency','Initialize-FuzeVcpkgTool','Initialize-FuzePinnedDartSdk','Sync-FuzeFlutterArtifacts','Initialize-FuzeNuGetPinnedFeed','$env:RestoreConfigFile','Assert-FuzeNuGetPackageCache')) {
@@ -526,4 +589,5 @@ $artifactSync = $bootstrapText.IndexOf('Sync-FuzeFlutterArtifacts -FlutterRoot $
 $pubGet = $bootstrapText.IndexOf("@('pub','get','--enforce-lockfile')", [StringComparison]::Ordinal)
 Check ($dartSeed -gt 0 -and $firstFlutterRun -gt $dartSeed -and $firstCheckedRun -gt $dartSeed) 'The bootstrap must always verify the Dart SDK before the first Flutter tool run.'
 Check ($precache -gt 0 -and $artifactSync -gt $precache -and $pubGet -gt $artifactSync) 'The bootstrap must verify every Flutter cache tree after precache and before resolving packages.'
+foreach ($directory in @($wixFixture, $wgRelease, $fixture)) { Remove-FuzeTestDirectory $directory }
 Write-Host 'Bootstrap tools verified: pins, syntax, offline hashes, missing artifacts, ZIP path validation, WireGuard pins, Flutter artifact trees (Dart SDK, engine, Material fonts, Gradle wrapper), vcpkg tool and locked NuGet restore. No product or network operation was executed.'

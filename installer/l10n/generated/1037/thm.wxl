@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="קבצים בשימוש" />
   <String Id="HelpCloseButton" Value="סגירה" />
   <String Id="HelpHeader" Value="עזרה" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: התקנה, תיקון, הסרה. /quiet: מצב שקט. /norestart: ללא הפעלה מחדש. DesktopShortcut=1: קיצור דרך בשולחן העבודה. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: תיקייה התחלתית. עדכונים שומרים על תיקיית ההתקנה." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: התקנה, תיקון, הסרה. /quiet: מצב שקט. /norestart: ללא הפעלה מחדש. DesktopShortcut=1: קיצור דרך בשולחן העבודה. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: תיקייה התחלתית, שרק מנהל מערכת יכול לשנות. עדכונים שומרים על תיקיית ההתקנה." />
   <String Id="InstallAcceptCheckbox" Value="אני &amp;מסכים לתנאי הרישיון" />
   <String Id="InstallCancelButton" Value="ביטול" />
   <String Id="InstallHeader" Value="ברוכים הבאים" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="גרסה [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="ביטול" />
   <String Id="ModifyHeader" Value="תחזוקה" />
+  <String Id="ModifyKeepsDataText" Value="הסרת FuzeVPN משאירה את נתוני החיבור לחשבון, את ההגדרות ואת היומנים שלך בחשבון ה-Windows שלך. כדי להסיר גם את המחשב הזה מחשבון ה-FuzeVPN שלך, יש לפתוח תחילה את היישום ולבחור „יציאה ושכחת המכשיר הזה”." />
   <String Id="ModifyRepairButton" Value="תיקון" />
   <String Id="ModifyUninstallButton" Value="הסרה" />
   <String Id="OptionsBrowseButton" Value="עיון" />

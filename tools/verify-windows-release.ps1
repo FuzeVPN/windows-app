@@ -57,6 +57,7 @@ foreach ($pair in @(@{Report=$portableReport;Directory=$taskStaging},@{Report=$i
  Require ($actualInventory.Count -eq $pair.Report.files.Count) 'Inventory count mismatch.'
  foreach ($entry in $pair.Report.files) { $file=Join-Path $pair.Directory $entry.Path; Require ((Get-Item -LiteralPath $file).Length -eq $entry.Length -and (Hash $file) -ceq $entry.Sha256) ('Inventory hash mismatch: '+$entry.Path) }
  Assert-DcoPayload $pair.Directory -Architecture $Architecture
+ Assert-SplitTunnelPayload $pair.Directory -Architecture $Architecture
 }
 . (Join-Path $taskProject 'tools/prepare-portable-runtime.ps1') -FunctionsOnly -Architecture $Architecture
 Initialize-PortableResourceApi
@@ -77,6 +78,16 @@ foreach ($directory in @($taskStaging,$taskSource)) {
  $aot=[IO.File]::ReadAllBytes((Join-Path $directory 'data/app.so'))
  $elfMachine=if($Architecture -eq 'x64'){62}else{183}
  Require ($aot.Length -ge 20 -and [BitConverter]::ToUInt32($aot,0) -eq 0x464c457f -and $aot[4] -eq 2 -and [BitConverter]::ToUInt16($aot,18) -eq $elfMachine) 'The Flutter AOT ELF architecture differs from the release target.'
+}
+# Run the check that the interface makes before it starts the engine with
+# administrator rights, on the final signed files. This test program only reads
+# them, and must match the architecture of this computer.
+$publisherPolicyVerified=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ieq $Architecture
+if ($publisherPolicyVerified) {
+ $publisherCheck=Join-Path $taskProject "build/windows/$Architecture/native-tests/Release/fuzevpn_portable_production_test.exe"
+ Require (Test-Path -LiteralPath $publisherCheck -PathType Leaf) 'Build fuzevpn_portable_production_test first (docs/releasing.md).'
+ & $publisherCheck --bundle $taskStaging | Out-Host
+ Require ($LASTEXITCODE -eq 0) 'The interface would refuse the engine of this portable package.'
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive=[IO.Compression.ZipFile]::OpenRead($portableReport.zip)
@@ -177,6 +188,6 @@ $result=[ordered]@{Status='PASS';Version=$Version;Architecture=$Architecture;Ver
  PortableFiles=$portableReport.files.Count;InstallerSourceFiles=$installerReport.files.Count;ZIPFiles=$zipFiles.Count;MSITemplate=$inspection.SummaryTemplate;MSIFileRows=$inspection.File.Count;
  MSICompressedPayloadHashes=$msiHashes;EmbeddedCustomActionHashMatches=$true;EmbeddedMSIHashMatches=$true;EmbeddedBootstrapperHashesMatch=$true;
  DistributedPESignatures=$signatures;ExtractedPESignatures=$embeddedPe;MSISignature=$msiSignature;VendorBytesUnchanged=$vendorUnchanged;AOTAndAssetProvenance=$payloadProvenance;
- DeepDataExtractionDirectory=$deepRoot;PortableRuntimeDevelopment=$false;CompiledBuildPolicyVerified=$true;BuildReceiptHashesVerified=$true;FlutterAotMachine=$elfMachine;SignedRuntimeManifestVerified=$true;SignedCompletePortableInventoryVerified=$true;ProductExecuted=$false;InstallerExecuted=$false;CustomActionsExecuted=$false;Arm64ExecutableRun=$false}
+ DeepDataExtractionDirectory=$deepRoot;PortableRuntimeDevelopment=$false;CompiledBuildPolicyVerified=$true;BuildReceiptHashesVerified=$true;FlutterAotMachine=$elfMachine;SignedRuntimeManifestVerified=$true;SignedCompletePortableInventoryVerified=$true;PortablePublisherPolicyVerified=$publisherPolicyVerified;ProductExecuted=$false;InstallerExecuted=$false;CustomActionsExecuted=$false;Arm64ExecutableRun=$false}
 $result | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $deepRoot 'verification.json') -Encoding UTF8
 [pscustomobject]@{Status='PASS';Architecture=$Architecture;PortableFiles=$portableReport.files.Count;InstallerFiles=$installerReport.files.Count;MSIFileRows=$inspection.File.Count;DistributedPEChecks=$signatures.Count;ExtractedPEChecks=$embeddedPe.Count;VendorsPreserved=$vendorUnchanged.Count;Artifacts=$artifacts} | ConvertTo-Json -Depth 5

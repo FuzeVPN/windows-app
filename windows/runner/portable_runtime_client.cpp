@@ -11,8 +11,22 @@ struct Handle {
   HANDLE value = nullptr;
   ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
 };
-bool WaitIo(HANDLE pipe, OVERLAPPED* io, HANDLE helper, HANDLE cancelled,
-            DWORD* transferred) {
+}
+
+namespace fuzevpn_portable {
+namespace {
+// The helper ends with the Windows error that stopped it, just after its end
+// of the pipe has closed.
+DWORD HelperError(HANDLE helper, DWORD fallback) {
+  DWORD code = ERROR_SUCCESS;
+  if (WaitForSingleObject(helper, 2000) != WAIT_OBJECT_0 || !GetExitCodeProcess(helper, &code))
+    return fallback;
+  return code != ERROR_SUCCESS ? code : ERROR_PROCESS_ABORTED;
+}
+}  // namespace
+
+bool WaitForHelper(HANDLE pipe, OVERLAPPED* io, HANDLE helper, HANDLE cancelled,
+                   DWORD* transferred) {
   HANDLE waits[] = {io->hEvent, helper, cancelled};
   const DWORD count = cancelled ? 3 : 2;
   const DWORD state = WaitForMultipleObjects(count, waits, FALSE, 120000);
@@ -20,13 +34,16 @@ bool WaitIo(HANDLE pipe, OVERLAPPED* io, HANDLE helper, HANDLE cancelled,
     return true;
   // Completion can race the helper's exit. Consume a completed operation first.
   if (GetOverlappedResult(pipe, io, transferred, FALSE)) return true;
+  const DWORD failed = GetLastError();
   CancelIoEx(pipe, io);
   GetOverlappedResult(pipe, io, transferred, TRUE);
-  SetLastError(state == WAIT_TIMEOUT ? ERROR_TIMEOUT : ERROR_CANCELLED);
+  SetLastError(state == WAIT_TIMEOUT ? ERROR_TIMEOUT :
+      state == WAIT_OBJECT_0 ? HelperError(helper, failed) :
+      state == WAIT_OBJECT_0 + 1 ? HelperError(helper, ERROR_PROCESS_ABORTED) : ERROR_CANCELLED);
   return false;
 }
-bool Transfer(HANDLE pipe, void* bytes, DWORD size, bool write,
-              HANDLE helper, HANDLE cancelled) {
+bool TransferWithHelper(HANDLE pipe, void* bytes, DWORD size, bool write,
+                        HANDLE helper, HANDLE cancelled) {
   Handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
   if (!event.value) return false;
   auto* cursor = static_cast<BYTE*>(bytes);
@@ -42,14 +59,26 @@ bool Transfer(HANDLE pipe, void* bytes, DWORD size, bool write,
     const BOOL immediate = write
         ? WriteFile(pipe, cursor, size, &transferred, &io)
         : ReadFile(pipe, cursor, size, &transferred, &io);
-    if (!immediate && (GetLastError() != ERROR_IO_PENDING ||
-        !WaitIo(pipe, &io, helper, cancelled, &transferred))) return false;
-    if (transferred == 0 || transferred > size) return false;
+    if (!immediate) {
+      const DWORD failed = GetLastError();
+      if (failed != ERROR_IO_PENDING) {
+        SetLastError(HelperError(helper, failed));
+        return false;
+      }
+      if (!WaitForHelper(pipe, &io, helper, cancelled, &transferred)) return false;
+    }
+    if (transferred == 0 || transferred > size) {
+      SetLastError(ERROR_PIPE_NOT_CONNECTED);
+      return false;
+    }
     size -= transferred;
     cursor += transferred;
   }
   return true;
 }
+}  // namespace fuzevpn_portable
+
+namespace {
 bool PipeDescriptor(PSECURITY_DESCRIPTOR* descriptor) {
   Handle token;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value)) return false;
@@ -97,14 +126,27 @@ HANDLE LaunchPortableRuntime(HANDLE cancelled, std::filesystem::path* engine_pat
     SetLastError(ERROR_OLD_WIN_VERSION);
     return nullptr;
   }
-  if (cancelled && WaitForSingleObject(cancelled, 0) == WAIT_OBJECT_0) return nullptr;
+  if (cancelled && WaitForSingleObject(cancelled, 0) == WAIT_OBJECT_0) {
+    SetLastError(ERROR_CANCELLED);
+    return nullptr;
+  }
   const auto ui_path = fuzevpn_update::CurrentExecutable();
   const auto helper_path = ui_path.parent_path() / L"fuzevpn-runtime.exe";
   fuzevpn_update::PinnedFile ui, helper;
   Manifest manifest;
-  if (!ui.Open(ui_path, true) || !helper.Open(helper_path, true) ||
-      !ReadEmbeddedManifest(helper_path, &manifest) ||
-      !ValidatePublisherPair(ui, helper, manifest.version)) return nullptr;
+  SetLastError(ERROR_SUCCESS);
+  if (!ui.Open(ui_path, true) || !helper.Open(helper_path, true)) {
+    // No try from this folder can succeed: the person must move it.
+    if (GetLastError() == ERROR_REPARSE_POINT_ENCOUNTERED)
+      *elevation_error = ERROR_REPARSE_POINT_ENCOUNTERED;
+    return nullptr;
+  }
+  DWORD error = ERROR_SUCCESS;
+  if (!ReadEmbeddedManifest(helper_path, &manifest, &error) ||
+      !ValidatePublisherPair(ui, helper, manifest.version, &error)) {
+    SetLastError(WrongFileError(error));
+    return nullptr;
+  }
   const auto expected = RuntimeCachePath(manifest) / L"fuzevpn-service.exe";
   if (expected.parent_path().empty()) return nullptr;
   const auto nonce = fuzevpn_update::NewToken();
@@ -148,14 +190,17 @@ HANDLE LaunchPortableRuntime(HANDLE cancelled, std::filesystem::path* engine_pat
   Handle launched{launch.hProcess};
   DWORD ignored = 0;
   if (connect_error == ERROR_IO_PENDING &&
-      !WaitIo(pipe.value, &connect, launched.value, cancelled, &ignored)) return nullptr;
+      !WaitForHelper(pipe.value, &connect, launched.value, cancelled, &ignored)) return nullptr;
   ULONG helper_pid = 0;
   if (!GetNamedPipeClientProcessId(pipe.value, &helper_pid) ||
-      helper_pid != GetProcessId(launched.value)) return nullptr;
+      helper_pid != GetProcessId(launched.value)) {
+    SetLastError(ERROR_PIPE_NOT_CONNECTED);
+    return nullptr;
+  }
   BootstrapResult response;
   // Drain the authenticated response even on cancellation so an already
   // transferred engine handle is closed. Cancellation still prevents the ACK.
-  if (!Transfer(pipe.value, &response, sizeof(response), false, launched.value, nullptr))
+  if (!TransferWithHelper(pipe.value, &response, sizeof(response), false, launched.value, nullptr))
     return nullptr;
   // Only the authenticated helper may send an already duplicated handle.
   Handle engine{reinterpret_cast<HANDLE>(static_cast<uintptr_t>(response.handle))};
@@ -167,7 +212,7 @@ HANDLE LaunchPortableRuntime(HANDLE cancelled, std::filesystem::path* engine_pat
     return nullptr;
   }
   std::uint32_t ack = kBootstrapMagic;
-  if (!Transfer(pipe.value, &ack, sizeof(ack), true, launched.value, cancelled)) return nullptr;
+  if (!TransferWithHelper(pipe.value, &ack, sizeof(ack), true, launched.value, cancelled)) return nullptr;
   *engine_path = expected;
   const auto retained = engine.value;
   engine.value = nullptr;

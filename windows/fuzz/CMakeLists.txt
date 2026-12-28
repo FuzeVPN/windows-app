@@ -59,7 +59,8 @@ elseif(FUZEVPN_FUZZ_REQUIRE_FLUTTER)
     "SDK or set FUZEVPN_FLUTTER_WRAPPER_DIR.")
 else()
   set(FUZEVPN_FUZZ_HAVE_FLUTTER OFF)
-  message(WARNING "Flutter C++ client wrapper not found: broker_codec and diagnostics_snapshot are skipped.")
+  message(WARNING "Flutter C++ client wrapper not found: broker_codec, connection_request and "
+    "diagnostics_snapshot are skipped.")
 endif()
 
 # MSVC links the dynamic ASan runtime; copy it beside every harness so that
@@ -171,6 +172,7 @@ set(FUZEVPN_PORTABLE_LIBRARIES advapi32 bcrypt crypt32 shell32 ole32 wintrust ve
 
 fuzevpn_add_fuzzer(broker_protocol SOURCES "broker_protocol_fuzzer.cpp" DICTIONARY broker.dict)
 fuzevpn_add_fuzzer(dns_response SOURCES "dns_response_fuzzer.cpp" DICTIONARY dns.dict)
+fuzevpn_add_fuzzer(split_dns SOURCES "split_dns_fuzzer.cpp" DICTIONARY dns.dict)
 fuzevpn_add_fuzzer(network_text SOURCES "network_text_fuzzer.cpp" DICTIONARY network_text.dict
   LIBRARIES ws2_32)
 fuzevpn_add_fuzzer(zip_archive
@@ -256,6 +258,11 @@ if(FUZEVPN_FUZZ_HAVE_FLUTTER)
     SOURCES "broker_codec_fuzzer.cpp" "${_fuzevpn_wrapper}/standard_codec.cc"
     DICTIONARY broker.dict
     INCLUDES "${_fuzevpn_wrapper}/include")
+  fuzevpn_add_fuzzer(connection_request
+    SOURCES "connection_request_fuzzer.cpp"
+    DICTIONARY connection_request.dict
+    INCLUDES "${_fuzevpn_wrapper}/include"
+    LIBRARIES bcrypt ws2_32)
   fuzevpn_add_fuzzer(diagnostics_snapshot
     SOURCES "diagnostics_snapshot_fuzzer.cpp" "${FUZEVPN_RUNNER_DIR}/diagnostics_snapshot_encoding.cpp"
       "${_fuzevpn_wrapper}/standard_codec.cc"

@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: MPL-2.0
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fuzevpn_windows/app_controller.dart';
+import 'package:fuzevpn_windows/core/api_client.dart';
+import 'package:fuzevpn_windows/core/models.dart';
+import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
+import 'package:fuzevpn_windows/core/split_tunnel.dart';
+
+import 'support/connection_sequences.dart';
+import 'support/connection_world.dart';
+
+/// What the person can choose with no tunnel and no protection left.
+enum _Choice { server, openVpn, otherProtocol, noSplitTunnel }
+
+/// The choices that settle a card: those that it asks for, and the ones that
+/// make its failed attempt meaningless. The others belong to the account or
+/// to this PC, and stay.
+Set<_Choice> _settles(DeviceEnrollmentIssueKind kind) => switch (kind) {
+  DeviceEnrollmentIssueKind.nodeUnavailable ||
+  DeviceEnrollmentIssueKind.serverFull ||
+  DeviceEnrollmentIssueKind.capacityUnavailable => const {_Choice.server},
+  DeviceEnrollmentIssueKind.openVpnIdentityUnreadable ||
+  DeviceEnrollmentIssueKind.openVpnProfileExists ||
+  DeviceEnrollmentIssueKind.openVpnProfileRevoked ||
+  DeviceEnrollmentIssueKind.openVpnOperationPending ||
+  DeviceEnrollmentIssueKind.openVpnSignerUnavailable => const {
+    _Choice.otherProtocol,
+  },
+  DeviceEnrollmentIssueKind.unknown => const {
+    _Choice.openVpn,
+    _Choice.otherProtocol,
+  },
+  DeviceEnrollmentIssueKind.sessionExpired ||
+  DeviceEnrollmentIssueKind.subscriptionRequired ||
+  DeviceEnrollmentIssueKind.emailVerificationRequired ||
+  DeviceEnrollmentIssueKind.deviceLimit ||
+  DeviceEnrollmentIssueKind.deviceExists ||
+  DeviceEnrollmentIssueKind.deviceIdentityRevoked ||
+  DeviceEnrollmentIssueKind.deviceRemoved ||
+  DeviceEnrollmentIssueKind.localIdentityUnavailable ||
+  DeviceEnrollmentIssueKind.rateLimited => const {},
+};
+
+const _protocols = {_Choice.openVpn, _Choice.otherProtocol};
+
+/// The texts without a card that ask for something, and what settles them.
+/// Every other text is about an attempt with the former protocol.
+final _texts = <String, Set<_Choice>>{
+  for (final text in const [
+    'Cet emplacement n’est pas compatible avec le protocole choisi. Sélectionnez un autre emplacement.',
+    'Choisissez un emplacement avant de vous connecter.',
+    'Le serveur choisi n’est plus disponible. Sélectionnez un autre emplacement.',
+    'Aucun protocole compatible n’est disponible sur cet emplacement.',
+    'OpenVPN n’est pas encore disponible sur cet emplacement.',
+    'Ce protocole n’est pas disponible sur cet emplacement.',
+    'L’heure de ce PC a reculé depuis la dernière connexion : le serveur peut refuser le VPN. Vérifiez la date et l’heure de Windows. Si elles sont exactes, choisissez un autre emplacement.',
+  ])
+    text: const {_Choice.server, ..._protocols},
+  for (final text in [
+    'Désactivez le tunnel fractionné pour utiliser AmneziaWG.',
+    for (final code in splitTunnelResolverErrorCodes)
+      wireGuardPlatformErrorMessage(code),
+  ])
+    text: const {_Choice.noSplitTunnel, ..._protocols},
+  'Une connexion VPN n’a pas pu être établie. Réessayez plus tard.': _protocols,
+};
+
+/// Plays [course] in an open window with no tunnel and no protection.
+void _open(
+  void Function(SequenceRun run) course, {
+  VpnProtocolPreference protocol = VpnProtocolPreference.automatic,
+}) {
+  final run = SequenceRun(
+    Settings(
+      protocol,
+      start: Start.fresh,
+      killSwitch: false,
+      automaticReconnect: false,
+      seed: 611,
+    ),
+    const [],
+    course: course,
+  );
+  expect(run.play(), isEmpty);
+}
+
+void _choose(SequenceRun run, _Choice choice) {
+  switch (choice) {
+    case _Choice.server:
+      run.chooseServer(
+        run.app.selectedLocation?.id == targetServer.id
+            ? sourceServer
+            : targetServer,
+      );
+    case _Choice.openVpn:
+      run.chooseProtocol(VpnProtocolPreference.openVpn);
+    case _Choice.otherProtocol:
+      run.chooseProtocol(
+        run.app.protocolPreference == VpnProtocolPreference.wireGuard
+            ? VpnProtocolPreference.amneziaWg
+            : VpnProtocolPreference.wireGuard,
+      );
+    case _Choice.noSplitTunnel:
+      run.setting((app) => app.setSplitTunnel(SplitTunnelSettings.disabled));
+  }
+  run.advance(20);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('AUDIT8516-611 a card leaves with the choice that it asks for', () {
+    for (final kind in DeviceEnrollmentIssueKind.values) {
+      for (final choice in _Choice.values) {
+        _open((run) {
+          run.advance(100);
+          run.app
+            ..vpnStatus = VpnStatus.error
+            ..deviceEnrollmentIssue = DeviceEnrollmentIssue(
+              kind: kind,
+              title: 'Titre',
+              message: 'Texte',
+            );
+          _choose(run, choice);
+          final settled = _settles(kind).contains(choice);
+          final reason = '${kind.name}, then ${choice.name}';
+          expect(
+            run.app.deviceEnrollmentIssue,
+            settled ? isNull : isNotNull,
+            reason: reason,
+          );
+          expect(
+            run.app.vpnStatus,
+            settled ? VpnStatus.disconnected : VpnStatus.error,
+            reason: reason,
+          );
+        });
+      }
+    }
+  });
+
+  test('AUDIT8516-702 a text leaves with the choice that it asks for', () {
+    for (final MapEntry(key: text, value: settles) in _texts.entries) {
+      for (final choice in _Choice.values) {
+        _open((run) {
+          run.advance(100);
+          run.app
+            ..vpnStatus = VpnStatus.error
+            ..errorMessage = text;
+          _choose(run, choice);
+          final settled = settles.contains(choice);
+          final reason = '$text\nthen ${choice.name}';
+          expect(run.app.errorMessage, settled ? isNull : text, reason: reason);
+          expect(
+            run.app.vpnStatus,
+            settled ? VpnStatus.disconnected : VpnStatus.error,
+            reason: reason,
+          );
+        });
+      }
+    }
+  });
+
+  test('AUDIT8516-611 every refusal of a connection, then a choice', () {
+    final seen = <DeviceEnrollmentIssueKind>{};
+    for (final (request, status, code, seconds) in const [
+      ...apiRefusals,
+      ('registerDevice', 409, 'server_full', null),
+      ('registerDevice', 409, 'device_exists', null),
+      ('registerDevice', 409, 'device_location_locked', null),
+      ('registerDevice', 403, 'email_verification_required', null),
+      ('createOpenVpn', 409, 'openvpn_profile_exists', null),
+      ('createOpenVpn', 409, 'openvpn_profile_revoked', null),
+      ('createOpenVpn', 503, 'node_unavailable', null),
+      ('createOpenVpn', 503, 'capacity_unavailable', null),
+    ]) {
+      final enrolls = request == 'registerDevice';
+      for (final protocol in VpnProtocolPreference.values) {
+        for (final choice in _Choice.values) {
+          _open(protocol: protocol, (run) {
+            // The window enrolled this PC as it opened.
+            if (enrolls) {
+              moves['PC removed from the account']!(run);
+              moves['refresh devices']!(run);
+            }
+            // It asks again by itself after some refusals.
+            for (var tenth = 0; tenth < 400; tenth++) {
+              run.world.refusals[request] = ApiException(
+                statusCode: status,
+                observedHttpStatus: status,
+                errorCode: code,
+                retryAfterSeconds: seconds,
+              );
+              if (tenth == 100) run.pressMain();
+              run.advance(1);
+            }
+            final card = run.app.deviceEnrollmentIssue;
+            if (card == null || !run.app.canChangeNetworkProtection) return;
+            seen.add(card.kind);
+            _choose(run, choice);
+            final asksForServer =
+                card.message ==
+                'Sélectionnez le serveur actuel de cet appareil.';
+            expect(
+              run.app.deviceEnrollmentIssue,
+              _settles(card.kind).contains(choice) ||
+                      asksForServer && choice == _Choice.server
+                  ? isNull
+                  : isNotNull,
+              reason:
+                  '$request $code, ${protocol.name}, then ${choice.name}: '
+                  '${card.kind.name}',
+            );
+          });
+        }
+      }
+    }
+    expect(
+      seen,
+      containsAll(const [
+        DeviceEnrollmentIssueKind.nodeUnavailable,
+        DeviceEnrollmentIssueKind.serverFull,
+        DeviceEnrollmentIssueKind.capacityUnavailable,
+        DeviceEnrollmentIssueKind.openVpnProfileExists,
+        DeviceEnrollmentIssueKind.openVpnProfileRevoked,
+        DeviceEnrollmentIssueKind.openVpnOperationPending,
+        DeviceEnrollmentIssueKind.openVpnSignerUnavailable,
+        DeviceEnrollmentIssueKind.unknown,
+        DeviceEnrollmentIssueKind.rateLimited,
+        DeviceEnrollmentIssueKind.deviceLimit,
+        DeviceEnrollmentIssueKind.deviceExists,
+        DeviceEnrollmentIssueKind.emailVerificationRequired,
+      ]),
+    );
+  });
+}

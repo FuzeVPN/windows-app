@@ -1,0 +1,10 @@
+{
+    "Name":  "source-1.3.1.0.zip",
+    "Repository":  "mullvad/win-split-tunnel",
+    "Tag":  "v1.3.1.0",
+    "Commit":  "81ada9f3ca1e0233f8cf41617d5aecc8c812089b",
+    "Source":  "https://codeload.github.com/mullvad/win-split-tunnel/zip/81ada9f3ca1e0233f8cf41617d5aecc8c812089b",
+    "Sha256":  "61961c1661fc0c5bcab0cc5ff3135ea55049e86e32a5345b9dec7e2a780f9cfd",
+    "DigestSource":  "Computed locally from the official commit archive; no independently published source ZIP digest",
+    "Bytes":  170570
+}

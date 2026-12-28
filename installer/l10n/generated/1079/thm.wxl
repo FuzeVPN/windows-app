@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ამჟამად გამოყენებული ფაილები" />
   <String Id="HelpCloseButton" Value="დახურვა" />
   <String Id="HelpHeader" Value="დახმარება" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ინსტალაცია, შეკეთება, წაშლა. /quiet: ჩუმი რეჟიმი. /norestart: გადატვირთვის გარეშე. DesktopShortcut=1: მალსახმობი სამუშაო მაგიდაზე. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: საწყისი საქაღალდე. განახლებები ინარჩუნებს ინსტალაციის საქაღალდეს." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ინსტალაცია, შეკეთება, წაშლა. /quiet: ჩუმი რეჟიმი. /norestart: გადატვირთვის გარეშე. DesktopShortcut=1: მალსახმობი სამუშაო მაგიდაზე. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: საწყისი საქაღალდე, რომლის შეცვლა მხოლოდ ადმინისტრატორს შეუძლია. განახლებები ინარჩუნებს ინსტალაციის საქაღალდეს." />
   <String Id="InstallAcceptCheckbox" Value="ვეთანხმები ლიცენზიის &amp;პირობებს" />
   <String Id="InstallCancelButton" Value="გაუქმება" />
   <String Id="InstallHeader" Value="მოგესალმებით" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="ვერსია [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="გაუქმება" />
   <String Id="ModifyHeader" Value="მოვლა" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN-ის წაშლის შემდეგ თქვენი სესია, პარამეტრები და ჟურნალები თქვენს Windows ანგარიშში რჩება. ამ კომპიუტერის FuzeVPN ანგარიშიდანაც წასაშლელად ჯერ გახსენით აპი და აირჩიეთ „გასვლა და ამ მოწყობილობის დავიწყება“." />
   <String Id="ModifyRepairButton" Value="შეკეთება" />
   <String Id="ModifyUninstallButton" Value="წაშლა" />
   <String Id="OptionsBrowseButton" Value="არჩევა" />

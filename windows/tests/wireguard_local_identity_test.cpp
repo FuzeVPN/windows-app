@@ -12,23 +12,32 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <winsvc.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <bcrypt.h>
 #include <shlobj.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
 #include <openssl/evp.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include "network_protection.h"
 #include "protected_store.h"
 #include "privileged_runtime.h"
 #include "stealth_profile.h"
+#include "wireguard_driver_status.h"
 
 namespace fixture {
 // RFC 7748 section 6.1: Alice's X25519 private scalar and public key.
@@ -42,6 +51,8 @@ const HMODULE kTunnelModule = reinterpret_cast<HMODULE>(static_cast<ULONG_PTR>(3
 const HMODULE kDriverModule = reinterpret_cast<HMODULE>(static_cast<ULONG_PTR>(4));
 std::map<std::string, std::string> store;
 std::set<std::string> failed_reads;
+// The status the protected store reports for one value, instead of reading it.
+std::map<std::string, ProtectedValueReadStatus> read_status;
 std::deque<std::optional<bool>> runtime;
 std::deque<DWORD> tunnel_states;
 bool service_present = false, manager_denied = false, query_denied = false;
@@ -58,6 +69,9 @@ bool random_policy = true;
 // observed state is START_PENDING, exactly as SCM does before AcceptStop.
 bool privileged = false, protection_active = false, protection_known = true;
 std::string amneziawg_protection_owner;
+// A connection attempt persists no account: its record reads as the account
+// of the reading process, the service's own once installed.
+bool amneziawg_attempt_pending = false;
 bool scm_full_access = false;
 DWORD last_state = SERVICE_STOPPED;
 int releases = 0, stop_requests = 0, refused_stops = 0;
@@ -70,8 +84,60 @@ bool connect_flow = false, prepare_succeeds = false, apply_succeeds = true;
 std::vector<std::string> resolved_addresses, applied_endpoints;
 int resolutions = 0, applies = 0, diagnostics = 0, applies_after_prepare = 0;
 int relay_declarations = 0, relay_withdrawals = 0;
+// Only the reconnect requests of this file may declare an AmneziaWG endpoint.
+bool amneziawg_flow = false;
+std::vector<NetworkProtectionOptions> prepared_options;
+// The driver of a started Stealth attempt: it authenticates only once the
+// relay admits its port. Null when no driver answers.
+HANDLE relay_admitted = nullptr;
+int driver_reads = 0;
+// A whole connection against a scripted machine: an SCM that follows the
+// calls it receives, and a clock that every reading of a starting service
+// moves forward.
+constexpr wchar_t kOwnCommand[] =
+    L"\"C:\\FuzeVPN\\fuzevpn-tunnel.exe\" --fuzevpn-wireguard-service \"C:\\Runtime\\FuzeVPN.conf\"";
+std::wstring service_command = kOwnCommand;  // empty: Windows refuses to read it
+std::wstring service_display_name;
+bool live_scm = false, apply_cancels = true, replace_succeeds = false;
+bool promote_succeeds = false, attach_succeeds = false;
+std::deque<DWORD> start_states;
+std::atomic<std::uint64_t> clock_offset = 0;
+std::uint64_t pending_step = 0;
+// A service marked for deletion stays as long as a handle to it is open: ours,
+// or that of another program, which notices after a while (or never, at 0).
+bool deleted_record = false;
+int other_holder_openings = 0, open_services = 0, deleted_refusals = 0;
+int created = 0, configured = 0, started = 0, deleted = 0;
+std::string protection_phase;
+// An AmneziaWG engine that was killed but that Windows does not release, and
+// waits cut short for a fixture that never answers them.
+bool engine_held = false, short_waits = false;
+// Why Windows refuses to kill the engine, and how much later each reading of
+// the clock is.
+DWORD kill_error = ERROR_SUCCESS;
+std::uint64_t tick_step = 0;
+bool confirm_succeeds = false;
+int firewall_cleanups = 0;
+bool firewall_ready = true;
+// The interface of the route towards the server (none without a type), and
+// whether the policy of an established tunnel cuts what carries it.
+MIB_IF_ROW2 outer_interface{};
+bool outer_cut = false;
+std::uint64_t unanswered_step = 0;
+// The preparation of an AmneziaWG attempt cancels it, so that no engine is
+// started, and may find a kill-switch block already in place.
+bool amneziawg_prepare_cancels = false, block_in_place = false;
+int amneziawg_prepares = 0;
+// An OpenVPN engine left running by a tunnel that was lost, and the policy it
+// may still hold.
+bool openvpn_runs = false, openvpn_stop_fails = false;
+NetworkProtectionStatus openvpn_policy;
+int openvpn_stops = 0, openvpn_releases = 0;
+// What the state repeats of the ranges without a route.
+std::optional<std::vector<fuzevpn::IpPrefix>> unrouted;
+std::string openvpn_stopped_under;
 void Reset() {
-  store.clear(); failed_reads.clear(); runtime = {false};
+  store.clear(); failed_reads.clear(); read_status.clear(); runtime = {false};
   tunnel_states = {SERVICE_STOPPED};
   service_present = manager_denied = query_denied = delete_failed = load_failed = false;
   random_failed = export_missing = false;
@@ -82,6 +148,7 @@ void Reset() {
   privileged = protection_active = scm_full_access = false;
   protection_known = true;
   amneziawg_protection_owner.clear();
+  amneziawg_attempt_pending = false;
   last_state = SERVICE_STOPPED;
   releases = stop_requests = refused_stops = 0;
   stop_requested_in = 0;
@@ -89,6 +156,34 @@ void Reset() {
   resolved_addresses.clear(); applied_endpoints.clear();
   resolutions = applies = diagnostics = applies_after_prepare = 0;
   relay_declarations = relay_withdrawals = 0;
+  amneziawg_flow = false;
+  prepared_options.clear();
+  relay_admitted = nullptr;
+  driver_reads = 0;
+  service_command = kOwnCommand;
+  service_display_name.clear();
+  live_scm = replace_succeeds = promote_succeeds = attach_succeeds = false;
+  engine_held = short_waits = false;
+  kill_error = ERROR_SUCCESS;
+  tick_step = unanswered_step = 0;
+  confirm_succeeds = outer_cut = false;
+  firewall_cleanups = 0;
+  firewall_ready = true;
+  outer_interface = {};
+  apply_cancels = true;
+  start_states.clear();
+  clock_offset = pending_step = 0;
+  deleted_record = false;
+  other_holder_openings = open_services = deleted_refusals = 0;
+  created = configured = started = deleted = 0;
+  protection_phase.clear();
+  amneziawg_prepare_cancels = block_in_place = false;
+  amneziawg_prepares = 0;
+  openvpn_runs = openvpn_stop_fails = false;
+  openvpn_policy = {};
+  openvpn_stops = openvpn_releases = 0;
+  openvpn_stopped_under.clear();
+  unrouted.reset();
   SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
 }
 void SetPrivileged() {
@@ -111,20 +206,107 @@ SC_HANDLE WINAPI IdentityOpenSCManagerW(LPCWSTR, LPCWSTR, DWORD access) {
   return reinterpret_cast<SC_HANDLE>(1);
 }
 SC_HANDLE WINAPI IdentityOpenServiceW(SC_HANDLE, LPCWSTR, DWORD access) {
-  if (access != SERVICE_QUERY_STATUS) ++fixture::privileged_scm;
+  // Windows lets every interactive user read the state and the configuration.
+  const bool passive = (access & ~static_cast<DWORD>(SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG)) == 0;
+  if (!passive) ++fixture::privileged_scm;
+  if (fixture::deleted_refusals != 0) {
+    fixture::clock_offset += 1000;
+    if (fixture::open_services == 0 && fixture::other_holder_openings > 0 &&
+        --fixture::other_holder_openings == 0) fixture::deleted_record = fixture::service_present = false;
+  }
   if (!fixture::service_present) { SetLastError(ERROR_SERVICE_DOES_NOT_EXIST); return nullptr; }
-  if ((access != SERVICE_QUERY_STATUS && !fixture::scm_full_access) || fixture::query_denied) {
+  if ((!passive && !fixture::scm_full_access) || fixture::query_denied) {
     SetLastError(ERROR_ACCESS_DENIED); return nullptr;
   }
+  ++fixture::open_services;
   return reinterpret_cast<SC_HANDLE>(2);
+}
+// Opening such a service succeeds; only the next command says so.
+bool RefuseDeletedService() {
+  if (!fixture::deleted_record) return false;
+  ++fixture::deleted_refusals;
+  SetLastError(ERROR_SERVICE_MARKED_FOR_DELETE);
+  return true;
+}
+SC_HANDLE WINAPI IdentityCreateServiceW(SC_HANDLE, LPCWSTR, LPCWSTR display_name, DWORD, DWORD, DWORD, DWORD, LPCWSTR command,
+                                        LPCWSTR, LPDWORD, LPCWSTR, LPCWSTR, LPCWSTR) {
+  fixture::Check(fixture::live_scm, "a service was created outside a scripted connection");
+  if (fixture::service_present) {
+    if (!RefuseDeletedService()) SetLastError(ERROR_SERVICE_EXISTS);
+    return nullptr;
+  }
+  fixture::service_present = true;
+  fixture::service_command = command;
+  fixture::service_display_name = display_name;
+  fixture::tunnel_states = {SERVICE_STOPPED};
+  ++fixture::created;
+  ++fixture::open_services;
+  return reinterpret_cast<SC_HANDLE>(2);
+}
+BOOL WINAPI IdentityChangeServiceConfigW(SC_HANDLE, DWORD, DWORD, DWORD, LPCWSTR command, LPCWSTR, LPDWORD,
+                                         LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR display_name) {
+  fixture::Check(fixture::live_scm, "a service was configured outside a scripted connection");
+  if (RefuseDeletedService()) return FALSE;
+  fixture::service_command = command;
+  fixture::service_display_name = display_name;
+  ++fixture::configured;
+  return TRUE;
+}
+BOOL WINAPI IdentityChangeServiceConfig2W(SC_HANDLE, DWORD, LPVOID) { return !RefuseDeletedService(); }
+BOOL WINAPI IdentityStartServiceW(SC_HANDLE, DWORD, LPCWSTR*) {
+  fixture::Check(fixture::live_scm, "a service was started outside a scripted connection");
+  if (RefuseDeletedService()) return FALSE;
+  ++fixture::started;
+  fixture::tunnel_states = fixture::start_states;
+  return TRUE;
+}
+BOOL WINAPI IdentityDeleteService(SC_HANDLE) {
+  ++fixture::deleted;
+  if (RefuseDeletedService()) return FALSE;
+  fixture::service_present = false;
+  return TRUE;
+}
+BOOL WINAPI IdentityQueryServiceConfigW(SC_HANDLE, LPQUERY_SERVICE_CONFIGW config, DWORD size, LPDWORD needed) {
+  const auto& command = fixture::service_command;
+  if (command.empty()) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
+  *needed = static_cast<DWORD>(sizeof(*config) + (command.size() + 1) * sizeof(wchar_t));
+  if (size < *needed) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+  *config = {};
+  config->lpBinaryPathName = reinterpret_cast<LPWSTR>(config + 1);
+  std::memcpy(config->lpBinaryPathName, command.c_str(), (command.size() + 1) * sizeof(wchar_t));
+  return TRUE;
+}
+ULONGLONG WINAPI IdentityGetTickCount64() {
+  return GetTickCount64() + (fixture::clock_offset += fixture::tick_step);
+}
+constexpr std::uint64_t kEngineLuid = 77;
+NETIO_STATUS WINAPI IdentityConvertInterfaceAliasToLuid(const WCHAR* alias, PNET_LUID luid) {
+  if (!fixture::amneziawg_flow || std::wstring_view(alias) != L"FuzeAWG") return ERROR_INVALID_PARAMETER;
+  luid->Value = kEngineLuid;
+  return NO_ERROR;
+}
+NETIO_STATUS WINAPI IdentityGetBestRoute2(NET_LUID*, NET_IFINDEX, const SOCKADDR_INET*, const SOCKADDR_INET*, ULONG,
+                                          PMIB_IPFORWARD_ROW2 route, SOCKADDR_INET*) {
+  *route = {};
+  route->InterfaceLuid.Value = 5;
+  return fixture::outer_interface.Type ? NO_ERROR : ERROR_NOT_FOUND;
+}
+NETIO_STATUS WINAPI IdentityGetIfEntry2(PMIB_IF_ROW2 row) {
+  if (row->InterfaceLuid.Value != 5) return ERROR_FILE_NOT_FOUND;
+  *row = fixture::outer_interface;
+  return NO_ERROR;
 }
 BOOL WINAPI IdentityQueryServiceStatus(SC_HANDLE, LPSERVICE_STATUS status) {
   status->dwCurrentState = fixture::tunnel_states.front();
+  if (status->dwCurrentState == SERVICE_START_PENDING) fixture::clock_offset += fixture::pending_step;
   fixture::last_state = status->dwCurrentState;
   if (fixture::tunnel_states.size() > 1) fixture::tunnel_states.pop_front();
   return TRUE;
 }
-BOOL WINAPI IdentityCloseServiceHandle(SC_HANDLE) { return TRUE; }
+BOOL WINAPI IdentityCloseServiceHandle(SC_HANDLE handle) {
+  if (handle == reinterpret_cast<SC_HANDLE>(2)) --fixture::open_services;
+  return TRUE;
+}
 BOOL WINAPI IdentityControlService(SC_HANDLE, DWORD control, LPSERVICE_STATUS) {
   ++fixture::privileged_scm;
   if (!fixture::scm_full_access || control != SERVICE_CONTROL_STOP) {
@@ -135,6 +317,7 @@ BOOL WINAPI IdentityControlService(SC_HANDLE, DWORD control, LPSERVICE_STATUS) {
     SetLastError(ERROR_SERVICE_CANNOT_ACCEPT_CTRL); return FALSE;
   }
   if (fixture::stop_requests++ == 0) fixture::stop_requested_in = fixture::last_state;
+  if (fixture::live_scm) fixture::tunnel_states = {SERVICE_STOPPED};
   return TRUE;
 }
 HMODULE WINAPI IdentityLoadLibraryExW(LPCWSTR path, HANDLE, DWORD) {
@@ -145,12 +328,43 @@ HMODULE WINAPI IdentityLoadLibraryExW(LPCWSTR path, HANDLE, DWORD) {
   return tunnel ? fixture::kTunnelModule : fixture::kDriverModule;
 }
 BOOL __cdecl IdentityTunnelService(LPCWSTR) { return FALSE; }
+constexpr WORD kDriverPort = 51234;
+void* WINAPI IdentityOpenAdapter(LPCWSTR) { return &fixture::driver_reads; }
+void WINAPI IdentityCloseAdapter(void*) {}
+void WINAPI IdentityGetAdapterLuid(void*, std::uint64_t* luid) { *luid = 77; }
+BOOL WINAPI IdentityGetAdapterState(void*, int* state) { *state = 1; return TRUE; }
+BOOL WINAPI IdentityGetConfiguration(void*, fuzevpn::wireguard_abi::Interface* iface, DWORD* size) {
+  using namespace fuzevpn::wireguard_abi;
+  *size = sizeof(Interface) + sizeof(Peer);
+  iface->peers_count = 1;
+  iface->listen_port = kDriverPort;
+  auto* peer = reinterpret_cast<Peer*>(iface + 1);
+  std::memcpy(peer->public_key, fixture::kExpectedPublic.data(), fixture::kExpectedPublic.size());
+  if (WaitForSingleObject(fixture::relay_admitted, 0) == WAIT_OBJECT_0) {
+    peer->last_handshake = 1;
+    if (fixture::outer_cut && fixture::protection_phase == "tunnel") fixture::clock_offset += 1000;
+    else ++fixture::driver_reads;
+    peer->rx_bytes = static_cast<DWORD64>(fixture::driver_reads);
+  } else {
+    fixture::clock_offset += fixture::unanswered_step;
+  }
+  return TRUE;
+}
 FARPROC WINAPI IdentityGetProcAddress(HMODULE, LPCSTR name) {
   // A Go-hosted key generator must never be requested again.
   if (std::strcmp(name, "WireGuardGenerateKeypair") == 0) ++fixture::keypair_exports;
   if (std::strcmp(name, "WireGuardTunnelService") == 0) {
     fixture::export_event = ++fixture::events;
     if (!fixture::export_missing) return reinterpret_cast<FARPROC>(IdentityTunnelService);
+  }
+  if (fixture::relay_admitted) {
+    if (std::strcmp(name, "WireGuardOpenAdapter") == 0) return reinterpret_cast<FARPROC>(IdentityOpenAdapter);
+    if (std::strcmp(name, "WireGuardCloseAdapter") == 0) return reinterpret_cast<FARPROC>(IdentityCloseAdapter);
+    if (std::strcmp(name, "WireGuardGetAdapterLUID") == 0) return reinterpret_cast<FARPROC>(IdentityGetAdapterLuid);
+    if (std::strcmp(name, "WireGuardGetAdapterState") == 0)
+      return reinterpret_cast<FARPROC>(IdentityGetAdapterState);
+    if (std::strcmp(name, "WireGuardGetConfiguration") == 0)
+      return reinterpret_cast<FARPROC>(IdentityGetConfiguration);
   }
   return nullptr;
 }
@@ -177,23 +391,95 @@ NTSTATUS WINAPI IdentityBCryptGenRandom(BCRYPT_ALG_HANDLE algorithm, PUCHAR buff
   std::memcpy(buffer, fixture::kRandomPrivate.data(), fixture::kRandomPrivate.size());
   return 0;
 }
-// Keeps RemoveRestrictedConfiguration away from the machine's ProgramData.
+// Keeps RemoveRestrictedConfiguration away from the machine's ProgramData. The
+// interrupted write alone uses a private folder of the temporary directory.
+std::filesystem::path sandbox_program_data;
 HRESULT WINAPI IdentitySHGetKnownFolderPath(REFKNOWNFOLDERID, DWORD, HANDLE, PWSTR* path) {
   *path = nullptr;
-  return E_ACCESSDENIED;
+  if (sandbox_program_data.empty()) return E_ACCESSDENIED;
+  const std::wstring text = sandbox_program_data.wstring();
+  *path = static_cast<PWSTR>(CoTaskMemAlloc((text.size() + 1) * sizeof(wchar_t)));
+  if (*path == nullptr) return E_OUTOFMEMORY;
+  wcscpy_s(*path, text.size() + 1, text.c_str());
+  return S_OK;
+}
+// This unelevated test cannot create SYSTEM-owned folders: the objects of the
+// sandbox report the production owner and protected DACL.
+DWORD WINAPI IdentityGetSecurityInfo(HANDLE handle, SE_OBJECT_TYPE type, SECURITY_INFORMATION wanted,
+                                     PSID* owner, PSID* group, PACL* dacl, PACL* sacl,
+                                     PSECURITY_DESCRIPTOR* descriptor) {
+  if (sandbox_program_data.empty())
+    return GetSecurityInfo(handle, type, wanted, owner, group, dacl, sacl, descriptor);
+  return ConvertStringSecurityDescriptorToSecurityDescriptorW(
+      L"O:SYG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)", SDDL_REVISION_1, descriptor, nullptr)
+      ? ERROR_SUCCESS : GetLastError();
+}
+// In the sandbox, the engine stops right before the rename.
+std::filesystem::path interrupted_write;
+std::uint64_t interrupted_size = 0;
+BOOL WINAPI IdentityMoveFileExW(LPCWSTR from, LPCWSTR to, DWORD flags) {
+  if (sandbox_program_data.empty()) return MoveFileExW(from, to, flags);
+  if (fixture::replace_succeeds) return TRUE;
+  interrupted_write = from;
+  WIN32_FILE_ATTRIBUTE_DATA data{};
+  if (GetFileAttributesExW(from, GetFileExInfoStandard, &data)) interrupted_size = data.nFileSizeLow;
+  SetLastError(ERROR_ACCESS_DENIED);
+  return FALSE;
 }
 
 #include "../runner/split_tunnel_domains.h"
 // Identity paths never reach a promoted tunnel: the domain resolver, which
 // changes NRPT and routes, stays inert in this executable.
 namespace fuzevpn {
-bool AttachSplitTunnelDomains(const SplitTunnelDomainSession&) { return false; }
+bool AttachSplitTunnelDomains(const SplitTunnelDomainSession&, SplitTunnelDomainFailure*) {
+  return fixture::attach_succeeds;
+}
 void DetachSplitTunnelDomains(NetworkProtectionOwner) {}
 bool StopSplitTunnelDomains(NetworkProtectionOwner) { return true; }
+std::vector<std::wstring> ResolveSplitTunnelAppDevices(const std::vector<std::wstring>& apps, std::size_t* resolved) {
+  if (resolved) *resolved = apps.size();
+  return apps;
+}
+bool ResolveSplitTunnelApps(SplitTunnelPolicy* policy) {
+  policy->app_devices = policy->apps;
+  return true;
+}
 }  // namespace fuzevpn
 
+// The engine of this test is a copy of itself, never announced to the
+// firewall. It can outlive its kill, as on a slow machine.
+#include "../runner/amneziawg_firewall.h"
+namespace fuzevpn_awg {
+bool IdentityAddInboundBlockRule(const std::filesystem::path&) { return true; }
+bool IdentityRemoveInboundBlockRule() {
+  ++fixture::firewall_cleanups;
+  return fixture::firewall_ready;
+}
+}  // namespace fuzevpn_awg
+BOOL WINAPI IdentityTerminateProcess(HANDLE process, UINT code) {
+  if (fixture::kill_error != ERROR_SUCCESS) { SetLastError(fixture::kill_error); return FALSE; }
+  return fixture::engine_held ? TRUE : TerminateProcess(process, code);
+}
+DWORD WINAPI IdentityWaitForSingleObject(HANDLE handle, DWORD milliseconds) {
+  return WaitForSingleObject(handle, fixture::short_waits ? std::min<DWORD>(milliseconds, 200) : milliseconds);
+}
+
+#define AddInboundBlockRule IdentityAddInboundBlockRule
+#define RemoveInboundBlockRule IdentityRemoveInboundBlockRule
+#define TerminateProcess IdentityTerminateProcess
+#define WaitForSingleObject IdentityWaitForSingleObject
+#define GetTickCount64 IdentityGetTickCount64
+#define ConvertInterfaceAliasToLuid IdentityConvertInterfaceAliasToLuid
+#define GetBestRoute2 IdentityGetBestRoute2
+#define GetIfEntry2 IdentityGetIfEntry2
 #define OpenSCManagerW IdentityOpenSCManagerW
 #define OpenServiceW IdentityOpenServiceW
+#define CreateServiceW IdentityCreateServiceW
+#define ChangeServiceConfigW IdentityChangeServiceConfigW
+#define ChangeServiceConfig2W IdentityChangeServiceConfig2W
+#define StartServiceW IdentityStartServiceW
+#define DeleteService IdentityDeleteService
+#define QueryServiceConfigW IdentityQueryServiceConfigW
 #define QueryServiceStatus IdentityQueryServiceStatus
 #define CloseServiceHandle IdentityCloseServiceHandle
 #define ControlService IdentityControlService
@@ -204,9 +490,27 @@ bool StopSplitTunnelDomains(NetworkProtectionOwner) { return true; }
 #define GetModuleHandleExW IdentityGetModuleHandleExW
 #define BCryptGenRandom IdentityBCryptGenRandom
 #define SHGetKnownFolderPath IdentitySHGetKnownFolderPath
+#define GetSecurityInfo IdentityGetSecurityInfo
+#define MoveFileExW IdentityMoveFileExW
 #include "../runner/wireguard_tunnel.cpp"
+#undef GetSecurityInfo
+#undef MoveFileExW
+#undef AddInboundBlockRule
+#undef RemoveInboundBlockRule
+#undef TerminateProcess
+#undef WaitForSingleObject
+#undef GetTickCount64
+#undef ConvertInterfaceAliasToLuid
+#undef GetBestRoute2
+#undef GetIfEntry2
 #undef OpenSCManagerW
 #undef OpenServiceW
+#undef CreateServiceW
+#undef ChangeServiceConfigW
+#undef ChangeServiceConfig2W
+#undef StartServiceW
+#undef DeleteService
+#undef QueryServiceConfigW
 #undef QueryServiceStatus
 #undef CloseServiceHandle
 #undef ControlService
@@ -229,6 +533,8 @@ ProtectedValueReadStatus ReadProtectedValueStatus(const std::string& key,
                                                  std::string* value) {
   ++fixture::reads; value->clear();
   if (fixture::failed_reads.count(key)) return ProtectedValueReadStatus::decryption_failed;
+  if (const auto status = fixture::read_status.find(key); status != fixture::read_status.end())
+    return status->second;
   const auto found = fixture::store.find(key);
   if (found == fixture::store.end()) return ProtectedValueReadStatus::not_found;
   *value = found->second; return ProtectedValueReadStatus::found;
@@ -236,28 +542,42 @@ ProtectedValueReadStatus ReadProtectedValueStatus(const std::string& key,
 bool WriteProtectedValue(const std::string& key, const std::string& value) {
   ++fixture::writes;
   if (fixture::write_fail_at == fixture::writes) return false;
+  fixture::read_status.erase(key);  // a new file replaces the unreadable one
   fixture::store[key] = value; return true;
 }
 bool DeleteProtectedValue(const std::string& key) {
   ++fixture::deletes;
   if (fixture::delete_failed) return false;
+  fixture::read_status.erase(key);
   fixture::store.erase(key); return true;
 }
-bool DisableNetworkProtection(NetworkProtectionOwner) {
+bool DisableNetworkProtection(NetworkProtectionOwner owner) {
+  if (owner == NetworkProtectionOwner::open_vpn) {
+    ++fixture::openvpn_releases;
+    fixture::openvpn_policy = {};
+    return true;
+  }
   ++fixture::wfp; ++fixture::releases;
+  fixture::protection_phase.clear();
   if (fixture::privileged) { fixture::protection_active = false; return true; }
   fixture::Check(!CanManageNetworkProtection(), "regression proof must remain an ordinary UI runtime");
   return false;
 }
 bool PrepareNetworkProtection(NetworkProtectionOwner, const NetworkProtectionOptions& options) {
   ++fixture::wfp;
+  fixture::prepared_options.push_back(options);
   if (options.stealth) {
     fixture::Check(fixture::relay_declarations == 1, "stealth must declare exactly one relay before preparation");
     // Cancel here: this fixture must never launch a real helper or start SCM.
     fuzevpn_cancel::ConnectCancellation::Instance().Request();
   }
+  if (options.amneziawg) {
+    ++fixture::amneziawg_prepares;
+    if (fixture::amneziawg_prepare_cancels) fuzevpn_cancel::ConnectCancellation::Instance().Request();
+  }
   if (!fixture::prepare_succeeds) return false;
   fixture::protection_active = true;
+  fixture::protection_phase = "prepared";
   return true;
 }
 bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
@@ -268,23 +588,23 @@ bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
                  "engine endpoints applied outside a WireGuard connect");
   fixture::applied_endpoints = endpoints;
   if (!fixture::apply_succeeds) return false;
-  fuzevpn_cancel::ConnectCancellation::Instance().Request();
+  if (fixture::apply_cancels) fuzevpn_cancel::ConnectCancellation::Instance().Request();
   return true;
 }
-// Referenced by the connected branch of ConnectTunnel. Release builds drop it
-// (/OPT:REF), Debug builds must link it. Preparation fails above, or the
-// connect is cancelled before any candidate starts, so a call is a fixture
-// bug: refuse it, fail-closed.
+// Outside a scripted connection, preparation fails above or the connect is
+// cancelled before any candidate starts, so a call is a fixture bug: refuse
+// it, fail-closed.
 bool PromoteNetworkProtection(NetworkProtectionOwner, std::uint64_t,
                               const NetworkProtectionOptions&) {
   ++fixture::wfp;
+  if (fixture::promote_succeeds) { fixture::protection_phase = "tunnel"; return true; }
   fixture::Check(false, "promotion reached although protection was never prepared");
   return false;
 }
 bool DeclareNetworkProtectionEngineEndpoints(NetworkProtectionOwner,
                                              const std::vector<std::string>&, bool) {
-  fixture::Check(false, "legacy identity fixtures cannot declare an AmneziaWG endpoint");
-  return false;
+  fixture::Check(fixture::amneziawg_flow, "legacy identity fixtures cannot declare an AmneziaWG endpoint");
+  return fixture::amneziawg_flow;
 }
 bool DeclareStealthTransport(const std::string& address, std::uint16_t port) {
   ++fixture::relay_declarations;
@@ -296,19 +616,38 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner, std::uint64_t luid,
                               const NetworkProtectionOptions& options, bool) {
   return PromoteNetworkProtection(owner, luid, options);
 }
-bool ConfirmAmneziaWgNetworkProtection(std::uint64_t) {
+bool ConfirmAmneziaWgNetworkProtection(std::uint64_t luid) {
+  if (fixture::confirm_succeeds) return luid == kEngineLuid;
   fixture::Check(false, "legacy identity fixtures cannot qualify an AmneziaWG connection");
   return false;
 }
 bool IsAmneziaWgNetworkProtection() { return !fixture::amneziawg_protection_owner.empty(); }
 bool IsStealthNetworkProtection() { return false; }
 bool IsRetainedNetworkProtectionUnowned() { return false; }
+fuzevpn::SplitAppsState GetSplitTunnelAppsState() { return fuzevpn::SplitAppsState::none; }
+void SetSplitTunnelUnroutedRanges(NetworkProtectionOwner owner, std::vector<fuzevpn::IpPrefix> ranges) {
+  fixture::Check(owner == NetworkProtectionOwner::wire_guard && fixture::protection_phase == "tunnel",
+                 "ranges without a route recorded for no WireGuard tunnel");
+  fixture::unrouted = std::move(ranges);
+}
 PersistedNetworkProtection ReadPersistedNetworkProtection(NetworkProtectionOwner*, bool*, std::string* user) {
   if (!IsAmneziaWgNetworkProtection()) return PersistedNetworkProtection::absent;
-  if (user) *user = fixture::amneziawg_protection_owner;
+  if (user) *user = fixture::amneziawg_attempt_pending ? "service-account" : fixture::amneziawg_protection_owner;
   return PersistedNetworkProtection::present;
 }
-bool IsOpenVpnTunnelStopped() { return true; }
+bool IsNetworkProtectionUser(const std::string& user) {
+  return !user.empty() && user == fixture::amneziawg_protection_owner;
+}
+bool IsOpenVpnTunnelStopped() { return !fixture::openvpn_runs; }
+bool StopOpenVpnEngine() {
+  if (!fixture::openvpn_runs) return true;
+  ++fixture::openvpn_stops;
+  fixture::openvpn_stopped_under = fixture::protection_phase;
+  fixture::Check(fixture::started == 0, "the OpenVPN engine must be stopped before the new tunnel starts");
+  if (fixture::openvpn_stop_fails) return false;
+  fixture::openvpn_runs = false;
+  return true;
+}
 bool IsNetworkProtectionActive(NetworkProtectionOwner) {
   ++fixture::wfp; return fixture::privileged && fixture::protection_active;
 }
@@ -316,8 +655,11 @@ bool IsNetworkProtectionStateKnown() {
   ++fixture::wfp; return !fixture::privileged || fixture::protection_known;
 }
 bool IsTunnelNetworkProtectionActive(NetworkProtectionOwner) { ++fixture::wfp; return false; }
-NetworkProtectionStatus GetNetworkProtectionStatus(NetworkProtectionOwner) {
-  ++fixture::wfp; return {};
+NetworkProtectionStatus GetNetworkProtectionStatus(NetworkProtectionOwner owner) {
+  if (owner == NetworkProtectionOwner::open_vpn) return fixture::openvpn_policy;
+  ++fixture::wfp;
+  if (fixture::block_in_place) return {true, true, NetworkProtectionStatus::Phase::prepared};
+  return {};
 }
 bool ReadProtectedValue(const std::string& key, std::string* value) {
   return ReadProtectedValueStatus(key, value) == ProtectedValueReadStatus::found;
@@ -405,6 +747,128 @@ void CheckSessionRefused(const char* message) {
       "refused account change must keep the active identity");
   fixture::Check(fixture::releases == 0 && fixture::stop_requests == 0 &&
       fixture::privileged_scm == 0, "refused account change must not stop or release anything");
+}
+
+// The reply of the service: "" on success, else its error code, followed by
+// the stage it carries.
+struct RecordedReply final : flutter::MethodResult<flutter::EncodableValue> {
+  using Value = flutter::EncodableValue;
+  std::string text;
+  void SuccessInternal(const Value*) override {}
+  void ErrorInternal(const std::string& code, const std::string&, const Value* details) override {
+    text = code;
+    const auto* map = details ? std::get_if<flutter::EncodableMap>(details) : nullptr;
+    const auto stage = map ? map->find(Value("stage")) : flutter::EncodableMap::const_iterator{};
+    if (map && stage != map->end()) text += "/" + std::get<std::string>(stage->second);
+  }
+  void NotImplementedInternal() override { text = "not_implemented"; }
+};
+std::string PrivilegedReply(const char* method, flutter::EncodableMap arguments) {
+  RecordedReply reply;
+  HandleWireGuardPrivilegedCall({method, std::make_unique<flutter::EncodableValue>(std::move(arguments))}, &reply);
+  return reply.text;
+}
+
+// AUDIT8516-273: an AmneziaWG key that can never be read again must be told
+// from a passing read failure, and the new identity then offered must replace
+// it. A key that may still be readable is never erased.
+void TestAmneziaWgUnreadableIdentity() {
+  using fixture::Check;
+  using Status = ProtectedValueReadStatus;
+  using Value = flutter::EncodableValue;
+  const flutter::EncodableMap account{{Value("accountId"), Value("account-a")}};
+  struct Damage { Status status; const char* record; bool lost; };
+  for (const auto& damage : {Damage{Status::corrupt, nullptr, true}, Damage{Status::decryption_failed, nullptr, true},
+                             Damage{Status::found, "no delimiter", true}, Damage{Status::found, "\nkey", true},
+                             Damage{Status::found, "account-a\nnot a key", true},
+                             Damage{Status::access_denied, nullptr, false}, Damage{Status::io_error, nullptr, false}}) {
+    fixture::Reset(); fixture::SetPrivileged();
+    fixture::store[kAmneziaWgIdentityStoreKey] = damage.record ? damage.record : "unreadable";
+    fixture::store[kAmneziaWgProfileStoreKey] = "profile";
+    if (!damage.record) fixture::read_status[kAmneziaWgIdentityStoreKey] = damage.status;
+    const auto before = fixture::store;
+    Check(PrivilegedReply("getOrCreateAmneziaWgPublicKey", account) ==
+              (damage.lost ? "key_unavailable" : "storage_failure") && fixture::store == before,
+          "AUDIT8516-273 a lost AmneziaWG key must be told from a passing read failure, and neither erased");
+    const auto reset = PrivilegedReply("resetAmneziaWgIdentity", account);
+    if (!damage.lost) {
+      Check(reset == "storage_failure" && fixture::store == before,
+            "AUDIT8516-273 a key that may still be readable must not be erased");
+      continue;
+    }
+    Check(reset.empty() && fixture::store.empty() &&
+              PrivilegedReply("getOrCreateAmneziaWgPublicKey", account).empty() &&
+              fixture::store.count(kAmneziaWgIdentityStoreKey) == 1,
+          "AUDIT8516-273 a new AmneziaWG identity must replace a lost one");
+  }
+  fixture::Reset(); fixture::SetPrivileged(); fixture::write_fail_at = 1;
+  Check(PrivilegedReply("getOrCreateAmneziaWgPublicKey", account) == "storage_failure",
+        "AUDIT8516-273 a key that could not be stored is not a lost one");
+  fixture::Reset();
+}
+
+// AUDIT151-77: an identity that can never be read again (damaged file, lost
+// DPAPI key) reaches the interface as key_unavailable, the only code for which
+// it offers a new identity. A passing failure keeps storage_failure. Neither
+// erases anything by itself.
+void TestUnreadableIdentity() {
+  using fixture::Check;
+  using Status = ProtectedValueReadStatus;
+  struct Damage { Status status; bool lost; };
+  for (const auto& damage : {Damage{Status::corrupt, true}, Damage{Status::decryption_failed, true},
+                             Damage{Status::found, true},  // readable, but its content is invalid
+                             Damage{Status::access_denied, false}, Damage{Status::io_error, false}}) {
+    const std::string expected = damage.lost ? "key_unavailable" : "storage_failure";
+    for (const auto* key : {kPrivateKeyStoreKey, kPublicKeyStoreKey, kAccountBindingStoreKey}) {
+      const auto seed = [&] {
+        fixture::Reset(); SeedIdentity("account-a");
+        if (damage.status == Status::found) fixture::store[key] = "";
+        else fixture::read_status[key] = damage.status;
+      };
+      // Account sign-in, in the ordinary UI process, no service running.
+      seed();
+      auto before = fixture::store;
+      TunnelFailure failure = TunnelFailure::kNone;
+      Check(PrepareLocalIdentityForAccount("account-a", &failure) == LocalIdentityPreparation::failed &&
+            expected == PublicFailure(failure).first,
+          "AUDIT151-77 sign-in must tell a lost identity from a passing read failure");
+      Check(fixture::store == before && fixture::deletes == 0 && fixture::writes == 0,
+          "AUDIT151-77 sign-in must keep the unreadable identity for an explicit replacement");
+      fixture::CheckLocalOnly();
+      // VPN connection, in the service, protection already prepared.
+      seed(); fixture::SetPrivileged(); fixture::protection_active = true;
+      before = fixture::store;
+      failure = TunnelFailure::kNone;
+      std::string public_key;
+      Check(!GetOrCreatePublicKey("account-a", &public_key, &failure, false) &&
+            expected == PublicFailure(failure).first,
+          "AUDIT151-77 a connection must tell a lost identity from a passing read failure");
+      Check(fixture::store == before && fixture::deletes == 0 && fixture::writes == 0 &&
+            fixture::releases == 0,
+          "AUDIT151-77 a connection must keep the unreadable identity and the protection");
+      if (!damage.lost) continue;
+      // The two replacements the interface then offers.
+      failure = TunnelFailure::kNone;
+      Check(RecreateIdentityForAccount("account-a", &failure) &&
+            GetOrCreatePublicKey("account-a", &public_key, &failure, false) &&
+            fixture::store[kAccountBindingStoreKey] == "account-a" && fixture::releases == 0,
+          "AUDIT151-77 a new identity for the connection must repair a lost one");
+      seed(); failure = TunnelFailure::kNone;
+      Check(ResetLocalIdentity(&failure) == LocalIdentityPreparation::ready &&
+            PrepareLocalIdentityForAccount("account-a", &failure) == LocalIdentityPreparation::ready &&
+            fixture::store.size() == 3,
+          "AUDIT151-77 a new identity at sign-in must repair a lost one");
+      fixture::CheckLocalOnly();
+    }
+  }
+  // One value lost while another cannot be read now: only a retry can tell.
+  fixture::Reset(); SeedIdentity("account-a");
+  fixture::read_status[kPrivateKeyStoreKey] = Status::corrupt;
+  fixture::read_status[kPublicKeyStoreKey] = Status::io_error;
+  TunnelFailure failure = TunnelFailure::kNone;
+  Check(PrepareLocalIdentityForAccount("account-a", &failure) == LocalIdentityPreparation::failed &&
+      failure == TunnelFailure::kStorageFailure, "AUDIT151-77 a passing read failure must be retried first");
+  fixture::Reset();
 }
 
 void TestActiveSessionRefusesIdentityReset() {
@@ -609,6 +1073,21 @@ void TestAllowedIpsFullTunnel() {
         "dual-stack form must carry exactly both full-tunnel prefixes");
   }
 
+  // AUDIT8516-272: with split tunneling, a wide tunnel address would pull
+  // addresses into the tunnel that its AllowedIPs then drop.
+  for (const char* mode : {"off", "exclude", "include"}) {
+    auto split = ipv4;
+    Check(fuzevpn::DecodeSplitTunnelPolicy(mode, {"203.0.113.0/24"}, false, &split.protection.split),
+        "split policy fixture");
+    for (const char* address : {"10.66.0.2/1", "10.66.0.2/0", "10.66.0.2/24", "10.66.0.2/32"}) {
+      split.address = address;
+      split.addresses = {address};
+      const bool wide = std::string(address).size() < std::string("10.66.0.2/24").size();
+      Check(IsValidConfiguration(split, private_key) == (!wide || !split.protection.split.active()),
+          "AUDIT8516-272: only a split tunnel refuses a tunnel address wider than its private range");
+    }
+  }
+
   // L-Secrets: the private key is written once into a buffer that never grows.
   auto routed = ipv4;
   routed.dns = {"10.66.0.1", "10.66.0.53", "10.66.0.54", "10.66.0.55",
@@ -616,7 +1095,10 @@ void TestAllowedIpsFullTunnel() {
   std::string config = ToWgQuickConfiguration(routed, private_key);
   const std::string head = "[Interface]\nPrivateKey = " + private_key + "\nAddress = 10.66.0.2/32\n";
   Check(config.rfind(head, 0) == 0 && config.find(private_key, head.size()) == std::string::npos &&
-      config.find("\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n") != std::string::npos &&
+      config.find("\nAllowedIPs = 0.0.0.0/1, 128.0.0.0/1, 10.66.0.1/32, 10.66.0.53/32, 10.66.0.54/32, "
+                  "10.66.0.55/32, 10.66.0.56/32, 10.66.0.57/32, 10.66.0.58/32, 10.66.0.59/32\n"
+                  "PersistentKeepalive = 25\n") !=
+          std::string::npos &&
       config.find("\nEndpoint = 198.51.100.7:51820\n") != std::string::npos,
       "generated configuration must keep its exact wg-quick form");
   SecureErase(&config);
@@ -630,7 +1112,7 @@ void TestAllowedIpsFullTunnel() {
   Check(stealth.protection.kill_switch &&
         config.find("\nEndpoint = 127.0.0.1:51390\n") != std::string::npos &&
         config.find("198.51.100.7") == std::string::npos &&
-        config.find("\nAllowedIPs = 0.0.0.0/1, 128.0.0.0/1, ::/1, 8000::/1\n") != std::string::npos &&
+        config.find("\nAllowedIPs = 0.0.0.0/1, 128.0.0.0/1, ::/1, 8000::/1, 10.66.0.1/32\n") != std::string::npos &&
         config.ends_with("\nPersistentKeepalive = 39\n"),
         "stealth keeps the WFP kill switch, full routes, API keepalive and only a loopback peer");
   SecureErase(&config);
@@ -700,12 +1182,125 @@ void TestConfigurationScrub() {
       "the retried overwrite must remove the configuration");
 }
 
+// AUDIT151-22: a crash or a power cut between the write and the rename of
+// FuzeVPN.conf leaves its temporary file, with the private key. The cleanups
+// of the engine, the one at its start included, must remove it.
+void TestInterruptedConfiguration() {
+  using fixture::Check;
+  namespace fs = std::filesystem;
+  std::error_code ignored;
+  wchar_t temp[MAX_PATH + 1]{}, full[MAX_PATH + 1]{};
+  if (!GetTempPathW(MAX_PATH, temp) || !GetLongPathNameW(temp, full, MAX_PATH)) {
+    Check(false, "temporary directory unavailable");
+    return;
+  }
+  const fs::path sandbox = fs::path(full) /
+      (L"fuzevpn-wg-interrupted-" + std::to_wstring(GetCurrentProcessId()));
+  const auto folder = sandbox / L"FuzeVPN" / L"Runtime" / L"WireGuard";
+  fs::remove_all(sandbox, ignored);
+  Check(fs::create_directories(folder, ignored), "the sandbox cannot be created");
+  fixture::Reset(); fixture::SetPrivileged(); SeedIdentity("account-a");
+  sandbox_program_data = sandbox;
+
+  const std::string secret = "[Interface]\nPrivateKey = synthetic\n";
+  fuzevpn_installation::RuntimeStorageFailure storage;
+  Check(!fuzevpn_installation::WriteWireGuardConfiguration(secret, &storage) &&
+      storage.stage == "wg_storage_config_replace" && interrupted_write.parent_path() == folder &&
+      interrupted_size == secret.size(), "the complete temporary file must exist before its rename");
+  Check(fs::is_empty(folder, ignored), "a failed write must remove its own temporary file");
+
+  // The same name with another writer. `age` moves its creation into the past.
+  const auto name = interrupted_write.filename().wstring();
+  const auto write = [&](const std::wstring& writer, bool age) {
+    const auto path = folder / (L"FuzeVPN.conf.tmp." + writer + name.substr(name.rfind(L'.')));
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD written = 0;
+    FILETIME created{};
+    // As precise as the creation time of a process, which this follows.
+    GetSystemTimePreciseAsFileTime(&created);
+    if (age) created.dwHighDateTime -= 200000;  // more than two years
+    Check(file != INVALID_HANDLE_VALUE &&
+        WriteFile(file, secret.data(), static_cast<DWORD>(secret.size()), &written, nullptr) &&
+        written == secret.size() && SetFileTime(file, &created, nullptr, nullptr),
+        "an abandoned file cannot be prepared");
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    return path;
+  };
+  const std::wstring gone = L"2147483644";  // far above the identifiers Windows gives
+  TunnelFailure failure = TunnelFailure::kNone;
+  for (const auto& cleanup : std::initializer_list<std::function<bool()>>{
+           [&] { return DisconnectTunnel(&failure); }, [&] { return SuspendTunnelForMigration(&failure); },
+           [&] { return ResetIdentity(&failure); }, [] { return RemoveRestrictedConfiguration(true); }}) {
+    const auto orphan = write(gone, false);
+    Check(cleanup() && !fs::exists(orphan, ignored),
+        "AUDIT151-22: a cleanup must remove the temporary configuration of a dead engine");
+  }
+
+  // Another engine that is still running keeps its file, unless Windows gave
+  // its identifier to a process younger than that file.
+  STARTUPINFOW startup{sizeof(startup)};
+  PROCESS_INFORMATION other{};
+  std::wstring self(32768, L'\0');
+  self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+  std::wstring command = L"\"" + self + L"\"";
+  Check(CreateProcessW(self.c_str(), command.data(), nullptr, nullptr, FALSE,
+      CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &startup, &other) != FALSE,
+      "a second process cannot be created");
+  const auto current = write(std::to_wstring(other.dwProcessId), false);
+  Check(RemoveRestrictedConfiguration() && fs::exists(current, ignored),
+      "the temporary configuration of a running engine must be kept");
+  fs::remove(current, ignored);
+  const auto reused = write(std::to_wstring(other.dwProcessId), true);
+  const auto own = write(std::to_wstring(GetCurrentProcessId()), true);
+  Check(RemoveRestrictedConfiguration() && !fs::exists(reused, ignored) && !fs::exists(own, ignored),
+      "AUDIT151-22: a reused process identifier must not protect an abandoned configuration");
+  const auto ended = write(std::to_wstring(other.dwProcessId), false);
+  TerminateProcess(other.hProcess, 0);
+  WaitForSingleObject(other.hProcess, 5000);
+  Check(RemoveRestrictedConfiguration() && !fs::exists(ended, ignored),
+      "AUDIT151-22: an ended engine must not protect its configuration");
+  CloseHandle(other.hThread);
+  CloseHandle(other.hProcess);
+
+  sandbox_program_data.clear();
+  fs::remove_all(sandbox, ignored);
+  Check(!fs::exists(sandbox, ignored), "the sandbox must be removed");
+  fixture::Reset();
+}
+
+// Stands for the files installed beside this executable.
+struct InstalledFiles {
+  std::vector<std::filesystem::path> files;
+  std::filesystem::path self;
+  explicit InstalledFiles(std::initializer_list<const wchar_t*> names) {
+    std::wstring path(32768, L'\0');
+    path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    self = path;
+    std::error_code ignored;
+    for (const auto* name : names) {
+      files.push_back(self.parent_path() / name);
+      std::filesystem::remove_all(files.back(), ignored);
+      std::ofstream file(files.back());
+      fixture::Check(file.good(), "a probe file could not be created");
+    }
+  }
+  ~InstalledFiles() {
+    std::error_code ignored;
+    // A program that has just ended keeps its file for an instant.
+    for (const auto& file : files)
+      for (int attempt = 0; attempt < 50 && !std::filesystem::remove(file, ignored) && ignored; ++attempt) Sleep(20);
+  }
+  InstalledFiles(const InstalledFiles&) = delete;
+  InstalledFiles& operator=(const InstalledFiles&) = delete;
+};
+
 // W-CET: the broker reports a missing or substituted tunnel host as an
 // incomplete installation before any filter is prepared, and refuses to run a
 // tunnel while the Go runtime is mapped into its own (CET) process. The probe
 // host is created beside this test executable and removed again.
 void TestTunnelHostPreflight() {
   using fixture::Check;
+  const InstalledFiles libraries{L"tunnel.dll", L"wireguard.dll"};
   std::wstring self(MAX_PATH, L'\0');
   const DWORD length = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
   Check(length != 0 && length < self.size() - 1, "test executable path unavailable");
@@ -756,12 +1351,543 @@ void TestTunnelHostPreflight() {
 
 flutter::EncodableMap StealthFieldsFixture();
 
+// One direct WireGuard connection, up to its peer, against the scripted
+// machine. Reset() returns to a machine where it succeeds.
+struct ScriptedConnection {
+  InstalledFiles files{L"fuzevpn-tunnel.exe", L"tunnel.dll", L"wireguard.dll"};
+  std::filesystem::path sandbox;
+  HANDLE answered = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+  bool kill_switch = true;
+  fuzevpn::SplitTunnelPolicy split;
+  std::uint64_t elapsed = 0;
+
+  ScriptedConnection() {
+    wchar_t temp[MAX_PATH + 1]{}, full[MAX_PATH + 1]{};
+    std::error_code ignored;
+    fixture::Check(GetTempPathW(MAX_PATH, temp) && GetLongPathNameW(temp, full, MAX_PATH),
+                   "temporary directory unavailable");
+    sandbox = std::filesystem::path(full) / (L"fuzevpn-wg-connect-" + std::to_wstring(GetCurrentProcessId()));
+    std::filesystem::remove_all(sandbox, ignored);
+    fixture::Check(std::filesystem::create_directories(sandbox / L"FuzeVPN" / L"Runtime" / L"WireGuard", ignored),
+                   "the sandbox cannot be created");
+    Reset();
+  }
+  ~ScriptedConnection() {
+    std::error_code ignored;
+    sandbox_program_data.clear();
+    std::filesystem::remove_all(sandbox, ignored);
+    if (answered) CloseHandle(answered);
+    reconnect_cache.reset();
+    active_peer.StopResult(true);
+    fixture::Reset();
+  }
+  void Reset() {
+    fixture::Reset(); fixture::SetPrivileged(); SeedIdentity("account-a");
+    sandbox_program_data = sandbox;
+    fixture::connect_flow = fixture::prepare_succeeds = fixture::live_scm = fixture::scm_full_access = true;
+    fixture::replace_succeeds = fixture::promote_succeeds = fixture::attach_succeeds = true;
+    fixture::apply_cancels = false;
+    fixture::start_states = {SERVICE_START_PENDING, SERVICE_RUNNING};
+    fixture::relay_admitted = answered;
+    reconnect_cache.reset();
+    active_peer.StopResult(true);
+  }
+  // Like PrivilegedReply, for a configuration the server has authorized.
+  std::string Connect() {
+    TunnelConfiguration configuration;
+    configuration.address = "10.66.0.2/32";
+    configuration.addresses = {configuration.address};
+    configuration.dns = {"10.66.0.1"};
+    configuration.server_public_key = EncodeKey(fixture::kExpectedPublic);
+    configuration.endpoint = "198.51.100.7:51820";
+    configuration.allowed_ips = {"0.0.0.0/0"};
+    configuration.protection.kill_switch = kill_switch;
+    configuration.protection.split = split;
+    fuzevpn_installation::RuntimeStorageFailure storage;
+    TunnelFailure failure = TunnelFailure::kNone;
+    auto& cancellation = fuzevpn_cancel::ConnectCancellation::Instance();
+    const auto began = IdentityGetTickCount64();
+    cancellation.Begin();
+    const bool connected = ConnectTunnel(configuration, &failure, &storage);
+    cancellation.End();
+    elapsed = IdentityGetTickCount64() - began;
+    if (connected) return {};
+    RecordedReply reply;
+    ReportConnectFailure(&reply, failure, storage);
+    return reply.text;
+  }
+};
+
+const flutter::EncodableMap& ProtectionArguments() {
+  using Value = flutter::EncodableValue;
+  static const flutter::EncodableMap arguments{
+      {Value("killSwitch"), Value(true)}, {Value("dnsProtection"), Value(true)},
+      {Value("webRtcProtection"), Value(true)}, {Value("ipv4Only"), Value(false)}};
+  return arguments;
+}
+
+// AUDIT8516-279: once the tunnel is established, a domain resolver that does
+// not start ends the connection. The protection must go back to its prepared
+// phase, and the failure must not be blamed on the network protection.
+void TestFailedDomainResolver() {
+  using fixture::Check;
+  ScriptedConnection machine;
+  Check(machine.Connect().empty() && fixture::protection_phase == "tunnel" && fixture::created == 1 &&
+            fixture::started == 1 && fixture::prepared_options.size() == 1 && reconnect_cache.has_value(),
+        "the scripted connection must succeed on a healthy machine");
+  machine.Reset();
+  fixture::attach_succeeds = false;
+  const auto reply = machine.Connect();
+  Check(reply == "split_tunnel_domains_failed",
+        "AUDIT8516-279 a domain resolver that did not start must be named");
+  Check(fixture::protection_phase == "prepared" && fixture::releases == 0 && fixture::stop_requests == 1,
+        "AUDIT8516-279 the protection must return to its prepared phase with the tunnel stopped");
+}
+
+// AUDIT8516-237: a window that missed the connect reply reads the ranges
+// without a route in the state of the tunnel.
+void TestUnroutedRangesStayKnown() {
+  using fixture::Check;
+  ScriptedConnection machine;
+  Check(machine.Connect().empty() && fixture::unrouted && fixture::unrouted->empty(),
+        "AUDIT8516-237 a tunnel with a route for everything must say so");
+  machine.split.mode = fuzevpn::SplitTunnelMode::include;
+  machine.split.prefixes = {fuzevpn::MakeIpPrefix("2001:db8::/32"), fuzevpn::MakeIpPrefix("203.0.113.0/24")};
+  machine.Reset();
+  Check(machine.Connect().empty() && fixture::unrouted && fixture::unrouted->size() == 1 &&
+            fixture::unrouted->front().ipv6,
+        "AUDIT8516-237 an IPv4 tunnel must leave its included IPv6 ranges in the state");
+  machine.Reset();
+  fixture::attach_succeeds = false;
+  Check(!machine.Connect().empty() && !fixture::unrouted, "AUDIT8516-237 a failed connection must record nothing");
+}
+
+// AUDIT8516-275: a tunnel named FuzeVPN in WireGuard for Windows has the same
+// service name. It is not ours to stop, reuse or delete.
+void TestForeignTunnelService() {
+  using fixture::Check;
+  ScriptedConnection machine;
+  const std::wstring foreign =
+      L"\"C:\\Program Files\\WireGuard\\wireguard.exe\" /tunnelservice \"C:\\Data\\FuzeVPN.conf.dpapi\"";
+  for (const auto state : {SERVICE_RUNNING, SERVICE_STOPPED}) {
+    const auto foreign_tunnel = [&] {
+      machine.Reset();
+      fixture::service_present = true;
+      fixture::service_command = foreign;
+      fixture::tunnel_states = {static_cast<DWORD>(state)};
+    };
+    const auto untouched = [&] {
+      return fixture::stop_requests == 0 && fixture::deleted == 0 && fixture::configured == 0 &&
+          fixture::started == 0 && fixture::service_present && fixture::service_command == foreign;
+    };
+    foreign_tunnel();
+    Check(machine.Connect() == "tunnel_failure/service_name_in_use" && untouched() && fixture::wfp == 0,
+          "AUDIT8516-275 a connection must refuse the service name of another program before any change");
+    foreign_tunnel();
+    Check(PrivilegedReply("prepareConnection", ProtectionArguments()) == "tunnel_failure/service_name_in_use" &&
+              untouched() && fixture::wfp == 0,
+          "AUDIT8516-275 the network must not be blocked for a connection that cannot start");
+    foreign_tunnel();
+    Check(PrivilegedReply("disconnect", {}).empty() && untouched(),
+          "AUDIT8516-275 a disconnection must leave the tunnel of another program alone");
+    foreign_tunnel();
+    RemoveWireGuardTunnelService();
+    Check(untouched(), "AUDIT8516-275 the end of the service must keep the tunnel of another program");
+    foreign_tunnel();
+    Check(IsWireGuardTunnelStopped() == true && !IsWireGuardSessionActive(),
+          "AUDIT8516-275 the tunnel of another program is not ours");
+  }
+  // Unreadable: nothing is concluded, and our own service is still stopped.
+  machine.Reset();
+  fixture::service_present = true;
+  fixture::service_command.clear();
+  fixture::tunnel_states = {SERVICE_RUNNING};
+  Check(PrivilegedReply("disconnect", {}).empty() && fixture::stop_requests == 1,
+        "a service whose command cannot be read is stopped as ours");
+}
+
+// AUDIT8516-386: Windows shows this name in Services, in every language. The
+// compiler misread the accents it had. A service that an earlier version left
+// gets the new name as well; none is recognized by it.
+void TestTunnelServiceDisplayName() {
+  using fixture::Check;
+  ScriptedConnection machine;
+  Check(machine.Connect().empty() && fixture::created == 1 &&
+            fixture::service_display_name == L"FuzeVPN Tunnel",
+        "AUDIT8516-386 the tunnel service must have a readable name");
+  machine.Reset();
+  fixture::service_present = true;
+  Check(machine.Connect().empty() && fixture::created == 0 && fixture::configured == 1 &&
+            fixture::service_display_name == L"FuzeVPN Tunnel",
+        "AUDIT8516-386 an existing tunnel service must get the readable name");
+}
+
+// AUDIT8516-276: a service marked for deletion still opens and stops, then
+// refuses every change until the last program that holds it lets it go.
+void TestServiceMarkedForDeletion() {
+  using fixture::Check;
+  ScriptedConnection machine;
+  fixture::service_present = fixture::deleted_record = true;
+  fixture::other_holder_openings = 3;
+  Check(machine.Connect().empty() && fixture::deleted_refusals == 1 && fixture::created == 1 && fixture::started == 1,
+        "AUDIT8516-276 the service must be created again once the deleted one is gone");
+  machine.Reset();
+  fixture::service_present = fixture::deleted_record = true;
+  Check(machine.Connect() == "tunnel_failure/service_deleting" && fixture::created == 0 && fixture::started == 0,
+        "AUDIT8516-276 a deleted service that another program holds must be named");
+}
+
+// AUDIT8516-278: installing the driver at the first connection can keep the
+// service starting for longer than 20 seconds.
+void TestSlowServiceStart() {
+  using fixture::Check;
+  ScriptedConnection machine;
+  fixture::pending_step = 5000;
+  fixture::start_states = {SERVICE_START_PENDING, SERVICE_START_PENDING, SERVICE_START_PENDING, SERVICE_START_PENDING,
+                           SERVICE_START_PENDING, SERVICE_START_PENDING, SERVICE_START_PENDING, SERVICE_RUNNING};
+  Check(machine.Connect().empty() && machine.elapsed >= 35000,
+        "AUDIT8516-278 a service that is still starting must be given the time of the connection");
+  machine.Reset();
+  fixture::pending_step = 5000;
+  fixture::start_states = {SERVICE_START_PENDING};
+  const auto reply = machine.Connect();
+  Check(reply == "tunnel_failure/adapter_pending" && machine.elapsed <= 75000,
+        "AUDIT8516-278 a start that Windows has not finished must be told from a failed one");
+  machine.Reset();
+  fixture::start_states = {SERVICE_START_PENDING, SERVICE_STOPPED};
+  Check(machine.Connect() == "tunnel_failure" && machine.elapsed < 20000,
+        "a service that stopped while starting has failed, at once");
+}
+
+// AUDIT8516-277: the tunnel service needs its two libraries. A quarantined
+// one is an incomplete installation, refused before any filter.
+void TestMissingTunnelLibraries() {
+  using fixture::Check;
+  for (const auto* missing : {L"tunnel.dll", L"wireguard.dll"}) {
+    ScriptedConnection machine;
+    std::error_code ignored;
+    const auto file = machine.files.self.parent_path() / missing;
+    Check(PrivilegedReply("prepareConnection", ProtectionArguments()).empty() && fixture::prepared_options.size() == 1,
+          "a complete installation must prepare its protection");
+    for (const bool directory : {false, true}) {
+      std::filesystem::remove(file, ignored);
+      if (directory) std::filesystem::create_directory(file, ignored);
+      machine.Reset();
+      Check(PrivilegedReply("prepareConnection", ProtectionArguments()) == "runtime_unavailable" && fixture::wfp == 0,
+            "AUDIT8516-277 a missing library must be refused before the protection is prepared");
+      Check(machine.Connect() == "runtime_unavailable" && fixture::wfp == 0 && fixture::started == 0,
+            "AUDIT8516-277 a missing library must be named instead of a failed service");
+    }
+  }
+}
+
+// This test, as an AmneziaWG engine that reports the given records. Like the
+// real one inside a driver installation, it does not end with its input.
+constexpr char kEngineRecords[] = "FUZEVPN_TEST_ENGINE_RECORDS";
+int RunHeldEngineChild() {
+  char records[256]{};
+  const DWORD size = GetEnvironmentVariableA(kEngineRecords, records, sizeof(records));
+  DWORD written = 0;
+  if (size != 0) WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), records, size, &written, nullptr);
+  Sleep(60000);
+  return 0;
+}
+
+// AmneziaWG connections whose engine is a copy of this test.
+struct ScriptedEngine {
+  InstalledFiles files{L"fuzevpn-amneziawg.exe", L"wintun.dll"};
+  std::string records;
+
+  ScriptedEngine() {
+    std::error_code ignored;
+    fixture::Check(std::filesystem::copy_file(files.self, files.files.front(),
+                                              std::filesystem::copy_options::overwrite_existing, ignored),
+                   "the engine fixture cannot be created");
+    Reset();
+  }
+  ~ScriptedEngine() {
+    Reset();
+    SetEnvironmentVariableA(kEngineRecords, nullptr);
+    fixture::Reset();
+  }
+  // Returns to a machine whose engine cannot create its adapter.
+  void Reset() {
+    fixture::Reset(); fixture::SetPrivileged();
+    fixture::short_waits = true;
+    // Ends the engine of the previous case for good.
+    amneziawg_process.reset();
+    amneziawg_lingering.reset();
+    amneziawg_authenticated = false;
+    fixture::amneziawg_flow = fixture::prepare_succeeds = true;
+    records = "ERROR adapter_create\n";
+  }
+  std::string Connect(bool kill_switch) {
+    SetEnvironmentVariableA(kEngineRecords, records.empty() ? nullptr : records.c_str());
+    AmneziaWgConfiguration configuration;
+    configuration.endpoint = "192.0.2.10:51821";
+    NetworkProtectionOptions protection;
+    protection.amneziawg = true;
+    protection.kill_switch = kill_switch;
+    TunnelFailure failure = TunnelFailure::kNone;
+    if (ConnectAmneziaWg(configuration, protection, EncodeKey(fixture::kRandomPrivate), [] { return true; }, &failure))
+      return {};
+    RecordedReply reply;
+    ReportConnectFailure(&reply, failure, {}, true);
+    return reply.text;
+  }
+};
+
+// AUDIT8516-274: an engine that was killed forwards nothing more. While
+// Windows holds it, a failed attempt without kill switch must still give the
+// network back, and say why it failed.
+void TestHeldEngineAfterFailure() {
+  using fixture::Check;
+  ScriptedEngine engine;
+  const auto connect = [&](bool kill_switch) { return engine.Connect(kill_switch); };
+  const auto reset = [&] { engine.Reset(); };
+  for (const bool held : {false, true}) {
+    reset();
+    fixture::engine_held = held;
+    Check(connect(false) == "tunnel_failure/adapter_create",
+          "AUDIT8516-274 an engine that Windows still holds must not hide why the attempt failed");
+    Check(fixture::protection_phase.empty() && !fixture::protection_active,
+          "AUDIT8516-274 a failed attempt without kill switch must give the network back");
+  }
+  // Windows still holds it: a new attempt waits, then says what to wait for.
+  Check(connect(false) == "tunnel_failure/adapter_pending" && !fixture::protection_active,
+        "AUDIT8516-274 a new attempt must name the engine it waits for");
+  reset();
+  fixture::engine_held = true;
+  Check(connect(true) == "tunnel_failure/adapter_create" && fixture::protection_phase == "prepared" &&
+            fixture::releases == 0,
+        "AUDIT8516-274 the kill switch must stay, with the cause of the failure, whatever holds the engine");
+  // Neither may a WireGuard attempt leave the confinement of the engine.
+  reset();
+  {
+    ScriptedConnection machine;
+    machine.kill_switch = false;
+    fixture::amneziawg_flow = fixture::engine_held = fixture::short_waits = true;
+    connect(false);
+    Check(machine.Connect() == "tunnel_failure/adapter_pending" && fixture::started == 0 &&
+              !fixture::prepared_options.back().amneziawg,
+          "AUDIT8516-274 WireGuard must name the engine it waits for and drop its confinement");
+  }
+}
+
+// AUDIT8516-140: an OpenVPN tunnel lost by itself leaves its engine retrying
+// in the service. A window opened since knows nothing of it: the service stops
+// it before the tunnel of another protocol.
+void TestOpenVpnEngineLeftRunning() {
+  using fixture::Check;
+  using Phase = NetworkProtectionStatus::Phase;
+  {
+    ScriptedConnection machine;
+    for (const bool kill_switch : {false, true}) {
+      machine.kill_switch = kill_switch;
+      machine.Reset();
+      fixture::openvpn_runs = true;
+      Check(machine.Connect().empty() && fixture::openvpn_stops == 1 && !fixture::openvpn_runs,
+            "AUDIT8516-140 a WireGuard connection must stop the OpenVPN engine left running");
+      Check(fixture::openvpn_stopped_under == (kill_switch ? "prepared" : ""),
+            "AUDIT8516-140 the kill switch must be armed before the OpenVPN engine stops");
+      machine.Reset();
+      fixture::openvpn_runs = fixture::openvpn_stop_fails = true;
+      Check(machine.Connect() == "tunnel_active" && fixture::started == 0,
+            "AUDIT8516-140 WireGuard must not start beside an engine that does not stop");
+      Check(fixture::releases == 0, "AUDIT8516-140 a refused WireGuard connection releases nothing");
+    }
+    // Without the kill switch, preparing WireGuard leaves the confinement of
+    // the OpenVPN tunnel, which would block the new one. A kill-switch block
+    // is only replaced by the new tunnel.
+    machine.kill_switch = false;
+    for (const bool block : {false, true}) {
+      machine.Reset();
+      fixture::openvpn_runs = true;
+      fixture::openvpn_policy = {true, block, block ? Phase::prepared : Phase::tunnel};
+      Check(machine.Connect().empty() && fixture::openvpn_releases == (block ? 0 : 1),
+            "AUDIT8516-140 only the confinement of the stopped OpenVPN tunnel goes with it");
+    }
+  }
+  ScriptedEngine engine;
+  for (const bool kill_switch : {false, true}) {
+    engine.Reset();
+    fixture::promote_succeeds = fixture::confirm_succeeds = fixture::openvpn_runs = true;
+    engine.records = "READY 77\nSTATS 0 0 0\nPROBE\nSTATS 119 10 5\n";
+    Check(engine.Connect(kill_switch).empty() && fixture::openvpn_stops == 1 &&
+              fixture::openvpn_stopped_under == "prepared",
+          "AUDIT8516-140 an AmneziaWG connection must stop the OpenVPN engine under its own confinement");
+    engine.Reset();
+    fixture::openvpn_runs = fixture::openvpn_stop_fails = true;
+    Check(engine.Connect(kill_switch) == "tunnel_active" && fixture::protection_active == kill_switch,
+          "AUDIT8516-140 AmneziaWG must not start beside an engine that does not stop");
+  }
+}
+
+// AUDIT8516-280: the engine is new at each connection, so any handshake it
+// reports is recent, whatever Windows did to its clock in the meantime.
+void TestHandshakeAcrossClockChange() {
+  using fixture::Check;
+  ScriptedEngine engine;
+  for (const auto* handshake : {"119", "99999999999"}) {
+    engine.Reset();
+    fixture::promote_succeeds = fixture::confirm_succeeds = true;
+    engine.records = std::string("READY 77\nSTATS 0 0 0\nPROBE\nSTATS ") + handshake + " 10 5\n";
+    Check(engine.Connect(true).empty() && amneziawg_authenticated,
+          "AUDIT8516-280 a clock set back or forward must not refuse a completed handshake");
+  }
+}
+
+// AUDIT8516-281: the confinement of AmneziaWG precedes the stop of the
+// WireGuard service. A refused stop must not leave it without kill switch.
+void TestRefusedStopBeforeAmneziaWg() {
+  using fixture::Check;
+  ScriptedEngine engine;
+  for (const bool kill_switch : {false, true}) {
+    engine.Reset();
+    fixture::service_present = true;
+    fixture::tunnel_states = {SERVICE_RUNNING};
+    Check(engine.Connect(kill_switch) == "permission_denied" &&
+              fixture::protection_active == kill_switch && fixture::releases == (kill_switch ? 0 : 1),
+          "AUDIT8516-281 a WireGuard service that does not stop must block the network for the kill switch alone");
+  }
+}
+
+// AUDIT151-21: while Windows installs the adapter, the engine can take longer
+// to end than it is given. The advice to wait must survive.
+void TestPendingAdapterOutlivesStop() {
+  using fixture::Check;
+  ScriptedEngine engine;
+  const auto connect = [&](DWORD kill_error) {
+    engine.Reset();
+    engine.records.clear();
+    fixture::tick_step = 5000;
+    fixture::kill_error = kill_error;
+    return engine.Connect(false);
+  };
+  Check(connect(ERROR_GEN_FAILURE) == "tunnel_failure/adapter_pending" && fixture::protection_active,
+        "AUDIT151-21 an engine that could not be stopped must not hide that Windows prepares its adapter");
+  // Windows refuses to kill a process that is already ending.
+  Check(connect(ERROR_ACCESS_DENIED) == "tunnel_failure/adapter_pending" && !fixture::protection_active,
+        "AUDIT151-21 an engine that is already ending forwards nothing more: the network must be given back");
+}
+
+// AUDIT151-62: a service that ended abruptly leaves the firewall rule of its
+// engine. The next start removes it, once: the engines of this process remove
+// their own.
+void TestStaleFirewallRule() {
+  using fixture::Check;
+  fixture::Reset(); fixture::SetPrivileged();
+  fixture::firewall_ready = false;
+  RemoveWireGuardTunnelService();
+  Check(fixture::firewall_cleanups == 1, "AUDIT151-62 the start of the service must remove a rule left behind");
+  fixture::firewall_ready = true;
+  RemoveWireGuardTunnelService();
+  RemoveWireGuardTunnelService();
+  Check(fixture::firewall_cleanups == 2, "AUDIT151-62 the removal must be tried again only after a failure");
+  fixture::Reset();
+}
+
+// AUDIT8516-284: the tunnel service keeps its own log beside its
+// configuration, with the address of the server and the time of each
+// handshake. It must not outlive the service.
+void TestTunnelLogRemoved() {
+  using fixture::Check;
+  ScriptedConnection machine;
+  std::error_code ignored;
+  const auto log = machine.sandbox / L"FuzeVPN" / L"Runtime" / L"WireGuard" / L"log.bin";
+  const auto write = [&] { std::ofstream(log) << "Sending handshake initiation to peer 1 (198.51.100.7:51820)"; };
+  const auto disconnect = [] {
+    TunnelFailure failure = TunnelFailure::kNone;
+    return DisconnectTunnel(&failure);
+  };
+  write();
+  Check(machine.Connect().empty() && !std::filesystem::exists(log, ignored),
+        "AUDIT8516-284 the log of an earlier tunnel must be removed before a connection");
+  write();
+  fixture::scm_full_access = false;
+  Check(!disconnect() && std::filesystem::exists(log, ignored), "a service that still runs keeps its log");
+  fixture::scm_full_access = true;
+  // The process of the service ends shortly after it reports that it stopped.
+  const HANDLE writer = CreateFileW(log.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                    nullptr, OPEN_EXISTING, 0, nullptr);
+  Check(writer != INVALID_HANDLE_VALUE, "the log fixture cannot be held open");
+  std::thread ending([writer] { Sleep(100); CloseHandle(writer); });
+  const bool disconnected = disconnect();
+  ending.join();
+  Check(disconnected && !std::filesystem::exists(log, ignored),
+        "AUDIT8516-284 a disconnection must remove the log of the tunnel");
+}
+
+// AUDIT8516-283: another VPN that carries the route towards the server loses
+// its own transport to the confinement. The failure must name it.
+void TestOtherVpnCarriesTheRoute() {
+  using fixture::Check;
+  const auto adapter = [](IFTYPE type, bool hardware, const wchar_t* description) {
+    MIB_IF_ROW2 row{};
+    row.Type = type;
+    row.InterfaceAndOperStatusFlags.HardwareInterface = hardware;
+    wcscpy_s(row.Description, description);
+    return row;
+  };
+  const auto other = adapter(IF_TYPE_PROP_VIRTUAL, false, L"WireGuard Tunnel");
+  const auto card = adapter(IF_TYPE_ETHERNET_CSMACD, true, L"Realtek PCIe GbE Family Controller");
+  auto own = other;
+  wcscpy_s(own.Alias, L"FuzeAWG");
+  auto teredo = adapter(IF_TYPE_TUNNEL, false, L"Microsoft Teredo Tunneling Adapter");
+  teredo.TunnelType = TUNNEL_TYPE_TEREDO;
+  Check(fuzevpn::IsOtherVpnInterface(other) &&
+            fuzevpn::IsOtherVpnInterface(adapter(IF_TYPE_ETHERNET_CSMACD, false, L"TAP-Windows Adapter V9")) &&
+            fuzevpn::IsOtherVpnInterface(adapter(IF_TYPE_TUNNEL, false, L"Example VPN")),
+        "AUDIT8516-283 the tunnel of another VPN must be recognized");
+  Check(!fuzevpn::IsOtherVpnInterface(card) && !fuzevpn::IsOtherVpnInterface(own) &&
+            !fuzevpn::IsOtherVpnInterface(teredo) &&
+            !fuzevpn::IsOtherVpnInterface(adapter(IF_TYPE_ETHERNET_CSMACD, false, L"Hyper-V Virtual Ethernet Adapter")) &&
+            !fuzevpn::IsOtherVpnInterface(adapter(IF_TYPE_IEEE80211, true, L"Wi-Fi")) &&
+            !fuzevpn::IsOtherVpnInterface(adapter(IF_TYPE_PPP, false, L"PPPoE")),
+        "AUDIT8516-283 a physical network, a Hyper-V switch or a FuzeVPN tunnel is no other VPN");
+  {
+    ScriptedConnection machine;
+    const HANDLE silent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    for (const auto& [outer, reply] : {std::pair{other, "tunnel_handshake_timeout/other_vpn_active"},
+                                      std::pair{card, "tunnel_handshake_timeout"}}) {
+      machine.Reset();
+      fixture::outer_interface = outer;
+      fixture::relay_admitted = silent;
+      fixture::unanswered_step = 1000;
+      Check(machine.Connect() == reply, "AUDIT8516-283 a WireGuard failure must name the VPN that carries its route");
+    }
+    CloseHandle(silent);
+    // Without kill switch, the other VPN answers until the promotion.
+    machine.kill_switch = false;
+    machine.Reset();
+    fixture::outer_interface = other;
+    fixture::outer_cut = true;
+    Check(machine.Connect() == "tunnel_handshake_timeout/other_vpn_active" &&
+              fixture::protection_phase == "prepared" && fixture::tunnel_states.front() == SERVICE_STOPPED,
+          "AUDIT8516-283 a tunnel cut by its own confinement must not be reported as connected");
+    machine.Reset();
+    fixture::outer_interface = other;
+    Check(machine.Connect().empty(), "AUDIT8516-283 a tunnel that still answers through the other VPN stays connected");
+  }
+  ScriptedEngine engine;
+  for (const auto& [outer, reply] : {std::pair{other, "tunnel_handshake_timeout/other_vpn_active"},
+                                    std::pair{card, "tunnel_handshake_timeout/handshake"}}) {
+    engine.Reset();
+    engine.records = "READY 77\nSTATS 0 0 0\n";
+    fixture::promote_succeeds = true;
+    fixture::tick_step = 500;
+    fixture::outer_interface = outer;
+    Check(engine.Connect(true) == reply, "AUDIT8516-283 an AmneziaWG failure must name the VPN that carries its route");
+  }
+}
+
 // W-EnginePermit: once the endpoint is prepared, ConnectTunnel narrows the
 // engine and tunnel-host UDP permit to the resolved candidates before any of
 // them is started. A failed narrowing fails the connect fail-closed: the
 // prepared policy is kept, nothing is released, no candidate is attempted.
 void TestEngineEndpointsNarrowed() {
   using fixture::Check;
+  const InstalledFiles libraries{L"tunnel.dll", L"wireguard.dll"};
   std::wstring self(MAX_PATH, L'\0');
   const DWORD length = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
   Check(length != 0 && length < self.size() - 1, "test executable path unavailable");
@@ -876,6 +2002,119 @@ void TestEngineEndpointsNarrowed() {
   fixture::Reset();
 }
 
+// A reconnect request carries the settings of the moment, which may have
+// changed since the connection it resumes. An older UI sends IPv4-only alone.
+void TestReconnectAppliesCurrentProtections() {
+  using fixture::Check;
+  const InstalledFiles libraries{L"tunnel.dll", L"wireguard.dll"};
+  using Value = flutter::EncodableValue;
+  std::wstring self(MAX_PATH, L'\0');
+  const DWORD length = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
+  Check(length != 0 && length < self.size() - 1, "test executable path unavailable");
+  if (length == 0 || length >= self.size() - 1) return;
+  self.resize(length);
+  const auto directory = std::filesystem::path(self).parent_path();
+  const std::filesystem::path engines[] = {fuzevpn_tunnel_host::ExecutableBeside(self),
+                                           directory / fuzevpn_awg::kExecutable, directory / L"wintun.dll"};
+  std::error_code ignored;
+  for (const auto& engine : engines) {
+    std::filesystem::remove(engine, ignored);
+    HANDLE file = CreateFileW(engine.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(file != INVALID_HANDLE_VALUE, "probe engine could not be created");
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+  }
+
+  const flutter::EncodableMap current{
+      {Value("killSwitch"), Value(true)}, {Value("dnsProtection"), Value(false)},
+      {Value("webRtcProtection"), Value(false)}, {Value("ipv4Only"), Value(true)},
+      {Value("splitTunnelMode"), Value("exclude")},
+      {Value("splitTunnelRoutes"), Value(flutter::EncodableList{Value("198.51.100.0/24")})},
+      {Value("splitTunnelLan"), Value(false)}};
+  const flutter::EncodableMap split_off{{Value("killSwitch"), Value(true)}};
+  const flutter::EncodableMap legacy{{Value("ipv4Only"), Value(true)}};
+  // Stops at the first preparation, whose options are returned. `refused`:
+  // the reply was false, which makes the UI start a full connection.
+  bool refused = false;
+  const auto reconnect = [&](const flutter::EncodableMap& arguments) -> std::optional<NetworkProtectionOptions> {
+    struct Reply final : flutter::MethodResult<Value> {
+      explicit Reply(bool* value) : refused(value) {}
+      void SuccessInternal(const Value* value) override {
+        const auto* resumed = value ? std::get_if<bool>(value) : nullptr;
+        *refused = resumed && !*resumed;
+      }
+      void ErrorInternal(const std::string&, const std::string&, const Value*) override {}
+      void NotImplementedInternal() override {}
+      bool* refused;
+    } result(&refused);
+    refused = false;
+    fixture::prepared_options.clear();
+    auto& cancellation = fuzevpn_cancel::ConnectCancellation::Instance();
+    cancellation.Begin();
+    HandleWireGuardPrivilegedCall({"reconnect", std::make_unique<Value>(arguments)}, &result);
+    cancellation.End();
+    if (fixture::prepared_options.empty()) return std::nullopt;
+    return fixture::prepared_options.front();
+  };
+  const auto excluded = fuzevpn::MakeIpPrefix("203.0.113.0/24");
+
+  fixture::Reset(); fixture::SetPrivileged(); SeedIdentity("account-a");
+  fixture::connect_flow = true;
+  TunnelConfiguration configuration;
+  configuration.address = "10.66.0.2/32";
+  configuration.addresses = {configuration.address};
+  configuration.dns = {"10.66.0.1"};
+  configuration.server_public_key = EncodeKey(fixture::kExpectedPublic);
+  configuration.endpoint = "198.51.100.7:51820";
+  configuration.allowed_ips = {"0.0.0.0/0"};
+  configuration.protection.kill_switch = false;
+  configuration.protection.split.mode = fuzevpn::SplitTunnelMode::exclude;
+  configuration.protection.split.prefixes = {excluded};
+  reconnect_cache = ReconnectCache{
+      configuration, {ProtectedStoreUserId(), "account-a", fixture::store.at(kPublicKeyStoreKey), {}}};
+  auto applied = reconnect(current);
+  Check(applied && applied->kill_switch && !applied->dns_protection && !applied->web_rtc_protection &&
+            applied->ipv4_only && applied->split.prefixes.size() == 1 &&
+            fuzevpn::FormatIpPrefix(applied->split.prefixes.front()) == "198.51.100.0/24",
+        "AUDIT8516-103 a WireGuard reconnect applies the current protections, not the cached ones");
+  applied = reconnect(split_off);
+  Check(applied && applied->kill_switch && !applied->split.active(),
+        "AUDIT8516-103 a WireGuard reconnect drops a split tunnel turned off since");
+  applied = reconnect(legacy);
+  Check(applied && !applied->kill_switch && applied->ipv4_only && applied->split.active(),
+        "a legacy WireGuard reconnect keeps the cached protections it does not name");
+  reconnect_cache.reset();
+
+  std::string public_key, private_key;
+  Check(AmneziaWgIdentity("account-a", true, &public_key, &private_key), "AmneziaWG identity unavailable");
+  SecureErase(&private_key);
+  fixture::amneziawg_flow = true;
+  auto awg = std::make_unique<AmneziaWgConfiguration>();
+  awg->account = "account-a";
+  awg->endpoint = "192.0.2.10:51821";
+  awg->protection.kill_switch = false;
+  awg->protection.amneziawg = true;
+  amneziawg_cache = AmneziaWgReconnectCache{
+      std::move(awg), {ProtectedStoreUserId(), "account-a", public_key, {}}};
+  const int released = fixture::releases;
+  applied = reconnect(current);
+  Check(!applied, "AUDIT8516-103 an AmneziaWG reconnect refuses a split tunnel turned on since");
+  Check(refused && fixture::releases == released && amneziawg_cache,
+        "AUDIT8516-103 a refused AmneziaWG reconnect keeps the protection and its profile");
+  auto current_without_split = current;
+  for (const char* key : {"splitTunnelMode", "splitTunnelRoutes", "splitTunnelLan"})
+    current_without_split.erase(Value(key));
+  applied = reconnect(current_without_split);
+  Check(applied && applied->amneziawg && applied->kill_switch && !applied->dns_protection &&
+            !applied->web_rtc_protection && applied->ipv4_only && !applied->split.active(),
+        "AUDIT8516-103 an AmneziaWG reconnect applies the current protections");
+  applied = reconnect(legacy);
+  Check(applied && applied->amneziawg && !applied->kill_switch && applied->ipv4_only,
+        "a legacy AmneziaWG reconnect keeps the cached protections it does not name");
+  amneziawg_cache.reset();
+  for (const auto& engine : engines) std::filesystem::remove(engine, ignored);
+  fixture::Reset();
+}
+
 flutter::EncodableMap StealthFieldsFixture() {
   using Value = flutter::EncodableValue;
   return {
@@ -887,6 +2126,49 @@ flutter::EncodableMap StealthFieldsFixture() {
       {Value("shortId"), Value("09ab")}, {Value("fingerprint"), Value("chrome")},
       {Value("persistentKeepalive"), Value(int32_t{25})},
       {Value("maxParallelConnections"), Value(int32_t{3})}};
+}
+
+// AUDIT8516-261: a failed AmneziaWG attempt without the kill switch releases
+// its own confinement, never a kill-switch block it found in place.
+void TestFailedAmneziaWgKeepsTheBlock() {
+  using fixture::Check;
+  std::wstring self(MAX_PATH, L'\0');
+  self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+  const auto directory = std::filesystem::path(self).parent_path();
+  std::vector<std::filesystem::path> created;
+  for (const wchar_t* name : {fuzevpn_awg::kExecutable, L"wintun.dll"}) {
+    const HANDLE file = CreateFileW((directory / name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) continue;  // already there: never started
+    CloseHandle(file);
+    created.push_back(directory / name);
+  }
+  AmneziaWgConfiguration configuration;
+  configuration.endpoint = "198.51.100.7:51821";
+  auto& cancellation = fuzevpn_cancel::ConnectCancellation::Instance();
+  for (const bool ipv4_only : {false, true}) {
+    for (const bool block : {false, true}) {
+      fixture::Reset(); fixture::SetPrivileged();
+      fixture::amneziawg_flow = fixture::prepare_succeeds = fixture::amneziawg_prepare_cancels = true;
+      fixture::block_in_place = block;
+      NetworkProtectionOptions protection{false, true, true};
+      protection.amneziawg = true;
+      protection.ipv4_only = ipv4_only;
+      auto failure = TunnelFailure::kNone;
+      cancellation.Begin();
+      const bool connected = ConnectAmneziaWg(configuration, protection, "", [] { return true; }, &failure);
+      cancellation.End();
+      const bool retained = block || ipv4_only;
+      Check(!connected && failure == TunnelFailure::kConnectionCancelled,
+            "AUDIT8516-261: the scripted attempt stops before any engine");
+      Check(fixture::releases == (retained ? 0 : 1) && fixture::amneziawg_prepares == (retained ? 2 : 1) &&
+            fixture::protection_active == retained,
+            "AUDIT8516-261: a failed attempt releases only the confinement it brought");
+    }
+  }
+  std::error_code ignored;
+  for (const auto& file : created) std::filesystem::remove(file, ignored);
+  fixture::Reset();
 }
 
 void CheckStealthProfile() {
@@ -952,9 +2234,82 @@ void CheckStealthProfile() {
         "stealth status parser only accepts a single UDP port and never an alleged handshake");
 }
 
+// This test, as the relay: it signals the event named by its configuration
+// when the next record admits exactly the driver's port, then waits for the
+// end of its input, like the real helper.
+int RunRelayChild() {
+  const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+  const auto read = [input](std::string* text, size_t length) {
+    char next = 0;
+    for (DWORD count = 0; text->size() < length && ReadFile(input, &next, 1, &count, nullptr) && count;) {
+      text->push_back(next);
+      if (length == SIZE_MAX && next == '\n') return;
+    }
+  };
+  std::string header, name, source, rest;
+  read(&header, SIZE_MAX);
+  if (!header.starts_with("CONFIG ")) return 2;
+  read(&name, static_cast<size_t>(std::stoul(header.substr(7))));
+  const std::string ready = "READY 40000\n";
+  DWORD written = 0;
+  WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), ready.data(), static_cast<DWORD>(ready.size()), &written, nullptr);
+  read(&source, SIZE_MAX);
+  const HANDLE admitted = OpenEventA(EVENT_MODIFY_STATE, FALSE, name.c_str());
+  if (!admitted || source != "SOURCE " + std::to_string(kDriverPort) + "\n" || !SetEvent(admitted)) return 3;
+  read(&rest, SIZE_MAX);
+  return rest.empty() ? 0 : 4;
+}
+
+// AUDIT8516-285: the relay ignores any local program but WireGuard. The
+// connection must give it the port of the driver, once, or it never completes.
+void TestRelayAdmitsTheDriver() {
+  using fixture::Check;
+  fixture::Reset();
+  const std::string name = "Local\\fuzevpn-relay-test-" + std::to_string(GetCurrentProcessId());
+  const HANDLE admitted = CreateEventA(nullptr, TRUE, FALSE, name.c_str());
+  std::wstring self(32768, L'\0');
+  self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+  fuzevpn_awg::Process relay;
+  Check(admitted && relay.Start(self, name, fuzevpn_awg::Mode::stealth), "the relay fixture must start");
+  const auto deadline = GetTickCount64() + 5000;
+  while (GetTickCount64() < deadline && !relay.Snapshot().local_port) Sleep(10);
+  Check(relay.Snapshot().local_port == 40000, "the relay fixture must be ready");
+  fixture::relay_admitted = admitted;
+  fixture::service_present = true;
+  fixture::tunnel_states = {SERVICE_RUNNING};
+  TunnelConfiguration configuration;
+  configuration.server_public_key = EncodeKey(fixture::kExpectedPublic);
+  fuzevpn::WireGuardPeerStats stats;
+  std::uint64_t reads = 0;
+  Check(WaitForAuthenticatedPeer(configuration, 0, &stats, &reads, deadline, &relay) &&
+      stats.listen_port == kDriverPort, "AUDIT8516-285: the relay must be given the driver's port");
+  // A second record would end the relay.
+  Sleep(100);
+  Check(relay.Running() && !relay.Snapshot().failed, "AUDIT8516-285: the port must be given only once");
+  Check(relay.Stop(), "the relay fixture must stop with its input");
+  CloseHandle(admitted);
+  fixture::Reset();
+}
+
+// AUDIT8516-271: the user learns what to do about the domain resolver. The
+// connect itself needs the service and the adapter: only the codes are here.
+void CheckResolverFailureCodes() {
+  using Failure = fuzevpn::SplitTunnelDomainFailure;
+  const auto code = [](Failure failure) { return std::string(PublicFailure(ResolverFailure(failure)).first); };
+  fixture::Check(code(Failure::port_in_use) == "split_tunnel_dns_port_in_use" &&
+      code(Failure::dns_client_stopped) == "split_tunnel_dns_client_stopped" &&
+      code(Failure::other) == "split_tunnel_domains_failed",
+      "AUDIT8516-271: each resolver failure keeps its own public code");
+}
+
 int main() {
   using fixture::Check;
+  if (__argc == 2 && std::string_view(__argv[1]) == "--fuzevpn-stealth-tunnel") return RunRelayChild();
+  if (__argc == 2 && std::string_view(__argv[1]) == "--fuzevpn-amneziawg-tunnel") return RunHeldEngineChild();
+  TestFailedAmneziaWgKeepsTheBlock();
   CheckStealthProfile();
+  TestRelayAdmitsTheDriver();
+  CheckResolverFailureCodes();
   TunnelFailure failure = TunnelFailure::kNone;
   fixture::Reset();
   Check(!PrepareIdentityForAccount("account-b", &failure) &&
@@ -1020,7 +2375,7 @@ int main() {
   for (const auto* key : {kPrivateKeyStoreKey, kPublicKeyStoreKey, kAccountBindingStoreKey}) {
     fixture::Reset(); SeedIdentity("account-a"); fixture::failed_reads.insert(key);
     Check(PrepareLocalIdentityForAccount("account-b", &failure) == LocalIdentityPreparation::failed &&
-        failure == TunnelFailure::kStorageFailure && fixture::deletes == 0 && fixture::writes == 0,
+        failure == TunnelFailure::kKeyUnavailable && fixture::deletes == 0 && fixture::writes == 0,
         "failed protected read must not erase or recreate an identity");
     fixture::CheckLocalOnly();
   }
@@ -1093,12 +2448,31 @@ int main() {
       "failed explicit reset must remain a storage failure");
   fixture::CheckLocalOnly();
 
+  TestAmneziaWgUnreadableIdentity();
+  TestUnreadableIdentity();
   TestActiveSessionRefusesIdentityReset();
   TestStartPendingStop();
   TestAllowedIpsFullTunnel();
   TestConfigurationScrub();
+  TestInterruptedConfiguration();
   TestTunnelHostPreflight();
   TestEngineEndpointsNarrowed();
+  TestReconnectAppliesCurrentProtections();
+  TestFailedDomainResolver();
+  TestStaleFirewallRule();
+  TestForeignTunnelService();
+  TestTunnelServiceDisplayName();
+  TestServiceMarkedForDeletion();
+  TestSlowServiceStart();
+  TestMissingTunnelLibraries();
+  TestHeldEngineAfterFailure();
+  TestHandshakeAcrossClockChange();
+  TestRefusedStopBeforeAmneziaWg();
+  TestOpenVpnEngineLeftRunning();
+  TestUnroutedRangesStayKnown();
+  TestPendingAdapterOutlivesStop();
+  TestTunnelLogRemoved();
+  TestOtherVpnCarriesTheRoute();
 
   fixture::Reset();
   SeedIdentity("account-a");
@@ -1133,7 +2507,12 @@ int main() {
   Check(!ReadAmneziaWgReconnectProfile(), "AmneziaWG requires retained protection to restore a profile");
   fixture::amneziawg_protection_owner = "another-windows-user";
   Check(!ReadAmneziaWgReconnectProfile(), "AmneziaWG refuses another Windows user's retained profile");
+  fixture::amneziawg_attempt_pending = true;
+  Check(!ReadAmneziaWgReconnectProfile(), "nor does a new attempt open another Windows user's profile");
   fixture::amneziawg_protection_owner = ProtectedStoreUserId();
+  Check(ReadAmneziaWgReconnectProfile().has_value(),
+      "AUDIT8516-108 the profile stays available once the reconnect prepared its protection");
+  fixture::amneziawg_attempt_pending = false;
   const auto restored_awg = ReadAmneziaWgReconnectProfile();
   Check(restored_awg && restored_awg->configuration->endpoint == "192.0.2.10:51821" &&
       restored_awg->binding.Matches({ProtectedStoreUserId(), "account-a", awg_public, {}}),
@@ -1240,43 +2619,41 @@ int main() {
              {"ERROR outer_route", Failure::kAwgOuterRoute}}) {
       State state;
       Check(ReadEngineRecord(record, &state) && state.failed &&
-            AmneziaWgFailure(state, false, 120, 130) == expected &&
+            AmneziaWgFailure(state, false) == expected &&
             AmneziaWgFailureStage(expected) &&
-            AmneziaWgFailure(state, true, 120, 130) == Failure::kConnectionCancelled &&
+            AmneziaWgFailure(state, true) == Failure::kConnectionCancelled &&
             !ReadEngineRecord("READY 42", &state),
           "AmneziaWG terminal status retains its category and cancellation wins");
     }
     State state;
     Check(!ReadEngineRecord("ERROR unknown_text", &state) &&
-          AmneziaWgFailure(state, false, 120, 130) == Failure::kServiceFailure,
+          AmneziaWgFailure(state, false) == Failure::kServiceFailure,
         "missing startup records are not a handshake timeout");
     State waiting;
     State adapter_ready;
-    Check(AmneziaWgFailure(waiting, false, 120, 130, true) == Failure::kAwgAdapterPending &&
-          std::string_view(AmneziaWgFailureStage(Failure::kAwgAdapterPending)) == "adapter_pending" &&
-          std::string_view(PublicFailure(Failure::kAwgAdapterPending).first) == "tunnel_failure" &&
-          AmneziaWgFailure(waiting, false, 120, 130, false) == Failure::kServiceFailure &&
-          AmneziaWgFailure(waiting, true, 120, 130, true) == Failure::kConnectionCancelled &&
+    Check(AmneziaWgFailure(waiting, false, true) == Failure::kAdapterPending &&
+          std::string_view(AmneziaWgFailureStage(Failure::kAdapterPending)) == "adapter_pending" &&
+          std::string_view(PublicFailure(Failure::kAdapterPending).first) == "tunnel_failure" &&
+          AmneziaWgFailure(waiting, false, false) == Failure::kServiceFailure &&
+          AmneziaWgFailure(waiting, true, true) == Failure::kConnectionCancelled &&
           ReadEngineRecord("ERROR adapter_create", &waiting) &&
-          AmneziaWgFailure(waiting, false, 120, 130, true) == Failure::kAwgAdapterCreate &&
+          AmneziaWgFailure(waiting, false, true) == Failure::kAwgAdapterCreate &&
           ReadEngineRecord("READY 42", &adapter_ready) &&
-          AmneziaWgFailure(adapter_ready, false, 120, 130, true) != Failure::kAwgAdapterPending,
+          AmneziaWgFailure(adapter_ready, false, true) != Failure::kAdapterPending,
         "an engine still waiting for its adapter is reported as pending, not as broken");
     Check(ReadEngineRecord("READY 42", &state) && ReadEngineRecord("STATS 0 0 0", &state) &&
-          AmneziaWgFailure(state, false, 120, 130) == Failure::kHandshakeFailure &&
-          ReadEngineRecord("STATS 119 10 5", &state) &&
-          AmneziaWgFailure(state, false, 120, 130) == Failure::kHandshakeFailure &&
+          AmneziaWgFailure(state, false) == Failure::kHandshakeFailure &&
           ReadEngineRecord("STATS 123 10 5", &state) &&
-          AmneziaWgFailure(state, false, 120, 130) == Failure::kAwgProbe &&
+          AmneziaWgFailure(state, false) == Failure::kAwgProbe &&
           std::string_view(AmneziaWgFailureStage(Failure::kAwgProbe)) == "network_check",
         "a successful handshake separates the probe timeout from a handshake timeout");
     Check(ReadEngineRecord("ERROR outer_route", &state) &&
-          AmneziaWgFailure(state, false, 120, 130) == Failure::kAwgOuterRoute,
+          AmneziaWgFailure(state, false) == Failure::kAwgOuterRoute,
         "a terminal route failure wins over the pending probe");
     State no_traffic;
     Check(ReadEngineRecord("READY 42", &no_traffic) &&
           ReadEngineRecord("STATS 123 10 5", &no_traffic) && ReadEngineRecord("PROBE", &no_traffic) &&
-          AmneziaWgFailure(no_traffic, false, 120, 130) == Failure::kAwgCounters,
+          AmneziaWgFailure(no_traffic, false) == Failure::kAwgCounters,
         "a probe without counter progress fails the final data-plane checks");
   }
 

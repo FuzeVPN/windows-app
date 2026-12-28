@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ବ୍ୟବହାରରେ ଥିବା ଫାଇଲ" />
   <String Id="HelpCloseButton" Value="ବନ୍ଦ କରନ୍ତୁ" />
   <String Id="HelpHeader" Value="ସହାୟତା" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ସ୍ଥାପନ, ମରାମତି, ସ୍ଥାପନ ହଟାଇବା। /quiet: ନିରବ ମୋଡ୍। /norestart: ପୁନଃଚାଲୁ କରନ୍ତୁ ନାହିଁ। DesktopShortcut=1: ଡେସ୍କଟପ୍ ସର୍ଟକଟ୍। InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: ପ୍ରାରମ୍ଭିକ ଫୋଲ୍ଡର। ଅପଡେଟ୍‌ରେ ସ୍ଥାପିତ ଫୋଲ୍ଡର ରହିଥାଏ।" />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ସ୍ଥାପନ, ମରାମତି, ସ୍ଥାପନ ହଟାଇବା। /quiet: ନିରବ ମୋଡ୍। /norestart: ପୁନଃଚାଲୁ କରନ୍ତୁ ନାହିଁ। DesktopShortcut=1: ଡେସ୍କଟପ୍ ସର୍ଟକଟ୍। InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: ପ୍ରାରମ୍ଭିକ ଫୋଲ୍ଡର, ଯାହାକୁ କେବଳ ପ୍ରଶାସକ ବଦଳାଇପାରିବେ। ଅପଡେଟ୍‌ରେ ସ୍ଥାପିତ ଫୋଲ୍ଡର ରହିଥାଏ।" />
   <String Id="InstallAcceptCheckbox" Value="ମୁଁ ଲାଇସେନ୍ସ ସର୍ତ୍ତାବଳୀରେ &amp;ସମ୍ମତ" />
   <String Id="InstallCancelButton" Value="ବାତିଲ" />
   <String Id="InstallHeader" Value="ସ୍ୱାଗତ" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="ସଂସ୍କରଣ [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="ବାତିଲ" />
   <String Id="ModifyHeader" Value="ରକ୍ଷଣାବେକ୍ଷଣ" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN ର ସ୍ଥାପନ ହଟାଇଲେ ମଧ୍ୟ ଆପଣଙ୍କ ସେସନ୍, ସେଟିଂସ୍ ଓ ଲଗ୍ ଆପଣଙ୍କ Windows ଆକାଉଣ୍ଟରେ ରହିଥାଏ। ଏହି PC କୁ ଆପଣଙ୍କ FuzeVPN ଆକାଉଣ୍ଟରୁ ମଧ୍ୟ ହଟାଇବାକୁ, ପ୍ରଥମେ ଆପ୍ ଖୋଲନ୍ତୁ ଏବଂ “ସାଇନ୍ ଆଉଟ୍ କରନ୍ତୁ ଏବଂ ଏହି ଡିଭାଇସ୍ ଭୁଲିଯାଆନ୍ତୁ” ବାଛନ୍ତୁ।" />
   <String Id="ModifyRepairButton" Value="ମରାମତି" />
   <String Id="ModifyUninstallButton" Value="ସ୍ଥାପନ ହଟାନ୍ତୁ" />
   <String Id="OptionsBrowseButton" Value="ବାଛନ୍ତୁ" />

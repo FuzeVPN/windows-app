@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Файли використовуються" />
   <String Id="HelpCloseButton" Value="Закрити" />
   <String Id="HelpHeader" Value="Довідка" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: установити, відновити, видалити. /quiet: тихий режим. /norestart: не перезапускати. DesktopShortcut=1: ярлик на робочому столі. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: початкова папка. Під час оновлень установлена папка зберігається." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: установити, відновити, видалити. /quiet: тихий режим. /norestart: не перезапускати. DesktopShortcut=1: ярлик на робочому столі. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: початкова папка, змінювати яку може лише адміністратор. Під час оновлень папка встановлення зберігається." />
   <String Id="InstallAcceptCheckbox" Value="Я &amp;погоджуюся з умовами ліцензії" />
   <String Id="InstallCancelButton" Value="Скасувати" />
   <String Id="InstallHeader" Value="Ласкаво просимо" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Версія [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Скасувати" />
   <String Id="ModifyHeader" Value="Обслуговування" />
+  <String Id="ModifyKeepsDataText" Value="Після видалення FuzeVPN ваш сеанс, налаштування та журнали залишаються у вашому обліковому записі Windows. Щоб вилучити цей ПК і з облікового запису FuzeVPN, спершу відкрийте застосунок і виберіть «Вийти й забути цей пристрій»." />
   <String Id="ModifyRepairButton" Value="Відновити" />
   <String Id="ModifyUninstallButton" Value="Видалити" />
   <String Id="OptionsBrowseButton" Value="Огляд" />

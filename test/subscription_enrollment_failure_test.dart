@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
@@ -40,7 +41,7 @@ const _subscriptionRejection = ApiException(
 class _Api extends fixtures.ProbeApi {
   Subscription billing = _allowed;
   Object? billingFailure;
-  ApiException? enrollmentFailure;
+  Object? enrollmentFailure;
   final billingReplies = <Future<Subscription>>[];
   int billingCalls = 0;
   int registrationCalls = 0;
@@ -119,6 +120,16 @@ class _Store extends fixtures.ProbeStore {
 
 class _WireGuard extends fixtures.ProbeWireGuard {
   int publicKeyCalls = 0;
+  String? connectFailureCode;
+
+  @override
+  Future<void> connect(DeviceConfiguration configuration) async {
+    if (connectFailureCode case final code?) {
+      connectCalls++;
+      throw PlatformException(code: code);
+    }
+    await super.connect(configuration);
+  }
 
   @override
   Future<void> prepareIdentityForAccount(String accountId) async {}
@@ -133,6 +144,16 @@ class _WireGuard extends fixtures.ProbeWireGuard {
 class _OpenVpn extends fixtures.ProbeOpenVpn {
   int prepareCalls = 0;
   int csrCalls = 0;
+  String? connectFailureCode;
+
+  @override
+  Future<void> importAndConnect(OpenVpnActivation activation) async {
+    if (connectFailureCode case final code?) {
+      importCalls++;
+      throw PlatformException(code: code);
+    }
+    await super.importAndConnect(activation);
+  }
 
   @override
   Future<void> prepareNetworkProtection() async {
@@ -381,6 +402,170 @@ void main() {
       },
     );
   }
+
+  for (final (protocol, code, cause) in const [
+    (
+      VpnProtocol.wireGuard,
+      'broker_response_timeout',
+      'Le service WireGuard local n’a pas confirmé l’opération dans le délai prévu.',
+    ),
+    (
+      VpnProtocol.wireGuard,
+      'tunnel_handshake_timeout',
+      'Le serveur WireGuard n’a pas confirmé la connexion sécurisée.',
+    ),
+    (
+      VpnProtocol.openVpn,
+      'openvpn_no_server_response',
+      'Le transport OpenVPN a démarré, mais le serveur n’a pas répondu.',
+    ),
+    (
+      VpnProtocol.openVpn,
+      'openvpn_certificate_validation_failed',
+      'Le certificat du serveur OpenVPN n’a pas pu être vérifié.',
+    ),
+  ]) {
+    test('AUDIT8516-234 ${protocol.name} keeps the cause of $code under the '
+        'kill switch', () async {
+      final h = _Harness(protocol);
+      h.wg.connectFailureCode = code;
+      h.ovpn.connectFailureCode = code;
+
+      await h.app.quickConnect();
+
+      expect(h.wg.connectCalls + h.ovpn.importCalls, 1);
+      expect(h.app.vpnStatus, VpnStatus.blocked);
+      expect(h.app.requiresExplicitDisconnect, isTrue);
+      expect(h.app.deviceEnrollmentIssue, isNull);
+      expect(h.app.errorMessage, cause);
+      expect(h.wg.protectionActive || h.ovpn.protectionActive, isTrue);
+    });
+  }
+
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
+    test('AUDIT8516-235 ${protocol.name} a retry refused before any '
+        'connection still says the traffic is blocked', () async {
+      final h = _Harness(protocol);
+      h.api.enrollmentFailure = _subscriptionRejection;
+      await h.app.quickConnect();
+      expect(h.app.vpnStatus, VpnStatus.blocked);
+
+      h.api.billing = _denied;
+      await h.app.retryConnection();
+
+      expect(h.api.registrationCalls, 1);
+      expect(h.app.vpnStatus, VpnStatus.blocked);
+      expect(h.app.requiresExplicitDisconnect, isTrue);
+      expect(
+        h.app.deviceEnrollmentIssue?.kind,
+        DeviceEnrollmentIssueKind.subscriptionRequired,
+      );
+      expect(h.wg.protectionActive || h.ovpn.protectionActive, isTrue);
+      expect(h.wg.disconnectCalls + h.ovpn.disconnectCalls, 0);
+    });
+  }
+
+  const unreachable =
+      'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.';
+  const untrusted =
+      'La connexion sécurisée au service n’a pas pu être vérifiée.';
+  for (final protocol in const [VpnProtocol.wireGuard, VpnProtocol.openVpn]) {
+    for (final (failure, code, message) in const <(Object, String, String)>[
+      (
+        SocketException('private-network-failure'),
+        'network_error',
+        unreachable,
+      ),
+      (HttpException('private-http-failure'), 'network_error', unreachable),
+      (
+        HandshakeException('private-tls-failure'),
+        'tls_handshake_failed',
+        untrusted,
+      ),
+    ]) {
+      for (final killSwitch in const [false, true]) {
+        test('AUDIT8516-240 ${protocol.name} names the unreachable service '
+            'after ${failure.runtimeType} during enrollment '
+            '(kill switch $killSwitch)', () async {
+          final h = _Harness(protocol);
+          h.app.killSwitchEnabled = killSwitch;
+          h.api
+            ..billingFailure = failure
+            ..enrollmentFailure = failure;
+          final firstLine = DiagnosticLog.recentLines.length;
+
+          await h.app.quickConnect();
+
+          expect(h.api.registrationCalls, 1);
+          expect(h.wg.connectCalls + h.ovpn.importCalls, 0);
+          expect(
+            h.app.vpnStatus,
+            killSwitch ? VpnStatus.blocked : VpnStatus.error,
+          );
+          expect(h.app.errorMessage, message);
+          expect(h.app.deviceEnrollmentIssue, isNull);
+          expect(h.app.canRetryConnection, isTrue);
+          h.expectSessionPreserved();
+          final lines = DiagnosticLog.recentLines.skip(firstLine).join('\n');
+          expect(lines, contains('event=api_enrollment_failed code=$code'));
+          expect(lines, isNot(contains('event=native_connect_failed')));
+          expect(lines, isNot(contains('private-')));
+        });
+      }
+    }
+  }
+
+  test('AUDIT8516-235 a retry keeps the reason of its refusal over the '
+      'blocked state', () async {
+    final h = _Harness(VpnProtocol.wireGuard);
+    h.api.enrollmentFailure = _subscriptionRejection;
+    await h.app.quickConnect();
+    expect(h.app.vpnStatus, VpnStatus.blocked);
+
+    // The selected location no longer offers the chosen protocol.
+    h.app.selectedLocation = const Location(
+      id: 'source',
+      city: 'Source',
+      countryCode: 'DE',
+      displayName: 'Source',
+      supportedProtocols: {VpnProtocol.openVpn},
+    );
+    await h.app.retryConnection();
+
+    expect(h.app.vpnStatus, VpnStatus.blocked);
+    expect(h.app.errorMessage, isNotNull);
+    expect(h.app.errorMessage, isNot(contains('La connexion VPN a échoué')));
+    expect(h.wg.protectionActive, isTrue);
+  });
+
+  test('AUDIT8516-235 a location change refused after the tunnel stopped says '
+      'the traffic is blocked', () async {
+    final h = _Harness(VpnProtocol.wireGuard);
+    const other = Location(
+      id: 'other',
+      city: 'Other',
+      countryCode: 'NL',
+      displayName: 'Other',
+      supportedProtocols: {VpnProtocol.wireGuard, VpnProtocol.openVpn},
+    );
+    h.app.locations = [_location, other];
+    await h.app.quickConnect();
+    expect(h.app.vpnStatus, VpnStatus.connected);
+
+    h.api.billing = _denied;
+    await h.app.prepareLocationChange(other);
+    await h.app.confirmPreparedLocationChange();
+
+    expect(h.wg.suspendCalls, 1);
+    expect(h.wg.connected, isFalse);
+    expect(h.wg.protectionActive, isTrue);
+    expect(h.app.vpnStatus, VpnStatus.blocked);
+    expect(h.app.requiresExplicitDisconnect, isTrue);
+    expect(
+      h.app.deviceEnrollmentIssue?.kind,
+      DeviceEnrollmentIssueKind.subscriptionRequired,
+    );
+  });
 
   test(
     'an obsolete panel response cannot replace fresher connection billing',

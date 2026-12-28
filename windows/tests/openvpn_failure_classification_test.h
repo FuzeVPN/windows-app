@@ -126,33 +126,46 @@ inline void OpenVpnFailureClassificationTests() {
     if (!condition) throw std::runtime_error(message);
   };
   check(matches(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_transport_started",
-      DiagnosticAction::command_dns_add, true, 0), "openvpn_dns_configuration_failed"),
+      DiagnosticAction::command_dns_add, true, 0, false), "openvpn_dns_configuration_failed"),
       "DNS setup failure remains visible after retry overwrites transport progress");
   check(matches(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_adapter_opened",
-      DiagnosticAction::route_create, true, 0), "openvpn_network_configuration_failed"),
+      DiagnosticAction::route_create, true, 0, false), "openvpn_network_configuration_failed"),
       "route setup failure is distinct from failure to create a DCO peer");
   for (unsigned bit : {8U, 16U}) {
     check(matches(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_transport_started",
-        DiagnosticAction::none, false, bit), "openvpn_dns_configuration_failed"),
+        DiagnosticAction::none, false, bit, false), "openvpn_dns_configuration_failed"),
         "failed DNS or NRPT postcondition is reported as local DNS configuration");
   }
   check(matches(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_transport_started",
-      DiagnosticAction::none, true, 0), "openvpn_network_configuration_failed"),
+      DiagnosticAction::none, true, 0, false), "openvpn_network_configuration_failed"),
       "failed command with no more specific action remains a local network error");
   check(matches(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_transport_started",
-      DiagnosticAction::none, false, 4), "openvpn_network_configuration_failed"),
+      DiagnosticAction::none, false, 4, false), "openvpn_network_configuration_failed"),
       "missing expected route is reported as local network configuration");
   check(matches(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_transport_started",
-      DiagnosticAction::none, false, 0), "openvpn_no_server_response"),
+      DiagnosticAction::none, false, 0, false), "openvpn_no_server_response"),
       "transport timeout without local failure retains its existing classification");
+  check(matches(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_transport_started",
+      DiagnosticAction::none, false, 0, true), "openvpn_connection_timeout"),
+      "AUDIT8516-334 a server that answered is never reported as silent");
+  check(matches(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_transport_started",
+      DiagnosticAction::command_dns_add, true, 0, true), "openvpn_dns_configuration_failed"),
+      "a local failure still comes before the answer of the server");
+  {
+    fuzevpn::OpenVpnDiagnosticState state;
+    state.Log("Connecting to [198.51.100.7]:1194 via UDP");
+    check(!state.Snapshot().ServerAnswered(), "a request without an answer is a silent server");
+    state.Event("CONNECTING");
+    check(state.Snapshot().ServerAnswered(), "the first received packet is an answer");
+  }
   check(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_certificate_validation_failed",
-      DiagnosticAction::none, false, 0) == nullptr,
+      DiagnosticAction::none, false, 0, false) == nullptr,
       "specific certificate error survives when no local configuration error was observed");
   check(fuzevpn::ClassifyOpenVpnAttemptFailure("openvpn_tls_handshake_failed",
-      DiagnosticAction::none, false, 0) == nullptr,
+      DiagnosticAction::none, false, 0, false) == nullptr,
       "specific TLS error is not changed into a generic timeout");
   for (const char* verdict : {"openvpn_certificate_expired", "openvpn_client_certificate_rejected"}) {
-    check(fuzevpn::ClassifyOpenVpnAttemptFailure(verdict, DiagnosticAction::none, false, 0) == nullptr,
+    check(fuzevpn::ClassifyOpenVpnAttemptFailure(verdict, DiagnosticAction::none, false, 0, false) == nullptr,
         "server verdict on the client certificate reaches the caller after cleanup");
   }
   OpenVpnCoreEventClassificationTests();

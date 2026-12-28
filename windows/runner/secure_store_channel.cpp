@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "secure_store_channel.h"
 #include "privileged_runtime.h"
+#include "profile_access.h"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -32,6 +33,10 @@ std::atomic<unsigned long> temporary_sequence{0};
 constexpr DWORD kStoreRetryDelaysMs[] = {10, 20, 40, 80, 160};
 constexpr int kMaximumStoreAttempts =
     1 + static_cast<int>(std::size(kStoreRetryDelaysMs));
+// How long an engine waits for one access to the profile of the account it
+// serves (profile_access.h). A diagnostic line is dropped sooner than a key.
+constexpr DWORD kDiagnosticBudgetMs = 1000;
+constexpr DWORD kSecretBudgetMs = 5000;
 
 class ScopedStoreImpersonation final {
  public:
@@ -92,7 +97,7 @@ bool RetryTransient(const Operation& operation, DWORD* error, int* attempts) {
 
 bool IsAllowedKey(const std::string& key) {
   return key == "access_token" || key == "renewable_session" ||
-         // Unconfirmed sign-out revocations (L-SessionRevoke), bounded JSON.
+         // Unconfirmed sign-out revocations, bounded JSON.
          key == "pending_session_revocations" ||
          key == "selected_location" ||
          key == "theme_mode" || key == "vpn_protocol" ||
@@ -294,6 +299,11 @@ bool WriteSecret(const std::string& key, const std::string& value,
   DWORD replace_error = ERROR_SUCCESS;
   int attempts = 0;
   if (!RetryTransient([&] {
+        // Its caller was already told that nothing was stored.
+        if (fuzevpn::BoundedProfileAccess::Abandoned()) {
+          SetLastError(ERROR_OPERATION_ABORTED);
+          return false;
+        }
         return MoveFileExW(temporary_path.c_str(), path.c_str(),
                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
       }, &replace_error, &attempts)) {
@@ -313,8 +323,13 @@ bool DeleteSecret(const std::string& key, ProtectedStoreFailure* failure) {
   if (path.empty()) return StoreFailed(failure, "secure_store_path", GetLastError());
   DWORD error = ERROR_SUCCESS;
   int attempts = 0;
-  const bool deleted = RetryTransient([&] { return DeleteFileW(path.c_str()) != FALSE; },
-                                      &error, &attempts);
+  const bool deleted = RetryTransient([&] {
+        if (fuzevpn::BoundedProfileAccess::Abandoned()) {
+          SetLastError(ERROR_OPERATION_ABORTED);
+          return false;
+        }
+        return DeleteFileW(path.c_str()) != FALSE;
+      }, &error, &attempts);
   // A deleted secret leaves no encrypted copy behind, even from an earlier
   // interrupted write. Best effort: the outcome is the value's deletion.
   PurgeTemporaries(path.parent_path(), key);
@@ -385,6 +400,72 @@ flutter::EncodableValue StoreFailureDetails(const ProtectedStoreFailure& failure
       {flutter::EncodableValue("attempts"),
        flutter::EncodableValue(static_cast<int32_t>(failure.attempts))}});
 }
+
+bool WriteDiagnosticFile(const std::string& filename, const std::string& text, bool append) {
+  ScopedStoreImpersonation impersonation;
+  if (!impersonation.valid()) return false;
+  const auto path = DiagnosticPathFor(filename);
+  if (path.empty()) return false;
+  std::error_code error;
+  std::filesystem::create_directories(path.parent_path(), error);
+  if (error) return false;
+  if (append && std::filesystem::exists(path, error) && !error &&
+      std::filesystem::file_size(path, error) >= 256 * 1024 && !error) {
+    auto previous = path;
+    previous += L".previous";
+    std::filesystem::remove(previous, error);
+    error.clear();
+    std::filesystem::rename(path, previous, error);
+    if (error) return false;
+  }
+  HANDLE file = CreateFileW(path.c_str(), append ? FILE_APPEND_DATA : GENERIC_WRITE,
+      FILE_SHARE_READ, nullptr, append ? OPEN_ALWAYS : CREATE_ALWAYS,
+      FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  DWORD written = 0;
+  const bool complete = WriteFile(file, text.data(), static_cast<DWORD>(text.size()),
+                                  &written, nullptr) && written == text.size();
+  CloseHandle(file);
+  return complete;
+}
+
+struct SecretText {
+  std::string value;
+  ~SecretText() {
+    if (!value.empty()) SecureZeroMemory(value.data(), value.size());
+  }
+};
+
+// Runs `access` directly for this process's own profile, and within `bounds`
+// for the account an engine serves. Null when it was given up: `access` may
+// then still be running, and keeps the result and the token it uses.
+template <typename Result, typename Access>
+std::shared_ptr<Result> AccessProfile(fuzevpn::BoundedProfileAccess& bounds, Access access) {
+  auto result = std::make_shared<Result>();
+  if (protected_store_user_token == nullptr) {
+    access(result.get());
+    return result;
+  }
+  HANDLE token = nullptr;
+  if (!DuplicateHandle(GetCurrentProcess(), protected_store_user_token, GetCurrentProcess(),
+                       &token, 0, FALSE, DUPLICATE_SAME_ACCESS)) return nullptr;
+  const std::shared_ptr<void> owned(token, [](void* handle) { CloseHandle(handle); });
+  const bool ended = bounds.Run(ProtectedStoreUserId(), [owned, result, access] {
+    const ScopedProtectedStoreUser user(owned.get());
+    access(result.get());
+  });
+  return ended ? result : nullptr;
+}
+
+// Never destroyed: an access that was given up may outlive every static object.
+fuzevpn::BoundedProfileAccess& SecretAccess() {
+  static auto& bounds = *new fuzevpn::BoundedProfileAccess(kSecretBudgetMs);
+  return bounds;
+}
+fuzevpn::BoundedProfileAccess& DiagnosticAccess() {
+  static auto& bounds = *new fuzevpn::BoundedProfileAccess(kDiagnosticBudgetMs);
+  return bounds;
+}
 }  // namespace
 
 ScopedProtectedStoreUser::ScopedProtectedStoreUser(
@@ -397,32 +478,67 @@ ScopedProtectedStoreUser::~ScopedProtectedStoreUser() {
   protected_store_user_token = static_cast<HANDLE>(previous_token_);
 }
 
+bool DuplicateProtectedStoreUser(void** token) {
+  *token = nullptr;
+  if (protected_store_user_token == nullptr) return !MustSelectProfileUser();
+  return DuplicateHandle(GetCurrentProcess(), protected_store_user_token,
+                         GetCurrentProcess(), token, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS) != FALSE;
+}
+
 bool ReadProtectedValue(const std::string& key, std::string* value) {
-  return ReadSecret(key, value) == ProtectedValueReadStatus::found;
+  return ReadProtectedValueStatus(key, value) == ProtectedValueReadStatus::found;
 }
 
 ProtectedValueReadStatus ReadProtectedValueStatus(const std::string& key,
                                                 std::string* value) {
-  return ReadSecret(key, value);
+  if (value == nullptr) return ProtectedValueReadStatus::io_error;
+  if (!value->empty()) SecureZeroMemory(value->data(), value->size());
+  value->clear();
+  struct Read {
+    ProtectedValueReadStatus status = ProtectedValueReadStatus::io_error;
+    SecretText secret;
+  };
+  const auto read = AccessProfile<Read>(SecretAccess(), [key](Read* out) {
+    out->status = ReadSecret(key, &out->secret.value);
+  });
+  if (!read) return ProtectedValueReadStatus::io_error;
+  *value = read->secret.value;
+  return read->status;
 }
 
 bool WriteProtectedValue(const std::string& key, const std::string& value) {
-  return WriteSecret(key, value, nullptr);
+  return WriteProtectedValueDetailed(key, value, nullptr);
 }
 
 bool WriteProtectedValueDetailed(const std::string& key,
                                  const std::string& value,
                                  ProtectedStoreFailure* failure) {
-  return WriteSecret(key, value, failure);
+  const auto secret = std::make_shared<SecretText>();
+  secret->value = value;
+  struct Written { bool complete = false; ProtectedStoreFailure failure; };
+  const auto written = AccessProfile<Written>(SecretAccess(), [key, secret](Written* out) {
+    out->complete = WriteSecret(key, secret->value, &out->failure);
+  });
+  // The step it stopped at is unknown: the profile did not answer.
+  if (!written) return StoreFailed(failure, "secure_store_path", ERROR_TIMEOUT);
+  if (failure != nullptr) *failure = written->failure;
+  return written->complete;
 }
 
 bool DeleteProtectedValue(const std::string& key) {
-  return DeleteSecret(key, nullptr);
+  return DeleteProtectedValueDetailed(key, nullptr);
 }
 
 bool DeleteProtectedValueDetailed(const std::string& key,
                                   ProtectedStoreFailure* failure) {
-  return DeleteSecret(key, failure);
+  struct Deleted { bool complete = false; ProtectedStoreFailure failure; };
+  const auto deleted = AccessProfile<Deleted>(SecretAccess(), [key](Deleted* out) {
+    out->complete = DeleteSecret(key, &out->failure);
+  });
+  if (!deleted) return StoreFailed(failure, "secure_store_path", ERROR_TIMEOUT);
+  if (failure != nullptr) *failure = deleted->failure;
+  return deleted->complete;
 }
 
 std::string ProtectedStoreUserId() {
@@ -457,32 +573,11 @@ void PurgeProtectedStoreTemporaries() {
 bool WriteUserDiagnostic(const std::string& filename, const std::string& text,
                          bool append) {
   if (text.size() > 4096 ||
-      (protected_store_user_token == nullptr && IsVpnServiceRuntime())) return false;
-  ScopedStoreImpersonation impersonation;
-  if (!impersonation.valid()) return false;
-  const auto path = DiagnosticPathFor(filename);
-  if (path.empty()) return false;
-  std::error_code error;
-  std::filesystem::create_directories(path.parent_path(), error);
-  if (error) return false;
-  if (append && std::filesystem::exists(path, error) && !error &&
-      std::filesystem::file_size(path, error) >= 256 * 1024 && !error) {
-    auto previous = path;
-    previous += L".previous";
-    std::filesystem::remove(previous, error);
-    error.clear();
-    std::filesystem::rename(path, previous, error);
-    if (error) return false;
-  }
-  HANDLE file = CreateFileW(path.c_str(), append ? FILE_APPEND_DATA : GENERIC_WRITE,
-      FILE_SHARE_READ, nullptr, append ? OPEN_ALWAYS : CREATE_ALWAYS,
-      FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (file == INVALID_HANDLE_VALUE) return false;
-  DWORD written = 0;
-  const bool complete = WriteFile(file, text.data(), static_cast<DWORD>(text.size()),
-                                  &written, nullptr) && written == text.size();
-  CloseHandle(file);
-  return complete;
+      (protected_store_user_token == nullptr && MustSelectProfileUser())) return false;
+  const auto complete = AccessProfile<bool>(DiagnosticAccess(), [filename, text, append](bool* out) {
+    *out = WriteDiagnosticFile(filename, text, append);
+  });
+  return complete && *complete;
 }
 
 #ifndef FUZEVPN_SERVICE_PROCESS

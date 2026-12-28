@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Faili tiek izmantoti" />
   <String Id="HelpCloseButton" Value="Aizvērt" />
   <String Id="HelpHeader" Value="Palīdzība" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: instalēt, labot, atinstalēt. /quiet: klusais režīms. /norestart: nerestartēt. DesktopShortcut=1: darbvirsmas saīsne. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: sākotnējā mape. Atjauninot instalācijas mape tiek saglabāta." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: instalēt, labot, atinstalēt. /quiet: klusais režīms. /norestart: nerestartēt. DesktopShortcut=1: darbvirsmas saīsne. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: sākotnējā mape, ko var mainīt tikai administrators. Atjauninot instalācijas mape tiek saglabāta." />
   <String Id="InstallAcceptCheckbox" Value="Es &amp;piekrītu licences noteikumiem" />
   <String Id="InstallCancelButton" Value="Atcelt" />
   <String Id="InstallHeader" Value="Laipni lūdzam" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versija [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Atcelt" />
   <String Id="ModifyHeader" Value="Uzturēšana" />
+  <String Id="ModifyKeepsDataText" Value="Pēc FuzeVPN atinstalēšanas jūsu sesija, iestatījumi un žurnāli paliek jūsu Windows kontā. Lai noņemtu šo datoru arī no sava FuzeVPN konta, vispirms atveriet lietotni un izvēlieties «Izrakstīties un aizmirst šo ierīci»." />
   <String Id="ModifyRepairButton" Value="Labot" />
   <String Id="ModifyUninstallButton" Value="Atinstalēt" />
   <String Id="OptionsBrowseButton" Value="Pārlūkot" />

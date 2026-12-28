@@ -82,11 +82,15 @@ class DiagnosticsStoreState {
   const DiagnosticsStoreState({
     this.automaticConsent = false,
     this.reports = const [],
+    this.rejectedReportIds = const [],
     this.rateAttempts = const [],
     this.retryAfterUntil,
   });
   final bool automaticConsent;
   final List<QueuedDiagnosticReport> reports;
+
+  /// Stored reports this version no longer accepts, to remove from the queue.
+  final List<String> rejectedReportIds;
   final List<DiagnosticRateAttempt> rateAttempts;
   final DateTime? retryAfterUntil;
 
@@ -97,13 +101,23 @@ class DiagnosticsStoreState {
         value['rate_attempts'] is! List) {
       throw const FormatException('Invalid diagnostic queue state.');
     }
-    final reports = (value['reports'] as List)
-        .map(
-          (item) => QueuedDiagnosticReport.fromMap(
-            Map<Object?, Object?>.from(item as Map),
-          ),
-        )
-        .toList();
+    final reports = <QueuedDiagnosticReport>[];
+    final rejected = <String>{};
+    for (final item in value['reports'] as List) {
+      if (item is! Map || item['report_id'] is! String) {
+        throw const FormatException('Invalid diagnostic queue entry.');
+      }
+      try {
+        reports.add(
+          QueuedDiagnosticReport.fromMap(Map<Object?, Object?>.from(item)),
+        );
+      } catch (_) {
+        // Queued by a version with another vocabulary. It can never be sent
+        // again, and must hide neither the consent nor the other reports.
+        rejected.add(item['report_id'] as String);
+      }
+    }
+    rejected.removeAll(reports.map((report) => report.reportId));
     if (reports.length > 10 ||
         reports.map((r) => r.reportId).toSet().length != reports.length ||
         reports.fold<int>(0, (size, r) => size + r.report.bytes.length) >
@@ -128,6 +142,7 @@ class DiagnosticsStoreState {
     return DiagnosticsStoreState(
       automaticConsent: value['automatic_consent'] as bool,
       reports: List.unmodifiable(reports),
+      rejectedReportIds: List.unmodifiable(rejected),
       rateAttempts: List.unmodifiable(rates),
       retryAfterUntil: value['retry_after_until'] == null
           ? null

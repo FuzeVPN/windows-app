@@ -2,7 +2,7 @@
 <WixLocalization Culture="nl-NL" Language="1043" xmlns="http://wixtoolset.org/schemas/v4/wxl">
   <String Id="Caption" Value="[WixBundleName] installeren" />
   <String Id="CheckingForUpdatesLabel" Value="Controleren op updates" />
-  <String Id="ConfirmCancelMessage" Value="Wil je annuleren?" />
+  <String Id="ConfirmCancelMessage" Value="Wilt u annuleren?" />
   <String Id="DesktopShortcut" Value="Snelkoppeling op bureaublad maken" />
   <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Vorige versie" />
   <String Id="FailureCacheHeader" Value="Voorbereiding mislukt" />
@@ -27,12 +27,12 @@
   <String Id="FilesInUseTitle" Value="Bestanden in gebruik" />
   <String Id="HelpCloseButton" Value="Sluiten" />
   <String Id="HelpHeader" Value="Help" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: installeren, herstellen, verwijderen. /quiet: stille modus. /norestart: niet opnieuw opstarten. DesktopShortcut=1: snelkoppeling op bureaublad. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: initiële map. Updates behouden de geïnstalleerde map." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: installeren, herstellen, verwijderen. /quiet: stille modus. /norestart: niet opnieuw opstarten. DesktopShortcut=1: snelkoppeling op bureaublad. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: initiële map, die alleen een beheerder kan wijzigen. Updates behouden de geïnstalleerde map." />
   <String Id="InstallAcceptCheckbox" Value="Ik ga akkoord met de licentievoorwaarden" />
   <String Id="InstallCancelButton" Value="Annuleren" />
   <String Id="InstallHeader" Value="Welkom" />
   <String Id="InstallInstallButton" Value="Installeren" />
-  <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;license terms&lt;/a&gt;." />
+  <String Id="InstallLicenseLinkText" Value="[WixBundleName] &lt;a href=&quot;#&quot;&gt;licentievoorwaarden&lt;/a&gt;." />
   <String Id="InstallMessage" Value="Installeer FuzeVPN op deze computer." />
   <String Id="InstallMessageOptions" Value="Installeer FuzeVPN op deze computer." />
   <String Id="InstallOptionsButton" Value="Opties" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versie [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Annuleren" />
   <String Id="ModifyHeader" Value="Onderhoud" />
+  <String Id="ModifyKeepsDataText" Value="Na het verwijderen van FuzeVPN blijven uw sessie, instellingen en logboeken in uw Windows-account staan. Als u deze pc ook uit uw FuzeVPN-account wilt verwijderen, opent u eerst de toepassing en kiest u ‘Afmelden en dit apparaat vergeten’." />
   <String Id="ModifyRepairButton" Value="Herstellen" />
   <String Id="ModifyUninstallButton" Value="Verwijderen" />
   <String Id="OptionsBrowseButton" Value="Bladeren" />
@@ -61,7 +62,7 @@
   <String Id="SuccessLaunchButton" Value="Openen" />
   <String Id="SuccessLayoutHeader" Value="Bestanden gereed" />
   <String Id="SuccessModifyHeader" Value="Wijziging voltooid" />
-  <String Id="SuccessOpenApp" Value="Open FuzeVPN via het Startmenu. Je persoonlijke voorkeuren zijn behouden." />
+  <String Id="SuccessOpenApp" Value="Open FuzeVPN via het Startmenu. Uw persoonlijke voorkeuren zijn behouden." />
   <String Id="SuccessRepairHeader" Value="Herstel voltooid" />
   <String Id="SuccessRestartButton" Value="Opnieuw opstarten" />
   <String Id="SuccessRestartText" Value="Start de computer opnieuw op om te voltooien." />

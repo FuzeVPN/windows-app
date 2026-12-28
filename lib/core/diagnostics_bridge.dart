@@ -11,6 +11,13 @@ class DiagnosticsBridge {
   static const _channel = MethodChannel('com.fuzevpn/windows_diagnostics');
   static int _localCollection = 0;
 
+  /// After this delay the last pending answer is returned as it is.
+  static const _partialSnapshotDelay = Duration(seconds: 7);
+
+  /// The caller's own limit, for a service that does not answer at all. It
+  /// must leave time for a read in progress when the delay above ends.
+  static const snapshotTimeout = Duration(seconds: 9);
+
   /// Collects service status and the sanitized native trace directly in the
   /// GUI process, including when its privileged broker cannot be contacted.
   Future<Map<String, Object?>> collectLocalDiagnostics() async {
@@ -42,8 +49,8 @@ class DiagnosticsBridge {
       final runtime = snapshot['runtime'];
       if (runtime is! Map ||
           runtime['collection_pending'] != true ||
-          elapsed.elapsed >= const Duration(seconds: 8) ||
-          attempt >= 80) {
+          elapsed.elapsed >= _partialSnapshotDelay ||
+          attempt >= 70) {
         return snapshot;
       }
       // Release both native command queues between cache polls. An ongoing

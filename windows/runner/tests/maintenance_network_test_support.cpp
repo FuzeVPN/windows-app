@@ -188,6 +188,26 @@ bool TestMaintenanceNetworkRecovery() {
   fixture_condition.fieldKey = FWPM_CONDITION_ALE_APP_ID;
   fixture_condition.conditionValue.type = FWP_BYTE_BLOB_TYPE; fixture_condition.conditionValue.byteBlob = &fixture_blob;
   if (!VerifyProof(!proof() && error == ERROR_BUSY, "unnamed Fuze app-ID policy is blocking")) return false;
+  // Windows Firewall turns its rules into filters that carry the rule's name
+  // and program: FuzeVPN's own, one its prompt created, or OpenVPN's.
+  wchar_t engine[] = L"\\device\\harddiskvolume3\\program files\\FuzeVPN\\fuzevpn-amneziawg.exe";
+  for (const auto* name : {L"FuzeVPN AmneziaWG", L"fuzevpn-amneziawg", L"OpenVPN Daemon"}) {
+    ResetProof(); filter_present = true; filter_name = name; app_condition = true;
+    fixture_blob.data = reinterpret_cast<UINT8*>(engine); fixture_blob.size = sizeof(engine);
+    fixture_condition.fieldKey = FWPM_CONDITION_ALE_APP_ID;
+    fixture_condition.conditionValue.type = FWP_BYTE_BLOB_TYPE; fixture_condition.conditionValue.byteBlob = &fixture_blob;
+    if (!VerifyProof(!proof() && error == ERROR_BUSY, "an engine filter without a provider is blocking")) return false;
+    GUID other_provider{0x6f1c3a52, 0x9d2e, 0x4b7a, {0x8e, 0x41, 0x2c, 0x5f, 0x93, 0xa7, 0x10, 0xd4}};
+    fixture_filter.providerKey = &other_provider;
+    if (!VerifyProof(!proof() && error == ERROR_BUSY, "an engine filter of another provider is blocking")) return false;
+    fixture_filter.providerKey = const_cast<GUID*>(&FWPM_PROVIDER_MPSSVC_WF);
+    if (!VerifyProof(proof(), "AUDIT151-92 a leftover Windows Firewall rule is not a running engine")) return false;
+  }
+  ResetProof(); wfp_error = EPT_S_NOT_REGISTERED;
+  if (!VerifyProof(fuzevpn_maintenance_network_test::FilteringEngineStatus() == EPT_S_NOT_REGISTERED && !proof() && error == EPT_S_NOT_REGISTERED,
+      "AUDIT8516-340 a missing filtering engine is reported and proves nothing")) return false;
+  ResetProof();
+  if (!VerifyProof(fuzevpn_maintenance_network_test::FilteringEngineStatus() == ERROR_SUCCESS, "a filtering engine that answers is accepted")) return false;
   ResetProof(); adapter_name = L"OpenVPN DCO"; adapter_description = L"ovpn-dco";
   adapter_addresses = adapter_routes = true;
   if (!VerifyProof(proof(), "disconnected DCO permits stale addresses/fixture_routes")) return false;

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'amneziawg_models.dart';
+import 'split_tunnel.dart';
 
 export 'subscription_models.dart';
 
@@ -42,7 +43,10 @@ class NetworkProtectionStatus {
     required this.killSwitch,
     required this.phase,
     this.ownedByAnotherUser = false,
+    this.administratorRelease,
     this.runtimeAbsent = false,
+    this.splitAppsState,
+    this.unroutedRanges,
   });
 
   final bool active;
@@ -50,11 +54,22 @@ class NetworkProtectionStatus {
   final String phase;
   final bool ownedByAnotherUser;
 
+  /// Tells one release of this account's VPN by an administrator from another.
+  /// Zero without any since the service started, null from a service that does
+  /// not say.
+  final int? administratorRelease;
+
   /// No privileged runtime process exists: the interface read this policy
   /// itself from what a previous runtime persisted in Windows. Nothing can
   /// reconnect a tunnel under it, and only an explicit Disconnect, which
   /// starts a runtime, releases it.
   final bool runtimeAbsent;
+  final SplitAppsState? splitAppsState;
+
+  /// The included ranges the running tunnel has no route for, empty when
+  /// there is none. Null without a tunnel, or from a service that does not
+  /// say.
+  final List<String>? unroutedRanges;
   bool get blocksTraffic => active && killSwitch;
 
   factory NetworkProtectionStatus.fromMap(Map<Object?, Object?> value) {
@@ -62,11 +77,13 @@ class NetworkProtectionStatus {
     final killSwitch = value['killSwitch'];
     final phase = value['phase'];
     final ownedByAnotherUser = value['ownedByAnotherUser'] ?? false;
+    final administratorRelease = value['administratorRelease'];
     final runtimeAbsent = value['runtimeAbsent'] ?? false;
     if (active is! bool ||
         killSwitch is! bool ||
         phase is! String ||
         ownedByAnotherUser is! bool ||
+        administratorRelease is! int? ||
         runtimeAbsent is! bool ||
         !{'inactive', 'prepared', 'tunnel'}.contains(phase) ||
         active != (phase != 'inactive')) {
@@ -77,7 +94,10 @@ class NetworkProtectionStatus {
       killSwitch: killSwitch,
       phase: phase,
       ownedByAnotherUser: ownedByAnotherUser,
+      administratorRelease: administratorRelease,
       runtimeAbsent: runtimeAbsent,
+      splitAppsState: SplitAppsState.fromReply(value),
+      unroutedRanges: splitTunnelRangesFromReply(value),
     );
   }
 }
@@ -217,11 +237,12 @@ class LocationMigration {
     final bodySeconds = bodyRetryAfter is int
         ? bodyRetryAfter
         : bodyRetryAfter is num &&
+              bodyRetryAfter.isFinite &&
               bodyRetryAfter == bodyRetryAfter.roundToDouble()
         ? bodyRetryAfter.toInt()
         : null;
     final seconds = retryAfterSeconds ?? bodySeconds ?? 2;
-    if (seconds < 0 || seconds > 120) {
+    if (seconds < 0) {
       throw const FormatException('Migration d’emplacement invalide.');
     }
     return LocationMigration(
@@ -230,7 +251,8 @@ class LocationMigration {
       sourceLocationId: requiredIdentifier('source_location_id'),
       targetLocationId: requiredIdentifier('target_location_id'),
       status: status,
-      retryAfterSeconds: seconds,
+      // A longer wait does not make an accepted change invalid.
+      retryAfterSeconds: seconds > 120 ? 120 : seconds,
     );
   }
 }
@@ -327,6 +349,29 @@ class Location {
           amneziaWg && amneziaWgCapabilitiesDualStack(capabilities),
       p2pAllowed: json['p2p_allowed'] == true,
     );
+  }
+
+  /// The location of a device record, null when it names no server. The
+  /// identifier decides the next connection: it is kept without its texts.
+  static Location? ofDevice(Object? value) {
+    if (value is! Map) return null;
+    final id = value['id'];
+    if (id is! String || id.isEmpty) return null;
+    String text(String key, [String missing = '']) {
+      final text = value[key];
+      return text is String ? text : missing;
+    }
+
+    try {
+      return Location.fromJson({
+        ...Map<String, dynamic>.from(value),
+        'city': text('city'),
+        'country_code': text('country_code'),
+        'display_name': text('display_name', id),
+      });
+    } on TypeError {
+      return null;
+    }
   }
 }
 
@@ -438,11 +483,11 @@ _TunnelIpConfiguration _parseTunnelIpConfiguration(
   );
 }
 
-/// Optional API attestation of a configuration (docs/server-authorization.md,
-/// audit M4). Dart never trusts or interprets it: it is forwarded unchanged to
-/// the service, which verifies it against its pinned keys. A missing or
-/// malformed attestation is not forwarded; when the service requires one, it
-/// then refuses the connection (fail-closed).
+/// Optional API attestation of a configuration (docs/server-authorization.md).
+/// Dart never trusts or interprets it: it is forwarded unchanged to the
+/// service, which verifies it against its pinned keys. A missing or malformed
+/// attestation is not forwarded; when the service requires one, it then refuses
+/// the connection (fail-closed).
 class ServerAuthorization {
   const ServerAuthorization({
     required this.keyId,
@@ -591,14 +636,11 @@ class VpnDevice {
 
   factory VpnDevice.fromJson(Map<String, dynamic> json) {
     final createdAtValue = json['created_at'];
-    final locationValue = json['location'];
     final profiles = json['profiles'];
     return VpnDevice(
       deviceId: json['device_id'] as String,
       name: json['name'] as String? ?? 'Appareil sans nom',
-      location: locationValue is Map
-          ? Location.fromJson(Map<String, dynamic>.from(locationValue))
-          : null,
+      location: Location.ofDevice(json['location']),
       createdAt: createdAtValue is String
           ? DateTime.tryParse(createdAtValue)?.toLocal()
           : null,
@@ -647,43 +689,6 @@ class DeviceList {
     }
     return DeviceList(limit: limit, devices: devices);
   }
-}
-
-class VpnProfile {
-  const VpnProfile({required this.protocol, required this.status});
-
-  final VpnProtocol protocol;
-  final String status;
-
-  factory VpnProfile.fromJson(Map<String, dynamic> json) {
-    final protocol = json['protocol'];
-    final parsedProtocol = protocol is String
-        ? vpnProtocolFromApi(protocol)
-        : null;
-    if (parsedProtocol == null) {
-      throw const FormatException('Profil VPN invalide.');
-    }
-    final status = json['status'];
-    return VpnProfile(
-      protocol: parsedProtocol,
-      status: status is String && RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(status)
-          ? status
-          : 'unknown',
-    );
-  }
-}
-
-class DeviceProfiles {
-  const DeviceProfiles({required this.profiles});
-
-  final List<VpnProfile> profiles;
-
-  factory DeviceProfiles.fromJson(Map<String, dynamic> json) => DeviceProfiles(
-    profiles: (json['profiles'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(VpnProfile.fromJson)
-        .toList(growable: false),
-  );
 }
 
 /// Activation data is intentionally short-lived. It is handed straight to
@@ -955,17 +960,22 @@ class PendingSessionRequest {
 /// answers. [tokens] is null only while the first conversion is pending,
 /// when the classic token is still the access token.
 class RenewableSession {
-  const RenewableSession({this.tokens, this.pending})
+  const RenewableSession({this.tokens, this.pending, this.classicMark})
     : assert(tokens != null || pending != null);
 
   final SessionTokens? tokens;
   final PendingSessionRequest? pending;
 
+  /// The classic token stored beside this record when it was written, as
+  /// [SecureStore] marks it: empty without one, null when not noted.
+  final String? classicMark;
+
   String get accessToken => tokens?.accessToken ?? pending!.token;
 
-  String encode() => jsonEncode({
+  String encode({String? classicMark}) => jsonEncode({
     'version': 1,
     ...?tokens?.toJson(),
+    'classic_token_sha256': ?classicMark,
     if (pending case final pending?)
       'pending': {
         'route': pending.upgrade ? 'upgrade' : 'refresh',
@@ -998,7 +1008,11 @@ class RenewableSession {
               (_isSessionToken(pending.token) &&
                   RegExp(r'^[A-Za-z0-9_-]{43}$')
                       .hasMatch(pending.requestId)))) {
-        return RenewableSession(tokens: tokens, pending: pending);
+        return RenewableSession(
+          tokens: tokens,
+          pending: pending,
+          classicMark: json['classic_token_sha256'] as String?,
+        );
       }
     } catch (_) {
       // Falls through: the error never repeats the stored value.

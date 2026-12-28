@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="ব্যবহৃত ফাইল" />
   <String Id="HelpCloseButton" Value="বন্ধ করুন" />
   <String Id="HelpHeader" Value="সহায়তা" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: ইনস্টল, মেরামত, আনইনস্টল। /quiet: নীরব মোড। /norestart: পুনরায় চালু করবেন না। DesktopShortcut=1: ডেস্কটপ শর্টকাট। InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: প্রাথমিক ফোল্ডার। আপডেটের সময় ইনস্টল করা ফোল্ডার অপরিবর্তিত থাকে।" />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: ইনস্টল, মেরামত, আনইনস্টল। /quiet: নীরব মোড। /norestart: পুনরায় চালু করবেন না। DesktopShortcut=1: ডেস্কটপ শর্টকাট। InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: প্রাথমিক ফোল্ডার, যেখানে শুধু প্রশাসক পরিবর্তন করতে পারেন। আপডেটের সময় ইনস্টল করা ফোল্ডার অপরিবর্তিত থাকে।" />
   <String Id="InstallAcceptCheckbox" Value="আমি লাইসেন্সের শর্তাবলিতে &amp;সম্মত" />
   <String Id="InstallCancelButton" Value="বাতিল" />
   <String Id="InstallHeader" Value="স্বাগতম" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="সংস্করণ [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="বাতিল" />
   <String Id="ModifyHeader" Value="রক্ষণাবেক্ষণ" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN আনইনস্টল করলেও আপনার সেশন, সেটিংস ও লগ আপনার Windows অ্যাকাউন্টে থেকে যায়। আপনার FuzeVPN অ্যাকাউন্ট থেকেও এই PC সরাতে, আগে অ্যাপ্লিকেশনটি খুলুন এবং “সাইন আউট করুন এবং এই ডিভাইসটি ভুলে যান” বেছে নিন।" />
   <String Id="ModifyRepairButton" Value="মেরামত করুন" />
   <String Id="ModifyUninstallButton" Value="আনইনস্টল করুন" />
   <String Id="OptionsBrowseButton" Value="ব্রাউজ করুন" />

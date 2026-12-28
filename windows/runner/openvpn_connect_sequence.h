@@ -18,7 +18,7 @@
 //   that protection: only the explicit disconnect does, and only after the
 //   engine and its cleanup have completely stopped;
 // - CONNECTED counts only once the protection is promoted onto the adapter
-//   the engine reported.
+//   the engine reported, and if the tunnel survives that promotion.
 
 #include <algorithm>
 #include <chrono>
@@ -39,8 +39,11 @@ namespace fuzevpn {
 //   bool DriverRestartRequired();
 //   bool StopPrevious();                    full stop of the previous session
 //                                           (records its own failure)
+//   bool Cancelled();                       the user cancelled the request
 //   bool StartAttempt();                    configuration accepted, worker started
 //   bool WaitConnected(bool* cancelled);
+//   bool TunnelAnswers(bool* cancelled);    false when the promoted protection
+//                                           cut what carried the tunnel
 //   bool WorkerFailed();
 //   std::string AttemptFailure(bool worker_exception);
 //                                           diagnostic written; failure code
@@ -66,6 +69,11 @@ bool RunOpenVpnConnectAttempt(Engine& engine) {
     return false;
   }
   if (!engine.StopPrevious()) return false;
+  // Preparing the driver and stopping the previous session can take a while.
+  if (engine.Cancelled()) {
+    engine.Fail("connection_cancelled");
+    return false;
+  }
   if (!engine.StartAttempt()) {
     engine.Fail("openvpn_profile_rejected");
     return false;
@@ -79,6 +87,21 @@ bool RunOpenVpnConnectAttempt(Engine& engine) {
     // explicit disconnect, cancelled or not.
     if (!engine.StopAttempt()) return false;
     engine.Fail(cancelled ? "connection_cancelled" : failure.c_str());
+    return false;
+  }
+  if (!engine.TunnelAnswers(&cancelled)) {
+    const bool worker_exception = engine.WorkerFailed();
+    const char* const failure = worker_exception ? "openvpn_connection_failed" : "openvpn_no_server_response";
+    engine.Fail(failure);
+    (void)engine.AttemptFailure(worker_exception);
+    if (!engine.StopAttempt()) return false;
+    // Back to the policy of a failed attempt: the promoted one would confine
+    // the traffic to the adapter that was just closed.
+    if (!engine.PrepareProtection()) {
+      engine.Fail("network_protection_failed");
+      return false;
+    }
+    engine.Fail(cancelled ? "connection_cancelled" : failure);
     return false;
   }
   if (!engine.CommitIdentity()) {
@@ -104,6 +127,7 @@ bool RunOpenVpnConnectAttempt(Engine& engine) {
 //   bool ReleaseProtection();
 //   bool EnsureDriver();
 //   bool DriverRestartRequired();
+//   ... DriverFailure();        why EnsureDriver() failed
 //   bool StopEngine();          full stop of the engine and its cleanup
 //                               (records its own failure)
 //
@@ -113,8 +137,11 @@ bool RunOpenVpnConnectAttempt(Engine& engine) {
 //   bool PrepareProfile();      records its own failure code
 //   void EraseRemoteMaterial(); wipes the canonical remote key material
 //   void BuildProfile();        profile text; wipes the remote material
+//   void RecordDriverFailure(...);  takes what DriverFailure() returned
+//   bool Cancelled();
 //   bool StartAttempt();        configuration accepted, worker started
 //   bool WaitConnected(bool* cancelled);
+//   bool TunnelAnswers(bool* cancelled);
 //   bool WorkerFailed();
 //   std::string AttemptFailure(bool worker_exception);
 //   bool CommitIdentity();
@@ -140,6 +167,7 @@ class OpenVpnAttemptBinding {
   bool EnsureDriver() {
     if (machine_.EnsureDriver()) return true;
     core_.EraseRemoteMaterial();
+    core_.RecordDriverFailure(machine_.DriverFailure());
     return false;
   }
   bool DriverRestartRequired() { return machine_.DriverRestartRequired(); }
@@ -149,8 +177,10 @@ class OpenVpnAttemptBinding {
     core_.BuildProfile();
     return machine_.StopEngine();
   }
+  bool Cancelled() { return core_.Cancelled(); }
   bool StartAttempt() { return core_.StartAttempt(); }
   bool WaitConnected(bool* cancelled) { return core_.WaitConnected(cancelled); }
+  bool TunnelAnswers(bool* cancelled) { return core_.TunnelAnswers(cancelled); }
   bool WorkerFailed() { return core_.WorkerFailed(); }
   std::string AttemptFailure(bool worker_exception) { return core_.AttemptFailure(worker_exception); }
   bool StopAttempt() { return machine_.StopEngine(); }
@@ -207,6 +237,34 @@ bool WaitForOpenVpnAttempt(std::unique_lock<std::mutex>& lock, std::condition_va
     condition.wait_for(lock, slice, settled);
   }
   return connected();
+}
+
+// Whether a connected tunnel still carries traffic. Only bytes that leave while
+// none comes back until `timeout` prove that it does not: counters that cannot
+// be read or do not move keep the connection. `solicit` gives the tunnel
+// something to carry; `wait` ends early, with false, on a user cancellation.
+template <typename Solicit, typename Read, typename Connected, typename Wait>
+bool OpenVpnTunnelAnswers(std::chrono::milliseconds timeout, Solicit solicit, Read read,
+                          Connected connected, Wait wait) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  std::uint64_t first_received = 0, first_sent = 0;
+  bool read_once = false;
+  for (unsigned turn = 0;; ++turn) {
+    std::uint64_t received = 0, sent = 0;
+    bool unanswered = false;
+    if (read(&received, &sent)) {
+      if (!std::exchange(read_once, true)) {
+        first_received = received;
+        first_sent = sent;
+      }
+      if (received > first_received) return true;
+      unanswered = sent > first_sent;
+    }
+    if (!connected()) return false;
+    if (std::chrono::steady_clock::now() >= deadline) return !unanswered;
+    if (turn % 5 == 0) solicit();
+    if (!wait(100)) return false;
+  }
 }
 
 // OpenVpnCoreDisconnect: the policy is released only after the engine and its

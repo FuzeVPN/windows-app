@@ -199,6 +199,9 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      // Excluded applications: up to 16 paths of at most 1024 UTF-16 units
+      // (split_tunnel_apps.h), hence up to 4 UTF-8 bytes per unit.
+      {"splitTunnelApps", Kind::text_list, false, 4096, 16},
   };
   constexpr Field account[] = {{"accountId", Kind::text, true, 128}};
   constexpr Field optional_account[] = {{"accountId", Kind::text, false, 128}};
@@ -244,6 +247,9 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      // Excluded applications: up to 16 paths of at most 1024 UTF-16 units
+      // (split_tunnel_apps.h), hence up to 4 UTF-8 bytes per unit.
+      {"splitTunnelApps", Kind::text_list, false, 4096, 16},
       // Optional API attestation of the configuration (server_authorization.h).
       {"serverAuthorizationKeyId", Kind::text, false, 64},
       {"serverAuthorizationExpires", Kind::text, false, 20},
@@ -270,6 +276,9 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
       {"splitTunnelRoutes", Kind::text_list, false, 64, 16},
       {"splitTunnelDomains", Kind::text_list, false, 253, 16},
       {"splitTunnelLan", Kind::boolean, false, 0},
+      // Excluded applications: up to 16 paths of at most 1024 UTF-16 units
+      // (split_tunnel_apps.h), hence up to 4 UTF-8 bytes per unit.
+      {"splitTunnelApps", Kind::text_list, false, 4096, 16},
       {"serverAuthorizationKeyId", Kind::text, false, 64},
       {"serverAuthorizationExpires", Kind::text, false, 20},
       {"serverAuthorizationSignature", Kind::text, false, 128},
@@ -310,11 +319,10 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
   } else if (method == "openvpn.importAndConnect") {
     valid = reader.Arguments(openvpn, std::size(openvpn));
   } else if (method == "wireguard.reconnect" || method == "openvpn.reconnect") {
-    constexpr Field reconnect[] = {{"ipv4Only", Kind::boolean, false, 0}};
     auto without_arguments = reader;
     valid = without_arguments.Null();
     if (valid) reader = without_arguments;
-    else valid = reader.Arguments(reconnect, std::size(reconnect));
+    else valid = reader.Arguments(protection, std::size(protection));
   } else if (method == "broker.shutdown" || method == "diagnostics.collectSnapshot" ||
              // Stop-only: disconnects both protocols and releases ownership.
              method == "broker.releaseRuntime" ||
@@ -338,16 +346,26 @@ inline bool ValidateMethodRequest(const uint8_t* bytes, size_t size) {
   return valid && reader.End();
 }
 
-// Traffic counters are polled while the connection page is open. Such a read
-// leaves no broker stage in the bounded diagnostic log, which would otherwise
-// rotate away the connection history within minutes.
-inline bool IsTrafficStatisticsRequest(const uint8_t* bytes, size_t size) {
+// Read-only requests: they never reserve, change or release anything.
+inline bool IsRuntimeStatusMethod(std::string_view method) {
+  return method == "diagnostics.collectSnapshot" || method == "wireguard.isConnected" ||
+         method == "openvpn.isConnected" || method == "wireguard.activeProtocol" ||
+         method == "wireguard.isNetworkProtectionActive" ||
+         method == "openvpn.isNetworkProtectionActive" ||
+         method == "wireguard.networkProtectionStatus" ||
+         method == "openvpn.networkProtectionStatus" ||
+         method == "wireguard.trafficStatistics" ||
+         method == "openvpn.trafficStatistics";
+}
+
+// The UI repeats these reads every few seconds. One that succeeds writes
+// nothing to the disk and leaves no broker stage in the bounded diagnostic
+// log, which would otherwise rotate away the connection history in minutes.
+inline bool IsRuntimeStatusRequest(const uint8_t* bytes, size_t size) {
   if (!ValidateMethodRequest(bytes, size)) return false;
   ProtocolReader reader(bytes, size);
   std::string_view method;
-  return reader.String(80, &method) &&
-         (method == "wireguard.trafficStatistics" ||
-          method == "openvpn.trafficStatistics");
+  return reader.String(80, &method) && IsRuntimeStatusMethod(method);
 }
 
 inline bool ValidateResponseEnvelope(const uint8_t* bytes, size_t size) {

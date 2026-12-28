@@ -7,9 +7,15 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <devpropdef.h>
 #include <span>
 
 namespace openvpn::Win {
+// The device property FuzeVPN sets on the adapters it creates, the same as in
+// windows/runner/openvpn_dco_package.h.
+inline constexpr DEVPROPKEY kFuzeVpnOwnerKey{
+    {0x6f1c3a52, 0x9d2e, 0x4b7a, {0x8e, 0x41, 0x2c, 0x5f, 0x93, 0xa7, 0x10, 0xd4}}, 2};
+
 enum class DcoAdapterReuse { eligible, configured_address, foreign_route };
 
 inline bool AutomaticDcoAddress(const MIB_UNICASTIPADDRESS_ROW& row) {

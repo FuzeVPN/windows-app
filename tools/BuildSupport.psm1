@@ -32,6 +32,17 @@ function Invoke-FuzeChecked {
   if ($LASTEXITCODE -ne 0) { throw "Build tool failed with exit code ${LASTEXITCODE}: $FilePath" }
 }
 
+function Restore-FuzeEnvironment {
+  param([Parameter(Mandatory)][Collections.IDictionary]$Saved, [string[]]$Names = @($Saved.Keys))
+  # PowerShell passes $null to a .NET string as an empty string, and newer .NET
+  # runtimes then keep the variable, empty. A variable that was absent must be
+  # absent again: pub reads an empty PUB_CACHE as the current directory.
+  foreach ($name in $Names) {
+    if ($null -eq $Saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+    else { [Environment]::SetEnvironmentVariable($name, $Saved[$name], 'Process') }
+  }
+}
+
 function Assert-FuzeHash {
   param([Parameter(Mandatory)][string]$Path, [ValidateSet('SHA256','SHA512')][string]$Algorithm = 'SHA256', [Parameter(Mandatory)][string]$Hash)
   $length = if ($Algorithm -eq 'SHA256') {64} else {128}
@@ -62,6 +73,47 @@ function Assert-FuzeDcoDependency {
         Assert-FuzeHash -Path (Join-Path (Join-Path $root $pin.directory) $relative) -Hash $entry[0].Sha256
       }
     }
+  }
+}
+
+function Assert-FuzeSplitTunnelDependency {
+  # The Mullvad split tunnel driver (excluded applications): unmodified vendor
+  # binaries, checked against the committed manifest and its source archive.
+  $root = Get-FuzeProjectRoot
+  $pin = (Get-FuzeDependencyPins).mullvad_split_tunnel
+  if ($null -eq $pin -or $pin.version -cnotmatch '^\d+\.\d+\.\d+\.\d+$' -or
+      $pin.directory -cne "third_party/mullvad-split-tunnel/$($pin.version)" -or
+      $pin.commit -cnotmatch '^[0-9a-f]{40}$' -or $pin.license -cne 'MPL-2.0') {
+    throw 'The split tunnel driver dependency pin is missing or invalid.'
+  }
+  Assert-FuzeHash -Path (Join-Path $root $pin.source_archive) -Hash $pin.source_hash
+  $manifest = Get-Content -LiteralPath (Join-Path $root $pin.payload_manifest) -Raw | ConvertFrom-Json
+  if ($manifest.Version -cne $pin.version -or $manifest.SourceCommit -cne $pin.commit -or
+      $manifest.BinariesCommit -cne $pin.binaries_commit) {
+    throw 'The bundled split tunnel driver provenance does not match the dependency pin.'
+  }
+  $files = @($manifest.Files)
+  if ($files.Count -ne 6) { throw 'The bundled split tunnel driver manifest must cover both architectures.' }
+  foreach ($arch in @('amd64','arm64')) {
+    foreach ($name in @('mullvad-split-tunnel.cat','mullvad-split-tunnel.inf','mullvad-split-tunnel.sys')) {
+      $relative = "$arch/$name"
+      $entry = @($files | Where-Object Path -CEQ $relative)
+      if ($entry.Count -ne 1) { throw "Missing or duplicate split tunnel driver manifest entry: $relative" }
+      Assert-FuzeHash -Path (Join-Path (Join-Path $root $pin.directory) $relative) -Hash $entry[0].Sha256
+    }
+  }
+  # Every vendored file must reach a commit: a broad rule such as *.sys or
+  # *.cat would leave every clean checkout without the driver. Checked only in
+  # a Git work tree (a source archive has no .git).
+  $git = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($git -and (Test-Path -LiteralPath (Join-Path $root '.git'))) {
+    $directory = Join-Path $root $pin.directory
+    $vendored = @(Get-ChildItem -LiteralPath $directory -File -Recurse | ForEach-Object {
+      $pin.directory + '/' + $_.FullName.Substring($directory.Length).TrimStart('\', '/').Replace('\', '/')
+    })
+    $ignored = @(& $git.Source -C $root check-ignore --no-index -- @vendored)
+    if ($LASTEXITCODE -gt 1) { throw 'Git could not check the split tunnel driver files against .gitignore.' }
+    if ($ignored.Count -gt 0) { throw "Git ignores vendored split tunnel driver files: $($ignored -join ', ')" }
   }
 }
 
@@ -551,6 +603,26 @@ function Expand-FuzeZip {
   if (-not $count) { throw 'No matching files were extracted from the pinned dependency archive.' }
 }
 
+function Test-FuzeExtractedTool {
+  param([Parameter(Mandatory)][string]$Hash, [Parameter(Mandatory)][string]$Destination)
+  $marker = Join-Path $Destination '.fuze-archive-hash'
+  return (Test-Path -LiteralPath $marker -PathType Leaf) -and ([string](Get-Content -LiteralPath $marker -Raw)).Trim() -ieq $Hash
+}
+
+function Initialize-FuzeExtractedTool {
+  param([Parameter(Mandatory)][string]$Hash, [Parameter(Mandatory)][string]$Destination, [Parameter(Mandatory)][scriptblock]$Extract)
+  # An interrupted extraction already holds the executables. The marker is
+  # written last: without it, or for another archive, the tree is replaced.
+  $checkout = [IO.Path]::GetFullPath((Get-FuzeProjectRoot)) + [IO.Path]::DirectorySeparatorChar
+  $destinationRoot = [IO.Path]::GetFullPath($Destination)
+  if (-not $destinationRoot.StartsWith($checkout, [StringComparison]::OrdinalIgnoreCase)) { throw 'An extracted tool must stay inside this checkout.' }
+  if (Test-FuzeExtractedTool -Hash $Hash -Destination $destinationRoot) { return }
+  # Directory.Delete removes links without following them.
+  if (Test-Path -LiteralPath $destinationRoot) { [IO.Directory]::Delete($destinationRoot, $true) }
+  & $Extract | Out-Null
+  [IO.File]::WriteAllText((Join-Path $destinationRoot '.fuze-archive-hash'), $Hash.ToLowerInvariant())
+}
+
 function Initialize-FuzeGitDependency {
   param([Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string]$Directory, [string]$Tag, [switch]$Offline)
   $git = (Get-Command git.exe -ErrorAction Stop).Source
@@ -681,4 +753,4 @@ function Initialize-FuzeWixSource {
   return $true
 }
 
-Export-ModuleMember -Function Get-FuzeProjectRoot,Get-FuzeDependencyPins,Get-FuzeBuildPlan,Invoke-FuzeChecked,Assert-FuzeHash,Assert-FuzeDcoDependency,Get-FuzePinnedDownload,Expand-FuzeZip,Initialize-FuzeGitDependency,Get-FuzeVisualStudioTools,Publish-FuzeNativeTriplet,Initialize-FuzeWixSource,Get-FuzeWireGuardPins,Assert-FuzeWireGuardSignature,Assert-FuzeWireGuardDependency,Assert-FuzeVcpkgTool,Initialize-FuzeVcpkgTool,Get-FuzeArtifactTreeFiles,Get-FuzeArtifactTreeDigest,Get-FuzeArtifactTreeProblem,Get-FuzePinnedArtifactGroupDigest,Sync-FuzePinnedArtifactTrees,Get-FuzeFlutterArtifactPins,Initialize-FuzePinnedDartSdk,Sync-FuzeFlutterArtifacts,Get-FuzeNuGetPackageFileName,Initialize-FuzeNuGetPinnedFeed,Assert-FuzeNuGetPackageCache
+Export-ModuleMember -Function Get-FuzeProjectRoot,Get-FuzeDependencyPins,Get-FuzeBuildPlan,Invoke-FuzeChecked,Restore-FuzeEnvironment,Assert-FuzeHash,Assert-FuzeDcoDependency,Assert-FuzeSplitTunnelDependency,Get-FuzePinnedDownload,Expand-FuzeZip,Test-FuzeExtractedTool,Initialize-FuzeExtractedTool,Initialize-FuzeGitDependency,Get-FuzeVisualStudioTools,Publish-FuzeNativeTriplet,Initialize-FuzeWixSource,Get-FuzeWireGuardPins,Assert-FuzeWireGuardSignature,Assert-FuzeWireGuardDependency,Assert-FuzeVcpkgTool,Initialize-FuzeVcpkgTool,Get-FuzeArtifactTreeFiles,Get-FuzeArtifactTreeDigest,Get-FuzeArtifactTreeProblem,Remove-FuzeDirectoryTree,Get-FuzePinnedArtifactGroupDigest,Sync-FuzePinnedArtifactTrees,Get-FuzeFlutterArtifactPins,Initialize-FuzePinnedDartSdk,Sync-FuzeFlutterArtifacts,Get-FuzeNuGetPackageFileName,Initialize-FuzeNuGetPinnedFeed,Assert-FuzeNuGetPackageCache

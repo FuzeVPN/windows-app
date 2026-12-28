@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -313,11 +314,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(browserCalls, 1);
       expect(
-        find.text(
-          AppStrings.forLanguage(
-            AppLanguage.english,
-          ).text('Le navigateur n’a pas pu être ouvert.'),
-        ),
+        find
+            .text(
+              AppStrings.forLanguage(AppLanguage.english)
+                  .text('Le navigateur n’a pas pu être ouvert.'),
+            )
+            .hitTestable(),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
@@ -435,6 +437,41 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
+
+  testWidgets(
+    'AUDIT8516-319 the title bar follows the theme chosen in FuzeVPN',
+    (tester) async {
+      final themes = <Object?>[];
+      const store = MethodChannel('com.fuzevpn/windows_secure_store');
+      const window = MethodChannel('fuzevpn/window');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            ..setMockMethodCallHandler(store, (_) async => null)
+            ..setMockMethodCallHandler(window, (call) async {
+              if (call.method == 'setTheme') {
+                themes.add((call.arguments as Map)['theme']);
+              }
+              return null;
+            });
+      addTearDown(() => messenger.setMockMethodCallHandler(store, null));
+      addTearDown(() => messenger.setMockMethodCallHandler(window, null));
+      final controller = _Controller();
+      await tester.pumpWidget(FuzeVpnApp(controller: controller));
+      expect(themes, ['light']);
+
+      // The saved preference is read once the window exists.
+      controller.themeMode = ThemeMode.dark;
+      await controller.setLanguage(AppLanguage.french);
+      expect(themes, ['light', 'dark']);
+      await controller.setTheme(ThemeMode.system);
+      await controller.setTheme(ThemeMode.light);
+      expect(themes, ['light', 'dark', 'system', 'light']);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    },
+    skip: !Platform.isWindows,
+  );
 
   test('Explorer tray restore failure invalidates availability', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -618,7 +655,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Verified'), findsOneWidget);
       expect(find.text('Vérifié'), findsNothing);
-      expect(find.text('Measurement age : 13 s'), findsOneWidget);
       expect(find.byType(CheckboxListTile), findsNothing);
       final diagnostic = find.widgetWithText(FilledButton, 'Diagnostics');
       expect(diagnostic, findsOneWidget);

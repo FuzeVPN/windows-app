@@ -107,9 +107,9 @@ void main() {
       await controller.checkTunnelHealthNow();
       final oldHealth = controller.checkTunnelHealthNow();
       await openVpn.protectionStarted.future;
-      await controller.toggleConnection();
+      await controller.disconnectVpn();
       expect(controller.vpnStatus, VpnStatus.disconnected);
-      if (reconnect) await controller.toggleConnection();
+      if (reconnect) await controller.quickConnect();
 
       pendingProtection.complete(_inactive);
       await oldHealth;
@@ -140,8 +140,8 @@ void main() {
       final pendingStatus = Completer<bool>();
       wireguard.nextStatus = pendingStatus;
       final oldHealth = controller.checkTunnelHealthNow();
-      await controller.toggleConnection();
-      await controller.toggleConnection();
+      await controller.disconnectVpn();
+      await controller.quickConnect();
       expect(controller.vpnStatus, VpnStatus.connected);
 
       pendingStatus.complete(false);
@@ -162,8 +162,8 @@ void main() {
       final pendingStatus = Completer<bool>();
       wireguard.nextStatus = pendingStatus;
       final oldHealth = controller.checkTunnelHealthNow();
-      await controller.toggleConnection();
-      await controller.toggleConnection();
+      await controller.disconnectVpn();
+      await controller.quickConnect();
 
       pendingStatus.completeError(
         PlatformException(code: 'broker_unavailable'),
@@ -185,8 +185,8 @@ void main() {
       final controller = _controller(wireguard, _OpenVpn());
       addTearDown(controller.dispose);
       await controller.checkTunnelHealthNow();
-      await controller.toggleConnection();
-      await controller.toggleConnection();
+      await controller.disconnectVpn();
+      await controller.quickConnect();
 
       wireguard.connected = false;
       await controller.checkTunnelHealthNow();
@@ -207,7 +207,7 @@ void main() {
         ..disconnectGate = gate
         ..failDisconnect = failDisconnect;
       final controller = _controller(wireguard, _OpenVpn());
-      final pendingDisconnect = controller.toggleConnection();
+      final pendingDisconnect = controller.disconnectVpn();
       await wireguard.disconnectStarted.future;
       final completed = expectLater(pendingDisconnect, completes);
 

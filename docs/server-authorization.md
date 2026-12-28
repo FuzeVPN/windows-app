@@ -1,9 +1,11 @@
 # Autorisation des serveurs par le service
 
 Le service SYSTEM ne fait pas confiance à l'interface pour choisir le serveur
-VPN. Il contrôle lui-même chaque demande `wireguard.connect` et
+VPN. Il contrôle lui-même chaque demande `wireguard.connect`,
+`wireguard.connectAmneziaWg`, `wireguard.connectStealth` et
 `openvpn.importAndConnect` avant de la transmettre au moteur
-(`windows/runner/server_authorization.h`, constat M4 de l'audit 1.3.1).
+(`AuthorizeConnectServer` dans `windows/runner/privileged_broker.cpp`, règles
+dans `windows/runner/server_authorization.h`).
 
 ## Pourquoi pas une liste de serveurs récupérée par le service
 
@@ -20,7 +22,8 @@ suivantes.
    `supported_protocols`, `supported_ip_families`, `p2p_allowed` et
    `latency_url`. Il n'y a ni endpoint, ni port, ni clé publique WireGuard, ni
    CA ou nom de serveur OpenVPN. Le modèle `Location` de l'interface
-   (`lib/core/models.dart`) ne lit d'ailleurs que les sept premiers champs.
+   (`lib/core/models.dart`) lit les sept premiers champs et, s'il est présent,
+   `protocol_capabilities` ; aucun ne contient ces données.
 2. **`latency_url` ne fait pas autorité.** Le nom d'hôte
    `<id>.fuzevpn.com` de cette URL de mesure de latence n'est ni un contrat
    documenté ni lu par l'application. En déduire une adresse imposerait une
@@ -48,11 +51,18 @@ suivantes.
    protection réseau est préparée, seule l'interface est autorisée à joindre
    les adresses de l'API en HTTPS (`AddUiPermits` dans
    `windows/runner/network_protection.cpp`, limitées aux adresses du résolveur
-   d'amorçage) ; le processus du service n'a que l'UDP et le DNS TCP
-   (`AddEnginePermits`). Une requête du service au moment du `connect` serait
-   bloquée, sauf à ouvrir une nouvelle exception HTTPS pour un processus
-   SYSTEM. Ce point seul ne serait pas bloquant (un catalogue récupéré et mis
-   en cache au démarrage du service, hors protection, l'éviterait) ; ce sont
+   d'amorçage). Le processus du service n'a que deux autorisations : le port 53
+   en UDP et TCP (`AddEnginePermits`), et l'UDP du tunnel
+   (`AddTransportPermits`). Cet UDP est limité aux adresses et aux ports
+   déclarés pour la connexion ; un nom d'hôte ouvre son port vers toute adresse
+   jusqu'à sa résolution, et tout l'UDP reste permis tant que rien n'est
+   déclaré. Pour AmneziaWG et Furtif, seul le transport du tunnel est ouvert en
+   plus du port 53 : l'UDP vers les adresses déclarées pour le premier, le TCP
+   vers une seule adresse pour le second (`AddStealthPermit`). Une requête HTTPS
+   du service au moment du `connect` serait donc bloquée, sauf à ouvrir une
+   nouvelle exception pour un processus SYSTEM. Ce point seul ne serait pas
+   bloquant (un catalogue récupéré et mis en cache au démarrage du service, hors
+   protection, l'éviterait) ; ce sont
    les points 1 à 4 qui sont décisifs : même récupéré, le catalogue public ne
    contient rien qui permette de reconnaître un serveur.
 
@@ -81,7 +91,10 @@ l'interface refuse déjà toute autre forme.
   est toléré dans la demande, mais il est retiré avant la transmission au
   moteur : il serait interrogé hors du tunnel.
 - Endpoint distant : jamais `localhost`, la boucle locale, le lien local, la
-  multidiffusion, ni l'adresse du tunnel lui-même.
+  multidiffusion, une adresse réservée (`0.0.0.0/8`, `240.0.0.0/4`), ni
+  l'adresse du tunnel lui-même. Les adresses privées (`10.0.0.0/8`,
+  `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) sont acceptées par ce
+  contrôle.
 
 Un refus renvoie le code existant `invalid_configuration` avec les détails
 `stage = server_authorization` et `reason` (identifiant fixe). Aucune valeur de
@@ -132,8 +145,8 @@ Y, 32 octets chacun) et l'ajouter à `kPinnedApiKeys`, puis, une fois toutes
 les réponses de l'API signées, passer `kRequireApiAttestation` à `true` dans
 une version ultérieure.
 
-Tant que le backend ne signe pas les configurations, ce constat (M4) n'est
-que partiellement corrigé : les contrôles de forme ci-dessus limitent ce
+Tant que le backend ne signe pas les configurations, cette protection reste
+partielle : les contrôles de forme ci-dessus limitent ce
 qu'une interface compromise peut demander, mais elle peut encore choisir un
 serveur en tunnel complet avec ses propres clés. Sortir OpenVPN 3 du
 processus SYSTEM n'est pas fait.

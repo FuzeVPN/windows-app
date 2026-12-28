@@ -143,6 +143,7 @@ class WindowsUpdateEnvironment {
     required this.windowsBuild,
     required this.arch,
     required this.installationMode,
+    this.serviceFileMissing = false,
   });
 
   factory WindowsUpdateEnvironment.fromMap(Map<Object?, Object?> value) {
@@ -165,12 +166,19 @@ class WindowsUpdateEnvironment {
       windowsBuild: build,
       arch: arch,
       installationMode: WindowsInstallationMode.values.byName(mode),
+      serviceFileMissing:
+          mode == WindowsInstallationMode.unavailable.name &&
+          value['service_file_missing'] == true,
     );
   }
   final WindowsUpdateVersion version;
   final int windowsBuild;
   final String arch;
   final WindowsInstallationMode installationMode;
+
+  /// The reason of an unavailable mode: Windows knows this installation, but
+  /// the file of its service is gone (antivirus quarantine).
+  final bool serviceFileMissing;
   WindowsUpdatePackage get package =>
       installationMode == WindowsInstallationMode.portable
       ? WindowsUpdatePackage.portable

@@ -8,7 +8,7 @@
 #include "portable_update.h"
 #include "native_dialog_localization.h"
 #include "protected_store.h"
-#include <winhttp.h>
+#include "update_download.h"
 #include <shellapi.h>
 #include <softpub.h>
 #include <atomic>
@@ -16,6 +16,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
@@ -24,14 +25,6 @@ using flutter::EncodableMap;
 using flutter::EncodableValue;
 using Result = flutter::MethodResult<EncodableValue>;
 using namespace fuzevpn_update;
-struct Internet {
-  HINTERNET value = nullptr;
-  ~Internet() { Reset(); }
-  void Reset(HINTERNET next = nullptr) {
-    if (value) WinHttpCloseHandle(value);
-    value = next;
-  }
-};
 struct FileHandle {
   HANDLE value = INVALID_HANDLE_VALUE;
   ~FileHandle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
@@ -39,11 +32,6 @@ struct FileHandle {
 Failure Failed(const char* code, const char* stage, DWORD windows_error = ERROR_SUCCESS,
                DWORD http_status = 0, LONG trust_status = ERROR_SUCCESS) {
   return {code, stage, windows_error, http_status, trust_status};
-}
-Failure NetworkFailure(const char* stage) {
-  const DWORD error = GetLastError();
-  return Failed(error == ERROR_WINHTTP_TIMEOUT ? "update_download_timeout" :
-      "update_download_network_error", stage, error);
 }
 EncodableValue FailureDetails(const Failure& failure) {
   EncodableMap details;
@@ -56,131 +44,21 @@ EncodableValue FailureDetails(const Failure& failure) {
     details.emplace(EncodableValue("trust_status"), EncodableValue(static_cast<int32_t>(failure.trust_status)));
   return EncodableValue(details);
 }
+bool Elevated() {
+  FileHandle token{nullptr};
+  TOKEN_ELEVATION elevation{};
+  DWORD size = 0;
+  return OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value) &&
+      GetTokenInformation(token.value, TokenElevation, &elevation, sizeof(elevation), &size) &&
+      elevation.TokenIsElevated != 0;
+}
+// The worker of a closed channel. Used by the interface thread only.
+FileHandle stopped_worker;
 const std::string* Argument(const EncodableValue* arguments, const char* key) {
   const auto* map = arguments ? std::get_if<EncodableMap>(arguments) : nullptr;
   if (!map) return nullptr;
   const auto found = map->find(EncodableValue(key));
   return found == map->end() ? nullptr : std::get_if<std::string>(&found->second);
-}
-// Release hosts such as GitHub answer with a redirect to a short-lived CDN
-// link. The package is authenticated afterwards (SHA-256 from the API,
-// Authenticode publisher and version), so the serving host is not trusted.
-constexpr int kMaximumDownloadRedirects = 5;
-
-// Accepts an absolute HTTPS URL without credentials or fragment.
-bool DownloadTarget(const std::wstring& url, std::wstring* host, INTERNET_PORT* port,
-                    std::wstring* object) {
-  if (url.empty() || url.size() > 8192 || url.find_first_of(L"\r\n\t#") != std::wstring::npos)
-    return false;
-  URL_COMPONENTS parts{};
-  parts.dwStructSize = sizeof(parts);
-  parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength =
-      parts.dwUserNameLength = parts.dwPasswordLength = static_cast<DWORD>(-1);
-  if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &parts) ||
-      parts.nScheme != INTERNET_SCHEME_HTTPS || parts.dwHostNameLength == 0 ||
-      parts.dwUserNameLength != 0 || parts.dwPasswordLength != 0)
-    return false;
-  host->assign(parts.lpszHostName, parts.dwHostNameLength);
-  *port = parts.nPort;
-  if (parts.dwUrlPathLength) object->assign(parts.lpszUrlPath, parts.dwUrlPathLength);
-  else object->assign(L"/");
-  if (parts.dwExtraInfoLength) object->append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-  return true;
-}
-bool RedirectLocation(HINTERNET request, std::wstring* location) {
-  DWORD bytes = 0;
-  if (WinHttpQueryHeaders(request, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
-          WINHTTP_NO_OUTPUT_BUFFER, &bytes, WINHTTP_NO_HEADER_INDEX) ||
-      GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes < sizeof(wchar_t) ||
-      bytes > (8192 + 1) * sizeof(wchar_t))
-    return false;
-  std::wstring value(bytes / sizeof(wchar_t), L'\0');
-  if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
-          value.data(), &bytes, WINHTTP_NO_HEADER_INDEX))
-    return false;
-  value.resize(bytes / sizeof(wchar_t));
-  *location = std::move(value);
-  return true;
-}
-Failure Download(const std::string& source, const std::filesystem::path& path,
-                 const std::atomic<bool>& cancelled) {
-  std::wstring url = Wide(source);
-  std::wstring host, object;
-  INTERNET_PORT port = 0;
-  if (!DownloadTarget(url, &host, &port, &object))
-    return Failed("update_download_url_invalid", "download_url");
-  // No cookies, credentials or ambient proxy authentication are attached.
-  Internet session{WinHttpOpen(L"FuzeVPN-Updater/1", WINHTTP_ACCESS_TYPE_NO_PROXY,
-      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
-  if (!session.value) return NetworkFailure("download_session");
-  if (!WinHttpSetTimeouts(session.value, 5000, 5000, 5000, 5000))
-    return NetworkFailure("download_options");
-  const ULONGLONG deadline = GetTickCount64() + kDownloadDeadlineMs;
-  Internet connection, request;
-  for (int redirects = 0;; ++redirects) {
-    // Previous hop handles are closed first so GetLastError stays accurate.
-    request.Reset();
-    connection.Reset();
-    connection.Reset(WinHttpConnect(session.value, host.c_str(), port, 0));
-    if (!connection.value) return NetworkFailure("download_connect");
-    request.Reset(WinHttpOpenRequest(connection.value, L"GET", object.c_str(), nullptr,
-        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-    if (!request.value) return NetworkFailure("download_request");
-    // Redirects are followed below, one validated hop at a time.
-    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    DWORD disabled = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    DWORD logon = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
-    if (!WinHttpSetOption(request.value, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect)) ||
-        !WinHttpSetOption(request.value, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)) ||
-        !WinHttpSetOption(request.value, WINHTTP_OPTION_AUTOLOGON_POLICY, &logon, sizeof(logon)))
-      return NetworkFailure("download_options");
-    if (cancelled) return Failed("update_cancelled", "download_send");
-    if (GetTickCount64() >= deadline)
-      return Failed("update_download_timeout", "download_deadline", ERROR_TIMEOUT);
-    if (!WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-        WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) return NetworkFailure("download_send");
-    if (!WinHttpReceiveResponse(request.value, nullptr)) return NetworkFailure("download_receive");
-    DWORD status = 0, length = sizeof(status);
-    if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX))
-      return NetworkFailure("download_headers");
-    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-      if (redirects >= kMaximumDownloadRedirects || !RedirectLocation(request.value, &url) ||
-          !DownloadTarget(url, &host, &port, &object))
-        return Failed("update_download_redirect_rejected", "download_http", 0, status);
-      continue;
-    }
-    if (status != 200) return Failed(status >= 300 && status < 400 ?
-        "update_download_redirect_rejected" : "update_download_http_error", "download_http", 0, status);
-    break;
-  }
-  FileHandle file{CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
-  if (file.value == INVALID_HANDLE_VALUE)
-    return Failed("update_storage_failed", "download_create_file", GetLastError());
-  std::array<BYTE, 65536> buffer{};
-  uint64_t total = 0;
-  for (;;) {
-    if (cancelled) return Failed("update_cancelled", "download_read");
-    if (GetTickCount64() >= deadline)
-      return Failed("update_download_timeout", "download_deadline", ERROR_TIMEOUT);
-    DWORD read = 0, written = 0;
-    if (!WinHttpReadData(request.value, buffer.data(), static_cast<DWORD>(buffer.size()), &read))
-      return NetworkFailure("download_read");
-    if (!read) break;
-    total += read;
-    if (total > kMaximumDownloadBytes) return Failed("update_download_too_large", "download_size");
-    if (!WriteFile(file.value, buffer.data(), read, &written, nullptr))
-      return Failed("update_storage_failed", "download_write", GetLastError());
-    if (written != read) return Failed("update_storage_failed", "download_write", ERROR_WRITE_FAULT);
-  }
-  if (cancelled) return Failed("update_cancelled", "download_read");
-  if (GetTickCount64() >= deadline)
-    return Failed("update_download_timeout", "download_deadline", ERROR_TIMEOUT);
-  if (total == 0) return Failed("update_download_empty", "download_empty");
-  if (!FlushFileBuffers(file.value))
-    return Failed("update_storage_failed", "download_flush", GetLastError());
-  return {};
 }
 EncodableMap Environment() {
   if (!fuzevpn_architecture::NativeSystemMatchesBuild()) return {};
@@ -190,11 +68,14 @@ EncodableMap Environment() {
   using GetVersion = LONG(WINAPI*)(OSVERSIONINFOEXW*);
   const auto get_version = reinterpret_cast<GetVersion>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
   if (!ReadVersion(CurrentExecutable(), &version, true) || !get_version || get_version(&os) != 0) return {};
+  const auto mode = fuzevpn_distribution::CurrentMode();
+  const DWORD mode_error = GetLastError();
   return {{EncodableValue("version"), EncodableValue(version.text())},
           {EncodableValue("windows_build"), EncodableValue(static_cast<int32_t>(os.dwBuildNumber))},
           {EncodableValue("arch"), EncodableValue(fuzevpn_architecture::kBuildName)},
-          {EncodableValue("installation_mode"), EncodableValue(
-              fuzevpn_distribution::ModeName(fuzevpn_distribution::CurrentMode()))}};
+          {EncodableValue("installation_mode"), EncodableValue(fuzevpn_distribution::ModeName(mode))},
+          {EncodableValue("service_file_missing"),
+           EncodableValue(fuzevpn_distribution::IsServiceFileMissing(mode, mode_error))}};
 }
 }  // namespace
 
@@ -217,26 +98,28 @@ struct UpdateChannel::Impl {
   struct Job {
     std::string method, first, second, third, package;
     bool cancel = false;
-    std::unique_ptr<Result> result;
   };
   struct Completion {
-    std::unique_ptr<Result> result;
     Failure error;
     EncodableValue value;
   };
-  HWND window;
-  std::unique_ptr<flutter::MethodChannel<EncodableValue>> channel;
+  const HWND window;
   std::atomic<bool> stopping{false};
   std::mutex mutex;
   std::condition_variable ready;
   std::deque<Job> jobs;
   std::deque<Completion> completions;
-  bool busy = false;
+  // Used by the interface thread only, which must answer before the engine
+  // closes. One call at a time.
+  std::unique_ptr<flutter::MethodChannel<EncodableValue>> channel;
+  std::unique_ptr<Result> outstanding;
+  // Used by the worker only.
   std::unique_ptr<Prepared> prepared;
   FileHandle portable_process, portable_cancel;
-  std::thread worker;
+  FileHandle worker;
 
-  Impl(flutter::FlutterEngine* engine, HWND handle) : window(handle) {
+  explicit Impl(HWND handle) : window(handle) {}
+  void Open(flutter::FlutterEngine* engine) {
     channel = std::make_unique<flutter::MethodChannel<EncodableValue>>(
         engine->messenger(), "fuzevpn/update", &flutter::StandardMethodCodec::GetInstance());
     channel->SetMethodCallHandler([this](const auto& call, auto result) {
@@ -274,29 +157,25 @@ struct UpdateChannel::Impl {
         if (!token || !ValidToken(*token)) { result->Error("invalid_argument"); return; }
         job.first = *token;
       } else { result->NotImplemented(); return; }
+      if (outstanding) { result->Error("update_busy"); return; }
+      outstanding = std::move(result);
       std::lock_guard<std::mutex> lock(mutex);
-      if (busy || stopping) { result->Error("update_busy"); return; }
-      busy = true;
-      job.result = std::move(result);
       jobs.push_back(std::move(job));
       ready.notify_one();
     });
-    worker = std::thread([this] { Work(); });
   }
-  ~Impl() {
+  void Close() {
     channel->SetMethodCallHandler(nullptr);
+    channel.reset();
     {
       // Publish the stop under the worker's mutex: otherwise the worker can
       // test its predicate, miss this store and notification, then block
-      // forever, and the join below never returns (lost wakeup).
+      // forever (lost wakeup).
       std::lock_guard<std::mutex> lock(mutex);
       stopping = true;
     }
     ready.notify_all();
-    if (worker.joinable()) worker.join();
-    for (auto& completion : completions) completion.result->Error("update_cancelled");
-    for (auto& job : jobs) job.result->Error("update_cancelled");
-    prepared.reset();
+    if (outstanding) std::exchange(outstanding, nullptr)->Error("update_cancelled");
   }
   Failure Prepare(const Job& job, EncodableValue* value) {
     prepared.reset();
@@ -307,7 +186,7 @@ struct UpdateChannel::Impl {
     if ((job.package == "portable") != portable)
       return Failed("update_package_mode_mismatch", "environment");
     Failure portable_target;
-    if (portable && !fuzevpn_portable_update::IsPortableTarget(CurrentExecutable().parent_path(), &portable_target))
+    if (portable && !fuzevpn_portable_update::CanReplaceTarget(CurrentExecutable().parent_path(), Elevated(), &portable_target))
       return portable_target;
     PinnedFile application;
     std::vector<BYTE> publisher;
@@ -327,7 +206,12 @@ struct UpdateChannel::Impl {
     auto next = std::make_unique<Prepared>();
     next->portable = portable;
     next->directory = std::make_unique<PrivateDirectory>();
-    if (!next->directory->Create(false)) return Failed("update_storage_failed", "staging_create");
+    if (!next->directory->Create(false, Elevated() ? nullptr : fuzevpn_portable_update::RemoveStaging)) {
+      if (GetLastError() == ERROR_REPARSE_POINT_ENCOUNTERED)
+        return Failed(portable ? "update_portable_manual" : "update_installer_manual", "staging_create",
+                      ERROR_REPARSE_POINT_ENCOUNTERED);
+      return Failed("update_storage_failed", "staging_create");
+    }
     const auto path = next->directory->path() / (portable ? L"FuzeVPN-Portable.zip" : L"FuzeVPN-Setup.exe");
     const auto downloaded = Download(job.first, path, stopping);
     if (!downloaded.code.empty()) return downloaded;
@@ -338,7 +222,9 @@ struct UpdateChannel::Impl {
       const auto extracted = next->directory->path() / L"portable";
       if (!CreateDirectoryW(extracted.c_str(), nullptr)) return Failed("update_storage_failed", "portable_extract", GetLastError());
       if (!fuzevpn_portable_update::ExtractArchive(*next->file, job.second, extracted, &verification) ||
-          !fuzevpn_portable_update::ValidateBundle(extracted, target, publisher, &verification)) return verification;
+          !fuzevpn_portable_update::ValidateBundle(extracted, target, publisher, &verification, &stopping)) return verification;
+      // The helper extracts and verifies the pinned archive again.
+      fuzevpn_portable_update::RemoveStaging(extracted);
     } else if (!VerifyBundle(*next->file, job.second, target, publisher, &verification)) return verification;
     next->token = NewToken(); next->hash = job.second; next->version = target;
     if (next->token.empty()) return Failed("update_storage_failed", "token_create");
@@ -406,6 +292,7 @@ struct UpdateChannel::Impl {
         L" --ready-handle " + std::to_wstring(reinterpret_cast<uintptr_t>(write_pipe.value)) +
         L" --language " + catalog.code +
         L" --cancel-handle " + std::to_wstring(reinterpret_cast<uintptr_t>(cancel.value));
+    if (stopping) return Failed("update_cancelled", "portable_launch");
     if (!CreateProcessW(copied_helper.c_str(), command.data(), nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr,
         prepared->directory->path().c_str(), &startup.StartupInfo, &process))
@@ -473,7 +360,9 @@ struct UpdateChannel::Impl {
     if (!portable && mode != fuzevpn_distribution::Mode::installed) return Failed("update_environment_unavailable", "environment");
     if (!prepared || prepared->token != job.first) return Failed("update_not_prepared", "environment");
     if (prepared->portable != portable) return Failed("update_package_mode_mismatch", "environment");
-    if (fuzevpn_maintenance::IsBlocked()) return Failed("maintenance_in_progress", "environment");
+    // An interrupted installation must not refuse the update that completes it.
+    if (fuzevpn_maintenance::IsBlocked() && fuzevpn_maintenance::InstallerRunning())
+      return Failed("maintenance_in_progress", "environment");
     const auto directory = CurrentExecutable().parent_path();
     fuzevpn_installation::ProtectedInstallation installation;
     if (!portable && !installation.Validate(directory / L"fuzevpn-service.exe"))
@@ -504,6 +393,8 @@ struct UpdateChannel::Impl {
     launch.hwnd = window; launch.lpVerb = L"runas"; launch.lpFile = helper_path.c_str();
     launch.lpParameters = arguments.c_str(); launch.lpDirectory = directory.c_str();
     launch.nShow = SW_HIDE;
+    // No request for administrator rights once the window is closed.
+    if (stopping) return Failed("update_cancelled", "install_launch");
     if (!ShellExecuteExW(&launch)) {
       const DWORD error = GetLastError();
       return Failed(error == ERROR_CANCELLED ? "update_cancelled" : "update_install_failed", "install_launch", error);
@@ -541,33 +432,52 @@ struct UpdateChannel::Impl {
         completion.error = job.method == "prepareUpdate" ?
             Failed("update_prepare_failed", "prepare_exception") : Failed("update_install_failed", "install_exception");
       }
-      completion.result = std::move(job.result);
       {
         std::lock_guard<std::mutex> lock(mutex);
         completions.push_back(std::move(completion));
       }
       // The window's queue can be full. Keep the completion outstanding until
-      // the window can drain it or its destructor takes over during shutdown.
-      while (!stopping && !PostMessageW(window, kUpdateCompletedMessage, 0, 0)) {
-        if (GetLastError() != ERROR_NOT_ENOUGH_QUOTA) break;
+      // the window can drain it or closes. It closes this channel first, which
+      // needs the mutex: the window still exists when the message is posted.
+      for (;;) {
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          if (stopping || PostMessageW(window, kUpdateCompletedMessage, 0, 0) ||
+              GetLastError() != ERROR_NOT_ENOUGH_QUOTA) break;
+        }
         Sleep(25);
       }
     }
+    prepared.reset();
     CoUninitialize();
   }
 };
 UpdateChannel::UpdateChannel(flutter::FlutterEngine* engine, HWND window)
-    : impl_(std::make_unique<Impl>(engine, window)) {}
-UpdateChannel::~UpdateChannel() = default;
+    : impl_(std::make_shared<Impl>(window)) {
+  impl_->Open(engine);
+  std::thread worker([impl = impl_] { impl->Work(); });
+  DuplicateHandle(GetCurrentProcess(), worker.native_handle(), GetCurrentProcess(),
+                  &impl_->worker.value, SYNCHRONIZE, FALSE, 0);
+  worker.detach();
+}
+UpdateChannel::~UpdateChannel() {
+  impl_->Close();
+  std::swap(stopped_worker.value, impl_->worker.value);
+}
+bool UpdateChannel::FinishStoppedWork(DWORD timeout_ms) {
+  return stopped_worker.value == INVALID_HANDLE_VALUE ||
+      WaitForSingleObject(stopped_worker.value, timeout_ms) == WAIT_OBJECT_0;
+}
 void UpdateChannel::ProcessCompletions() {
-  std::deque<Impl::Completion> completions;
+  Impl::Completion completion;
   {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    completions.swap(impl_->completions);
-    if (!completions.empty()) impl_->busy = false;
+    if (impl_->completions.empty()) return;
+    completion = std::move(impl_->completions.front());
+    impl_->completions.pop_front();
   }
-  for (auto& completion : completions) {
-    if (completion.error.code.empty()) completion.result->Success(completion.value);
-    else completion.result->Error(completion.error.code, "", FailureDetails(completion.error));
-  }
+  // Released first: the answer can lead to the next call at once.
+  const auto result = std::move(impl_->outstanding);
+  if (completion.error.code.empty()) result->Success(completion.value);
+  else result->Error(completion.error.code, "", FailureDetails(completion.error));
 }

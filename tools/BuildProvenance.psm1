@@ -129,7 +129,9 @@ function Assert-FuzePackagePaths {
     'licenses/Wintun-LICENSE.txt','licenses/Wintun-README.md','licenses/WireGuard-NOTICE.md',
     'licenses/wireguard-windows-1.1.1-source.zip','licenses/WireGuardNT-LICENSE.txt',
     'licenses/WireGuardWindows-LICENSE.txt','openvpn-dco/LICENSE.txt','openvpn-dco/NOTICE.md',
-    "openvpn-dco/source-$($pins.openvpn_dco.version).zip"
+    "openvpn-dco/source-$($pins.openvpn_dco.version).zip",
+    'split-tunnel/NOTICE.md','split-tunnel/LICENSE-MPL.txt',
+    "split-tunnel/source-$($pins.mullvad_split_tunnel.version).zip"
   )
   if($Architecture -eq 'x64'){$required+='vcruntime140_1.dll'}
   foreach($name in $required){[void]$expected.Add($name)}
@@ -138,6 +140,9 @@ function Assert-FuzePackagePaths {
   }
   foreach($variant in @('win10','win11')){
     foreach($suffix in @('cat','inf','sys')){[void]$expected.Add("openvpn-dco/$variant/ovpn-dco.$suffix")}
+  }
+  foreach($suffix in @('cat','inf','sys')){
+    [void]$expected.Add("split-tunnel/$($pins.mullvad_split_tunnel.version)/mullvad-split-tunnel.$suffix")
   }
   foreach($flag in Get-ChildItem -LiteralPath (Join-Path $script:projectRoot 'assets/flags') -File){
     if($flag.Name -cmatch '^[a-z]{2}\.png$'){[void]$expected.Add('data/flutter_assets/assets/flags/'+$flag.Name)}

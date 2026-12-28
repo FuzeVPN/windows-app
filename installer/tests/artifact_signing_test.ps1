@@ -82,6 +82,20 @@ $metadata.Remove('CertificateProfileName')
 $metadata | ConvertTo-Json | Set-Content -LiteralPath $metadataPath -Encoding utf8
 Reject { Read-ArtifactSigningMetadata $metadataPath } 'Signing metadata must identify a certificate profile.'
 
+# AUDIT8516-358: installed applications refuse an update from another publisher.
+# A manifest must therefore never describe an installer that a third party
+# signed, even when its report names that certificate and calls it production.
+$foreign = Join-Path $fixture 'foreign.exe'
+Copy-Item -LiteralPath (Join-Path $projectRoot 'third_party/wireguard/1.1/amd64/wireguard.dll') -Destination $foreign -Force
+$foreignReport = Join-Path $fixture 'foreign-report.json'
+$foreignManifest = Join-Path $fixture 'foreign-manifest.json'
+[ordered]@{ public=$true; mode='production'; version='1.2.3'; bundle=$foreign; signed_by=(Assert-SignedFile $foreign -TimestampRequired).SignerCertificate.Thumbprint
+  bundle_sha256=(Get-FileHash -LiteralPath $foreign -Algorithm SHA256).Hash.ToLowerInvariant() } | ConvertTo-Json | Set-Content -LiteralPath $foreignReport -Encoding utf8
+$refusal = ''
+try { & (Join-Path $projectRoot 'tools/new-windows-update-manifest.ps1') -PackageReport $foreignReport -DownloadUrl 'https://example.com/FuzeVPN.exe' -OutputPath $foreignManifest }
+catch { $refusal = $_.Exception.Message }
+Check ($refusal -like 'Unexpected complete publisher subject*' -and -not (Test-Path -LiteralPath $foreignManifest)) "AUDIT8516-358: an installer of another publisher must be refused for its publisher, not: $refusal"
+
 # The evidence path is exercised with public signature fixtures, never keys or
 # a signing operation. Hashing still reads real fixture bytes from disk.
 $firstFile = Join-Path $fixture 'first.bin'

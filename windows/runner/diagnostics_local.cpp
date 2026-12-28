@@ -51,7 +51,8 @@ bool Event(std::string_view area, std::string_view value) {
       "request_decoded", "wireguard_dispatch", "wireguard_complete", "openvpn_dispatch",
       "openvpn_complete", "response_acknowledged", "shutdown_pending", "shutdown_unconfirmed",
       "shutdown_complete", "service_install_failed", "connection_failed", "request_write_failed",
-      "response_unavailable", "response_ack_failed"});
+      "response_unavailable", "response_ack_failed", "native_error", "releaseRuntime_started",
+      "releaseRuntime_succeeded", "releaseRuntime_failed"});
   if (area == "runtime") return Is(value, {"runtime_detection_failed", "runtime_status_unavailable"});
   if (area != "wireguard" && area != "openvpn") return false;
   if (value == "native_error" || value == "connection_attempt_snapshot" ||
@@ -59,7 +60,8 @@ bool Event(std::string_view area, std::string_view value) {
       (area == "wireguard" && value == "config_removal_failed")) return true;
   for (const char* operation : {"connect", "prepareConnection", "disconnect",
       "prepareIdentityForAccount", "recreateIdentityForAccount", "resetIdentity",
-      "importAndConnect", "suspendForMigration"}) {
+      "importAndConnect", "suspendForMigration", "connectAmneziaWg", "connectStealth", "reconnect",
+      "prepareAmneziaWgConnection", "getOrCreateAmneziaWgPublicKey", "resetAmneziaWgIdentity"}) {
     for (const char* suffix : {"started", "succeeded", "failed"})
       if (value == std::string(operation) + "_" + suffix) return true;
   }
@@ -73,7 +75,11 @@ bool ErrorCode(std::string_view value) {
       "endpoint_resolution_failed", "api_bootstrap_unavailable", "openvpn_signer_unavailable",
       "maintenance_in_progress", "runtime_owned_by_another_user", "service_configuration_mismatch",
       "service_install_failed", "network_protection_release_failed", "tunnel_active",
-      "connection_cancelled"});
+      "connection_cancelled", "stealth_transport_failed", "wireguard_ipv4_unavailable",
+      "split_tunnel_domains_failed", "split_tunnel_dns_port_in_use",
+      "split_tunnel_dns_client_stopped", "openvpn_connection_timeout", "openvpn_core_stalled",
+      "openvpn_dco_peer_failed", "openvpn_driver_restart_required", "openvpn_no_server_response",
+      "openvpn_profile_rejected"});
 }
 bool Action(std::string_view value) {
   return Is(value, {"none", "unknown", "command_other", "command_route_add", "command_route_delete",
@@ -148,50 +154,90 @@ Map Error(const char* status, DWORD code) {
       {Value("truncated"), Value(false)}, {Value("discarded_lines"), Value(int64_t(0))},
       {Value("events"), Value(List{})}};
 }
-Map ReadNativeLog(const std::filesystem::path& path) {
+struct LogTail {
+  const char* status = "ok";
+  DWORD error = ERROR_SUCCESS;
+  bool truncated = false;
+  std::string bytes;
+};
+LogTail ReadTail(const std::filesystem::path& path, size_t limit) {
+  const auto failed = [](const char* status, DWORD code) { return LogTail{status, code}; };
   // Never follow a redirect to another user's profile or an arbitrary file.
   HANDLE directory = CreateFileW(path.parent_path().c_str(), FILE_READ_ATTRIBUTES,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
   if (directory == INVALID_HANDLE_VALUE) {
     const auto code = GetLastError();
-    return Error(code == ERROR_PATH_NOT_FOUND || code == ERROR_FILE_NOT_FOUND ? "absent" : "read_failed", code);
+    return failed(code == ERROR_PATH_NOT_FOUND || code == ERROR_FILE_NOT_FOUND ? "absent" : "read_failed", code);
   }
   BY_HANDLE_FILE_INFORMATION directory_info{};
   const bool safe_directory = GetFileInformationByHandle(directory, &directory_info) &&
       !(directory_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
       (directory_info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
   CloseHandle(directory);
-  if (!safe_directory) return Error("rejected", ERROR_ACCESS_DENIED);
+  if (!safe_directory) return failed("rejected", ERROR_ACCESS_DENIED);
   HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
       FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
   if (file == INVALID_HANDLE_VALUE) {
     const auto code = GetLastError();
-    return Error(code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ? "absent" : "read_failed", code);
+    return failed(code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ? "absent" : "read_failed", code);
   }
   BY_HANDLE_FILE_INFORMATION info{};
   if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &info) ||
       (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
-    CloseHandle(file); return Error("rejected", ERROR_ACCESS_DENIED);
+    CloseHandle(file); return failed("rejected", ERROR_ACCESS_DENIED);
   }
   const uint64_t length = (static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
-  const auto count = static_cast<DWORD>((std::min)(length, static_cast<uint64_t>(kMaximumNativeBytes)));
-  const bool truncated = length > count;
+  const auto count = static_cast<DWORD>((std::min)(length, static_cast<uint64_t>(limit)));
+  LogTail tail;
+  tail.truncated = length > count;
   LARGE_INTEGER position{};
   position.QuadPart = static_cast<LONGLONG>(length - count);
   if (!SetFilePointerEx(file, position, nullptr, FILE_BEGIN)) {
-    const auto code = GetLastError(); CloseHandle(file); return Error("read_failed", code);
+    const auto code = GetLastError(); CloseHandle(file); return failed("read_failed", code);
   }
-  std::string bytes(count, '\0');
+  tail.bytes.resize(count);
   DWORD read = 0;
-  const bool complete = ReadFile(file, bytes.data(), count, &read, nullptr) != FALSE;
+  const bool complete = ReadFile(file, tail.bytes.data(), count, &read, nullptr) != FALSE;
   const auto code = complete ? ERROR_SUCCESS : GetLastError();
   CloseHandle(file);
-  if (!complete) return Error("read_failed", code);
-  bytes.resize(read);
-  auto result = SanitizeNativeDiagnosticTail(bytes, truncated);
-  if (!bytes.empty()) SecureZeroMemory(bytes.data(), bytes.size());
+  if (!complete) return failed("read_failed", code);
+  tail.bytes.resize(read);
+  return tail;
+}
+Map ReadNativeLog(const std::filesystem::path& path) {
+  auto log = ReadTail(path, kMaximumNativeBytes);
+  const std::string_view status = log.status;
+  if (status != "ok" && status != "absent") return Error(log.status, log.error);
+  const auto wipe = [](std::string& bytes) {
+    if (!bytes.empty()) SecureZeroMemory(bytes.data(), bytes.size());
+  };
+  bool incomplete = false;
+  if (!log.truncated && log.bytes.size() < kMaximumNativeBytes) {
+    // The writer renames a full log (WriteUserDiagnostic): the lines before the
+    // rotation, often the failure itself, are then only in the previous file.
+    auto previous = path;
+    previous += L".previous";
+    auto older = ReadTail(previous, kMaximumNativeBytes - log.bytes.size());
+    const std::string_view older_status = older.status;
+    if (status == "absent" && older_status != "ok") return Error(older.status, older.error);
+    if (older_status != "absent") {
+      // An unfinished last line must not merge with the first one that follows.
+      const auto end = older.bytes.rfind('\n') + 1;
+      incomplete = older_status != "ok" || older.truncated || end != older.bytes.size();
+      std::string joined;
+      joined.reserve(end + log.bytes.size());
+      joined.append(older.bytes, 0, end).append(log.bytes);
+      log.truncated = older.truncated && end != 0;
+      wipe(older.bytes);
+      wipe(log.bytes);
+      log.bytes = std::move(joined);
+    }
+  }
+  auto result = SanitizeNativeDiagnosticTail(log.bytes, log.truncated);
+  if (incomplete) result[Value("truncated")] = Value(true);
+  wipe(log.bytes);
   return result;
 }
 Map ReadUserNativeLog() {

@@ -85,8 +85,6 @@ try {
   $policy = if ($DevTest) { 'Development test' } else { 'Unsigned production-policy' }
   Write-Output "$policy $Architecture build ready: $(Join-Path $buildRoot 'runner\Release')"
 } finally {
-  foreach ($name in $savedEnvironment.Keys) {
-    [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
-  }
+  Restore-FuzeEnvironment $savedEnvironment
   Pop-Location
 }

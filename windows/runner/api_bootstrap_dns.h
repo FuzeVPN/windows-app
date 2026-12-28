@@ -129,6 +129,15 @@ inline bool ReadName(const std::vector<std::uint8_t>& data, std::size_t* offset,
 inline bool PublicAddress(const Address& address) {
   const auto& b = address.bytes;
   if (address.ipv6) {
+    // 64:ff9b::/96 is the standard NAT64 prefix (RFC 6052): on a network
+    // without IPv4, the only way to a host that publishes no IPv6 address.
+    // The IPv4 address it carries follows the same rule as any other.
+    constexpr std::array<std::uint8_t, 12> nat64{0x00, 0x64, 0xff, 0x9b};
+    if (std::equal(nat64.begin(), nat64.end(), b.begin())) {
+      Address translated;
+      std::copy(b.begin() + 12, b.end(), translated.bytes.begin());
+      return PublicAddress(translated);
+    }
     // API bootstrap must never dial unspecified/loopback/link-local/ULA or a
     // multicast address returned by a hostile resolver. Accept global unicast.
     return (b[0] & 0xe0) == 0x20;
@@ -231,11 +240,6 @@ inline Response ParseForHost(const std::vector<std::uint8_t>& data, std::uint16_
     *alias = std::move(canonical);
   }
   return Response::valid;
-}
-
-inline Response Parse(const std::vector<std::uint8_t>& data, std::uint16_t id,
-                      bool ipv6, std::vector<Address>* addresses) {
-  return ParseForHost(data, id, ipv6, kHost, true, addresses);
 }
 }  // namespace fuzevpn::bootstrap
 #endif

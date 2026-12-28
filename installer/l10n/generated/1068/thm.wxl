@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Fayllar istifadə olunur" />
   <String Id="HelpCloseButton" Value="Bağlayın" />
   <String Id="HelpHeader" Value="Kömək" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: quraşdırma, təmir, silmə. /quiet: səssiz rejim. /norestart: yenidən başladılmasın. DesktopShortcut=1: iş masası qısayolu. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: ilkin qovluq. Yeniləmələr quraşdırılmış qovluğu saxlayır." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: quraşdırma, təmir, silmə. /quiet: səssiz rejim. /norestart: yenidən başladılmasın. DesktopShortcut=1: iş masası qısayolu. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: yalnız administratorun dəyişdirə bildiyi ilkin qovluq. Yeniləmələr quraşdırılmış qovluğu saxlayır." />
   <String Id="InstallAcceptCheckbox" Value="Lisenziya şərtləri ilə &amp;razıyam" />
   <String Id="InstallCancelButton" Value="Ləğv edin" />
   <String Id="InstallHeader" Value="Xoş gəlmisiniz" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Versiya [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Ləğv edin" />
   <String Id="ModifyHeader" Value="Xidmət" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN silindikdən sonra sessiyanız, parametrləriniz və jurnallarınız Windows hesabınızda qalır. Bu kompüteri FuzeVPN hesabınızdan da silmək üçün əvvəlcə tətbiqi açın və «Çıxın və bu cihazı unudun» seçin." />
   <String Id="ModifyRepairButton" Value="Təmir edin" />
   <String Id="ModifyUninstallButton" Value="Silin" />
   <String Id="OptionsBrowseButton" Value="Gözdən keçirin" />

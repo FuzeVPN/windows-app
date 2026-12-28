@@ -7,6 +7,7 @@
 #include <aclapi.h>
 #include <sddl.h>
 
+#include "crash_reports.h"
 #include "flutter_window.h"
 #include "native_dialog_localization.h"
 #include "openvpn_tunnel.h"
@@ -66,7 +67,7 @@ HWND FindExistingFuzeVpnWindow(const FuzeVpnActivationIdentity& identity) {
       return nullptr;
     }
     previous = candidate;
-    if (BelongsToFuzeVpnUi(candidate, identity)) {
+    if (!IsFuzeVpnWindowClosing(candidate) && BelongsToFuzeVpnUi(candidate, identity)) {
       return candidate;
     }
   }
@@ -122,7 +123,7 @@ void RestrictOwnObjectAccess(HANDLE object, DWORD user_rights) {
   LocalFree(descriptor);
 }
 
-// Audit M4 (b): the service trusts this signed executable. Make it harder for
+// The service trusts this signed executable. Make it harder for
 // code running under the same standard account to take it over. A failure of
 // any step leaves the default protections and never prevents startup.
 void HardenUiProcess() {
@@ -153,22 +154,30 @@ void HardenUiProcess() {
   // that Flutter creates later keep the token's default DACL, and the token's
   // default DACL is deliberately left unchanged: it also secures every object
   // created without a descriptor, such as the single-instance mutex that a
-  // second launch must open. A same-account attacker can still drive this
+  // second launch looks for. A same-account attacker can still drive this
   // signed executable; only API-signed server configurations, enforced by the
   // service (docs/server-authorization.md), remove its choice of server.
 }
 
-bool ReuseExistingInstance(bool minimized) {
+FuzeVpnSingleInstanceDecision ReuseExistingInstance(bool minimized, HANDLE* mutex) {
   const FuzeVpnActivationIdentity identity(CurrentExecutablePath());
   // The first instance can hold the mutex before Flutter has created its
-  // window. Retry briefly so a double-click during startup remains silent.
+  // window. Retry briefly so a double-click during startup remains silent. It
+  // can also be ending, its window already gone: this launch then replaces it.
   return FuzeVpnTryReuseExistingWindow(
       minimized,
       [&identity]() { return FindExistingFuzeVpnWindow(identity); },
       [](HWND window) {
-        const UINT message = FuzeVpnSingleInstanceMessage();
-        return message != 0 && PostMessageW(window, message, 0, 0) != FALSE;
-      }, []() { Sleep(50); });
+        return FuzeVpnPostActivation(window, AllowSetForegroundWindow, PostMessageW);
+      }, [mutex]() {
+        return FuzeVpnWaitForSingleInstance(mutex, kFuzeVpnSingleInstanceMutexName, 50);
+      });
+}
+
+const fuzevpn::l10n::NativeCatalog& SavedLanguageCatalog() {
+  std::string saved_language;
+  ReadProtectedValue("app_language", &saved_language);
+  return fuzevpn::l10n::ResolveNativeCatalog(saved_language);
 }
 
 }  // namespace
@@ -176,6 +185,7 @@ bool ReuseExistingInstance(bool minimized) {
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   HardenUiProcess();
+  ExcludeHeapFromCrashReports();
   // Elevated shared-PC recovery helper: no window, no Flutter engine and no
   // single-instance activation of the unelevated UI that started it.
   if (const auto release_exit = RunElevatedRuntimeReleaseIfRequested();
@@ -189,11 +199,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   const DWORD instance_error = GetLastError();
   const auto instance_decision = FuzeVpnDecideSingleInstanceStartup(
       instance_mutex, instance_error,
-      [minimized]() { return ReuseExistingInstance(minimized); }, []() {
-        std::string saved_language;
-        ReadProtectedValue("app_language", &saved_language);
-        const auto& catalog = fuzevpn::l10n::ResolveNativeCatalog(saved_language);
-        fuzevpn::l10n::ShowNativeError(catalog, L"FuzeVPN", catalog.startup_failure);
+      [minimized, &instance_mutex]() { return ReuseExistingInstance(minimized, &instance_mutex); },
+      [instance_error]() {
+        const auto& catalog = SavedLanguageCatalog();
+        fuzevpn::l10n::ShowNativeError(catalog, L"FuzeVPN",
+            instance_error == ERROR_ACCESS_DENIED
+                ? catalog.other_rights_failure
+                : catalog.startup_failure);
       });
   if (instance_decision != FuzeVpnSingleInstanceDecision::primary) {
     if (instance_mutex != nullptr) CloseHandle(instance_mutex);
@@ -201,11 +213,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
         ? EXIT_SUCCESS : EXIT_FAILURE;
   }
 
+#ifdef _DEBUG
   // Attach to console when present (e.g., 'flutter run') or create a
-  // new console when running with a debugger.
+  // new console when running with a debugger. Never in a published build:
+  // closing the terminal it was started from, or Ctrl+C there, would end it
+  // without the Quit confirmation, and a portable VPN with it.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
+#endif
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
@@ -219,7 +235,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1080, 680);
   if (!window.Create(L"FuzeVPN", origin, size)) {
+    // Another launch must neither find the empty window nor wait for this one.
+    window.Destroy();
+    ReleaseMutex(instance_mutex);
     CloseHandle(instance_mutex);
+    // Nobody asked for a launch at sign-in; an installer waits for this exit.
+    if (!minimized && !window.exit_requested()) {
+      const auto& catalog = SavedLanguageCatalog();
+      fuzevpn::l10n::ShowNativeError(catalog, L"FuzeVPN", catalog.window_failure);
+    }
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
@@ -228,6 +252,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   while (::GetMessage(&msg, nullptr, 0, 0)) {
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
+    window.DestroyIfRequested();
   }
 
   if (!IsPersistentVpnServiceRunning()) {
@@ -240,6 +265,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ShutdownPrivilegedBroker();
   }
   ::CoUninitialize();
+  ReleaseMutex(instance_mutex);
   CloseHandle(instance_mutex);
+  // FuzeVPN can already be opened again.
+  UpdateChannel::FinishStoppedWork();
   return EXIT_SUCCESS;
 }

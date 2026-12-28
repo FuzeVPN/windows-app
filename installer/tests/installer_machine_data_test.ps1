@@ -85,7 +85,32 @@ Assert ($actionsSource.Contains('RecordRestart(driver_restart::kInstaller)') -an
 Assert ($actionsSource.Contains('RegOpenCurrentUser(') -and $actionsSource.Contains('fuzevpn_startup::Remove(user, command)')) 'Remove the matching startup command only in the calling profile.'
 $prepareBody = [regex]::Match($actionsSource, '(?s)__stdcall PrepareMachineData\(MSIHANDLE install\) \{(.*?)\r?\n\}').Groups[1].Value
 Assert ($prepareBody -ne '' -and $prepareBody.Contains('EnsureProtectedDirectory(') -and -not ($prepareBody -match 'Fail(Code)?\(')) 'PrepareMachineData must create the roots by handle and never fail the installation.'
+Assert ([regex]::Match($actionsSource, '(?s)__stdcall RemoveMachineData\(MSIHANDLE install\) \{(.*?)\r?\n\}').Groups[1].Value.Contains('fuzevpn_awg::RemoveInboundBlockRule()')) 'AUDIT151-62: a full uninstall must remove the firewall rule an abrupt end of the service left behind.'
 Assert ($actionsSource.Contains('fuzevpn::dco::RemoveForUninstall(')) 'Uninstall must remove the ovpn-dco adapter through the shared routine.'
 Assert ($actionsSource.Contains('fuzevpn::dco::UpgradeOutdatedDevices(')) 'The install-time ovpn-dco upgrade must use the service-start routine.'
+Assert ($actionsSource.Contains('fuzevpn::split_tunnel_package::RemoveForUninstall(&split_error, &split_restart)') -and $actionsSource.Contains('if (split_restart && !RecordRestart(driver_restart::kInstaller))')) 'Uninstall must reset and delete only FuzeVPN''s split tunnel driver service, and record the restart a stuck driver needs.'
+# AUDIT151-96: the tunnel service is only deleted while no other copy of FuzeVPN
+# runs, and before the folder that tells it apart is removed.
+$removeBody = [regex]::Match($actionsSource, '(?s)__stdcall RemoveMachineData\(MSIHANDLE install\) \{(.*?)\r?\n\}').Groups[1].Value
+$lock = $removeBody.IndexOf('AcquireMachineRuntime()'); $tunnel = $removeBody.IndexOf('RemoveTunnelService(')
+Assert ($lock -ge 0 -and $tunnel -gt $lock -and $removeBody.IndexOf('RemoveTrustedTree(') -gt $tunnel) 'AUDIT151-96: a full uninstall must remove the WireGuardTunnel$FuzeVPN service it leaves without an image.'
+# AUDIT8516-340 and AUDIT8516-344: the refusal names what the user has to correct.
+Assert ($actionsSource.Contains('Replace(&text, L"{service}", FilteringServiceName());') -and
+        $actionsSource.Contains('Replace(&text, L"{path}", refused);')) 'AUDIT8516-344: a refusal must name the object or the Windows service at fault.'
+# AUDIT8516-344: an uninstallation skips the objects that FuzeVPN did not install,
+# so the validator must know every directory of the packages.
+$security = [IO.File]::ReadAllText((Join-Path $projectRoot 'windows/runner/installation_security.h'))
+$known = [regex]::Match($security, 'for \(const wchar_t\* known : \{([^}]*)\}').Groups[1].Value
+$payload = [regex]::Match([IO.File]::ReadAllText((Join-Path $projectRoot 'tools/BuildProvenance.psm1')), '(?s)function Assert-FuzePackagePaths \{.*?\n\}').Value
+$directories = @([regex]::Matches(($payload -split "`n" -notmatch 'Join-Path' -join "`n"), '[''"]([A-Za-z0-9_-]+)/') | ForEach-Object { $_.Groups[1].Value }) +
+  @($package.SelectNodes("//*[local-name()='Directory' and @Id='INSTALLFOLDER']/*[local-name()='Directory']") | ForEach-Object { $_.Name })
+Assert (@($directories | Select-Object -Unique).Count -ge 5) 'The directories of the packages were not found.'
+foreach ($directory in $directories | Select-Object -Unique) {
+  Assert ($known.Contains('L"' + $directory + '"')) "AUDIT8516-344: an uninstallation must still check the $directory directory."
+}
+# A running portable copy uses the same rule name.
+Assert ($removeBody.IndexOf('fuzevpn_awg::RemoveInboundBlockRule()') -gt $lock) 'AUDIT151-62: the firewall rule must be removed only while no other copy of FuzeVPN runs.'
+$dns = $removeBody.IndexOf('fuzevpn_dns_rules::RemoveOrphaned()')
+Assert ($lock -ge 0 -and $dns -gt $lock) 'AUDIT151-17: a full uninstall must remove the DNS rules an engine that crashed left, while no other copy of FuzeVPN runs.'
 Assert ($actionsSource.Contains('PersistedLanguageValue(catalog)')) 'The selected MSI language must be persisted by catalog code.'
 Write-Host 'MSI machine data authoring checks passed. No installer was built or executed.'

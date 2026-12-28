@@ -1,7 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 
 import 'diagnostic_log.dart';
+
+const windowsDateMessage =
+    'La connexion sécurisée au service n’a pas pu être vérifiée. Vérifiez la date et l’heure de Windows, puis réessayez.';
+
+/// A wrong Windows date makes a valid certificate look expired or not yet
+/// valid: the Internet connection is not what to check then.
+bool isCertificateDateReason(String? tlsReason) =>
+    tlsReason == 'certificate_expired' ||
+    tlsReason == 'certificate_not_yet_valid';
+
+bool isCertificateDateFailure(Object error) =>
+    error is TlsException &&
+    isCertificateDateReason(DiagnosticLog.tlsFailureReason(error));
 
 /// Asks Windows to validate a public certificate from the API chain and return
 /// its root. A callback may provide an issuer rather than the server leaf;

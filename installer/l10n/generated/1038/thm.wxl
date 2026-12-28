@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="Használatban lévő fájlok" />
   <String Id="HelpCloseButton" Value="Bezárás" />
   <String Id="HelpHeader" Value="Súgó" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: telepítés, javítás, eltávolítás. /quiet: csendes mód. /norestart: újraindítás nélkül. DesktopShortcut=1: asztali parancsikon. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: kezdeti mappa. A frissítések megőrzik a telepítési mappát." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: telepítés, javítás, eltávolítás. /quiet: csendes mód. /norestart: újraindítás nélkül. DesktopShortcut=1: asztali parancsikon. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: kezdeti mappa, amelyet csak rendszergazda módosíthat. A frissítések megőrzik a telepítési mappát." />
   <String Id="InstallAcceptCheckbox" Value="&amp;Elfogadom a licenc feltételeit" />
   <String Id="InstallCancelButton" Value="Mégse" />
   <String Id="InstallHeader" Value="Üdvözöljük" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="Verzió: [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="Mégse" />
   <String Id="ModifyHeader" Value="Karbantartás" />
+  <String Id="ModifyKeepsDataText" Value="A FuzeVPN eltávolítása után a munkamenete, a beállításai és a naplói megmaradnak a Windows-fiókjában. Ha ezt a számítógépet a FuzeVPN-fiókjából is el szeretné távolítani, előbb nyissa meg az alkalmazást, és válassza a „Kijelentkezés és az eszköz elfelejtése” lehetőséget." />
   <String Id="ModifyRepairButton" Value="Javítás" />
   <String Id="ModifyUninstallButton" Value="Eltávolítás" />
   <String Id="OptionsBrowseButton" Value="Tallózás" />

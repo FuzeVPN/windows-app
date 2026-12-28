@@ -61,6 +61,13 @@ silently substitute versions. Local caches belong under `.toolchain/` and the
 OpenVPN `vcpkg_installed/` tree. Generated output belongs under `build/` and
 `dist/`; none of those directories belongs in a source commit.
 
+The extracted Go, .NET and LLVM tools record the hash of their archive once
+they are complete. If bootstrap is interrupted, run it again: a tree without
+that record is replaced from the verified archive. vcpkg settings made for
+other projects on the same computer (`VCPKG_OVERLAY_PORTS`,
+`VCPKG_OVERLAY_TRIPLETS`, `VCPKG_BINARY_SOURCES`, `X_VCPKG_ASSET_SOURCES`,
+`VCPKG_KEEP_ENV_VARS`, `VCPKG_FEATURE_FLAGS`) do not apply during bootstrap.
+
 The x64 CTest fork comparison uses the verified
 `.toolchain/downloads/tray_manager-0.5.3.tar.gz` archive. Bootstrap fetches
 it once. For an older cache, run these commands while online to add the
@@ -87,6 +94,12 @@ offline for the selected Windows architecture and copies the matching signed
 `wintun.dll` and notices into the bundle. Run bootstrap again after these pins
 change.
 
+Dependabot checks `/windows/amneziawg` weekly. Review changes to Xray-core
+manually before merging. Reapply and review `xray-windows.patch` against
+the proposed version, verify the expected source hashes and licences,
+then run `tools/build-amneziawg.ps1 -Architecture x64 -Test` and its
+`arm64` counterpart. The ARM64 command only cross-compiles on x64.
+
 ## Flutter checks
 
 Use the pinned Flutter SDK on `PATH`. On a workstation, isolate the test profile
@@ -111,6 +124,36 @@ flutter test --no-pub
 Use a dedicated PowerShell session for these commands, then close it to restore
 your normal environment. Flutter tests use mocks or synthetic fixtures; they
 do not need production credentials or a live VPN service.
+
+### Connection sequences
+
+`test/connection_sequences_test.dart` and the three
+`test/connection_sequence_pairs_*_test.dart` play presses and events on the
+real controller, in a simulated world: Windows service, network, two VPN
+servers, API and clock. Every single move and every pair of moves is played,
+then a few hundred longer sequences drawn from a fixed seed. After each one,
+the window must tell the truth, and one press must connect or give the exact
+reason. A failure prints the shortest sequence that still breaks a rule, and
+its course; add that sequence to the list of the first file with the fix. A new
+button or event goes into `moves`, in `test/support/connection_sequences.dart`:
+
+```powershell
+flutter test --no-pub test/connection_sequences_test.dart test/connection_sequence_pairs_1_test.dart test/connection_sequence_pairs_2_test.dart test/connection_sequence_pairs_3_test.dart
+```
+
+The simulation knows nothing of the real driver, filters or packets, nor of
+the pages themselves.
+
+### Answers that are not the API's
+
+`test/foreign_answers_test.dart` sends every request of `ApiClient` to a local
+server that answers as a filter, a captive portal or a proxy would: any status,
+an empty body, a page, foreign JSON, a redirect, a body cut short, silence. It
+then plays what the client makes of each answer in the simulated world above.
+The outcome must be the one of an API that cannot be reached, then everything
+must work again. A new request goes into `apiRequests`, in
+`test/support/foreign_answers.dart`, and into a situation of that test; a new
+kind of answer goes into `foreignAnswers`.
 
 ### Browser sign-in checks
 
@@ -180,13 +223,28 @@ Invoke-FuzeChecked $tools.CTest @('--test-dir','build/windows/x64','-C','Release
 .\tools\tests\openvpn-licensing-test.ps1
 ```
 
+These scripts work in `build/<name>-tests`. A run that passes deletes its
+directory. One that fails keeps it for inspection; a later run deletes it once
+it is more than a day old.
+
+The application build leaves the fuzz harnesses out, although they call the
+parsers of `windows/runner`. `test/repository_consistency_test.dart` checks the
+names they use, not the parameters. Before you submit a native change, compile
+them and replay their examples:
+
+```powershell
+.\windows\fuzz\run-fuzzers.ps1 -Seconds 0 -RequireFlutter
+```
+
 Among the registered tests, `pe_hardening` checks the CFG/CET/ASLR flags and
 the EH continuation metadata (`/guard:ehcont`) of the built first-party images,
 that only `fuzevpn-tunnel.exe` references tunnel.dll's Go entry point and that
-this host imports nothing but KERNEL32, `maintenance_process_wait` the bounded wait for the
-processes a maintenance stops, `openvpn_remote_cert` the CVE-2026-106017
-regression (`remote-cert-tls server` enforced by the vendored Core), and the
-installer project adds `installer_machine_data` (by-handle creation and removal
+this host imports nothing but KERNEL32, `elevated_dll_search` that the elevated
+helpers load no DLL placed beside them, `maintenance_process_wait` the bounded
+wait for the processes a maintenance stops, `openvpn_remote_cert` the
+CVE-2026-106017 regression (`remote-cert-tls server` enforced by the vendored
+Core), and the installer project adds `installer_install_folder` (folder of a
+first installation), `installer_machine_data` (by-handle creation and removal
 of the protected machine data roots) and `installer_machine_data_sequence` (MSI
 authoring of those roots, the install-time ovpn-dco upgrade and the uninstall
 cleanup). The CMake option `FUZEVPN_CETCOMPAT_FOREIGN_RUNTIME_HOSTS` (default
@@ -220,6 +278,14 @@ portable mode. The local unit tests cannot establish driver or relay behavior.
    simulate a stall after a fresh handshake (up to 15 seconds). Check that
    an idle but healthy tunnel passes promptly. For direct WireGuard and
    Stealth, verify that the receive counter increases after the handshake.
+   With WireGuard selected manually, also change server at least 20 times
+   and connect at once each time. Eight seconds cover two handshake
+   attempts, and a node that applies the moved peer later than the second
+   one fails the connection. In `connection_attempt_snapshot`, look for
+   `handshake=0` with `handshake_wait_ms` near 8000, `tx_bytes` above zero
+   and `rx_bytes=0`, followed by a retry that succeeds. If that happens,
+   give the last address a longer wait when no other step remains
+   (20 seconds is four attempts), and keep 8 seconds everywhere else.
 4. Reconnect on the same network and node. Check that Automatic starts at
    the last working step. Repeat a success, then advance the test clock to
    24 hours after the original attempt. Verify that direct WireGuard is
@@ -227,6 +293,11 @@ portable mode. The local unit tests cannot establish driver or relay behavior.
    Then block only the remembered protocol. Check that the other steps
    follow in their usual order, that a direct WireGuard success clears the
    memory and that a failure of every step leaves it unchanged.
+5. Prevent the AmneziaWG adapter from being created, for example by blocking
+   the Wintun driver installation, on a network that blocks direct
+   WireGuard. Check that Automatic goes on to Stealth, that no traffic leaves
+   the kill switch between the two, and that the final message names no
+   single protocol when Stealth fails too.
 
 ### Entry order, filtering and recovery
 
@@ -310,11 +381,13 @@ its public exit IPv6: the application then requests a dual-stack profile.
    profile. Repeat with a profile prepared in advance, a lost
    native reply and an unavailable profile lookup. The client must preserve
    a previously advertised profile and any profile of uncertain origin or
-   connection state. Check that it remains manageable from Devices.
+   connection state. Check that the device itself stays listed and removable
+   in **Devices**.
 7. On a Windows installation that has never run the engine, connect once and
    verify that Windows Firewall shows no prompt for `fuzevpn-amneziawg.exe`.
    The inbound block rule `FuzeVPN AmneziaWG` exists while the tunnel runs
-   and is removed after disconnection.
+   and is removed after disconnection. After the service process is ended
+   abruptly, its next start removes the rule, and so does a full uninstall.
 
 The MSI only prepares `%ProgramData%\FuzeVPN` and `%ProgramData%\FuzeVPN-Updates`
 by handle, best effort; the runtime stays the fail-closed authority and
@@ -338,16 +411,22 @@ the Dart SDK and Flutter cache trees are verified against
   development-policy application binaries and the complete native test
   aggregate offline on the `windows-2025-vs2026` image. The x64 job executes
   the native tests, isolated installer policy tests and the PowerShell
-  contracts above. The ARM64 build runs the additional cross-compiled
-  provenance fixtures. The `native-arm64-tests` job uses a different checkout
-  path to test relocation of the CTest arguments and runs the Go and C++ tests on a
-  `windows-11-arm` runner; this is execution on ARM64, not qualification of a
-  signed package on ARM64 hardware. `native-production` builds x64 with the
-  production policy (`FUZEVPN_ALLOW_PORTABLE_DEV=OFF`, unsigned) and runs every
-  native test against it.
+  contracts above. It also stages the unsigned portable package and checks that
+  the publisher check of released builds refuses it. The ARM64 build runs the
+  additional cross-compiled provenance fixtures. The `native-arm64-tests` job
+  uses a different checkout path to test relocation of the CTest arguments and
+  runs the Go and C++ tests on a `windows-11-arm` runner; this is execution on
+  ARM64, not qualification of a signed package on ARM64 hardware.
+  `native-production` builds x64 with the production policy
+  (`FUZEVPN_ALLOW_PORTABLE_DEV=OFF`, unsigned) and runs every native test
+  against it.
 - `installer-lifecycle.yml` builds WiX and runs unsigned x64 DevTest EXE and
-  MSI packages on a disposable Windows runner. It checks installation,
-  same-version and patch upgrades, repair, removal and service state.
+  MSI packages on a disposable Windows runner. Before any installation,
+  `installer/tests/installer_msi_platform_test.ps1` runs the initialization
+  DLL of the built MSI in every setup language. The job then checks installation,
+  same-version and patch upgrades, replacement of an installed file of a
+  higher version, the installation folder, the desktop shortcut, repair,
+  removal and service state.
   The test reads the version row from each candidate MSI and compares the
   installed product version, registered service path and GUI version using
   public Windows Installer metadata and the installed files. The private
@@ -357,7 +436,8 @@ the Dart SDK and Flutter cache trees are verified against
   release is advisory and requires a verifiable MSI. Keep these tests off
   development workstations.
 - `codeql.yml`: CodeQL `security-extended` queries on the C/C++ sources
-  (build mode `none`) and on the workflows.
+  (build mode `none`), on the workflows and on the Go helper in
+  `windows/amneziawg` (built automatically, with the pinned Go version).
 - `fuzz.yml`: on every push and pull request, replay of the seed corpus of the libFuzzer and
   AddressSanitizer harnesses in `windows/fuzz/` and a short fuzzing run of
   each; nightly, longer fuzzing and the complete native test suite built with

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -177,8 +178,12 @@ func TestFamilyRoutesAreSetBeforeItsAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal("could not read the dual-stack fixture profile")
 	}
+	// Windows refuses a second identical route.
+	config.Interface.DNS = append(config.Interface.DNS, config.Interface.DNS[0])
 	for family, expected := range map[winipcfg.AddressFamily][]string{
-		windows.AF_INET:  {"routes 0.0.0.0/0", "addresses 10.240.0.2/32"},
+		// AUDIT8516-126: the DNS server has its own route, or a local network
+		// that contains its address would take the queries.
+		windows.AF_INET:  {"routes 0.0.0.0/0 10.240.0.1/32", "addresses 10.240.0.2/32"},
 		windows.AF_INET6: {"routes ::/0", "addresses fd0d:295d:995b:1234::2/128"},
 	} {
 		var target recordedFamily
@@ -269,7 +274,153 @@ func TestPeerStatsIgnoreOtherPeers(t *testing.T) {
 	}
 }
 
+// A Windows whose IPv6 protocol is removed: the engine's bind opens an IPv4
+// socket, then an IPv6 one that Windows refuses.
+type bindWithoutIPv6 struct{ conn.Bind }
+
+func (bindWithoutIPv6) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
+	return nil, 0, windows.WSAEAFNOSUPPORT
+}
+
 func TestProfileHandshakeAndTrafficOverWindowsUDP(t *testing.T) {
+	checkHandshakeAndTraffic(t, conn.NewDefaultBind)
+}
+
+// AUDIT8516-287: without IPv6 in Windows, the engine starts and carries both
+// families of the profile over its IPv4 server address. The first case is the
+// ordinary PC.
+func TestAudit8516_287_EngineStartsWithoutIPv6(t *testing.T) {
+	for name, bind := range map[string]conn.Bind{
+		"with IPv6": conn.NewDefaultBind(), "without IPv6": bindWithoutIPv6{conn.NewDefaultBind()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outbound := &outboundBind{Bind: bind, endpointIP: net.IPv4(127, 0, 0, 1)}
+			checkHandshakeAndTraffic(t, func() conn.Bind { return outbound })
+			if _, alone := outbound.Bind.(*ipv4Bind); alone != (name == "without IPv6") {
+				t.Fatalf("unexpected sockets: %T", outbound.Bind)
+			}
+			if err := outbound.Send([][]byte{{1}}, &conn.StdNetEndpoint{}); err != net.ErrClosed {
+				t.Fatalf("sent after the engine closed: %v", err)
+			}
+		})
+	}
+}
+
+// Datagrams larger than the engine's buffers come from no peer: they are
+// dropped, and do not use up the engine's tolerance to receive errors.
+func TestIPv4BindSurvivesOversizedDatagram(t *testing.T) {
+	bind := new(ipv4Bind)
+	receive, port, err := bind.Open(0)
+	if err != nil || len(receive) != 1 || port == 0 {
+		t.Fatalf("IPv4 socket not opened: %v", err)
+	}
+	source, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	for _, size := range []int{3000, 148} {
+		if _, err := source.Write(make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packets, sizes, endpoints := [][]byte{make([]byte, 2016)}, make([]int, 1), make([]conn.Endpoint, 1)
+	if n, err := receive[0](packets, sizes, endpoints); n != 1 || err != nil || sizes[0] != 148 ||
+		endpoints[0].DstToString() != source.LocalAddr().String() {
+		t.Fatalf("received %d packets of %d bytes: %v", n, sizes[0], err)
+	}
+	if err := bind.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := receive[0](packets, sizes, endpoints); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("a closed socket must end its reader: %v", err)
+	}
+	if err := bind.Close(); err != nil {
+		t.Fatalf("second close: %v", err)
+	}
+}
+
+// AUDIT8516-288: a refusal that does not last changes nothing and does not
+// end a working tunnel.
+func TestAudit8516_288_TransientRefusalKeepsTheTunnel(t *testing.T) {
+	refused := errors.New("refused")
+	var route, ipv6 error
+	attempts := 0
+	upkeep := tunnelUpkeep{
+		configureIPv6: func() (bool, error) { attempts++; return false, ipv6 },
+		refreshRoute:  func() error { return route },
+		ipv6Pending:   true,
+	}
+	ipv6 = refused
+	for range 10 {
+		if !upkeep.tick() || !upkeep.ipv6Pending {
+			t.Fatal("a refused IPv6 configuration must be tried again without ending the IPv4 tunnel")
+		}
+	}
+	ipv6 = nil
+	if !upkeep.tick() || upkeep.ipv6Pending || attempts != 11 {
+		t.Fatalf("IPv6 not configured by the next attempt (%d)", attempts)
+	}
+	for range 2 {
+		route = refused
+		for range toleratedRouteFailures {
+			if !upkeep.tick() {
+				t.Fatal("a brief route refusal ended the tunnel")
+			}
+		}
+		route = nil
+		if !upkeep.tick() || attempts != 11 {
+			t.Fatal("the tunnel did not recover")
+		}
+	}
+	route = refused
+	for range toleratedRouteFailures {
+		upkeep.tick()
+	}
+	if upkeep.tick() {
+		t.Fatal("a lasting route refusal must end the tunnel")
+	}
+}
+
+// Windows refuses the interface once, as when it disappears right after the
+// routes were read: the index in force is kept and the next refresh succeeds.
+type refusingBind struct {
+	conn.Bind
+	refusals, bound int
+}
+
+func (bind *refusingBind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
+	return []conn.ReceiveFunc{}, 1, nil
+}
+
+func (bind *refusingBind) BindSocketToInterface4(uint32, bool) error {
+	if bind.refusals > 0 {
+		bind.refusals--
+		return windows.WSAEINVAL
+	}
+	bind.bound++
+	return nil
+}
+
+func (bind *refusingBind) BindSocketToInterface6(uint32, bool) error { return nil }
+
+func TestRefusedInterfaceIsTriedAgain(t *testing.T) {
+	inner := &refusingBind{}
+	bind := &outboundBind{Bind: inner, endpointIP: net.IPv4(127, 0, 0, 1)}
+	if _, _, err := bind.Open(0); err != nil || inner.bound != 1 {
+		t.Fatalf("not bound at start: %v", err)
+	}
+	bind.index, inner.refusals = ^uint32(0), 1
+	if err := bind.refreshRoute(); err != windows.WSAEINVAL || bind.index != ^uint32(0) {
+		t.Fatalf("the refused interface was retained: %v", err)
+	}
+	if err := bind.refreshRoute(); err != nil || inner.bound != 2 {
+		t.Fatalf("not bound again: %v", err)
+	}
+}
+
+func checkHandshakeAndTraffic(t *testing.T, clientBind func() conn.Bind) {
+	t.Helper()
 	clientConfig, err := readConfig(framedReader(dualStackFixture()))
 	if err != nil {
 		t.Fatal("could not read fixture profile")
@@ -331,7 +482,11 @@ func TestProfileHandshakeAndTrafficOverWindowsUDP(t *testing.T) {
 		t.Fatal("could not translate the test initiator's profile")
 	}
 	started := uint64(time.Now().Unix())
-	client, err := newConfiguredDevice(clientTUN.TUN(), conn.NewDefaultBind(), clientUAPI)
+	bind := clientBind()
+	if outbound, ok := bind.(*outboundBind); ok {
+		outbound.endpoint = clientConfig.Peers[0].Endpoint.String()
+	}
+	client, err := newConfiguredDevice(clientTUN.TUN(), bind, clientUAPI)
 	defer client.Close()
 	if err != nil || client.Up() != nil {
 		t.Fatal("could not start the test initiator")

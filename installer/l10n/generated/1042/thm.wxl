@@ -27,7 +27,7 @@
   <String Id="FilesInUseTitle" Value="사용 중인 파일" />
   <String Id="HelpCloseButton" Value="닫기" />
   <String Id="HelpHeader" Value="도움말" />
-  <String Id="HelpText" Value="/install, /repair, /uninstall: 설치, 복구, 제거. /quiet: 자동 모드. /norestart: 다시 시작하지 않음. DesktopShortcut=1: 바탕 화면 바로 가기. InstallFolder=&quot;D:\Applications\FuzeVPN&quot;: 초기 폴더. 업데이트 시 설치된 폴더가 유지됩니다." />
+  <String Id="HelpText" Value="/install, /repair, /uninstall: 설치, 복구, 제거. /quiet: 자동 모드. /norestart: 다시 시작하지 않음. DesktopShortcut=1: 바탕 화면 바로 가기. InstallFolder=&quot;C:\Program Files\FuzeVPN&quot;: 초기 폴더(관리자만 수정할 수 있는 폴더). 업데이트 시 설치된 폴더가 유지됩니다." />
   <String Id="InstallAcceptCheckbox" Value="라이선스 약관에 동의합니다" />
   <String Id="InstallCancelButton" Value="취소" />
   <String Id="InstallHeader" Value="환영합니다" />
@@ -40,6 +40,7 @@
   <String Id="InstallVersionNotice" Value="버전 [WixBundleVersion] [BuildNotice]" />
   <String Id="ModifyCancelButton" Value="취소" />
   <String Id="ModifyHeader" Value="유지 관리" />
+  <String Id="ModifyKeepsDataText" Value="FuzeVPN을 제거해도 세션, 설정, 로그는 Windows 계정에 남습니다. 이 PC를 FuzeVPN 계정에서도 제거하려면 먼저 앱을 열고 “로그아웃하고 이 기기 삭제”를 선택하세요." />
   <String Id="ModifyRepairButton" Value="복구" />
   <String Id="ModifyUninstallButton" Value="제거" />
   <String Id="OptionsBrowseButton" Value="찾아보기" />

@@ -241,7 +241,12 @@ void main() {
     },
   );
 
-  for (final code in ['operation_cancelled', 'permission_denied']) {
+  for (final code in [
+    'operation_cancelled',
+    'permission_denied',
+    // AUDIT8516-305: the installed copy keeps what it holds, on purpose.
+    'installed_copy_active',
+  ]) {
     test('expected renewal interruption is not an incident ($code)', () async {
       final diagnostics = _RecordingDiagnostics();
       final app = _controller(
@@ -252,6 +257,39 @@ void main() {
       await app.renewOpenVpnProfile();
       expect(diagnostics.errors, isEmpty);
     });
+  }
+
+  for (final entry in {
+    'portable_file_unavailable': 'quarantaine de votre antivirus',
+    'portable_folder_unsupported': 'disque de cet ordinateur',
+    'installed_copy_active': 'version installée de FuzeVPN',
+    'broker_busy': 'composant Windows de FuzeVPN',
+  }.entries) {
+    test(
+      'AUDIT8516-305 a renewal refused with ${entry.key} says why',
+      () async {
+        final diagnostics = _RecordingDiagnostics();
+        // Without a kill switch, the renewal is the first to need the helper.
+        final app = _controller(
+          diagnostics: diagnostics,
+          openVpn: _RenewOpenVpn()
+            ..csrError = PlatformException(code: entry.key),
+        )..killSwitchEnabled = false;
+        addTearDown(app.dispose);
+        await app.renewOpenVpnProfile();
+        expect(app.vpnStatus, VpnStatus.error);
+        expect(app.errorMessage, contains(entry.value));
+        // The version-1 report keeps the category these refusals had.
+        expect(
+          diagnostics.errors.map((error) => error.code),
+          switch (entry.key) {
+            'installed_copy_active' => isEmpty,
+            'broker_busy' => ['broker_busy'],
+            _ => ['broker_unavailable'],
+          },
+        );
+      },
+    );
   }
 
   test('native interruption trace preserves fixed references without exception text', () async {

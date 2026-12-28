@@ -4,9 +4,10 @@ param()
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot '../BuildSupport.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'TestDirectories.psm1') -Force
 $root = Get-FuzeProjectRoot
 $tools = Get-FuzeVisualStudioTools -Architecture x64
-$fixture = Join-Path $root ('build/native-test-registry-tests/' + [guid]::NewGuid().ToString('N'))
+$fixture = New-FuzeTestDirectory 'native-test-registry-tests'
 $good = Join-Path $fixture 'good'
 $bad = Join-Path $fixture 'bad'
 [void][IO.Directory]::CreateDirectory($good)
@@ -73,4 +74,5 @@ if ($rejectedExitCode -eq 0 -or ($rejected -join "`n") -notmatch 'Register nativ
   throw 'An unregistered CTest executable must fail configuration with an actionable error.'
 }
 $global:LASTEXITCODE = 0
+Remove-FuzeTestDirectory $fixture
 Write-Host 'Native test registry passed: a fresh aggregate builds every executable fixture, preserves arguments, runs script contracts, excludes manual probes and rejects orphan CTests.'

@@ -43,9 +43,11 @@ public:
                 RecordCommandFailure(DiagnosticAction::command_route_add, failure.code());
                 throw;
             } catch (...) {
+                // A stopped command may have added the route, which did not
+                // exist just before. Only our removal can take it away.
                 RecordCommandFailure(DiagnosticAction::command_route_add);
-                route_->ownership.MarkUncertain();
-                route_->ownership.ReconcileUncertain(Lookup());
+                route_->ownership.MarkCreated();
+                JournalOwnedRoute(route_->row, true);
                 throw;
             }
             route_->ownership.MarkCreated();
@@ -56,9 +58,7 @@ public:
             if (status == ERROR_SUCCESS && route_->ownership.owned()) JournalOwnedRoute(route_->row, true);
         } else {
             const bool owned = route_->ownership.owned();
-            if (route_->ownership.uncertain()) status = route_->ownership.ReconcileUncertain(Lookup());
-            if (status == ERROR_SUCCESS)
-                status = route_->ownership.RemoveRoute([&] { return DeleteIpForwardEntry2(&route_->row); });
+            status = route_->ownership.RemoveRoute([&] { return DeleteIpForwardEntry2(&route_->row); });
             if (status == ERROR_SUCCESS && owned) JournalOwnedRoute(route_->row, false);
         }
         output << to_string() << '\n';

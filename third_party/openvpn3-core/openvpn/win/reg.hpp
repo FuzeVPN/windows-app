@@ -55,8 +55,9 @@ struct Reg
          * @param key       the key handle which the subkey is relative to
          * @param subkey    the subkey to open for the object
          * @param create    whether the subkey will be created if it doesn't exist
+         * @param options   RegCreateKeyExW options of a created subkey
          */
-        Key(HKEY key, const std::wstring &subkey, bool create = false)
+        Key(HKEY key, const std::wstring &subkey, bool create = false, DWORD options = 0)
         {
             LSTATUS error;
             if (create)
@@ -65,7 +66,7 @@ struct Reg
                                           subkey.c_str(),
                                           0,
                                           nullptr,
-                                          0,
+                                          options,
                                           KEY_ALL_ACCESS,
                                           nullptr,
                                           &key_,
@@ -294,6 +295,38 @@ struct Reg
 
         str.resize(::wcslen(str.c_str())); // remove trailing NULs
         return {str, err};
+    }
+
+    /**
+     * @brief Read a REG_MULTI_SZ value from the Windows registry
+     *
+     * @param key   the key the value is to be read from
+     * @param name  the name of the REG_MULTI_SZ value
+     * @return std::pair<std::vector<std::wstring>, LSTATUS> the strings and the
+     *              status code of the registry operations.
+     */
+    static std::pair<std::vector<std::wstring>, LSTATUS> get_multi_string(Key &key, PCWSTR name)
+    {
+        LSTATUS err;
+        DWORD size = 0;
+        err = ::RegGetValueW(key(), nullptr, name, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size);
+        if (err)
+        {
+            return {{}, err};
+        }
+
+        std::wstring str(size / sizeof(std::wstring::value_type) + 2, L'\0');
+        PBYTE data = reinterpret_cast<PBYTE>(str.data());
+        err = ::RegGetValueW(key(), nullptr, name, RRF_RT_REG_MULTI_SZ, nullptr, data, &size);
+        if (err)
+        {
+            return {{}, err};
+        }
+
+        std::vector<std::wstring> strings;
+        for (PCWSTR next = str.c_str(); *next; next += ::wcslen(next) + 1)
+            strings.emplace_back(next);
+        return {strings, err};
     }
 
     /**

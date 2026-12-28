@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
@@ -418,6 +419,44 @@ void main() {
     },
   );
 
+  testWidgets(
+    'AUDIT8516-311 a profile reached through a mounted folder leads to the website',
+    (tester) async {
+      final api = _SuccessApi()
+        ..release = WindowsUpdateRelease(
+          version: WindowsUpdateVersion.parse('1.0.7'),
+          downloadUrl: Uri.https('downloads.example.invalid', '/setup.exe'),
+          sha256: List.filled(64, 'a').join(),
+          releaseNotes: '',
+        );
+      final controller = WindowsUpdateController(
+        api: api,
+        bridge: const _RedirectedProfileBridge(),
+      );
+      addTearDown(() {
+        controller.dispose();
+        api.close();
+      });
+      await controller.checkForUpdates();
+      await controller.prepareUpdate();
+      expect(controller.error?.code, 'update_installer_manual');
+      expect(controller.error?.windowsError, 4390);
+      expect(controller.canAutomaticallyUpdate, isFalse);
+      await tester.pumpWidget(_host(controller));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Cette mise à jour nécessite une installation manuelle depuis le site FuzeVPN.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('espace disque'), findsNothing);
+      expect(find.text('Ouvrir le site FuzeVPN'), findsOneWidget);
+      expect(find.text('Télécharger la mise à jour'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('unclassified update failure gives neutral user feedback', (
     tester,
   ) async {
@@ -530,6 +569,17 @@ class _PreparingBridge extends _Bridge {
   Future<void> installUpdate(String token) async {
     installs++;
   }
+}
+
+class _RedirectedProfileBridge extends _Bridge {
+  const _RedirectedProfileBridge();
+
+  @override
+  Future<String> prepareUpdate(WindowsUpdateRelease release) async =>
+      throw PlatformException(
+        code: 'update_installer_manual',
+        details: const {'stage': 'staging_create', 'windows_error': 4390},
+      );
 }
 
 // Only this loopback regression opts out of Flutter's HTTP-400 test client.
