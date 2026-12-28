@@ -22,12 +22,11 @@ minimal synthetic reproduction.
 
 ## Supported versions
 
-| Version | Status as of 26 December 2026 |
+| Version | Status as of 28 December 2026 |
 | --- | --- |
-| 1.5.2 | In development. No official release yet. |
-| [1.5.1](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.1) | Current release. Use this version for reproduction. |
+| [1.5.2](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.2) | Current release. Use this version for reproduction. |
 | 1.5.0 | Development builds only. |
-| Earlier releases, including 1.4.7 | Superseded. No separate backport commitment is documented here. |
+| Earlier releases, including 1.5.1 | Superseded. No separate backport commitment is documented here. |
 
 Install the [latest signed release](https://github.com/FuzeVPN/windows-app/releases/latest)
 or use the in-app updater before checking whether a problem still occurs.
