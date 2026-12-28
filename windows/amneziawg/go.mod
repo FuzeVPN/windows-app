@@ -7,7 +7,7 @@ require (
 	github.com/amnezia-vpn/amneziawg-windows/v3 v3.1.20260814
 	github.com/xtls/xray-core v1.260327.1-0.20261109052709-676eaf66f8f0
 	golang.org/x/net v0.62.0
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
