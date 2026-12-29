@@ -9474,48 +9474,12 @@ class AppController extends ChangeNotifier {
     } on ApiException catch (error) {
       if (!_acceptConnectionOperation(operationId)) return;
       await _handleOpenVpnError(error, operationId: operationId);
-    } on PlatformException catch (error) {
-      if (error.code == connectionCancelledCode) {
-        // The finally block below shows a retained kill switch calmly.
-        await _settleCancelledConnect(
-          operationId,
-          area: 'openvpn',
-          error: error,
-        );
-        return;
-      }
-      if (nativeConnectAttempted &&
-          error.code != 'runtime_owned_by_another_user' &&
-          await _recoverNativeConnection(
-            VpnProtocol.openVpn,
-            operationId: operationId,
-          )) {
-        return;
-      }
-      if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      await DiagnosticLog.recordFailure(
-        area: 'openvpn',
-        event: 'certificate_renewal_failed',
-        error: error,
+    } catch (error) {
+      await _settleFailedOpenVpnRenewal(
+        error,
+        attempted: nativeConnectAttempted,
+        operationId: operationId,
       );
-      if (!_acceptConnectionOperation(operationId)) return;
-      errorMessage = _openVpnRenewalFailureMessage(error.code, error.details);
-    } catch (_) {
-      if (nativeConnectAttempted &&
-          await _recoverNativeConnection(
-            VpnProtocol.openVpn,
-            operationId: operationId,
-          )) {
-        return;
-      }
-      if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      await DiagnosticLog.record(
-        area: 'openvpn',
-        event: 'certificate_renewal_failed',
-        code: 'unexpected_error',
-      );
-      if (!_acceptConnectionOperation(operationId)) return;
-      errorMessage = _openVpnRenewalFailureMessage(null);
     } finally {
       if (!preparationRefused &&
           _acceptConnectionOperation(operationId) &&
@@ -9527,6 +9491,49 @@ class AppController extends ChangeNotifier {
       }
       notifyListeners();
     }
+  }
+
+  /// Settles a renewal ended by anything but an answer of the API.
+  /// [attempted] once its tunnel was asked for.
+  Future<void> _settleFailedOpenVpnRenewal(
+    Object error, {
+    required bool attempted,
+    required int operationId,
+  }) async {
+    final native = error is PlatformException ? error : null;
+    if (native != null && native.code == connectionCancelledCode) {
+      // The renewal then shows a retained kill switch calmly.
+      await _settleCancelledConnect(
+        operationId,
+        area: 'openvpn',
+        error: native,
+      );
+      return;
+    }
+    if (attempted &&
+        native?.code != 'runtime_owned_by_another_user' &&
+        await _recoverNativeConnection(
+          VpnProtocol.openVpn,
+          operationId: operationId,
+        )) {
+      return;
+    }
+    if (!_transitionConnection(operationId, VpnStatus.error)) return;
+    if (native != null) {
+      await DiagnosticLog.recordFailure(
+        area: 'openvpn',
+        event: 'certificate_renewal_failed',
+        error: native,
+      );
+    } else {
+      await DiagnosticLog.record(
+        area: 'openvpn',
+        event: 'certificate_renewal_failed',
+        code: 'unexpected_error',
+      );
+    }
+    if (!_acceptConnectionOperation(operationId)) return;
+    errorMessage = _openVpnRenewalFailureMessage(native?.code, native?.details);
   }
 
   static const _openVpnRenewalFailedMessage =
