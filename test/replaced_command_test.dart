@@ -34,8 +34,10 @@ List<String> _uncheckedWrites(
   final refusals = RegExp(
     r'\bawait (_refuseConnection|_settleFailedPreparation|'
     r'_settleFailedIdentityReset|_settleFailedReconnect|'
-    r'_followReconnectPlan)\(|'
-    r'^ +(_showReconnectError|_refuseChosenLocation)\(',
+    r'_followReconnectPlan|_refusePausedAmneziaWg|'
+    r'_waitForServerChange)\(|'
+    r'^ +(_showReconnectError|_refuseChosenLocation|_applyNativeState|'
+    r'_announceStoredChange|_followRunningChange)\(',
   );
   final leaves = RegExp(r'^(return|throw|rethrow|continue|break)\b');
   final found = <String>[];
