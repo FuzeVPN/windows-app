@@ -634,32 +634,13 @@ class SessionRenewal {
       // One found in storage may bring back an access of long ago.
       final replayed = pending != null;
       if (pending == null) {
-        if (tokens != null) {
-          final refused = rotation == 0 && tokens.accessToken == expired;
-          final fresh = _fresh?.isActive ?? false;
-          final due = !fresh && _due(tokens.expiresAt);
-          if ((!due && !refused) || tokens.refreshToken == _refused) {
-            break;
-          }
-          pending = PendingSessionRequest(
-            upgrade: false,
-            token: tokens.refreshToken,
-            requestId: _requestId(),
-          );
-        } else {
-          if (!upgrade ||
-              classic == null ||
-              !isApiToken(classic) ||
-              _upgradeClosed ||
-              classic == _refused) {
-            break;
-          }
-          pending = PendingSessionRequest(
-            upgrade: true,
-            token: classic,
-            requestId: _requestId(),
-          );
-        }
+        pending = _requestDue(
+          tokens,
+          classic,
+          upgrade: upgrade,
+          expired: rotation == 0 ? expired : null,
+        );
+        if (pending == null) break;
         final next = RenewableSession(tokens: tokens, pending: pending);
         // Stored before it is sent: the server may commit it and its answer
         // be lost, and only this same request can then recover the result.
@@ -711,6 +692,39 @@ class SessionRenewal {
       }
     }
     return (token: session?.accessToken ?? classic, failure: failure);
+  }
+
+  /// The request that renews [tokens], or converts [classic] when there are
+  /// none; null when nothing is due.
+  PendingSessionRequest? _requestDue(
+    SessionTokens? tokens,
+    String? classic, {
+    required bool upgrade,
+    required String? expired,
+  }) {
+    if (tokens != null) {
+      final refused = tokens.accessToken == expired;
+      final fresh = _fresh?.isActive ?? false;
+      final due = !fresh && _due(tokens.expiresAt);
+      if ((!due && !refused) || tokens.refreshToken == _refused) return null;
+      return PendingSessionRequest(
+        upgrade: false,
+        token: tokens.refreshToken,
+        requestId: _requestId(),
+      );
+    }
+    if (!upgrade ||
+        classic == null ||
+        !isApiToken(classic) ||
+        _upgradeClosed ||
+        classic == _refused) {
+      return null;
+    }
+    return PendingSessionRequest(
+      upgrade: true,
+      token: classic,
+      requestId: _requestId(),
+    );
   }
 
   // Only network waits are interruptible, by a sign-out: a late answer cannot
