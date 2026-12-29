@@ -504,6 +504,44 @@ extension StealthFlow on AppController {
       !_session.isSigningOut &&
       !isLocationMigrationActive;
 
+  bool _refusesStealthDevice(ApiException error) =>
+      error.apiStatus == HttpStatus.notFound ||
+      error.errorCode == 'device_not_wireguard' ||
+      error.apiStatus == HttpStatus.badRequest;
+
+  /// Notes what this answer to a request of entries for [cache] says of
+  /// Stealth. False when it only says that the request failed.
+  bool _noteStealthRefusal(ApiException error, StealthCache cache) {
+    final deviceId = cache.configuration.deviceId;
+    if (error.errorCode == 'device_not_wireguard') {
+      _stealth
+        ..missingWireGuard = deviceId
+        ..profileRefusal = null
+        ..refusal = _newStealthRefusal();
+    } else if (_refusesStealthDevice(error)) {
+      _stealth
+        ..rejectedDevice = deviceId
+        ..refusal = _newStealthRefusal();
+    } else if (error.errorCode == 'stealth_engine_outdated') {
+      _stealth.engineRejected = true;
+    } else if (error.errorCode == 'stealth_unavailable') {
+      _stealth
+        ..unavailableLocation = cache.location.id
+        ..refusal = _newStealthRefusal();
+    } else if (error.errorCode == 'account_login_required') {
+      _stealth.unsupported = true;
+    } else {
+      if (error.apiStatus == HttpStatus.tooManyRequests) {
+        _stealth.retryAfter = TimedPause(
+          Duration(seconds: max(1, error.retryAfterSeconds ?? 60)),
+          _elapsed,
+        );
+      }
+      return false;
+    }
+    return true;
+  }
+
   Future<StealthCache?> _issueStealth(
     StealthCache cache,
     String token, {
@@ -534,40 +572,12 @@ extension StealthFlow on AppController {
     } on ApiException catch (error) {
       if (!current()) return null;
       if (_hasLocalApiCause(error)) rethrow;
+      // Read first: a device noted as refused no longer has any stored copy.
       final stored = _storedCopy(cache) ?? cache;
-      if (error.apiStatus == HttpStatus.notFound ||
-          error.errorCode == 'device_not_wireguard' ||
-          error.apiStatus == HttpStatus.badRequest) {
-        if (error.errorCode == 'device_not_wireguard') {
-          _stealth
-            ..missingWireGuard = deviceId
-            ..profileRefusal = null
-            ..refusal = _newStealthRefusal();
-        } else {
-          _stealth
-            ..rejectedDevice = deviceId
-            ..refusal = _newStealthRefusal();
-        }
-        if (stored.grant != null) {
-          await _safe<void>(_storeStealthActivation(stored.withGrant(null)));
-          if (!_isCurrentSession(epoch, cache.accountId)) return null;
-        }
-      } else if (error.errorCode == 'stealth_engine_outdated') {
-        _stealth.engineRejected = true;
-      } else if (error.errorCode == 'stealth_unavailable') {
-        _stealth
-          ..unavailableLocation = cache.location.id
-          ..refusal = _newStealthRefusal();
-      } else if (error.errorCode == 'account_login_required') {
-        _stealth.unsupported = true;
-      } else {
-        if (error.apiStatus == HttpStatus.tooManyRequests) {
-          _stealth.retryAfter = TimedPause(
-            Duration(seconds: max(1, error.retryAfterSeconds ?? 60)),
-            _elapsed,
-          );
-        }
-        rethrow;
+      if (!_noteStealthRefusal(error, cache)) rethrow;
+      if (_refusesStealthDevice(error) && stored.grant != null) {
+        await _safe<void>(_storeStealthActivation(stored.withGrant(null)));
+        if (!_isCurrentSession(epoch, cache.accountId)) return null;
       }
       _scheduleStealthRefresh();
       _notify();
