@@ -36,6 +36,7 @@ List<String> _uncheckedWrites(
     r'_settleFailedIdentityReset|_settleFailedReconnect|'
     r'_followReconnectPlan|_refusePausedAmneziaWg|'
     r'_waitForServerChange)\(|'
+    r'\b_commandRefusal\(|'
     r'^ +(_showReconnectError|_refuseChosenLocation|_applyNativeState|'
     r'_announceStoredChange|_followRunningChange)\(',
   );

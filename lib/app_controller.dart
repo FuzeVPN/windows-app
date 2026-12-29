@@ -1433,74 +1433,20 @@ class AppController extends ChangeNotifier {
     bool onlyUnprotected = false,
     VpnProtocol? replacesRecovery,
   }) {
-    if (_disposed ||
-        (_isInstallingUpdate && !allowDuringUpdate) ||
-        _session.isSigningOut ||
-        _isRevokingCurrentDevice ||
-        _preferences.experienceWritesPending > 0 ||
-        _preferences.securityWritesPending > 0) {
-      return Future<void>.value();
-    }
-    // Nothing else may start between the command a stop cancelled and the
-    // disconnect of that stop.
-    final stopping = _stopRequest;
-    if (stopping != null && !fromStop) return stopping;
-    // An account sign-in may replace the native identity: no command may
-    // enroll or connect with the previous session's token meanwhile. A
-    // sign-in only starts when no tunnel, protection or command remains, so
-    // nothing needs a Disconnect during it.
-    if (_session.signInInProgress && !fromStop) return Future<void>.value();
-    if (runtimeOwnedByAnotherUser) {
-      errorMessage = _otherSessionMessage;
-      notifyListeners();
-      return Future<void>.value();
-    }
-    if (!keepLaunchConnection) _cancelStartupAutoConnect();
-    if (_runtimeVerificationPending && !fromStop) {
-      return retryRuntimeVerification();
-    }
-    final running = _connectionCommand;
-    if (running != null) return running;
-    if (onlyUnprotected && requiresExplicitDisconnect) {
-      return Future<void>.value();
-    }
+    final refusal = _commandRefusal(
+      allowDuringUpdate: allowDuringUpdate,
+      fromStop: fromStop,
+      keepLaunchConnection: keepLaunchConnection,
+      onlyUnprotected: onlyUnprotected,
+    );
+    if (refusal != null) return refusal;
 
     _SuspendedReconnect? suspendedReconnect;
     var perform = action;
     if (userConnect) {
       _sessions.retryNow();
-      // A release can also have come just before a stop, or while nothing was
-      // connected: found only later, it would pass for one of this connection.
-      // So can another account have taken the VPN: the service would refuse.
-      perform = (operationId) async {
-        final another = await _acknowledgeAdministratorRelease();
-        if (another != null &&
-            await _restoreRetainedNetworkProtection(
-              operationId: operationId,
-              another: another,
-            )) {
-          return;
-        }
-        if (_acceptConnectionOperation(operationId)) {
-          // That account has neither a tunnel nor a block any more: the
-          // service refuses this attempt if it still keeps the VPN for it.
-          _nativeProtectionStates.removeWhere(
-            (_, status) => status?.ownedByAnotherUser ?? false,
-          );
-          await action(operationId);
-        }
-      };
-      final intent = _automaticReconnectIntent ?? replacesRecovery;
-      final loadsAccount = _reconnectLoadsAccount;
-      _cancelAutomaticReconnect();
-      if (intent != null) {
-        suspendedReconnect = (
-          protocol: intent,
-          locationId: _resumableLocationId(intent),
-          generation: _reconnectGeneration,
-          loadsAccount: loadsAccount,
-        );
-      }
+      perform = (operationId) => _performUserConnection(operationId, action);
+      suspendedReconnect = _suspendAutomaticReconnect(replacesRecovery);
       _userStoppedVpn = false;
       // A new attempt can fail before enrollment (e.g. incompatible
       // protocol). A previous enrollment card must not hide that reason.
@@ -1548,6 +1494,90 @@ class AppController extends ChangeNotifier {
       ),
     );
     return completion.future;
+  }
+
+  /// What a new command gives back instead of starting: the operation that
+  /// runs in its place, or nothing to wait for. Null when it may start.
+  Future<void>? _commandRefusal({
+    required bool allowDuringUpdate,
+    required bool fromStop,
+    required bool keepLaunchConnection,
+    required bool onlyUnprotected,
+  }) {
+    if (_disposed ||
+        (_isInstallingUpdate && !allowDuringUpdate) ||
+        _session.isSigningOut ||
+        _isRevokingCurrentDevice ||
+        _preferences.experienceWritesPending > 0 ||
+        _preferences.securityWritesPending > 0) {
+      return Future<void>.value();
+    }
+    // Nothing else may start between the command a stop cancelled and the
+    // disconnect of that stop.
+    final stopping = _stopRequest;
+    if (stopping != null && !fromStop) return stopping;
+    // An account sign-in may replace the native identity: no command may
+    // enroll or connect with the previous session's token meanwhile. A
+    // sign-in only starts when no tunnel, protection or command remains, so
+    // nothing needs a Disconnect during it.
+    if (_session.signInInProgress && !fromStop) return Future<void>.value();
+    if (runtimeOwnedByAnotherUser) {
+      errorMessage = _otherSessionMessage;
+      notifyListeners();
+      return Future<void>.value();
+    }
+    if (!keepLaunchConnection) _cancelStartupAutoConnect();
+    if (_runtimeVerificationPending && !fromStop) {
+      return retryRuntimeVerification();
+    }
+    final running = _connectionCommand;
+    if (running != null) return running;
+    if (onlyUnprotected && requiresExplicitDisconnect) {
+      return Future<void>.value();
+    }
+    return null;
+  }
+
+  /// A release can also have come just before a stop, or while nothing was
+  /// connected: found only later, it would pass for one of this connection.
+  /// So can another account have taken the VPN: the service would refuse.
+  Future<void> _performUserConnection(
+    int operationId,
+    Future<void> Function(int operationId) action,
+  ) async {
+    final another = await _acknowledgeAdministratorRelease();
+    if (another != null &&
+        await _restoreRetainedNetworkProtection(
+          operationId: operationId,
+          another: another,
+        )) {
+      return;
+    }
+    if (_acceptConnectionOperation(operationId)) {
+      // That account has neither a tunnel nor a block any more: the
+      // service refuses this attempt if it still keeps the VPN for it.
+      _nativeProtectionStates.removeWhere(
+        (_, status) => status?.ownedByAnotherUser ?? false,
+      );
+      await action(operationId);
+    }
+  }
+
+  /// Ends the automatic recovery for a connection of the user. Returns what
+  /// to resume if that connection does not succeed, null for nothing.
+  _SuspendedReconnect? _suspendAutomaticReconnect(
+    VpnProtocol? replacesRecovery,
+  ) {
+    final intent = _automaticReconnectIntent ?? replacesRecovery;
+    final loadsAccount = _reconnectLoadsAccount;
+    _cancelAutomaticReconnect();
+    if (intent == null) return null;
+    return (
+      protocol: intent,
+      locationId: _resumableLocationId(intent),
+      generation: _reconnectGeneration,
+      loadsAccount: loadsAccount,
+    );
   }
 
   Future<void> _executeConnectionCommand(
