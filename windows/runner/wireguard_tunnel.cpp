@@ -1535,6 +1535,100 @@ const char* TunnelServiceFailureStage(TunnelFailure failure) {
   }
 }
 
+// The text holds the private key: the caller owns the buffer and erases it. It
+// is reserved before the key enters it, so that growing leaves no copy behind.
+void WriteAmneziaWgConfiguration(const AmneziaWgConfiguration& configuration,
+                                 const std::string& private_key, std::string* text) {
+  *text = "[Interface]\nPrivateKey = ";
+  text->reserve(2048);
+  *text += private_key;
+  const bool dual_stack = !configuration.address_ipv6.empty();
+  *text += "\nAddress = " + configuration.address;
+  if (dual_stack) *text += ", " + configuration.address_ipv6;
+  *text += "\nDNS = ";
+  for (size_t i = 0; i < configuration.dns.size(); ++i) {
+    if (i != 0) *text += ", ";
+    *text += configuration.dns[i];
+  }
+  *text += "\nMTU = 1280\nS1 = 16\nS2 = 16\nS3 = 16\nS4 = 16\n";
+  for (size_t i = 0; i < configuration.headers.size(); ++i)
+    *text += "H" + std::to_string(i + 1) + " = " + std::to_string(configuration.headers[i]) + "\n";
+  *text += "HeaderProtectionKey = ";
+  *text += configuration.header_protection_key;
+  *text += "\nRandomTrailers = on\n\n[Peer]\nPublicKey = " + configuration.server_public_key +
+      "\nEndpoint = " + configuration.endpoint + "\nAllowedIPs = 0.0.0.0/0" +
+      (dual_stack ? ", ::/0" : "") + "\nPersistentKeepalive = " +
+      std::to_string(configuration.persistent_keepalive) + "\n";
+}
+
+// Ends a failed attempt under `protection` and tells which failure to report.
+TunnelFailure CleanUpAmneziaWgAttempt(const NetworkProtectionOptions& protection,
+                                      TunnelFailure primary) {
+  // Narrow the provisional tunnel exception before tearing down the adapter.
+  // Keep an explicit IPv6 block across retries until Disconnect releases it,
+  // and a kill-switch block this attempt found in place.
+  const bool retain_protection = protection.kill_switch || protection.ipv4_only ||
+      GetNetworkProtectionStatus(kWireGuardOwner).kill_switch;
+  bool protected_again = true;
+  if (retain_protection)
+    protected_again = PrepareNetworkProtection(kWireGuardOwner, protection);
+  // As for a disconnection: once killed, the engine forwards nothing more.
+  const bool stopped = StopAmneziaWgTunnel(true);
+  if (stopped && !retain_protection)
+    protected_again = DisableNetworkProtection(kWireGuardOwner);
+  // An engine that waits for its adapter is also slow to end: the advice to
+  // wait still holds.
+  return !protected_again ? TunnelFailure::kNetworkProtectionFailure :
+      !stopped && primary != TunnelFailure::kAdapterPending ? TunnelFailure::kServiceFailure : primary;
+}
+
+bool StopTunnelsBeforeAmneziaWg(std::uint64_t deadline, TunnelFailure* failure) {
+  // An OpenVPN engine left running by a lost tunnel would cut this one.
+  if (!StopOpenVpnEngine()) {
+    *failure = TunnelFailure::kTunnelActive;
+    return false;
+  }
+  // The confinement is already in place. As for a WireGuard connection, a
+  // service that does not stop is no reason to keep it without kill switch.
+  if (!StopServiceForReuse(failure, deadline)) return false;
+  // AmneziaWG has no split tunnel and never attaches the domain resolver:
+  // whatever a previous WireGuard tunnel left is removed, not kept waiting.
+  (void)fuzevpn::StopSplitTunnelDomains(kWireGuardOwner);
+  active_peer.StopResult(true);
+  reconnect_cache.reset();
+  RemoveRestrictedConfiguration();
+  if (StopAmneziaWgTunnel()) return true;
+  *failure = AmneziaWgStopFailure();
+  return false;
+}
+
+void RecordAmneziaWgConnected(const AmneziaWgConfiguration& configuration,
+                              std::uint64_t interface_luid) {
+  // This engine reports its own counters and uses FuzeAWG, not the
+  // classic WireGuard service or the peer from a previous connection.
+  diagnostic_network.reset();
+  diagnostic_user.clear();
+  diagnostic_amneziawg = true;
+  diagnostic_connected_at = diagnostic_observed_at = GetTickCount64();
+  diagnostic_stop_failed = diagnostic_attempt_failed = false;
+  try {
+    diagnostic_user = ProtectedStoreUserId();
+    NET_LUID luid{}; luid.Value = interface_luid;
+    NET_IFINDEX index = 0;
+    if (ConvertInterfaceLuidToIndex(&luid, &index) == NO_ERROR) {
+      fuzevpn_diagnostics::NetworkExpectation expected{
+          interface_luid, index, {configuration.address}, {"0.0.0.0/0"}, configuration.dns, {}};
+      if (!configuration.address_ipv6.empty()) {
+        expected.addresses.push_back(configuration.address_ipv6);
+        expected.routes.emplace_back("::/0");
+      }
+      for (const auto& dns : fuzevpn::SplitTunnelHostPrefixes(configuration.dns))
+        expected.routes.push_back(fuzevpn::FormatIpPrefix(dns));
+      diagnostic_network = std::move(expected);
+    }
+  } catch (...) { diagnostic_network.reset(); }
+}
+
 bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
                       const NetworkProtectionOptions& protection,
                       const std::string& private_key,
@@ -1557,64 +1651,20 @@ bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
   }
 
   const auto fail = [&](TunnelFailure primary) {
-    // Narrow the provisional tunnel exception before tearing down the adapter.
-    // Keep an explicit IPv6 block across retries until Disconnect releases it,
-    // and a kill-switch block this attempt found in place.
-    const bool retain_protection = protection.kill_switch || protection.ipv4_only ||
-        GetNetworkProtectionStatus(kWireGuardOwner).kill_switch;
-    bool protected_again = true;
-    if (retain_protection)
-      protected_again = PrepareNetworkProtection(kWireGuardOwner, protection);
-    // As for a disconnection: once killed, the engine forwards nothing more.
-    const bool stopped = StopAmneziaWgTunnel(true);
-    if (stopped && !retain_protection)
-      protected_again = DisableNetworkProtection(kWireGuardOwner);
-    // An engine that waits for its adapter is also slow to end: the advice to
-    // wait still holds.
-    *failure = !protected_again ? TunnelFailure::kNetworkProtectionFailure :
-        !stopped && primary != TunnelFailure::kAdapterPending ? TunnelFailure::kServiceFailure : primary;
+    *failure = CleanUpAmneziaWgAttempt(protection, primary);
     return false;
   };
 
   const std::uint64_t deadline = GetTickCount64() + 60000;
-  // An OpenVPN engine left running by a lost tunnel would cut this one.
-  if (!StopOpenVpnEngine()) return fail(TunnelFailure::kTunnelActive);
-  // The confinement is already in place. As for a WireGuard connection, a
-  // service that does not stop is no reason to keep it without kill switch.
-  if (!StopServiceForReuse(failure, deadline)) return fail(*failure);
-  // AmneziaWG has no split tunnel and never attaches the domain resolver:
-  // whatever a previous WireGuard tunnel left is removed, not kept waiting.
-  (void)fuzevpn::StopSplitTunnelDomains(kWireGuardOwner);
-  active_peer.StopResult(true);
-  reconnect_cache.reset();
-  RemoveRestrictedConfiguration();
-  if (!StopAmneziaWgTunnel()) return fail(AmneziaWgStopFailure());
+  if (!StopTunnelsBeforeAmneziaWg(deadline, failure)) return fail(*failure);
   if (fuzevpn_cancel::ConnectCancellationRequested())
     return fail(TunnelFailure::kConnectionCancelled);
   const bool other_vpn = fuzevpn::OtherVpnCarries(
       configuration.endpoint.substr(0, configuration.endpoint.find(':')));
 
-  std::string text = "[Interface]\nPrivateKey = ";
+  std::string text;
   ScopedStringErase erase_text{text};
-  text.reserve(2048);
-  text += private_key;
-  const bool dual_stack = !configuration.address_ipv6.empty();
-  text += "\nAddress = " + configuration.address;
-  if (dual_stack) text += ", " + configuration.address_ipv6;
-  text += "\nDNS = ";
-  for (size_t i = 0; i < configuration.dns.size(); ++i) {
-    if (i != 0) text += ", ";
-    text += configuration.dns[i];
-  }
-  text += "\nMTU = 1280\nS1 = 16\nS2 = 16\nS3 = 16\nS4 = 16\n";
-  for (size_t i = 0; i < configuration.headers.size(); ++i)
-    text += "H" + std::to_string(i + 1) + " = " + std::to_string(configuration.headers[i]) + "\n";
-  text += "HeaderProtectionKey = ";
-  text += configuration.header_protection_key;
-  text += "\nRandomTrailers = on\n\n[Peer]\nPublicKey = " + configuration.server_public_key +
-      "\nEndpoint = " + configuration.endpoint + "\nAllowedIPs = 0.0.0.0/0" +
-      (dual_stack ? ", ::/0" : "") + "\nPersistentKeepalive = " +
-      std::to_string(configuration.persistent_keepalive) + "\n";
+  WriteAmneziaWgConfiguration(configuration, private_key, &text);
 
   amneziawg_process = std::make_unique<fuzevpn_awg::Process>();
   // Best effort. Without the rule the tunnel still connects, and Windows asks
@@ -1654,29 +1704,7 @@ bool ConnectAmneziaWg(const AmneziaWgConfiguration& configuration,
         return fail(TunnelFailure::kNetworkProtectionFailure);
       amneziawg_authenticated = true;
       amneziawg_peer_health.Observe(state.stats, GetTickCount64());
-      // This engine reports its own counters and uses FuzeAWG, not the
-      // classic WireGuard service or the peer from a previous connection.
-      diagnostic_network.reset();
-      diagnostic_user.clear();
-      diagnostic_amneziawg = true;
-      diagnostic_connected_at = diagnostic_observed_at = GetTickCount64();
-      diagnostic_stop_failed = diagnostic_attempt_failed = false;
-      try {
-        diagnostic_user = ProtectedStoreUserId();
-        NET_LUID luid{}; luid.Value = promoted_luid;
-        NET_IFINDEX index = 0;
-        if (ConvertInterfaceLuidToIndex(&luid, &index) == NO_ERROR) {
-          fuzevpn_diagnostics::NetworkExpectation expected{
-              promoted_luid, index, {configuration.address}, {"0.0.0.0/0"}, configuration.dns, {}};
-          if (dual_stack) {
-            expected.addresses.push_back(configuration.address_ipv6);
-            expected.routes.emplace_back("::/0");
-          }
-          for (const auto& dns : fuzevpn::SplitTunnelHostPrefixes(configuration.dns))
-            expected.routes.push_back(fuzevpn::FormatIpPrefix(dns));
-          diagnostic_network = std::move(expected);
-        }
-      } catch (...) { diagnostic_network.reset(); }
+      RecordAmneziaWgConnected(configuration, promoted_luid);
       return true;
     }
     fuzevpn_cancel::WaitUnlessConnectCancelled(100);
