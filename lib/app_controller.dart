@@ -196,6 +196,15 @@ typedef _SuspendedReconnect = ({
   bool loadsAccount,
 });
 
+/// What a connection starts from: whether it was asked for Stealth, the saved
+/// activation it replays without the API, and whether the policy of a lost
+/// tunnel holds back the requests it needs until it is prepared.
+typedef _ConnectionStart = ({
+  bool stealth,
+  StealthCache? replay,
+  bool apiBlocked,
+});
+
 /// A tunnel that the service reports up, and the state of its protection when
 /// it belongs to another account.
 typedef _RunningTunnel = ({
@@ -7470,6 +7479,26 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (!_acceptConnectionOperation(operationId)) return;
+    await _connectAndSettle(
+      token,
+      (stealth: stealth, replay: replay, apiBlocked: apiBlocked),
+      identityWasReset: identityWasReset,
+      attachmentDeviceId: wireGuardAttachmentDeviceId,
+      forcedProtocol: forcedProtocol,
+      operationId: operationId,
+    );
+  }
+
+  /// Starts the tunnel of an admitted connection, whose protection is in
+  /// place, and settles what became of it.
+  Future<void> _connectAndSettle(
+    String token,
+    _ConnectionStart start, {
+    required bool identityWasReset,
+    required String? attachmentDeviceId,
+    VpnProtocol? forcedProtocol,
+    int? operationId,
+  }) async {
     errorMessage = null;
     deviceEnrollmentIssue = null;
     notifyListeners();
@@ -7484,49 +7513,13 @@ class AppController extends ChangeNotifier {
         await _stopLostOpenVpnEngine();
         if (!_acceptConnectionOperation(operationId)) return;
       }
-      if (vpnProtocol.usesWireGuardActivation) {
-        // Stop only a tunnel that is actually active. Calling the inactive
-        // OpenVPN bridge here left the next WireGuard connection waiting on
-        // an unrelated native teardown after a normal disconnect.
-        if (activeProtocol == VpnProtocol.openVpn) {
-          await _disconnectProtocol(VpnProtocol.openVpn);
-        }
-        final activation = stealth
-            ? _stealthActivation(_requestedLocation)
-            : replay;
-        if (activation != null) {
-          await _connectPrepared(activation, token, operationId: operationId);
-        } else {
-          await _enrollAndConnect(
-            token,
-            identityWasReset: identityWasReset,
-            attachmentDeviceId: wireGuardAttachmentDeviceId,
-            operationId: operationId,
-          );
-        }
-      } else if (vpnProtocol == VpnProtocol.amneziaWg) {
-        if (replay != null) {
-          await _connectPrepared(replay, token, operationId: operationId);
-        } else {
-          await _enrollAndConnectAmneziaWg(
-            token,
-            identityWasReset: identityWasReset,
-            operationId: operationId,
-          );
-        }
-      } else {
-        // The active tunnel was already stopped by the Disconnect action.
-        // Do not send a second stop request to the other native engine on a
-        // later connection attempt.
-        if (activeProtocol?.usesWireGuardActivation == true) {
-          await _disconnectProtocol(activeProtocol!);
-        }
-        await _enrollAndConnectOpenVpn(
-          token,
-          identityWasReset: identityWasReset,
-          operationId: operationId,
-        );
-      }
+      await _runEngine(
+        token,
+        start,
+        identityWasReset: identityWasReset,
+        attachmentDeviceId: attachmentDeviceId,
+        operationId: operationId,
+      );
       if (await _startOverIfAsked(
         operationId,
         identityWasReset: identityWasReset,
@@ -7535,26 +7528,20 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (_acceptConnectionOperation(operationId) &&
-          vpnStatus != VpnStatus.connected &&
-          currentDeviceId == null &&
-          _enrollmentNeedsUser) {
-        // Learned on the way, so nothing was enrolled.
-        await _settleRemovedDevice(operationId);
-        return;
-      }
-      if (_acceptConnectionOperation(operationId) &&
           vpnStatus != VpnStatus.connected) {
+        if (currentDeviceId == null && _enrollmentNeedsUser) {
+          // Learned on the way, so nothing was enrolled.
+          await _settleRemovedDevice(operationId);
+          return;
+        }
         await _restoreRetainedNetworkProtection(
           operationId: operationId,
           message:
-              stealth ||
-                  vpnProtocol == VpnProtocol.amneziaWg ||
-                  (operationId != null &&
-                      _profiles.exhaustedBy == operationId) ||
+              (operationId != null && _profiles.exhaustedBy == operationId) ||
                   (vpnProtocol == VpnProtocol.wireGuard &&
-                      wireGuardAttachmentDeviceId != null)
+                      attachmentDeviceId != null)
               ? errorMessage
-              : _blockedFailureMessage,
+              : _engineFailureNotice(stealth: start.stealth),
         );
       }
     } on PlatformException catch (error) {
@@ -7579,36 +7566,14 @@ class AppController extends ChangeNotifier {
           error: error,
         ),
       );
-      errorMessage = switch (vpnProtocol) {
-        VpnProtocol.openVpn => _openVpnPlatformErrorMessage(
-          error.code,
-          error.details,
-        ),
-        VpnProtocol.wireGuard => _wireGuardPlatformErrorMessage(
-          error.code,
-          error.details,
-        ),
-        VpnProtocol.stealth => _stealthConnectionFailedMessage,
-        VpnProtocol.amneziaWg => _amneziaWgFailureMessage(error),
-      };
+      errorMessage = _engineFailureMessage(error);
       if (vpnProtocol != VpnProtocol.openVpn &&
           error.code == 'key_unavailable') {
         deviceEnrollmentIssue = _localIdentityUnavailableIssue;
       }
-      // No protocol works until this is settled.
-      if (isNetworkShareRefusal(error.code) ||
-          const {
-            'runtime_owned_by_another_user',
-            'broker_busy',
-            ...portableRefusalCodes,
-          }.contains(error.code)) {
-        errorMessage = _openVpnPlatformErrorMessage(error.code);
-      }
       await _restoreRetainedNetworkProtection(
         operationId: operationId,
-        message: stealth || vpnProtocol == VpnProtocol.amneziaWg
-            ? errorMessage
-            : _blockedFailureMessage,
+        message: _engineFailureNotice(stealth: start.stealth),
       );
     } catch (_) {
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
@@ -7629,13 +7594,96 @@ class AppController extends ChangeNotifier {
       };
       await _restoreRetainedNetworkProtection(
         operationId: operationId,
-        message: stealth || vpnProtocol == VpnProtocol.amneziaWg
-            ? errorMessage
-            : _blockedFailureMessage,
+        message: _engineFailureNotice(stealth: start.stealth),
       );
     }
     notifyListeners();
   }
+
+  /// Replays the saved activation when there is one, otherwise enrolls this PC.
+  Future<void> _runEngine(
+    String token,
+    _ConnectionStart start, {
+    required bool identityWasReset,
+    required String? attachmentDeviceId,
+    int? operationId,
+  }) async {
+    if (vpnProtocol.usesWireGuardActivation) {
+      // Stop only a tunnel that is actually active. Calling the inactive
+      // OpenVPN bridge here left the next WireGuard connection waiting on
+      // an unrelated native teardown after a normal disconnect.
+      if (activeProtocol == VpnProtocol.openVpn) {
+        await _disconnectProtocol(VpnProtocol.openVpn);
+      }
+      final activation = start.stealth
+          ? _stealthActivation(_requestedLocation)
+          : start.replay;
+      if (activation != null) {
+        await _connectPrepared(activation, token, operationId: operationId);
+      } else {
+        await _enrollAndConnect(
+          token,
+          identityWasReset: identityWasReset,
+          attachmentDeviceId: attachmentDeviceId,
+          operationId: operationId,
+        );
+      }
+    } else if (vpnProtocol == VpnProtocol.amneziaWg) {
+      if (start.replay case final replay?) {
+        await _connectPrepared(replay, token, operationId: operationId);
+      } else {
+        await _enrollAndConnectAmneziaWg(
+          token,
+          identityWasReset: identityWasReset,
+          operationId: operationId,
+        );
+      }
+    } else {
+      // The active tunnel was already stopped by the Disconnect action.
+      // Do not send a second stop request to the other native engine on a
+      // later connection attempt.
+      if (activeProtocol?.usesWireGuardActivation == true) {
+        await _disconnectProtocol(activeProtocol!);
+      }
+      await _enrollAndConnectOpenVpn(
+        token,
+        identityWasReset: identityWasReset,
+        operationId: operationId,
+      );
+    }
+  }
+
+  String _engineFailureMessage(PlatformException error) {
+    // No protocol works until this is settled.
+    if (isNetworkShareRefusal(error.code) ||
+        const {
+          'runtime_owned_by_another_user',
+          'broker_busy',
+          ...portableRefusalCodes,
+        }.contains(error.code)) {
+      return _openVpnPlatformErrorMessage(error.code);
+    }
+    return switch (vpnProtocol) {
+      VpnProtocol.openVpn => _openVpnPlatformErrorMessage(
+        error.code,
+        error.details,
+      ),
+      VpnProtocol.wireGuard => _wireGuardPlatformErrorMessage(
+        error.code,
+        error.details,
+      ),
+      VpnProtocol.stealth => _stealthConnectionFailedMessage,
+      VpnProtocol.amneziaWg => _amneziaWgFailureMessage(error),
+    };
+  }
+
+  /// What a failed tunnel says over a kill switch that still blocks traffic.
+  /// [stealth] when the connection was asked for Stealth, whichever protocol
+  /// it ended with.
+  String? _engineFailureNotice({required bool stealth}) =>
+      stealth || vpnProtocol == VpnProtocol.amneziaWg
+      ? errorMessage
+      : _blockedFailureMessage;
 
   /// What the attempt relied on has been read again: the regular start
   /// applies to it, under the protection already in place. False when the
