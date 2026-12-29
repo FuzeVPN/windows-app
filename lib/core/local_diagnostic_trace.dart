@@ -24,124 +24,24 @@ class LocalDiagnosticTrace {
     String? path,
     Iterable<String> currentLines = const [],
   }) async {
-    final events = <Map<String, Object?>>[];
-    var status = 'absent';
-    var truncated = false;
-    var discarded = 0;
-    var remainingBytes = maximumBytes;
+    final reading = _TraceReading();
     final sourcePath = path ?? DiagnosticLog.filePath;
-
-    void acceptLine(String line) {
-      if (line.isEmpty) return;
-      final event = _parse(line);
-      if (event == null) {
-        discarded++;
-        status = 'rejected';
-      } else {
-        events.add(event);
-      }
-    }
 
     if (sourcePath != null) {
       // The newest file gets the byte budget first; a rotation can still supply
       // the previous incident when the current file is short or absent.
       for (final candidate in [sourcePath, '$sourcePath.previous']) {
-        try {
-          final type = await FileSystemEntity.type(
-            candidate,
-            followLinks: false,
-          );
-          if (type == FileSystemEntityType.notFound) continue;
-          // The folder of the application is never followed. The ones above
-          // may be: a profile moved to another disk leaves a junction behind.
-          if (type != FileSystemEntityType.file ||
-              await FileSystemEntity.type(
-                    File(candidate).absolute.parent.path,
-                    followLinks: false,
-                  ) !=
-                  FileSystemEntityType.directory) {
-            status = 'rejected';
-            continue;
-          }
-          if (remainingBytes == 0) {
-            truncated = true;
-            continue;
-          }
-          final file = await File(candidate).open();
-          try {
-            final length = await file.length();
-            final offset = math.max(0, length - remainingBytes);
-            await file.setPosition(offset);
-            final requestedBytes = math.min(length, remainingBytes);
-            final bytes = await file.read(requestedBytes);
-            remainingBytes -= bytes.length;
-            truncated = truncated || offset != 0;
-            // A file shrinking during collection is explicit, not silently a
-            // complete observation. Never retain a partial UTF-8 sequence.
-            if (bytes.length != requestedBytes) {
-              truncated = true;
-            }
-            var text = utf8.decode(bytes);
-            if (offset != 0) {
-              final newline = text.indexOf('\n');
-              text = newline < 0 ? '' : text.substring(newline + 1);
-              discarded++;
-            }
-            if (status == 'absent') status = 'ok';
-            for (final line in const LineSplitter().convert(text)) {
-              acceptLine(line);
-            }
-          } finally {
-            await file.close();
-          }
-        } on FormatException {
-          status = 'rejected';
-          discarded++;
-        } on FileSystemException {
-          if (status != 'rejected') status = 'read_failed';
-        }
+        await reading.addFile(candidate);
       }
     }
 
-    // This queue is bounded independently of the injected iterable. Preserve
-    // only its latest lines without constructing an unbounded intermediate list.
-    final recent = <String>[];
-    for (final line in currentLines) {
-      recent.add(line);
-      if (recent.length > maximumEvents) {
-        recent.removeAt(0);
-        truncated = true;
-        discarded++;
-      }
-    }
-    for (final line in recent) {
-      acceptLine(line);
-    }
-
-    final unique = <String, Map<String, Object?>>{};
-    for (final event in events) {
-      unique[jsonEncode(event)] = event;
-    }
-    final ordered = unique.values.toList()
-      ..sort((a, b) {
-        final timestamp = (a['timestamp'] as String).compareTo(
-          b['timestamp'] as String,
-        );
-        return timestamp != 0
-            ? timestamp
-            : jsonEncode(a).compareTo(jsonEncode(b));
-      });
-    if (ordered.length > maximumEvents) {
-      final dropped = ordered.length - maximumEvents;
-      ordered.removeRange(0, dropped);
-      discarded += dropped;
-      truncated = true;
-    }
+    reading.addLatest(currentLines);
+    final events = reading.latestEvents();
     return {
-      'status': status,
-      'truncated': truncated,
-      'discarded_lines': discarded,
-      'events': ordered,
+      'status': reading.status,
+      'truncated': reading.truncated,
+      'discarded_lines': reading.discarded,
+      'events': events,
     };
   }
 
@@ -671,4 +571,117 @@ class LocalDiagnosticTrace {
     'recovery_wireguard_protection_fallback',
     'recovery_openvpn_protection_fallback',
   };
+}
+
+/// What [LocalDiagnosticTrace.collect] has read so far.
+class _TraceReading {
+  final _events = <Map<String, Object?>>[];
+  var status = 'absent';
+  var truncated = false;
+  var discarded = 0;
+  var _remainingBytes = LocalDiagnosticTrace.maximumBytes;
+
+  void _addLine(String line) {
+    if (line.isEmpty) return;
+    final event = LocalDiagnosticTrace._parse(line);
+    if (event == null) {
+      discarded++;
+      status = 'rejected';
+    } else {
+      _events.add(event);
+    }
+  }
+
+  Future<void> addFile(String candidate) async {
+    try {
+      final type = await FileSystemEntity.type(candidate, followLinks: false);
+      if (type == FileSystemEntityType.notFound) return;
+      // The folder of the application is never followed. The ones above
+      // may be: a profile moved to another disk leaves a junction behind.
+      if (type != FileSystemEntityType.file ||
+          await FileSystemEntity.type(
+                File(candidate).absolute.parent.path,
+                followLinks: false,
+              ) !=
+              FileSystemEntityType.directory) {
+        status = 'rejected';
+        return;
+      }
+      if (_remainingBytes == 0) {
+        truncated = true;
+        return;
+      }
+      final file = await File(candidate).open();
+      try {
+        final length = await file.length();
+        final offset = math.max(0, length - _remainingBytes);
+        await file.setPosition(offset);
+        final requestedBytes = math.min(length, _remainingBytes);
+        final bytes = await file.read(requestedBytes);
+        _remainingBytes -= bytes.length;
+        truncated = truncated || offset != 0;
+        // A file shrinking during collection is explicit, not silently a
+        // complete observation. Never retain a partial UTF-8 sequence.
+        if (bytes.length != requestedBytes) {
+          truncated = true;
+        }
+        var text = utf8.decode(bytes);
+        if (offset != 0) {
+          final newline = text.indexOf('\n');
+          text = newline < 0 ? '' : text.substring(newline + 1);
+          discarded++;
+        }
+        if (status == 'absent') status = 'ok';
+        for (final line in const LineSplitter().convert(text)) {
+          _addLine(line);
+        }
+      } finally {
+        await file.close();
+      }
+    } on FormatException {
+      status = 'rejected';
+      discarded++;
+    } on FileSystemException {
+      if (status != 'rejected') status = 'read_failed';
+    }
+  }
+
+  /// This queue is bounded independently of the injected iterable. Preserve
+  /// only its latest lines without constructing an unbounded intermediate list.
+  void addLatest(Iterable<String> lines) {
+    final recent = <String>[];
+    for (final line in lines) {
+      recent.add(line);
+      if (recent.length > LocalDiagnosticTrace.maximumEvents) {
+        recent.removeAt(0);
+        truncated = true;
+        discarded++;
+      }
+    }
+    recent.forEach(_addLine);
+  }
+
+  /// The latest events in the order of their dates, each one once.
+  List<Map<String, Object?>> latestEvents() {
+    final unique = <String, Map<String, Object?>>{};
+    for (final event in _events) {
+      unique[jsonEncode(event)] = event;
+    }
+    final ordered = unique.values.toList()
+      ..sort((a, b) {
+        final timestamp = (a['timestamp'] as String).compareTo(
+          b['timestamp'] as String,
+        );
+        return timestamp != 0
+            ? timestamp
+            : jsonEncode(a).compareTo(jsonEncode(b));
+      });
+    if (ordered.length > LocalDiagnosticTrace.maximumEvents) {
+      final dropped = ordered.length - LocalDiagnosticTrace.maximumEvents;
+      ordered.removeRange(0, dropped);
+      discarded += dropped;
+      truncated = true;
+    }
+    return ordered;
+  }
 }
