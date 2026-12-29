@@ -143,6 +143,17 @@ class _LocalDiagnosticApiFailure {
 final _diagnosticApiFailures = Expando<_LocalDiagnosticApiFailure>();
 final _diagnosticNativeFailures = Expando<_LocalDiagnosticApiFailure>();
 
+Map<String, Object?> _unavailableCollection(
+  String status, {
+  int? windowsError,
+}) => {
+  'status': status,
+  'truncated': false,
+  'discarded_lines': 0,
+  if (windowsError != null && windowsError >= 0 && windowsError <= 0xffffffff)
+    'win32_error': windowsError,
+};
+
 class DiagnosticDeliveryView {
   const DiagnosticDeliveryView(
     this.id,
@@ -471,61 +482,16 @@ extension AppDiagnostics on AppController {
   Future<Map<String, Object?>> _collectCompleteSupport({
     required String report,
   }) async {
-    Map<String, Object?> unavailable(String status, {int? windowsError}) => {
-      'status': status,
-      'truncated': false,
-      'discarded_lines': 0,
-      if (windowsError != null &&
-          windowsError >= 0 &&
-          windowsError <= 0xffffffff)
-        'win32_error': windowsError,
-    };
-    final applicationFuture = () async {
-      try {
-        return await LocalDiagnosticTrace.collect(
-          currentLines: DiagnosticLog.recentLines,
-        ).timeout(const Duration(seconds: 3));
-      } on TimeoutException {
-        return {...unavailable('timeout'), 'events': <Object?>[]};
-      } catch (_) {
-        return {...unavailable('read_failed'), 'events': <Object?>[]};
-      }
-    }();
-    final nativeFuture = () async {
-      try {
-        final value = await _diagnosticsBridge
-            .collectLocalDiagnostics()
-            .timeout(const Duration(seconds: 5));
-        return <String, Object?>{
-          'observation': value,
-          'collection': value['collection'] ?? unavailable('ok'),
-        };
-      } on TimeoutException {
-        return <String, Object?>{'collection': unavailable('timeout')};
-      } on FormatException {
-        return <String, Object?>{'collection': unavailable('rejected')};
-      } on TypeError {
-        return <String, Object?>{'collection': unavailable('rejected')};
-      } on PlatformException catch (error) {
-        final details = error.details;
-        final code = details is Map ? details['win32_error'] : null;
-        return <String, Object?>{
-          'collection': unavailable(
-            'unavailable',
-            windowsError: code is int ? code : null,
-          ),
-        };
-      } catch (_) {
-        return <String, Object?>{'collection': unavailable('unavailable')};
-      }
-    }();
+    // Both are read at the same time.
+    final applicationFuture = _collectApplicationLog();
+    final nativeFuture = _collectNativeLog();
     final application = await applicationFuture;
     final native = await nativeFuture;
     final observation =
         native['observation'] as Map<String, Object?>? ?? const {};
     final nativeLog =
         observation['native_log'] as Map<String, Object?>? ??
-        unavailable('unavailable');
+        _unavailableCollection('unavailable');
     final timeline = <Map<String, Object?>>[];
     Map<String, Object?> addLog(String source, Map<String, Object?> value) {
       final metadata = Map.of(value);
@@ -567,6 +533,47 @@ extension AppDiagnostics on AppController {
       if (observation['runtime'] != null) 'runtime': observation['runtime'],
       'timeline': timeline,
     });
+  }
+
+  Future<Map<String, Object?>> _collectApplicationLog() async {
+    try {
+      return await LocalDiagnosticTrace.collect(
+        currentLines: DiagnosticLog.recentLines,
+      ).timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      return {..._unavailableCollection('timeout'), 'events': <Object?>[]};
+    } catch (_) {
+      return {..._unavailableCollection('read_failed'), 'events': <Object?>[]};
+    }
+  }
+
+  Future<Map<String, Object?>> _collectNativeLog() async {
+    try {
+      final value = await _diagnosticsBridge.collectLocalDiagnostics().timeout(
+        const Duration(seconds: 5),
+      );
+      return {
+        'observation': value,
+        'collection': value['collection'] ?? _unavailableCollection('ok'),
+      };
+    } on TimeoutException {
+      return {'collection': _unavailableCollection('timeout')};
+    } on FormatException {
+      return {'collection': _unavailableCollection('rejected')};
+    } on TypeError {
+      return {'collection': _unavailableCollection('rejected')};
+    } on PlatformException catch (error) {
+      final details = error.details;
+      final code = details is Map ? details['win32_error'] : null;
+      return {
+        'collection': _unavailableCollection(
+          'unavailable',
+          windowsError: code is int ? code : null,
+        ),
+      };
+    } catch (_) {
+      return {'collection': _unavailableCollection('unavailable')};
+    }
   }
 
   Object get _diagnosticVpnState => (
