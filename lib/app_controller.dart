@@ -4785,7 +4785,6 @@ class AppController extends ChangeNotifier {
           error: error,
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return false;
       // Set first: a tunnel still up keeps this notice over its connected
       // state; a retained partial protection replaces it with its own.
       final failure = protocol.nativeOwner == VpnProtocol.wireGuard
@@ -4811,7 +4810,6 @@ class AppController extends ChangeNotifier {
           error: error,
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return false;
       final failure = killSwitchEnabled
           ? 'Windows n’a pas pu préparer le kill switch avant la connexion VPN.'
           : protocol.nativeOwner == VpnProtocol.wireGuard
@@ -7037,7 +7035,6 @@ class AppController extends ChangeNotifier {
           code: DiagnosticLog.nativeFailureCode(error.code),
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage =
           'L’identité VPN de cet appareil n’a pas pu être réinitialisée.';
       await _restoreRetainedNetworkProtection(
@@ -7571,7 +7568,6 @@ class AppController extends ChangeNotifier {
           error: error,
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = switch (vpnProtocol) {
         VpnProtocol.openVpn => _openVpnPlatformErrorMessage(
           error.code,
@@ -7612,7 +7608,6 @@ class AppController extends ChangeNotifier {
           code: 'unexpected_error',
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = switch (vpnProtocol) {
         VpnProtocol.openVpn => 'Le tunnel OpenVPN n’a pas pu être démarré.',
         VpnProtocol.stealth => _stealthConnectionFailedMessage,
@@ -7699,7 +7694,6 @@ class AppController extends ChangeNotifier {
           event: 'api_configuration_received',
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return;
       currentDeviceId = configuration.deviceId;
       if (!await _saveDeviceBinding(
         configuration.deviceId,
@@ -8238,7 +8232,6 @@ class AppController extends ChangeNotifier {
           error: error,
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return false;
       // The tunnel observer cannot tell this local write from an engine
       // failure; the incident must name the protected store instead.
       final details = error.details;
@@ -9192,7 +9185,6 @@ class AppController extends ChangeNotifier {
           error: error,
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = _openVpnRenewalFailureMessage(error.code, error.details);
     } catch (_) {
       if (nativeConnectAttempted &&
@@ -9210,7 +9202,6 @@ class AppController extends ChangeNotifier {
           code: 'unexpected_error',
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = _openVpnRenewalFailureMessage(null);
     } finally {
       if (!preparationRefused &&
@@ -9333,7 +9324,6 @@ class AppController extends ChangeNotifier {
           stage: 'certificate_renewal',
         ),
       );
-      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = _openVpnRenewalFailureMessage(
         error is PlatformException ? error.code : null,
       );
