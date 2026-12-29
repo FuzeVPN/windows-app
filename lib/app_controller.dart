@@ -2793,53 +2793,65 @@ class AppController extends ChangeNotifier {
     }
     _noteLostTunnel(owner);
     _forgetActiveTunnel();
-    errorMessage = runtimeOwnedByAnotherUser
-        ? _otherSessionMessage
-        : fullyBlocked
-        ? message ??
-              (isTunnelStartCause(errorMessage)
-                  ? errorMessage
-                  : 'La connexion VPN a échoué. Le kill switch bloque toujours le trafic réseau.')
-        : ipv4OnlyEnabled && !killSwitchEnabled && errorMessage != null
-        ? errorMessage
-        : _partialProtectionMessage;
-    if (endpointResolutionFailed && !runtimeOwnedByAnotherUser) {
-      errorMessage = fullyBlocked
+    errorMessage = _retainedProtectionMessage(
+      owner,
+      message,
+      fullyBlocked: fullyBlocked,
+      operationId: operationId,
+      endpointResolutionFailed: endpointResolutionFailed,
+    );
+    return true;
+  }
+
+  /// What the window says over the protection that [owner] left, the most
+  /// precise cause first. [message] replaces the general text of a block.
+  String? _retainedProtectionMessage(
+    VpnProtocol owner,
+    String? message, {
+    required bool fullyBlocked,
+    required int? operationId,
+    required bool endpointResolutionFailed,
+  }) {
+    if (runtimeOwnedByAnotherUser) return _otherSessionMessage;
+    final failure = _nativeConnectionFailure;
+    final code = failure?.operationId == operationId ? failure?.code : null;
+    if (isNetworkShareRefusal(code) ||
+        const {
+          'installation_required',
+          'runtime_owned_by_another_user',
+          'openvpn_driver_restart_required',
+          'openvpn_cleanup_failed',
+          'openvpn_dns_configuration_failed',
+          'openvpn_network_configuration_failed',
+          ...portableRefusalCodes,
+        }.contains(code)) {
+      return _openVpnPlatformErrorMessage(code!);
+    }
+    if (code == 'wireguard_ipv4_unavailable' ||
+        splitTunnelResolverErrorCodes.contains(code)) {
+      return _wireGuardPlatformErrorMessage(code!);
+    }
+    // A connect the service cancelled is no failure: its prepared kill
+    // switch stays until the explicit Disconnect, and says so calmly.
+    if (fullyBlocked && code == connectionCancelledCode) {
+      return connectionCancelledBlockedMessage;
+    }
+    if (endpointResolutionFailed) {
+      return fullyBlocked
           ? 'Le nom du serveur WireGuard n’a pas pu être résolu. Le kill switch bloque toujours le trafic réseau. Réessayez lorsque le réseau est disponible.'
           : _nativeProtectionStates[owner.nativeOwner] == null
           ? 'Le nom du serveur WireGuard n’a pas pu être résolu. L’état complet de la protection réseau ne peut pas être confirmé. Déconnectez-vous avant de réessayer.'
           : 'Le nom du serveur WireGuard n’a pas pu être résolu. Des protections partielles restent actives, mais le trafic réseau n’est pas entièrement bloqué.';
     }
-    final failure = _nativeConnectionFailure;
-    // A connect the service cancelled is no failure: its prepared kill
-    // switch stays until the explicit Disconnect, and says so calmly.
-    if (!runtimeOwnedByAnotherUser &&
-        fullyBlocked &&
-        failure?.operationId == operationId &&
-        failure?.code == connectionCancelledCode) {
-      errorMessage = connectionCancelledBlockedMessage;
+    if (fullyBlocked) {
+      return message ??
+          (isTunnelStartCause(errorMessage)
+              ? errorMessage
+              : 'La connexion VPN a échoué. Le kill switch bloque toujours le trafic réseau.');
     }
-    if (!runtimeOwnedByAnotherUser &&
-        failure?.operationId == operationId &&
-        (failure?.code == 'wireguard_ipv4_unavailable' ||
-            splitTunnelResolverErrorCodes.contains(failure?.code))) {
-      errorMessage = _wireGuardPlatformErrorMessage(failure!.code);
-    }
-    if (!runtimeOwnedByAnotherUser &&
-        failure?.operationId == operationId &&
-        (isNetworkShareRefusal(failure?.code) ||
-            const {
-              'installation_required',
-              'runtime_owned_by_another_user',
-              'openvpn_driver_restart_required',
-              'openvpn_cleanup_failed',
-              'openvpn_dns_configuration_failed',
-              'openvpn_network_configuration_failed',
-              ...portableRefusalCodes,
-            }.contains(failure?.code))) {
-      errorMessage = _openVpnPlatformErrorMessage(failure!.code);
-    }
-    return true;
+    return ipv4OnlyEnabled && !killSwitchEnabled && errorMessage != null
+        ? errorMessage
+        : _partialProtectionMessage;
   }
 
   /// What a failed attempt says over a kill switch that still blocks traffic:
