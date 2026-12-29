@@ -140,9 +140,92 @@ bool IsForeignTunnel(SC_HANDLE service) {
       config->lpBinaryPathName != nullptr &&
       fuzevpn_tunnel_host::IsForeignServiceCommand(config->lpBinaryPathName);
 }
-bool StopConfirmed(const std::wstring& directory, bool previously_clean, DWORD* error) {
-  bool historical_failure = false;
+// Nothing else of the configuration changes.
+bool SetStartType(SC_HANDLE service, DWORD start_type) {
+  return ChangeServiceConfigW(service, SERVICE_NO_CHANGE, start_type,
+      SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+      nullptr) != FALSE;
+}
+bool QueryState(SC_HANDLE service, SERVICE_STATUS_PROCESS* state, DWORD* error) {
+  DWORD size = 0;
+  return QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
+      reinterpret_cast<BYTE*>(state), sizeof(*state), &size) || Fail(GetLastError(), error);
+}
+// Opens the process whose end is waited for. One that cannot be opened is
+// looked up in process snapshots instead: `snapshot_pid` receives it.
+bool OpenServiceProcess(DWORD pid, Handle* process, DWORD* snapshot_pid, DWORD* error) {
+  maintenance_stage = L"service_process_open";
+  process->value = OpenProcess(SYNCHRONIZE, FALSE, pid);
+  if (process->value) return true;
+  const DWORD status = GetLastError();
+  if (status != ERROR_ACCESS_DENIED && status != ERROR_INVALID_PARAMETER) return Fail(status, error);
+  *snapshot_pid = pid;
+  return true;
+}
+bool RequestStop(SC_HANDLE service, bool* stop_sent, DWORD* error) {
+  maintenance_stage = L"service_stop_control";
+  SERVICE_STATUS ignored{};
+  *stop_sent = ControlService(service, SERVICE_CONTROL_STOP, &ignored) != FALSE;
+  if (*stop_sent) return true;
+  // A service accepts no command while it starts, nor once it began to
+  // stop: ask again until the deadline.
+  const DWORD status = GetLastError();
+  return status == ERROR_SERVICE_NOT_ACTIVE || status == ERROR_SERVICE_CANNOT_ACCEPT_CTRL ||
+      Fail(status, error);
+}
+// Whether a stopped service ended without cleaning up behind it.
+bool FailedStop(const SERVICE_STATUS_PROCESS& state, bool initially_stopped, bool previously_clean) {
+  // The current service reaches STOPPED with exit zero only after its
+  // tunnel workers and network cleanup finish. Crash/error is not proof.
+  // A service that has not run since Windows started has not failed.
+  return (state.dwWin32ExitCode != NO_ERROR &&
+       !(initially_stopped && state.dwWin32ExitCode == ERROR_SERVICE_NEVER_STARTED) &&
+       !(previously_clean && state.dwWin32ExitCode == ERROR_INSTALL_ALREADY_RUNNING)) ||
+      state.dwServiceSpecificExitCode != 0;
+}
+// Stops the service and waits for the end of its process.
+// `needs_network_proof`: its status alone does not prove a clean stop.
+bool StopService(SC_HANDLE service, bool previously_clean, bool* needs_network_proof, DWORD* error) {
+  SERVICE_STATUS_PROCESS state{};
+  maintenance_stage = L"service_state";
+  if (!QueryState(service, &state, error)) return false;
+  // SCM retains a failed startup's exit code indefinitely, even after its
+  // process is gone. A legacy unsigned service can fail before tunnel workers
+  // exist. Such an old error requires an independent read-only network proof.
+  const bool initially_stopped = state.dwCurrentState == SERVICE_STOPPED && state.dwProcessId == 0;
+  Handle process;
   DWORD snapshot_pid = 0;
+  bool stop_sent = false, startup_failed = false;
+  const ULONGLONG deadline = GetTickCount64() + kDeadlineMs;
+  for (;;) {
+    // A service that is starting may get its process only now.
+    if (state.dwProcessId != 0 && !process.value && !snapshot_pid &&
+        !OpenServiceProcess(state.dwProcessId, &process, &snapshot_pid, error)) return false;
+    if (!stop_sent && state.dwCurrentState != SERVICE_STOPPED && state.dwCurrentState != SERVICE_STOP_PENDING &&
+        !RequestStop(service, &stop_sent, error)) return false;
+    // A startup that fails meanwhile leaves the same cached error as above.
+    if (state.dwCurrentState != SERVICE_STOPPED)
+      startup_failed = !stop_sent && state.dwCurrentState == SERVICE_START_PENDING;
+    maintenance_stage = L"service_stop_confirmation";
+    if (!QueryState(service, &state, error)) return false;
+    if (state.dwCurrentState == SERVICE_STOPPED) {
+      const bool failed_stop = FailedStop(state, initially_stopped, previously_clean);
+      if (failed_stop && !initially_stopped && !startup_failed) return Fail(ERROR_SERVICE_SPECIFIC_ERROR, error);
+      *needs_network_proof = failed_stop || snapshot_pid != 0;
+      if (snapshot_pid && state.dwProcessId == 0) {
+        maintenance_stage = L"service_process_snapshot";
+        const auto exited = ServiceProcessExitedBySnapshot(snapshot_pid, error);
+        if (!exited.has_value()) return false;
+        if (*exited) return true;
+      } else if (!snapshot_pid && state.dwProcessId == 0 &&
+          (!process.value || WaitForSingleObject(process.value, 0) == WAIT_OBJECT_0)) return true;
+    }
+    if (GetTickCount64() >= deadline) return Fail(ERROR_TIMEOUT, error);
+    Sleep(100);
+  }
+}
+bool StopConfirmed(const std::wstring& directory, bool previously_clean, DWORD* error) {
+  bool needs_network_proof = false;
   maintenance_stage = L"scm_manager_open";
   Service manager{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
   if (!manager.value) return Fail(GetLastError(), error);
@@ -159,71 +242,8 @@ bool StopConfirmed(const std::wstring& directory, bool previously_clean, DWORD* 
     // SCM startup also prevents recovery timers from loading files while MSI
     // replaces them. Commit/rollback restores automatic startup explicitly.
     maintenance_stage = L"service_disable";
-    if (!ChangeServiceConfigW(service.value, SERVICE_NO_CHANGE, SERVICE_DISABLED,
-        SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-        nullptr)) return Fail(GetLastError(), error);
-    SERVICE_STATUS_PROCESS state{};
-    DWORD size = 0;
-    maintenance_stage = L"service_state";
-    if (!QueryServiceStatusEx(service.value, SC_STATUS_PROCESS_INFO,
-        reinterpret_cast<BYTE*>(&state), sizeof(state), &size)) return Fail(GetLastError(), error);
-    // SCM retains a failed startup's exit code indefinitely, even after its
-    // process is gone. A legacy unsigned service can fail before tunnel workers
-    // exist. Such an old error requires an independent read-only network proof.
-    const bool initially_stopped = state.dwCurrentState == SERVICE_STOPPED && state.dwProcessId == 0;
-    Handle process;
-    bool stop_sent = false, startup_failed = false;
-    const ULONGLONG deadline = GetTickCount64() + kDeadlineMs;
-    for (;;) {
-      // A service that is starting may get its process only now.
-      if (state.dwProcessId != 0 && !process.value && !snapshot_pid) {
-        maintenance_stage = L"service_process_open";
-        process.value = OpenProcess(SYNCHRONIZE, FALSE, state.dwProcessId);
-        if (!process.value) {
-          const DWORD status = GetLastError();
-          if (status != ERROR_ACCESS_DENIED && status != ERROR_INVALID_PARAMETER) return Fail(status, error);
-          snapshot_pid = state.dwProcessId;
-        }
-      }
-      if (!stop_sent && state.dwCurrentState != SERVICE_STOPPED && state.dwCurrentState != SERVICE_STOP_PENDING) {
-        maintenance_stage = L"service_stop_control";
-        SERVICE_STATUS ignored{};
-        stop_sent = ControlService(service.value, SERVICE_CONTROL_STOP, &ignored) != FALSE;
-        // A service accepts no command while it starts, nor once it began to
-        // stop: ask again until the deadline.
-        if (!stop_sent) {
-          const DWORD status = GetLastError();
-          if (status != ERROR_SERVICE_NOT_ACTIVE && status != ERROR_SERVICE_CANNOT_ACCEPT_CTRL)
-            return Fail(status, error);
-        }
-      }
-      // A startup that fails meanwhile leaves the same cached error as above.
-      if (state.dwCurrentState != SERVICE_STOPPED)
-        startup_failed = !stop_sent && state.dwCurrentState == SERVICE_START_PENDING;
-      maintenance_stage = L"service_stop_confirmation";
-      if (!QueryServiceStatusEx(service.value, SC_STATUS_PROCESS_INFO,
-          reinterpret_cast<BYTE*>(&state), sizeof(state), &size)) return Fail(GetLastError(), error);
-      if (state.dwCurrentState == SERVICE_STOPPED) {
-        // The current service reaches STOPPED with exit zero only after its
-        // tunnel workers and network cleanup finish. Crash/error is not proof.
-        // A service that has not run since Windows started has not failed.
-        const bool failed_stop = (state.dwWin32ExitCode != NO_ERROR &&
-             !(initially_stopped && state.dwWin32ExitCode == ERROR_SERVICE_NEVER_STARTED) &&
-             !(previously_clean && state.dwWin32ExitCode == ERROR_INSTALL_ALREADY_RUNNING)) ||
-            state.dwServiceSpecificExitCode != 0;
-        if (failed_stop && !initially_stopped && !startup_failed) return Fail(ERROR_SERVICE_SPECIFIC_ERROR, error);
-        historical_failure = failed_stop;
-        if (snapshot_pid && state.dwProcessId == 0) {
-          maintenance_stage = L"service_process_snapshot";
-          const auto exited = ServiceProcessExitedBySnapshot(snapshot_pid, error);
-          if (!exited.has_value()) return false;
-          if (*exited) break;
-        } else if (!snapshot_pid && state.dwProcessId == 0 &&
-            (!process.value || WaitForSingleObject(process.value, 0) == WAIT_OBJECT_0)) break;
-      }
-      if (GetTickCount64() >= deadline) return Fail(ERROR_TIMEOUT, error);
-      Sleep(100);
-    }
+    if (!SetStartType(service.value, SERVICE_DISABLED)) return Fail(GetLastError(), error);
+    if (!StopService(service.value, previously_clean, &needs_network_proof, error)) return false;
   }
   // A separately surviving WireGuard tunnel must never be treated as stopped.
   maintenance_stage = L"wireguard_state";
@@ -242,7 +262,7 @@ bool StopConfirmed(const std::wstring& directory, bool previously_clean, DWORD* 
   maintenance_stage = L"runtime_mutex";
   if (!lock.AcquireMachineRuntime()) return Fail(GetLastError(), error);
   maintenance_stage = L"network_quiescence";
-  if ((historical_failure || snapshot_pid) && !ConfirmStoppedNetworkState(directory, error)) return false;
+  if (needs_network_proof && !ConfirmStoppedNetworkState(directory, error)) return false;
   return true;
 }
 }  // namespace
