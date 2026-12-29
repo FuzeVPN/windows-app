@@ -73,12 +73,7 @@ extension AccountSessionFlow on AppController {
             !SessionRenewal.isTemporary(error)) {
           _session.markRefused();
         }
-        _session.verificationErrorMessage =
-            _localApiFailureMessage(error) ??
-            (error.errorCode == 'api_resolution_unavailable' ||
-                    error.errorCode == 'request_timeout'
-                ? 'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.'
-                : 'Le service de connexion est momentanément indisponible. Réessayez plus tard.');
+        _session.verificationErrorMessage = _verificationFailureMessage(error);
         _traceSavedSessionVerification(
           'saved_session_verification_pending',
           code: error.diagnosticErrorCode,
@@ -93,19 +88,7 @@ extension AccountSessionFlow on AppController {
       // stays unverified until a later successful authentication check.
       if (!superseded()) {
         _session.validationPending = true;
-        // The renewal reads and writes the protected store: its failure on
-        // this PC is no outage of the service.
-        _session.verificationErrorMessage =
-            AppController._isProtectedStorageFailure(error)
-            ? 'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.'
-            : isCertificateDateFailure(error)
-            ? windowsDateMessage
-            : error is SocketException ||
-                  error is HttpException ||
-                  error is HandshakeException ||
-                  error is TimeoutException
-            ? 'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.'
-            : 'Le service de connexion est momentanément indisponible. Réessayez plus tard.';
+        _session.verificationErrorMessage = _verificationFailureMessage(error);
         _traceSavedSessionVerification(
           'saved_session_verification_pending',
           error: error,
@@ -115,6 +98,35 @@ extension AccountSessionFlow on AppController {
       }
     }
   }
+
+  /// Why the saved session could not be verified, for now.
+  String _verificationFailureMessage(Object error) {
+    final bool unreachable;
+    if (error is ApiException) {
+      final localMessage = _localApiFailureMessage(error);
+      if (localMessage != null) return localMessage;
+      unreachable =
+          error.errorCode == 'api_resolution_unavailable' ||
+          error.errorCode == 'request_timeout';
+    } else {
+      // The renewal reads and writes the protected store: its failure on
+      // this PC is no outage of the service.
+      if (AppController._isProtectedStorageFailure(error)) {
+        return 'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.';
+      }
+      if (isCertificateDateFailure(error)) return windowsDateMessage;
+      unreachable = _isNetworkFailure(error);
+    }
+    return unreachable
+        ? 'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.'
+        : 'Le service de connexion est momentanément indisponible. Réessayez plus tard.';
+  }
+
+  static bool _isNetworkFailure(Object error) =>
+      error is SocketException ||
+      error is HttpException ||
+      error is HandshakeException ||
+      error is TimeoutException;
 
   Future<void> _clearRejectedSavedSessionToken(int expectedEpoch) async {
     if (_disposed ||
@@ -713,11 +725,7 @@ extension AccountSessionFlow on AppController {
           : AppController._signInFailureMessage(
               credentialsAccepted: credentialsAccepted,
               profileLoaded: profileLoaded,
-              networkFailure:
-                  error is SocketException ||
-                  error is HttpException ||
-                  error is HandshakeException ||
-                  error is TimeoutException,
+              networkFailure: _isNetworkFailure(error),
             );
       _notify();
       return false;
