@@ -17,6 +17,20 @@ import 'window_bridge.dart';
 /// What the menu's connection item does, as decided when that menu was built.
 enum _ConnectionItemIntent { connect, stop, retryVerification, retrySession }
 
+/// What a notification of the controller changed for the VPN of this account.
+typedef _StatusChange = ({
+  VpnStatus previous,
+  VpnStatus current,
+  bool anothersTunnelLost,
+  bool intentional,
+  bool sessionEnded,
+  bool sessionExpired,
+  bool settled,
+  bool released,
+  bool needsAttention,
+  bool locationChangeFailed,
+});
+
 class TrayController with tray.TrayListener, WidgetsBindingObserver {
   TrayController(
     this._controller, {
@@ -174,6 +188,35 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   void _notifyForImportantStatusChange() {
     // The error shown until then says neither why nor that Internet is blocked.
     if (_controller.isSettlingExpiredConnection) return;
+    final change = _observeStatusChange();
+    if (!_controller.isInitialized) {
+      _rememberStartupAttempt(change);
+      return;
+    }
+    final startupAttempt = _startupAttempt;
+    _startupAttempt = null;
+    if (!_isReady) return;
+    if (_controller.runtimeVerificationPending) return;
+    // A connection that just failed still reads whether the kill switch
+    // blocks: only then is it known what to tell.
+    if (_shownStatus == VpnStatus.error &&
+        !change.intentional &&
+        _controller.isConnectionCommandRunning) {
+      _previousStatus = change.previous;
+      return;
+    }
+    final event = _eventToTell(change, startupAttempt);
+    if (event == null) return;
+    final (:title, :message) = _notificationFor(
+      event,
+      change,
+      AppStrings.forLanguage(_shownLanguage),
+    );
+    unawaited(_window.showNotification(title: title, message: message));
+  }
+
+  /// Compares the state shown now with the last one, and remembers it.
+  _StatusChange _observeStatusChange() {
     final previous = _previousStatus;
     final anothersTunnel =
         _showsAnothersVpn && _shownStatus == VpnStatus.connected;
@@ -236,76 +279,95 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     if (stopRequested || connectBegins) _awaitsOutcome = connectBegins;
     final locationChangeFailedBefore = _locationChangeFailed;
     _locationChangeFailed = _controller.locationChangeFailedWhileBlocked;
-    final startupAttempt = _startupAttempt;
     final released = _controller.releasedByAdministrator;
-    final needsAttention =
-        current == VpnStatus.blocked ||
-        current == VpnStatus.error ||
-        current == VpnStatus.disconnected && released;
-    if (!_controller.isInitialized) {
-      if (intentional ||
-          !_controller.windowsNotificationsEnabled ||
-          _controller.runtimeVerificationPending) {
-        _startupAttempt = null;
-      } else if (_controller.isConnectionCommandRunning &&
-          (current == VpnStatus.preparing || current == VpnStatus.connecting)) {
-        _startupAttempt = current;
-      } else if (!needsAttention) {
-        _startupAttempt = null;
-      }
-      return;
-    }
-    _startupAttempt = null;
-    if (!_isReady) return;
-    if (_controller.runtimeVerificationPending) return;
-    // A connection that just failed still reads whether the kill switch
-    // blocks: only then is it known what to tell.
-    if (_shownStatus == VpnStatus.error &&
-        !intentional &&
-        _controller.isConnectionCommandRunning) {
-      _previousStatus = previous;
-      return;
-    }
-    final event = vpnNotificationEventFor(
-      previous: needsAttention && !intentional
-          ? startupAttempt ?? previous
-          : previous,
+    return (
+      previous: previous,
       current: current,
-      initialized: _controller.isInitialized,
-      enabled: _controller.windowsNotificationsEnabled,
+      anothersTunnelLost: anothersTunnel && _shownStatus == VpnStatus.blocked,
       intentional: intentional,
       sessionEnded: sessionEnded,
-      cancelled: _controller.connectCancelledWhileBlocked,
+      sessionExpired: sessionExpired,
+      settled: settled,
+      released: released,
+      needsAttention:
+          current == VpnStatus.blocked ||
+          current == VpnStatus.error ||
+          current == VpnStatus.disconnected && released,
       locationChangeFailed:
           _locationChangeFailed && !locationChangeFailedBefore,
+    );
+  }
+
+  /// Before the end of the startup, nothing is told: see [_startupAttempt].
+  void _rememberStartupAttempt(_StatusChange change) {
+    if (change.intentional ||
+        !_controller.windowsNotificationsEnabled ||
+        _controller.runtimeVerificationPending) {
+      _startupAttempt = null;
+    } else if (_controller.isConnectionCommandRunning &&
+        (change.current == VpnStatus.preparing ||
+            change.current == VpnStatus.connecting)) {
+      _startupAttempt = change.current;
+    } else if (!change.needsAttention) {
+      _startupAttempt = null;
+    }
+  }
+
+  /// The event that this change calls for, null when there is nothing to tell
+  /// or when it was already told.
+  VpnNotificationEvent? _eventToTell(
+    _StatusChange change,
+    VpnStatus? startupAttempt,
+  ) {
+    final settled = change.settled;
+    final event = vpnNotificationEventFor(
+      previous: change.needsAttention && !change.intentional
+          ? startupAttempt ?? change.previous
+          : change.previous,
+      current: change.current,
+      initialized: _controller.isInitialized,
+      enabled: _controller.windowsNotificationsEnabled,
+      intentional: change.intentional,
+      sessionEnded: change.sessionEnded,
+      cancelled: _controller.connectCancelledWhileBlocked,
+      locationChangeFailed: change.locationChangeFailed,
       waitingForLocationChange: _controller.isWaitingForLocationChange,
-      released: released,
+      released: change.released,
       anothers: _showsAnothersVpn,
-      anothersTunnelLost: anothersTunnel && _shownStatus == VpnStatus.blocked,
+      anothersTunnelLost: change.anothersTunnelLost,
       known: settled ? _knownStatus : null,
       awaited: settled && _awaitsOutcome,
     );
     if (event != null || settled && !_controller.isWaitingForLocationChange) {
-      _knownStatus = current;
+      _knownStatus = change.current;
       _awaitsOutcome = false;
     }
-    if (event == null) return;
+    if (event == null) return null;
     if ((event == VpnNotificationEvent.failedWhileBlocked ||
             event == VpnNotificationEvent.importantError) &&
         !_reportedFailures.add(event) &&
-        !sessionExpired) {
-      return;
+        !change.sessionExpired) {
+      return null;
     }
-    final language = _controller.language == AppLanguage.system
-        ? AppLanguageLocale.fromLocales(
-            WidgetsBinding.instance.platformDispatcher.locales,
-          )
-        : _controller.language;
-    final strings = AppStrings.forLanguage(language);
-    if (event == VpnNotificationEvent.connected) {
-      final location = _controller.tunnelLocation?.displayName;
-      unawaited(
-        _window.showNotification(
+    return event;
+  }
+
+  /// The language of the notifications and of the menu.
+  AppLanguage get _shownLanguage => _controller.language == AppLanguage.system
+      ? AppLanguageLocale.fromLocales(
+          WidgetsBinding.instance.platformDispatcher.locales,
+        )
+      : _controller.language;
+
+  ({String title, String message}) _notificationFor(
+    VpnNotificationEvent event,
+    _StatusChange change,
+    AppStrings strings,
+  ) {
+    switch (event) {
+      case VpnNotificationEvent.connected:
+        final location = _controller.tunnelLocation?.displayName;
+        return (
           title: strings.text('VPN connecté'),
           message: location == null
               ? strings.text(
@@ -316,26 +378,18 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
               : strings
                     .text('Connexion établie sur {location}.')
                     .replaceAll('{location}', location),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.heldByAnotherAccount) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.heldByAnotherAccount:
+        return (
           title: strings.text(switch (_shownStatus) {
             VpnStatus.connected => 'VPN connecté',
             VpnStatus.blocked => 'VPN : trafic bloqué',
             _ => 'Connexion VPN impossible',
           }),
           message: strings.text(otherSessionMessage),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.unexpectedDisconnection) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.unexpectedDisconnection:
+        return (
           title: strings.text('VPN déconnecté'),
           message: [
             strings.text(
@@ -343,78 +397,57 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
             ),
             if (_showsAnothersVpn)
               strings.text(otherSessionMessage)
-            else if (current == VpnStatus.blocked)
+            else if (change.current == VpnStatus.blocked)
               strings.text(_controller.trafficBlockMessage),
           ].join('\n'),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.failedWhileBlocked) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.failedWhileBlocked:
+        return (
           title: strings.text('Connexion VPN impossible'),
           message: [
-            if (sessionExpired)
+            if (change.sessionExpired)
               strings.text(
                 'Votre session a expiré. Connectez-vous de nouveau.',
               ),
             strings.text(_controller.trafficBlockMessage),
           ].join('\n'),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.cancelledWhileBlocked) {
-      // Calm: the connect was cancelled at the user's request; only the
-      // kill switch it leaves in place needs the user's attention.
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.cancelledWhileBlocked:
+        // Calm: the connect was cancelled at the user's request; only the
+        // kill switch it leaves in place needs the user's attention.
+        return (
           title: strings.text('VPN : trafic bloqué'),
           message: strings.text(
             _controller.blockNotice(connectionCancelledBlockedMessage),
           ),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.stopFailed) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.stopFailed:
+        return (
           title: 'FuzeVPN',
-          message: current == VpnStatus.connected
+          message: change.current == VpnStatus.connected
               ? strings.text(
                   'Le tunnel VPN est toujours actif. Réessayez la déconnexion.',
                 )
               : strings.text(
                   'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.',
                 ),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.stopFailedWhileBlocked) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.stopFailedWhileBlocked:
+        return (
           title: strings.text('VPN : trafic bloqué'),
           message: strings.text(
             _controller.blockNotice(
               'Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.',
             ),
           ),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.importantError) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.importantError:
+        return (
           title: strings.text('Connexion VPN impossible'),
           message: strings.text(
             'FuzeVPN n’a pas pu établir ou rétablir la protection.',
           ),
-        ),
-      );
+        );
     }
   }
 
