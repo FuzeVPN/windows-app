@@ -8,7 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// The lines of [source], formatted by dart format, where a member that takes
 /// an `operationId` writes a message or a card after a wait, without having
-/// checked since that this command still runs.
+/// checked since that this command still runs. A member that takes the run of a
+/// command begins after a wait of its caller.
 List<String> _uncheckedWrites(
   File source, {
   required void Function() onCommand,
@@ -35,7 +36,8 @@ List<String> _uncheckedWrites(
     r'\bawait (_refuseConnection|_settleFailedPreparation|'
     r'_settleFailedIdentityReset|_settleFailedReconnect|'
     r'_followReconnectPlan|_refusePausedAmneziaWg|'
-    r'_waitForServerChange)\(|'
+    r'_waitForServerChange|_settleStealthEngineFailure|'
+    r'_settleAmneziaRefusal)\(|'
     r'\b_commandRefusal\(|'
     r'^ +(_showReconnectError|_refuseChosenLocation|_applyNativeState|'
     r'_announceStoredChange|_followRunningChange)\(',
@@ -60,6 +62,9 @@ List<String> _uncheckedWrites(
     if (RegExp(r'\bint\?? operationId\b').hasMatch(line)) {
       command = true;
       onCommand();
+    }
+    if (RegExp(r'\b_PreparedRun run\b').hasMatch(line)) {
+      (command, checked) = (true, false);
     }
     var alternative = false;
     ({bool before, bool? otherEnds, bool closure})? closed;

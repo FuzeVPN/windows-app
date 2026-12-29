@@ -85,6 +85,15 @@ class AccountSession {
 
   void markRefused() => _refusals++;
 
+  /// Nothing is left to verify: the saved session was accepted, refused or
+  /// replaced, or it ended.
+  void settleVerification() {
+    validationPending = false;
+    storageUnavailable = false;
+    verificationErrorMessage = null;
+    cancelVerificationRetry();
+  }
+
   void cancelVerificationRetry() {
     _verificationTimer?.cancel();
     _verificationTimer = null;

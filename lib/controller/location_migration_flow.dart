@@ -272,42 +272,17 @@ extension LocationMigrationFlow on AppController {
       if (!sameMove() || !_acceptConnectionOperation(operationId)) return;
       _deviceRegistry.invalidateSnapshots();
       requested = true;
-      final migration = await _api.startLocationMigration(
-        token: token,
+      if (!await _requestLocationMigration(
+        token,
+        target: target,
+        userId: activeProfile.userId,
         deviceId: deviceId,
-        locationId: target.id,
-      );
-      // Stopping the tunnel does not roll back a POST accepted by the
-      // server. Keep its marker for this account and device, but never
-      // restore the cancelled connection intent.
-      if (!sameMove()) return;
-      if (migration.deviceId != deviceId ||
-          migration.targetLocationId != target.id) {
-        throw const FormatException('Migration d’emplacement invalide.');
+        reconnectProtocol: destinationProtocol ?? reconnectProtocol,
+        operationId: operationId,
+        sameMove: sameMove,
+      )) {
+        return;
       }
-      _migration.reconnectProtocol = _acceptConnectionOperation(operationId)
-          ? destinationProtocol ?? reconnectProtocol
-          : null;
-      _migration.pollingStartedAt = _elapsed();
-      var resumeMarkerSaved = true;
-      try {
-        await _store.saveLocationMigration(
-          StoredLocationMigration(
-            migrationId: migration.migrationId,
-            deviceId: migration.deviceId,
-            targetLocationId: migration.targetLocationId,
-            userId: activeProfile.userId,
-            targetProtocols: target.supportedProtocols,
-          ),
-        );
-      } catch (_) {
-        // The API has already accepted the operation. Keep following it in
-        // memory instead of incorrectly claiming that it never started.
-        resumeMarkerSaved = false;
-      }
-      if (!sameMove()) return;
-      _migration.resumeMarkerMissing = !resumeMarkerSaved;
-      await _acceptLocationMigration(migration, operationId: operationId);
     } on ApiException catch (error) {
       if (!_acceptConnectionOperation(operationId)) return;
       await _handleLocationMigrationError(error);
@@ -324,54 +299,126 @@ extension LocationMigrationFlow on AppController {
       _notify();
     }
     if (_acceptConnectionOperation(operationId) && activeProtocol == null) {
-      String? failure;
-      // Nothing is in progress any more, whatever stopped the request.
-      if (refused && !isLocationMigrationActive) {
-        locationMigrationMessage = null;
-      }
-      if (refused && interrupted && !isLocationMigrationActive) {
-        if (resumeSource &&
-            await _resumeInterruptedConnection(
-              target,
-              operationId: operationId,
-            )) {
-          if (!_acceptConnectionOperation(operationId)) return;
-          if (vpnStatus == VpnStatus.connected) {
-            // The former server is back, but a lost answer may hide a change
-            // that is still running.
-            if (unidentified && selectedLocation?.id != target.id) {
-              _watchUnidentifiedMigration(target);
-            }
-            _notify();
-            return;
-          }
-          failure = errorMessage;
-        }
-        if (!_acceptConnectionOperation(operationId)) return;
-        failure ??=
-            locationMigrationError ??
-            AppController._locationChangeFailedMessage;
-        if (!killSwitchEnabled && errorMessage == null) {
-          errorMessage = 'La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.';
-          _profiles.removalEndedVpn = _removedFromAccount;
-        }
-      }
-      final retained = await _restoreRetainedNetworkProtection(
+      await _settleStoppedTunnel(
+        target,
+        refused: refused,
+        unidentified: unidentified,
+        interrupted: interrupted,
+        resumeSource: resumeSource,
         operationId: operationId,
-        message: failure ?? locationMigrationError ?? 'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
       );
-      if (!retained &&
-          (vpnStatus == VpnStatus.preparing ||
-              vpnStatus == VpnStatus.disconnecting)) {
-        _transitionConnection(operationId, VpnStatus.disconnected);
-      }
-      if (unidentified) _watchUnidentifiedMigration(target);
-      if (_migration.reconnectProtocol == null &&
-          locationMigrationError != null) {
-        _noteLocationChangeLostTunnel();
-      }
-      _notify();
     }
+  }
+
+  /// Asks the server for the change, and keeps what follows it across a
+  /// restart. Returns false when the account, the device or the change was
+  /// replaced meanwhile: nothing is left to settle.
+  Future<bool> _requestLocationMigration(
+    String token, {
+    required Location target,
+    required String userId,
+    required String deviceId,
+    required VpnProtocol reconnectProtocol,
+    required int? operationId,
+    required bool Function() sameMove,
+  }) async {
+    final migration = await _api.startLocationMigration(
+      token: token,
+      deviceId: deviceId,
+      locationId: target.id,
+    );
+    // Stopping the tunnel does not roll back a POST accepted by the
+    // server. Keep its marker for this account and device, but never
+    // restore the cancelled connection intent.
+    if (!sameMove()) return false;
+    if (migration.deviceId != deviceId ||
+        migration.targetLocationId != target.id) {
+      throw const FormatException('Migration d’emplacement invalide.');
+    }
+    _migration.reconnectProtocol = _acceptConnectionOperation(operationId)
+        ? reconnectProtocol
+        : null;
+    _migration.pollingStartedAt = _elapsed();
+    var resumeMarkerSaved = true;
+    try {
+      await _store.saveLocationMigration(
+        StoredLocationMigration(
+          migrationId: migration.migrationId,
+          deviceId: migration.deviceId,
+          targetLocationId: migration.targetLocationId,
+          userId: userId,
+          targetProtocols: target.supportedProtocols,
+        ),
+      );
+    } catch (_) {
+      // The API has already accepted the operation. Keep following it in
+      // memory instead of incorrectly claiming that it never started.
+      resumeMarkerSaved = false;
+    }
+    if (!sameMove()) return false;
+    _migration.resumeMarkerMissing = !resumeMarkerSaved;
+    await _acceptLocationMigration(migration, operationId: operationId);
+    return true;
+  }
+
+  /// What the window shows, and what keeps protecting the traffic, once the
+  /// request of a change left no tunnel. The change either goes on or was
+  /// [refused]; the tunnel it [interrupted] is then connected again when
+  /// [resumeSource] allows it.
+  Future<void> _settleStoppedTunnel(
+    Location target, {
+    required bool refused,
+    required bool unidentified,
+    required bool interrupted,
+    required bool resumeSource,
+    required int? operationId,
+  }) async {
+    String? failure;
+    // Nothing is in progress any more, whatever stopped the request.
+    if (refused && !isLocationMigrationActive) {
+      locationMigrationMessage = null;
+    }
+    if (refused && interrupted && !isLocationMigrationActive) {
+      if (resumeSource &&
+          await _resumeInterruptedConnection(
+            target,
+            operationId: operationId,
+          )) {
+        if (!_acceptConnectionOperation(operationId)) return;
+        if (vpnStatus == VpnStatus.connected) {
+          // The former server is back, but a lost answer may hide a change
+          // that is still running.
+          if (unidentified && selectedLocation?.id != target.id) {
+            _watchUnidentifiedMigration(target);
+          }
+          _notify();
+          return;
+        }
+        failure = errorMessage;
+      }
+      if (!_acceptConnectionOperation(operationId)) return;
+      failure ??=
+          locationMigrationError ?? AppController._locationChangeFailedMessage;
+      if (!killSwitchEnabled && errorMessage == null) {
+        errorMessage = 'La connexion VPN s’est interrompue. Sans kill switch, votre trafic n’est plus protégé par le VPN.';
+        _profiles.removalEndedVpn = _removedFromAccount;
+      }
+    }
+    final retained = await _restoreRetainedNetworkProtection(
+      operationId: operationId,
+      message: failure ?? locationMigrationError ?? 'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
+    );
+    if (!retained &&
+        (vpnStatus == VpnStatus.preparing ||
+            vpnStatus == VpnStatus.disconnecting)) {
+      _transitionConnection(operationId, VpnStatus.disconnected);
+    }
+    if (unidentified) _watchUnidentifiedMigration(target);
+    if (_migration.reconnectProtocol == null &&
+        locationMigrationError != null) {
+      _noteLocationChangeLostTunnel();
+    }
+    _notify();
   }
 
   /// Whether the server may be moving this device although its answer gave no
@@ -983,27 +1030,7 @@ extension LocationMigrationFlow on AppController {
       locationMigrationError =
           'Votre session a expiré. Connectez-vous de nouveau.';
     } else {
-      switch (error.errorCode) {
-        case 'location_migration_pending':
-          locationMigrationError = AppController._serverChangePendingMessage;
-          break;
-        case 'location_migration_blocked':
-        case 'target_ca_mismatch':
-          locationMigrationError = 'Le serveur cible ne peut pas être préparé pour le moment. Réessayez plus tard ou contactez l’assistance.';
-          break;
-        case 'target_unavailable':
-        case 'openvpn_signer_unavailable':
-          locationMigrationError = 'Le serveur cible est momentanément indisponible. Votre appareil reste sur son emplacement actuel.';
-          break;
-        case 'invalid_location':
-        case 'not_found':
-        case 'location_migration_conflict':
-          locationMigrationError = _abandonedMessage;
-          break;
-        default:
-          locationMigrationError = 'Le changement de serveur est momentanément indisponible. Réessayez plus tard.';
-          break;
-      }
+      locationMigrationError = _migrationRefusalMessage(error.errorCode);
     }
     locationMigrationMessage = null;
     if (keepResumeMarker &&
@@ -1033,6 +1060,16 @@ extension LocationMigrationFlow on AppController {
     }
     _notify();
   }
+
+  static String _migrationRefusalMessage(String? code) => switch (code) {
+    'location_migration_pending' => AppController._serverChangePendingMessage,
+    'location_migration_blocked' || 'target_ca_mismatch' => 'Le serveur cible ne peut pas être préparé pour le moment. Réessayez plus tard ou contactez l’assistance.',
+    'target_unavailable' || 'openvpn_signer_unavailable' => 'Le serveur cible est momentanément indisponible. Votre appareil reste sur son emplacement actuel.',
+    'invalid_location' ||
+    'not_found' ||
+    'location_migration_conflict' => _abandonedMessage,
+    _ => 'Le changement de serveur est momentanément indisponible. Réessayez plus tard.',
+  };
 
   Future<void> _reconcileMissingLocationMigration({
     String message = _abandonedMessage,

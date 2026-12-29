@@ -49,10 +49,7 @@ extension AccountSessionFlow on AppController {
         return;
       }
       profile = loaded;
-      _session.validationPending = false;
-      _session.storageUnavailable = false;
-      _session.verificationErrorMessage = null;
-      _cancelSavedSessionVerificationRetry();
+      _session.settleVerification();
       _traceSavedSessionVerification(
         'saved_session_verification_succeeded',
         durationMs: clock.elapsedMilliseconds,
@@ -63,10 +60,7 @@ extension AccountSessionFlow on AppController {
       if (superseded()) return;
       if (_sessionRefused(error)) {
         _session.endedSessions++;
-        _session.validationPending = false;
-        _session.storageUnavailable = false;
-        _session.verificationErrorMessage = null;
-        _cancelSavedSessionVerificationRetry();
+        _session.settleVerification();
         _traceSavedSessionVerification(
           'saved_session_verification_rejected',
           error: error,
@@ -79,12 +73,7 @@ extension AccountSessionFlow on AppController {
             !SessionRenewal.isTemporary(error)) {
           _session.markRefused();
         }
-        _session.verificationErrorMessage =
-            _localApiFailureMessage(error) ??
-            (error.errorCode == 'api_resolution_unavailable' ||
-                    error.errorCode == 'request_timeout'
-                ? 'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.'
-                : 'Le service de connexion est momentanément indisponible. Réessayez plus tard.');
+        _session.verificationErrorMessage = _verificationFailureMessage(error);
         _traceSavedSessionVerification(
           'saved_session_verification_pending',
           code: error.diagnosticErrorCode,
@@ -99,19 +88,7 @@ extension AccountSessionFlow on AppController {
       // stays unverified until a later successful authentication check.
       if (!superseded()) {
         _session.validationPending = true;
-        // The renewal reads and writes the protected store: its failure on
-        // this PC is no outage of the service.
-        _session.verificationErrorMessage =
-            AppController._isProtectedStorageFailure(error)
-            ? 'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.'
-            : isCertificateDateFailure(error)
-            ? windowsDateMessage
-            : error is SocketException ||
-                  error is HttpException ||
-                  error is HandshakeException ||
-                  error is TimeoutException
-            ? 'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.'
-            : 'Le service de connexion est momentanément indisponible. Réessayez plus tard.';
+        _session.verificationErrorMessage = _verificationFailureMessage(error);
         _traceSavedSessionVerification(
           'saved_session_verification_pending',
           error: error,
@@ -121,6 +98,35 @@ extension AccountSessionFlow on AppController {
       }
     }
   }
+
+  /// Why the saved session could not be verified, for now.
+  String _verificationFailureMessage(Object error) {
+    final bool unreachable;
+    if (error is ApiException) {
+      final localMessage = _localApiFailureMessage(error);
+      if (localMessage != null) return localMessage;
+      unreachable =
+          error.errorCode == 'api_resolution_unavailable' ||
+          error.errorCode == 'request_timeout';
+    } else {
+      // The renewal reads and writes the protected store: its failure on
+      // this PC is no outage of the service.
+      if (AppController._isProtectedStorageFailure(error)) {
+        return 'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.';
+      }
+      if (isCertificateDateFailure(error)) return windowsDateMessage;
+      unreachable = _isNetworkFailure(error);
+    }
+    return unreachable
+        ? 'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.'
+        : 'Le service de connexion est momentanément indisponible. Réessayez plus tard.';
+  }
+
+  static bool _isNetworkFailure(Object error) =>
+      error is SocketException ||
+      error is HttpException ||
+      error is HandshakeException ||
+      error is TimeoutException;
 
   Future<void> _clearRejectedSavedSessionToken(int expectedEpoch) async {
     if (_disposed ||
@@ -458,22 +464,16 @@ extension AccountSessionFlow on AppController {
       return false;
     }
     if (runtimeOwnedByAnotherUser) {
-      errorMessage = AppController._otherSessionMessage;
-      _notify();
-      return false;
+      return _refuseSignIn(AppController._otherSessionMessage);
     }
     if (_runtimeVerificationPending) {
-      errorMessage = _runtimeVerificationFailureMessage;
-      _notify();
-      return false;
+      return _refuseSignIn(_runtimeVerificationFailureMessage);
     }
     // Preparing another account's identity stops its tunnel and releases its
     // protection natively: a sign-in never starts while a tunnel, a retained
     // protection or any VPN command exists.
     if (_signInBlockedByVpn) {
-      errorMessage = AppController._disconnectBeforeSignInMessage;
-      _notify();
-      return false;
+      return _refuseSignIn(AppController._disconnectBeforeSignInMessage);
     }
     _session.signInInProgress = true;
     final awaiting = _session.awaitingIdentity;
@@ -494,79 +494,28 @@ extension AccountSessionFlow on AppController {
         !_disposed &&
         sessionEpoch == _session.epoch &&
         generation == _session.signInGeneration;
-    var credentialsAccepted = false;
-    var profileLoaded = false;
-    var signInStage = 'account_authentication';
+    final attempt = _SignInAttempt(browser: browser);
     AuthSession? accepted;
     var sessionSaved = false;
     try {
       final session = await authenticate();
       accepted = session;
       if (!current()) return false;
-      credentialsAccepted = true;
-      signInStage = 'session_validation';
+      attempt.credentialsAccepted = true;
+      attempt.stage = 'session_validation';
       final nextProfile = await _api.me(session.accessToken);
       if (!current()) return false;
-      profileLoaded = true;
-      signInStage = 'local_identity';
-      if (replaceIdentity) {
-        // The state may be older than this window's last command: only a new
-        // passive read confirms that nothing uses the identity any more.
-        await _observeNativeStateAfterIdentityChange();
-        if (!current()) return false;
-        if (_runtimeVerificationPending) {
-          errorMessage = _runtimeVerificationFailureMessage;
-          _notify();
-          return false;
-        }
-      }
-
-      // A local WireGuard identity belongs to one VPN account only. The
-      // native runner compares its protected account binding, removes any
-      // older identity, then creates a fresh pair when another account signs
-      // in. No key material enters Dart here. Authentication may have taken
-      // minutes: nothing may have started a tunnel or a command meanwhile,
-      // and no await separates this check from the native request.
-      if (_signInBlockedByVpn) {
-        errorMessage = AppController._disconnectBeforeSignInMessage;
-        _notify();
+      attempt.profileLoaded = true;
+      attempt.stage = 'local_identity';
+      if (!await _prepareSignInIdentity(
+            session.accessToken,
+            nextProfile.userId,
+            replaceIdentity: replaceIdentity,
+            current: current,
+          ) ||
+          !current()) {
         return false;
       }
-      final identityClock = Stopwatch()..start();
-      _traceControllerPhase('account', 'local_identity', 'begin');
-      if (replaceIdentity) {
-        // Refused natively while a tunnel or a protection remains.
-        await _wireguard.resetIdentity();
-        unawaited(
-          DiagnosticLog.record(
-            area: 'wireguard',
-            event: 'identity_reset_completed',
-          ),
-        );
-        // The device enrolled with the lost key can never connect again.
-        await _retireUnreadableDevice(session.accessToken);
-        await _forgetCurrentDeviceBinding();
-        if (!current()) return false;
-      }
-      await _wireguard.prepareIdentityForAccount(nextProfile.userId);
-      _traceControllerPhase(
-        'account',
-        'local_identity',
-        'completed',
-        durationMs: identityClock.elapsedMilliseconds,
-      );
-      // Another account's device lost its key with that request: its server
-      // change can no longer be followed on this PC.
-      final leftover = await _safe(_store.locationMigration());
-      if (leftover != null && leftover.userId != nextProfile.userId) {
-        await _safe<void>(_store.clearLocationMigration());
-      }
-      if (!current()) return false;
-      // The identity request may have stopped a tunnel or released a
-      // protection this window never recorded: the displayed state is the
-      // native one, read again, never the one assumed before the request.
-      await _observeNativeStateAfterIdentityChange();
-      if (!current()) return false;
       if (_signInBlockedByVpn) {
         errorMessage ??= AppController._disconnectBeforeSignInMessage;
         _notify();
@@ -574,7 +523,7 @@ extension AccountSessionFlow on AppController {
       }
       _clearSubscriptionState();
       _clearDnsFilterState();
-      signInStage = 'saved_session_storage';
+      attempt.stage = 'saved_session_storage';
       final writing = _sessions.save(session.accessToken);
       _session.tokenWrite = writing;
       try {
@@ -586,12 +535,9 @@ extension AccountSessionFlow on AppController {
       if (!current()) return false;
       profile = nextProfile;
       _pendingSignIn = null;
-      _session.validationPending = false;
-      _session.storageUnavailable = false;
-      _session.verificationErrorMessage = null;
-      _cancelSavedSessionVerificationRetry();
+      _session.settleVerification();
       _bindDiagnosticSession();
-      signInStage = 'device_catalogue';
+      attempt.stage = 'device_catalogue';
       // A list the server returned forgets a binding it no longer contains
       // (see [refreshDevices]). A list that could not be read proves
       // nothing: the binding is kept, so this PC is never enrolled twice.
@@ -610,124 +556,28 @@ extension AccountSessionFlow on AppController {
       // The completed sign-in converts its session into a renewable one.
       unawaited(_safe(_sessions.current(session.accessToken, upgrade: true)));
       return true;
-    } on BrowserAuthException catch (error) {
-      if (!current()) return false;
-      _traceControllerFailure('account', _browserAuthStage, error);
-      errorMessage = AppController._browserSignInFailureMessage(error.code);
-      _notify();
-      return false;
-    } on ApiException catch (error) {
-      if (!current()) return false;
-      _traceControllerFailure(
-        'account',
-        browser && !credentialsAccepted ? _browserAuthStage : signInStage,
-        error,
-      );
-      final localMessage = _localApiFailureMessage(error);
-      if (localMessage != null) {
-        errorMessage = localMessage;
-      } else if (browser && error.errorCode == 'desktop_auth_invalid_grant') {
-        errorMessage = 'Cette demande de connexion a expiré ou a déjà été utilisée. Recommencez depuis FuzeVPN.';
-      } else if (browser && error.errorCode == 'desktop_auth_unavailable') {
-        errorMessage = 'La connexion par navigateur est momentanément indisponible. Utilisez votre adresse e-mail et votre mot de passe, ou réessayez plus tard.';
-      } else if (browser &&
-          !credentialsAccepted &&
-          (error.errorCode == 'account_login_required' ||
-              error.isUnauthorized)) {
-        errorMessage = 'Reconnectez-vous à votre compte dans le navigateur, puis réessayez depuis FuzeVPN.';
-      } else if (browser &&
-          const {
-            'desktop_auth_invalid_request',
-            'invalid_json',
-            'browser_auth_invalid_response',
-          }.contains(error.errorCode)) {
-        errorMessage = AppController._browserSignInFailureMessage(
-          'browser_auth_invalid_response',
-        );
-      } else if (!credentialsAccepted &&
-          error.statusCode == HttpStatus.unauthorized &&
-          error.errorCode == 'invalid_credentials') {
-        errorMessage = 'La connexion au compte a échoué. Vérifiez votre adresse e-mail et votre mot de passe.';
-      } else if (error.isUnauthorized) {
-        errorMessage = 'Votre session a expiré. Connectez-vous de nouveau.';
-      } else if (error.statusCode == HttpStatus.tooManyRequests &&
-          error.errorCode == 'rate_limited') {
-        errorMessage = 'Trop de tentatives de connexion. Réessayez dans quelques instants.';
-      } else {
-        errorMessage = AppController._signInFailureMessage(
-          credentialsAccepted: credentialsAccepted,
-          profileLoaded: profileLoaded,
-          networkFailure:
-              (error.statusCode == HttpStatus.requestTimeout &&
-                  error.errorCode == 'request_timeout') ||
-              (error.statusCode == HttpStatus.serviceUnavailable &&
-                  error.errorCode == 'api_resolution_unavailable'),
-        );
-      }
-      _notify();
-      return false;
-    } on PlatformException catch (error) {
-      if (!current()) return false;
-      _traceControllerFailure(
-        'account',
-        browser && !credentialsAccepted ? _browserAuthStage : signInStage,
-        error,
-      );
-      if (error.code == AppController._tunnelActiveCode) {
-        // The service refused to replace the identity under a live tunnel
-        // or protection: show what it holds, which needs a Disconnect.
-        await _observeNativeStateAfterIdentityChange();
-        if (!current()) return false;
-        // The service also refuses while its state is transitional or
-        // unknown (stop pending, unreadable status or protection), which
-        // the passive reads may report as absent. The refusal itself proves
-        // something remains: the state keeps an explicit Disconnect, which
-        // stops both engines and releases both protections.
-        if (!requiresExplicitDisconnect &&
-            _connectionCommand == null &&
-            _stopRequest == null &&
-            _transitionConnection(null, VpnStatus.error)) {
-          _disconnectUnconfirmed = true;
-          _forgetActiveTunnel();
-        }
-      }
-      // The stored identity can never be read again, so another attempt would
-      // fail the same way: the person may replace it (see
-      // [AppController.signInWithNewIdentity]).
-      final identityLost =
-          signInStage == 'local_identity' && error.code == 'key_unavailable';
-      if (identityLost) _session.awaitingIdentity = accepted;
-      errorMessage = error.code == AppController._tunnelActiveCode
-          ? AppController._disconnectBeforeSignInMessage
-          : identityLost
-          ? AppController._localIdentityUnavailableMessage
-          : AppController._isProtectedStorageFailure(error)
-          ? 'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.'
-          : error.code == 'runtime_owned_by_another_user'
-          ? AppController._otherSessionMessage
-          : signInStage == 'local_identity'
-          ? _identityFailureMessage(error.code)
-          : AppController._identityNotPreparedMessage;
-      _notify();
-      return false;
     } catch (error) {
       if (!current()) return false;
       _traceControllerFailure(
         'account',
-        browser && !credentialsAccepted ? _browserAuthStage : signInStage,
+        error is BrowserAuthException || browser && !attempt.credentialsAccepted
+            ? _browserAuthStage
+            : attempt.stage,
         error,
       );
-      errorMessage = isCertificateDateFailure(error)
-          ? windowsDateMessage
-          : AppController._signInFailureMessage(
-              credentialsAccepted: credentialsAccepted,
-              profileLoaded: profileLoaded,
-              networkFailure:
-                  error is SocketException ||
-                  error is HttpException ||
-                  error is HandshakeException ||
-                  error is TimeoutException,
-            );
+      if (error is PlatformException &&
+          error.code == AppController._tunnelActiveCode) {
+        // The service refused to replace the identity under a live tunnel
+        // or protection: show what it holds, which needs a Disconnect.
+        await _observeNativeStateAfterIdentityChange();
+        if (!current()) return false;
+        _keepDisconnectAfterRefusedIdentity();
+      }
+      // The stored identity can never be read again, so another attempt would
+      // fail the same way: the person may replace it (see
+      // [AppController.signInWithNewIdentity]).
+      if (attempt.lostIdentity(error)) _session.awaitingIdentity = accepted;
+      errorMessage = _failedSignInMessage(error, attempt);
       _notify();
       return false;
     } finally {
@@ -742,6 +592,166 @@ extension AccountSessionFlow on AppController {
       if (!current()) _notify();
       _scheduleSavedSessionVerificationRetry();
     }
+  }
+
+  /// Gives this PC the VPN identity of the account that signs in. False when a
+  /// tunnel or a command forbids it, or when the sign-in was replaced.
+  Future<bool> _prepareSignInIdentity(
+    String token,
+    String userId, {
+    required bool replaceIdentity,
+    required bool Function() current,
+  }) async {
+    if (replaceIdentity) {
+      // The state may be older than this window's last command: only a new
+      // passive read confirms that nothing uses the identity any more.
+      await _observeNativeStateAfterIdentityChange();
+      if (!current()) return false;
+      if (_runtimeVerificationPending) {
+        return _refuseSignIn(_runtimeVerificationFailureMessage);
+      }
+    }
+
+    // A local WireGuard identity belongs to one VPN account only. The
+    // native runner compares its protected account binding, removes any
+    // older identity, then creates a fresh pair when another account signs
+    // in. No key material enters Dart here. Authentication may have taken
+    // minutes: nothing may have started a tunnel or a command meanwhile,
+    // and no await separates this check from the native request.
+    if (_signInBlockedByVpn) {
+      return _refuseSignIn(AppController._disconnectBeforeSignInMessage);
+    }
+    final identityClock = Stopwatch()..start();
+    _traceControllerPhase('account', 'local_identity', 'begin');
+    if (replaceIdentity) {
+      // Refused natively while a tunnel or a protection remains.
+      await _wireguard.resetIdentity();
+      unawaited(
+        DiagnosticLog.record(
+          area: 'wireguard',
+          event: 'identity_reset_completed',
+        ),
+      );
+      // The device enrolled with the lost key can never connect again.
+      await _retireUnreadableDevice(token);
+      await _forgetCurrentDeviceBinding();
+      if (!current()) return false;
+    }
+    await _wireguard.prepareIdentityForAccount(userId);
+    _traceControllerPhase(
+      'account',
+      'local_identity',
+      'completed',
+      durationMs: identityClock.elapsedMilliseconds,
+    );
+    // Another account's device lost its key with that request: its server
+    // change can no longer be followed on this PC.
+    final leftover = await _safe(_store.locationMigration());
+    if (leftover != null && leftover.userId != userId) {
+      await _safe<void>(_store.clearLocationMigration());
+    }
+    if (!current()) return false;
+    // The identity request may have stopped a tunnel or released a
+    // protection this window never recorded: the displayed state is the
+    // native one, read again, never the one assumed before the request.
+    await _observeNativeStateAfterIdentityChange();
+    return current();
+  }
+
+  bool _refuseSignIn(String message) {
+    errorMessage = message;
+    _notify();
+    return false;
+  }
+
+  /// The service also refuses to replace an identity while its state is
+  /// transitional or unknown (stop pending, unreadable status or protection),
+  /// which the passive reads may report as absent. The refusal itself proves
+  /// something remains: the state keeps an explicit Disconnect, which stops
+  /// both engines and releases both protections.
+  void _keepDisconnectAfterRefusedIdentity() {
+    if (!requiresExplicitDisconnect &&
+        _connectionCommand == null &&
+        _stopRequest == null &&
+        _transitionConnection(null, VpnStatus.error)) {
+      _disconnectUnconfirmed = true;
+      _forgetActiveTunnel();
+    }
+  }
+
+  String _failedSignInMessage(Object error, _SignInAttempt attempt) {
+    if (error is BrowserAuthException) {
+      return AppController._browserSignInFailureMessage(error.code);
+    }
+    if (error is ApiException) return _refusedSignInMessage(error, attempt);
+    if (error is PlatformException) {
+      return error.code == AppController._tunnelActiveCode
+          ? AppController._disconnectBeforeSignInMessage
+          : attempt.lostIdentity(error)
+          ? AppController._localIdentityUnavailableMessage
+          : AppController._isProtectedStorageFailure(error)
+          ? 'Le stockage protégé de FuzeVPN ne peut pas être utilisé. Réessayez.'
+          : error.code == 'runtime_owned_by_another_user'
+          ? AppController._otherSessionMessage
+          : attempt.stage == 'local_identity'
+          ? _identityFailureMessage(error.code)
+          : AppController._identityNotPreparedMessage;
+    }
+    return isCertificateDateFailure(error)
+        ? windowsDateMessage
+        : AppController._signInFailureMessage(
+            credentialsAccepted: attempt.credentialsAccepted,
+            profileLoaded: attempt.profileLoaded,
+            networkFailure: _isNetworkFailure(error),
+          );
+  }
+
+  String _refusedSignInMessage(ApiException error, _SignInAttempt attempt) {
+    final _SignInAttempt(:browser, :credentialsAccepted) = attempt;
+    final localMessage = _localApiFailureMessage(error);
+    if (localMessage != null) return localMessage;
+    if (browser && error.errorCode == 'desktop_auth_invalid_grant') {
+      return 'Cette demande de connexion a expiré ou a déjà été utilisée. Recommencez depuis FuzeVPN.';
+    }
+    if (browser && error.errorCode == 'desktop_auth_unavailable') {
+      return 'La connexion par navigateur est momentanément indisponible. Utilisez votre adresse e-mail et votre mot de passe, ou réessayez plus tard.';
+    }
+    if (browser &&
+        !credentialsAccepted &&
+        (error.errorCode == 'account_login_required' || error.isUnauthorized)) {
+      return 'Reconnectez-vous à votre compte dans le navigateur, puis réessayez depuis FuzeVPN.';
+    }
+    if (browser &&
+        const {
+          'desktop_auth_invalid_request',
+          'invalid_json',
+          'browser_auth_invalid_response',
+        }.contains(error.errorCode)) {
+      return AppController._browserSignInFailureMessage(
+        'browser_auth_invalid_response',
+      );
+    }
+    if (!credentialsAccepted &&
+        error.statusCode == HttpStatus.unauthorized &&
+        error.errorCode == 'invalid_credentials') {
+      return 'La connexion au compte a échoué. Vérifiez votre adresse e-mail et votre mot de passe.';
+    }
+    if (error.isUnauthorized) {
+      return 'Votre session a expiré. Connectez-vous de nouveau.';
+    }
+    if (error.statusCode == HttpStatus.tooManyRequests &&
+        error.errorCode == 'rate_limited') {
+      return 'Trop de tentatives de connexion. Réessayez dans quelques instants.';
+    }
+    return AppController._signInFailureMessage(
+      credentialsAccepted: credentialsAccepted,
+      profileLoaded: attempt.profileLoaded,
+      networkFailure:
+          (error.statusCode == HttpStatus.requestTimeout &&
+              error.errorCode == 'request_timeout') ||
+          (error.statusCode == HttpStatus.serviceUnavailable &&
+              error.errorCode == 'api_resolution_unavailable'),
+    );
   }
 
   Future<void> _expireLocalSession({bool resumeConnection = false}) async {
@@ -779,10 +789,7 @@ extension AccountSessionFlow on AppController {
       }
       _clearSubscriptionState();
       _clearDnsFilterState();
-      _session.validationPending = false;
-      _session.storageUnavailable = false;
-      _session.verificationErrorMessage = null;
-      _cancelSavedSessionVerificationRetry();
+      _session.settleVerification();
       _cancelAutomaticReconnect();
       if (_migrationReconnects && runningConnection == null) {
         _noteLocationChangeLostTunnel();
@@ -857,4 +864,20 @@ extension AccountSessionFlow on AppController {
     }
     if (!_disposed && expectedEpoch == _session.epoch) _notify();
   }
+}
+
+/// How far a sign-in went: what its failure says depends on it.
+class _SignInAttempt {
+  _SignInAttempt({required this.browser});
+
+  final bool browser;
+  String stage = 'account_authentication';
+  bool credentialsAccepted = false;
+  bool profileLoaded = false;
+
+  /// The key of this PC can no longer be read: only a new one signs in.
+  bool lostIdentity(Object error) =>
+      stage == 'local_identity' &&
+      error is PlatformException &&
+      error.code == 'key_unavailable';
 }

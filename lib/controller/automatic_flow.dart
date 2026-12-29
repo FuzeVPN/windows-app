@@ -54,6 +54,60 @@ class _PreparationState {
   }
 }
 
+/// The command of [AutomaticFlow._connectPrepared], as it goes from one
+/// protocol to the next.
+class _PreparedRun {
+  _PreparedRun(
+    this.controller,
+    this.cache, {
+    required this.token,
+    required this.location,
+    required this.operationId,
+    required this.newlyEnrolled,
+  }) : automatic =
+           controller.protocolPreference == VpnProtocolPreference.automatic,
+       unprepared = newlyEnrolled;
+
+  final AppController controller;
+  final String token;
+  final Location location;
+  final int? operationId;
+  final bool newlyEnrolled;
+  final bool automatic;
+
+  // The activation of the current step, which every check compares with the
+  // one stored.
+  StealthCache cache;
+  // Whether nothing has tried yet to attach what the other steps need.
+  bool unprepared;
+  // What was known before the first step.
+  late final TimedPause? refusal;
+  late final bool retryStealth;
+  late final Future<void>? pending;
+
+  final failures = <VpnProtocol, PlatformException>{};
+  bool stealthExhausted = false;
+
+  bool current() {
+    final stored = controller._boundActivation(location);
+    return controller._acceptConnectionOperation(operationId) &&
+        stored != null &&
+        _sameTunnel(stored.configuration, cache.configuration);
+  }
+
+  /// The background preparation or a reading of the devices can store the
+  /// activation again while this command runs. The same tunnel goes on. An
+  /// activation replaced or dropped meanwhile makes the command start over
+  /// with what is known now.
+  bool proceed() {
+    if (current()) return true;
+    if (controller._acceptConnectionOperation(operationId)) {
+      controller._profiles.startOverFor = operationId;
+    }
+    return false;
+  }
+}
+
 extension AutomaticFlow on AppController {
   bool get _supportsPreparedProfiles =>
       _stealth.version != null ||
@@ -263,53 +317,18 @@ extension AutomaticFlow on AppController {
       final token = await _accessToken();
       if (!current() || token == null || currentDeviceId != device) return;
       var cache = _boundActivation(location);
-      final unanswered = device != null && _profiles.unansweredDevice == device;
       if (cache == null ||
-          unanswered ||
-          (device != null && _stealth.missingWireGuard == device)) {
-        final key = await _wireguard.getOrCreatePublicKey(accountId: userId);
-        if (!current() || currentDeviceId != device) return;
-        final DeviceConfiguration activation;
-        if (device == null) {
-          if (selectedLocation?.id != location.id ||
-              !apiReachable ||
-              _profiles.removedDeviceFor == userId ||
-              devices.length >= deviceLimit) {
-            return;
-          }
-          final registered = await _registerNewActivation(
-            token,
-            key,
-            location,
-            current,
-          );
-          if (registered == null) return;
-          activation = registered.configuration;
-        } else {
-          try {
-            activation = await _api.attachWireGuardProfile(
-              token: token,
-              deviceId: device,
-              publicKey: key,
-            );
-          } on ApiException catch (error) {
-            // Only an answer closes the question. After a cut or an API
-            // that is unavailable for now, the next preparation asks again.
-            if (error.observedHttpStatus != null &&
-                !_temporaryApiFailure(error)) {
-              _profiles.unansweredDevice = null;
-            }
-            rethrow;
-          }
-          if (activation.deviceId != device) return;
-        }
-        if (!current() || currentDeviceId != device) return;
-        currentDeviceId = activation.deviceId;
-        realDeviceLocation = location;
-        await _store.saveCurrentDeviceId(activation.deviceId);
-        if (!current() || currentDeviceId != activation.deviceId) return;
-        _profiles.unansweredDevice = null;
-        cache = await _rememberActivation(key, activation, target: location);
+          (device != null &&
+              (_profiles.unansweredDevice == device ||
+                  _stealth.missingWireGuard == device))) {
+        cache = await _prepareActivation(
+          token,
+          userId: userId,
+          device: device,
+          location: location,
+          current: current,
+        );
+        if (cache == null) return;
       }
       if (!current()) return;
       final reading = _stealth.reading;
@@ -323,6 +342,59 @@ extension AutomaticFlow on AppController {
       // The next explicit connection can report an enrollment or local
       // storage failure. Never discard an unrelated, working configuration.
     }
+  }
+
+  /// Enrolls this PC, or asks again for the activation of the [device] it
+  /// already is. Null when nothing was prepared.
+  Future<StealthCache?> _prepareActivation(
+    String token, {
+    required String userId,
+    required String? device,
+    required Location location,
+    required bool Function() current,
+  }) async {
+    final key = await _wireguard.getOrCreatePublicKey(accountId: userId);
+    if (!current() || currentDeviceId != device) return null;
+    final DeviceConfiguration activation;
+    if (device == null) {
+      if (selectedLocation?.id != location.id ||
+          !apiReachable ||
+          _profiles.removedDeviceFor == userId ||
+          devices.length >= deviceLimit) {
+        return null;
+      }
+      final registered = await _registerNewActivation(
+        token,
+        key,
+        location,
+        current,
+      );
+      if (registered == null) return null;
+      activation = registered.configuration;
+    } else {
+      try {
+        activation = await _api.attachWireGuardProfile(
+          token: token,
+          deviceId: device,
+          publicKey: key,
+        );
+      } on ApiException catch (error) {
+        // Only an answer closes the question. After a cut or an API
+        // that is unavailable for now, the next preparation asks again.
+        if (error.observedHttpStatus != null && !_temporaryApiFailure(error)) {
+          _profiles.unansweredDevice = null;
+        }
+        rethrow;
+      }
+      if (activation.deviceId != device) return null;
+    }
+    if (!current() || currentDeviceId != device) return null;
+    currentDeviceId = activation.deviceId;
+    realDeviceLocation = location;
+    await _store.saveCurrentDeviceId(activation.deviceId);
+    if (!current() || currentDeviceId != activation.deviceId) return null;
+    _profiles.unansweredDevice = null;
+    return _rememberActivation(key, activation, target: location);
   }
 
   Future<void> _prepareAlternatives(
@@ -596,145 +668,63 @@ extension AutomaticFlow on AppController {
     required int? operationId,
     bool newlyEnrolled = false,
   }) async {
-    final automatic = protocolPreference == VpnProtocolPreference.automatic;
     final location = _requestedLocation!;
-    var cache = activation;
-    bool current() {
-      final stored = _boundActivation(location);
-      return _acceptConnectionOperation(operationId) &&
-          stored != null &&
-          _sameTunnel(stored.configuration, cache.configuration);
-    }
-
-    // The background preparation or a reading of the devices can store the
-    // activation again while this command runs. The same tunnel goes on. An
-    // activation replaced or dropped meanwhile makes the command start over
-    // with what is known now.
-    bool proceed() {
-      if (current()) return true;
-      if (_acceptConnectionOperation(operationId)) {
-        _profiles.startOverFor = operationId;
-      }
-      return false;
-    }
-
-    if (!proceed()) return;
+    final run = _PreparedRun(
+      this,
+      activation,
+      token: token,
+      location: location,
+      operationId: operationId,
+      newlyEnrolled: newlyEnrolled,
+    );
+    if (!run.proceed()) return;
     // The API has just returned this configuration: no need to ask again.
     if (newlyEnrolled) _profiles.recoveredBy = operationId;
     if (vpnProtocol == VpnProtocol.stealth && _stealthOfferRefuses(location)) {
       // A new identity is enrolled without asking about Stealth first.
       await _readStealthFor(operationId);
-      if (!proceed()) return;
+      if (!run.proceed()) return;
     }
-    final refusal = _stealth.refusal;
-    final retryStealth = automatic && _mayRetryStealth(location);
-    // A WireGuard activation can start while background provisioning is
-    // still waiting for the API. Join that work, or prepare what a new
-    // device still lacks, only when an alternative is actually needed.
-    final pending = _profiles.preparing;
-    final candidates = <VpnProtocol>[
-      if (automatic || vpnProtocol == VpnProtocol.wireGuard)
-        VpnProtocol.wireGuard,
-      if ((automatic || vpnProtocol == VpnProtocol.amneziaWg) &&
-          _amneziaWgRuntimeAvailable &&
-          (cache.amneziaWg != null ||
-              ((pending != null || (automatic && profile != null)) &&
-                  location.supportedProtocols.contains(
-                    VpnProtocol.amneziaWg,
-                  ))) &&
-          !splitTunnel.enabled)
-        VpnProtocol.amneziaWg,
-      if ((automatic || vpnProtocol == VpnProtocol.stealth) &&
-          (_supportsStealth(location) ||
-              (automatic && (pending != null || retryStealth))))
-        VpnProtocol.stealth,
-    ];
-    const order = [
-      VpnProtocol.wireGuard,
-      VpnProtocol.amneziaWg,
-      VpnProtocol.stealth,
-    ];
-    if (automatic) {
+    run
+      ..refusal = _stealth.refusal
+      ..retryStealth = run.automatic && _mayRetryStealth(location)
+      ..pending = _profiles.preparing;
+    final candidates = _preparedCandidates(run);
+    if (run.automatic) {
       final hint = await _networkMemory.firstStep(location.id);
-      if (!proceed()) return;
+      if (!run.proceed()) return;
       // The remembered step only goes first. The others keep their order
       // behind it: a network that starts blocking the remembered protocol
       // must not lose direct WireGuard until the hint expires. Stealth just
       // refused by the API does not hold them back either.
       if (hint > 0 &&
-          !(retryStealth && order[hint] == VpnProtocol.stealth) &&
-          candidates.remove(order[hint])) {
-        candidates.insert(0, order[hint]);
+          !(run.retryStealth && _stepOrder[hint] == VpnProtocol.stealth) &&
+          candidates.remove(_stepOrder[hint])) {
+        candidates.insert(0, _stepOrder[hint]);
       }
     }
 
-    final failures = <VpnProtocol, PlatformException>{};
-    var stealthExhausted = false;
-    var unprepared = newlyEnrolled;
     for (final step in candidates) {
-      if (step != VpnProtocol.wireGuard && pending != null) {
+      if (step != VpnProtocol.wireGuard && run.pending != null) {
         // Automatic waits for all of it, since it may also be reading again
         // the configuration that got no answer. A chosen protocol only waits
         // for its own profile.
         await _joinPreparation(
           operationId,
-          ready: automatic
+          ready: run.automatic
               ? null
               : () => _offlineActivation(location, forced: step) != null,
         );
       }
-      if (!proceed()) return;
-      cache = _boundActivation(location)!;
-      if (step == VpnProtocol.amneziaWg &&
-          cache.amneziaWg != null &&
-          _profiles.uncertainAmnezia == cache.configuration.deviceId) {
-        await _verifyAmneziaWgProfile(operationId);
-        if (!_acceptConnectionOperation(operationId)) return;
-        final verified = _boundActivation(location);
-        if (verified == null || (verified.amneziaWg == null && !automatic)) {
-          _profiles.startOverFor = operationId;
-          return;
-        }
-        cache = verified;
-      }
+      if (!run.proceed()) return;
+      run.cache = _boundActivation(location)!;
       if (step != VpnProtocol.wireGuard &&
-          automatic &&
-          profile != null &&
-          (unprepared ||
-              (step == VpnProtocol.amneziaWg &&
-                  cache.amneziaWg == null &&
-                  devicesReachable))) {
-        // No profile was prepared ahead of this attempt, for instance on a
-        // device just enrolled or enrolled under a manual choice. Attach it
-        // now rather than give up on a network that only blocks direct
-        // WireGuard.
-        unprepared = false;
-        try {
-          await _prepareAlternatives(cache, token, location, current);
-        } on ApiException catch (error) {
-          if (current() && _sessionRefused(error)) {
-            await _expireLocalSession();
-            return;
-          }
-        } catch (_) {
-          // The failure of the previous step is reported below.
-        }
-        if (!proceed()) return;
-        cache = _boundActivation(location)!;
+          (!await _completeActivation(run, step) || !run.proceed())) {
+        return;
       }
-      if (step == VpnProtocol.stealth &&
-          retryStealth &&
-          identical(_stealth.refusal, refusal) &&
-          !_supportsStealth(location)) {
-        // Refused before this connection, and nobody has asked since.
-        _stealth.unavailableLocation = null;
-        await _checkRejectedDevice(operationId);
-        if (!proceed()) return;
-        final restored = await _restoreWireGuardProfile(operationId);
-        if (restored != null) cache = restored;
-        if (!proceed()) return;
+      if (step == VpnProtocol.amneziaWg && run.cache.amneziaWg == null) {
+        continue;
       }
-      if (step == VpnProtocol.amneziaWg && cache.amneziaWg == null) continue;
       if (step == VpnProtocol.stealth && !_supportsStealth(location)) continue;
       if (step != vpnProtocol) {
         vpnProtocol = step;
@@ -745,102 +735,224 @@ extension AutomaticFlow on AppController {
           return;
         }
       }
-      if (!proceed()) return;
+      if (!run.proceed()) return;
       _forgetTunnelLocation(step);
-      if (step == VpnProtocol.stealth) {
-        // Automatic owns the outcome: other steps may follow, and the last
-        // one alone is not the reason of the failure.
-        try {
-          if (!await _connectStealth(
-            cache,
-            token,
-            operationId: operationId,
-            deferFailure: automatic,
-          )) {
-            if (!proceed()) return;
-            stealthExhausted = true;
-            if (_stealth.entryFailure case final error?) failures[step] = error;
-            continue;
-          }
-        } on PlatformException catch (error) {
-          if (!proceed()) return;
-          failures[step] = error;
-          continue;
-        }
-      } else {
-        final direct = step == VpnProtocol.wireGuard;
-        final local = direct
-            ? await _wireguard.getOrCreatePublicKey(accountId: cache.accountId)
-            : await _wireguard.getOrCreateAmneziaWgPublicKey(cache.accountId);
-        if (!proceed()) return;
-        if (local != (direct ? cache.publicKey : cache.amneziaPublicKey)) {
-          if (direct) {
-            _forgetStealthActivation();
-          } else {
-            _forgetPreparedAmnezia();
-          }
-          throw PlatformException(code: 'key_unavailable');
-        }
-        if (!_transitionConnection(operationId, VpnStatus.connecting)) return;
-        _notify();
-        try {
-          if (direct) {
-            _rememberTunnelIpv6(step, cache.configuration.supportsIpv6);
-            await _watchHandshake(_wireguard.connect(cache.configuration));
-          } else {
-            await _connectAmneziaWgTunnel(
-              cache.amneziaWg!,
-              accountId: cache.accountId,
-              operationId: operationId,
-            );
-          }
-          // This tunnel has answered, whatever was stored meanwhile.
-          if (!_acceptConnectionOperation(operationId)) return;
-          _markNativeConnected(step, operationId: operationId);
-          if (current()) realDeviceLocation = location;
-          if (direct) _noteUnroutedSplitTunnelRanges(step);
-        } on PlatformException catch (error) {
-          if (!_acceptConnectionOperation(operationId)) return;
-          final unanswered = _unansweredCodes.contains(error.code);
-          if (unanswered && !proceed()) return;
-          if (automatic &&
-              (unanswered || _unavailableEngineCodes.contains(error.code))) {
-            if (direct &&
-                unanswered &&
-                !newlyEnrolled &&
-                step != candidates.last) {
-              // Should another protocol connect, the preparation that
-              // follows checks this configuration in the background.
-              _profiles.unansweredDevice = cache.configuration.deviceId;
-            }
-            failures[step] = error;
-            continue;
-          }
-          if (unanswered) {
-            if (await _renewUnansweredActivation(cache, operationId)) return;
-            if (!_acceptConnectionOperation(operationId)) return;
-          }
-          if (error.code != 'broker_response_timeout' ||
-              !await _recoverNativeConnection(step, operationId: operationId)) {
-            rethrow;
-          }
-        }
+      final settled = step == VpnProtocol.stealth
+          ? await _connectStealthStep(run)
+          : await _connectDirectStep(run, step, last: step == candidates.last);
+      if (settled) {
+        await _rememberStep(run, step);
+        return;
       }
-      // A WireGuard engine that did not start says nothing of this network.
-      if (automatic &&
-          current() &&
-          activeProtocol == step &&
-          vpnStatus == VpnStatus.connected &&
-          !_unavailableEngineCodes.contains(
-            failures[VpnProtocol.wireGuard]?.code,
-          )) {
-        await _networkMemory.remember(location.id, order.indexOf(step));
-      }
-      return;
     }
+    await _settleFailedRun(run);
+  }
+
+  static const _stepOrder = [
+    VpnProtocol.wireGuard,
+    VpnProtocol.amneziaWg,
+    VpnProtocol.stealth,
+  ];
+
+  /// The protocols to try, in their usual order. A WireGuard activation can
+  /// start while background provisioning is still waiting for the API. Join
+  /// that work, or prepare what a new device still lacks, only when an
+  /// alternative is actually needed.
+  List<VpnProtocol> _preparedCandidates(_PreparedRun run) {
+    final automatic = run.automatic;
+    final pending = run.pending != null;
+    return [
+      if (automatic || vpnProtocol == VpnProtocol.wireGuard)
+        VpnProtocol.wireGuard,
+      if ((automatic || vpnProtocol == VpnProtocol.amneziaWg) &&
+          _amneziaWgRuntimeAvailable &&
+          (run.cache.amneziaWg != null ||
+              ((pending || (automatic && profile != null)) &&
+                  run.location.supportedProtocols.contains(
+                    VpnProtocol.amneziaWg,
+                  ))) &&
+          !splitTunnel.enabled)
+        VpnProtocol.amneziaWg,
+      if ((automatic || vpnProtocol == VpnProtocol.stealth) &&
+          (_supportsStealth(run.location) ||
+              (automatic && (pending || run.retryStealth))))
+        VpnProtocol.stealth,
+    ];
+  }
+
+  /// Gets what the activation still lacks for [step]: an AmneziaWG profile
+  /// known to exist, or another answer about Stealth. False when the command
+  /// ended or starts over.
+  Future<bool> _completeActivation(_PreparedRun run, VpnProtocol step) async {
+    if (step == VpnProtocol.amneziaWg &&
+        run.cache.amneziaWg != null &&
+        _profiles.uncertainAmnezia == run.cache.configuration.deviceId) {
+      await _verifyAmneziaWgProfile(run.operationId);
+      if (!_acceptConnectionOperation(run.operationId)) return false;
+      final verified = _boundActivation(run.location);
+      if (verified == null || (verified.amneziaWg == null && !run.automatic)) {
+        _profiles.startOverFor = run.operationId;
+        return false;
+      }
+      run.cache = verified;
+    }
+    if (run.automatic &&
+        profile != null &&
+        (run.unprepared ||
+            (step == VpnProtocol.amneziaWg &&
+                run.cache.amneziaWg == null &&
+                devicesReachable))) {
+      // No profile was prepared ahead of this attempt, for instance on a
+      // device just enrolled or enrolled under a manual choice. Attach it
+      // now rather than give up on a network that only blocks direct
+      // WireGuard.
+      run.unprepared = false;
+      try {
+        await _prepareAlternatives(
+          run.cache,
+          run.token,
+          run.location,
+          run.current,
+        );
+      } on ApiException catch (error) {
+        if (run.current() && _sessionRefused(error)) {
+          await _expireLocalSession();
+          return false;
+        }
+      } catch (_) {
+        // The failure of the previous step is reported once no step is left.
+      }
+      if (!run.proceed()) return false;
+      run.cache = _boundActivation(run.location)!;
+    }
+    if (step == VpnProtocol.stealth &&
+        run.retryStealth &&
+        identical(_stealth.refusal, run.refusal) &&
+        !_supportsStealth(run.location)) {
+      // Refused before this connection, and nobody has asked since.
+      _stealth.unavailableLocation = null;
+      await _checkRejectedDevice(run.operationId);
+      if (!run.proceed()) return false;
+      final restored = await _restoreWireGuardProfile(run.operationId);
+      if (restored != null) run.cache = restored;
+    }
+    return true;
+  }
+
+  /// False when Stealth failed and the next step may follow. True when it
+  /// connected, or when the command has ended or starts over.
+  Future<bool> _connectStealthStep(_PreparedRun run) async {
+    // Automatic owns the outcome: other steps may follow, and the last
+    // one alone is not the reason of the failure.
+    try {
+      if (await _connectStealth(
+        run.cache,
+        run.token,
+        operationId: run.operationId,
+        deferFailure: run.automatic,
+      )) {
+        return true;
+      }
+      if (!run.proceed()) return true;
+      run.stealthExhausted = true;
+      if (_stealth.entryFailure case final error?) {
+        run.failures[VpnProtocol.stealth] = error;
+      }
+    } on PlatformException catch (error) {
+      if (!run.proceed()) return true;
+      run.failures[VpnProtocol.stealth] = error;
+    }
+    return false;
+  }
+
+  /// WireGuard or AmneziaWG, with the outcomes of [_connectStealthStep]. A
+  /// failure that no other step can repair is thrown.
+  Future<bool> _connectDirectStep(
+    _PreparedRun run,
+    VpnProtocol step, {
+    required bool last,
+  }) async {
+    final operationId = run.operationId;
+    final cache = run.cache;
+    final direct = step == VpnProtocol.wireGuard;
+    final local = direct
+        ? await _wireguard.getOrCreatePublicKey(accountId: cache.accountId)
+        : await _wireguard.getOrCreateAmneziaWgPublicKey(cache.accountId);
+    if (!run.proceed()) return true;
+    if (local != (direct ? cache.publicKey : cache.amneziaPublicKey)) {
+      if (direct) {
+        _forgetStealthActivation();
+      } else {
+        _forgetPreparedAmnezia();
+      }
+      throw PlatformException(code: 'key_unavailable');
+    }
+    if (!_transitionConnection(operationId, VpnStatus.connecting)) return true;
+    _notify();
+    try {
+      if (direct) {
+        _rememberTunnelIpv6(step, cache.configuration.supportsIpv6);
+        await _watchHandshake(_wireguard.connect(cache.configuration));
+      } else {
+        await _connectAmneziaWgTunnel(
+          cache.amneziaWg!,
+          accountId: cache.accountId,
+          operationId: operationId,
+        );
+      }
+      // This tunnel has answered, whatever was stored meanwhile.
+      if (!_acceptConnectionOperation(operationId)) return true;
+      _markNativeConnected(step, operationId: operationId);
+      if (run.current()) realDeviceLocation = run.location;
+      if (direct) _noteUnroutedSplitTunnelRanges(step);
+    } on PlatformException catch (error) {
+      if (!_acceptConnectionOperation(operationId)) return true;
+      final unanswered = _unansweredCodes.contains(error.code);
+      if (unanswered && !run.proceed()) return true;
+      if (run.automatic &&
+          (unanswered || _unavailableEngineCodes.contains(error.code))) {
+        if (direct && unanswered && !run.newlyEnrolled && !last) {
+          // Should another protocol connect, the preparation that
+          // follows checks this configuration in the background.
+          _profiles.unansweredDevice = cache.configuration.deviceId;
+        }
+        run.failures[step] = error;
+        return false;
+      }
+      if (unanswered) {
+        if (await _renewUnansweredActivation(cache, operationId)) return true;
+        if (!_acceptConnectionOperation(operationId)) return true;
+      }
+      if (error.code != 'broker_response_timeout' ||
+          !await _recoverNativeConnection(step, operationId: operationId)) {
+        rethrow;
+      }
+    }
+    return true;
+  }
+
+  /// Keeps [step] for this network when it is the one that connected.
+  Future<void> _rememberStep(_PreparedRun run, VpnProtocol step) async {
+    // A WireGuard engine that did not start says nothing of this network.
+    if (run.automatic &&
+        run.current() &&
+        activeProtocol == step &&
+        vpnStatus == VpnStatus.connected &&
+        !_unavailableEngineCodes.contains(
+          run.failures[VpnProtocol.wireGuard]?.code,
+        )) {
+      await _networkMemory.remember(run.location.id, _stepOrder.indexOf(step));
+    }
+  }
+
+  /// No step of [run] connected.
+  Future<void> _settleFailedRun(_PreparedRun run) async {
+    final operationId = run.operationId;
+    final failures = run.failures;
+    final stealthExhausted = run.stealthExhausted;
     if (stealthExhausted ||
         failures.values.any((error) => _unansweredCodes.contains(error.code))) {
-      if (await _renewUnansweredActivation(cache, operationId)) return;
+      if (await _renewUnansweredActivation(run.cache, operationId)) return;
       if (!_acceptConnectionOperation(operationId)) return;
     }
     final tried = {...failures.keys, if (stealthExhausted) VpnProtocol.stealth};
