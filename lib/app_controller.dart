@@ -2335,9 +2335,7 @@ class AppController extends ChangeNotifier {
         notice = 'E-mail envoyé. Ouvrez le lien qu’il contient, puis réessayez de vous connecter.';
       }
     } on ApiException catch (error) {
-      if (error.isUnauthorized &&
-          !_hasLocalApiCause(error) &&
-          _isCurrentSession(sessionEpoch, userId)) {
+      if (_sessionRefused(error) && _isCurrentSession(sessionEpoch, userId)) {
         // Asking again would get the same answer: only a sign-in helps.
         await _safe<void>(_expireLocalSession());
         if (_disposed) return;
@@ -3199,7 +3197,7 @@ class AppController extends ChangeNotifier {
       }
     } on ApiException catch (error) {
       if (!current()) return;
-      if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (_sessionRefused(error)) {
         await _safe<void>(_expireLocalSession());
       } else {
         dnsFilterErrorMessage = _localApiFailureMessage(error) ?? failure;
@@ -3333,7 +3331,7 @@ class AppController extends ChangeNotifier {
         durationMs: clock.elapsedMilliseconds,
       );
       if (!current()) return;
-      if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (_sessionRefused(error)) {
         // The in-memory cache is invalidated before any protected-store work.
         // Storage failures must not escape into the account dialog's callback.
         await _safe<void>(_expireLocalSession());
@@ -3502,6 +3500,10 @@ class AppController extends ChangeNotifier {
   // status (e.g. 503) is not proof that the server replied or caused the error.
   bool _hasLocalApiCause(ApiException error) =>
       error.observedHttpStatus == null && error.localErrorCode != null;
+
+  /// The server itself no longer accepts the session.
+  bool _sessionRefused(ApiException error) =>
+      error.isUnauthorized && !_hasLocalApiCause(error);
 
   static bool _isProtectedStorageFailure(Object error) =>
       error is PlatformException &&

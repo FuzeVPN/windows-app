@@ -61,7 +61,7 @@ extension AccountSessionFlow on AppController {
       _notify();
     } on ApiException catch (error) {
       if (superseded()) return;
-      if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (_sessionRefused(error)) {
         _session.endedSessions++;
         _session.validationPending = false;
         _session.storageUnavailable = false;

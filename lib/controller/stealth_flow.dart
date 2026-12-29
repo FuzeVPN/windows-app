@@ -467,7 +467,7 @@ extension StealthFlow on AppController {
         target: cache.location,
       );
     } on ApiException catch (error) {
-      if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (current() && _sessionRefused(error)) {
         await _expireLocalSession(resumeConnection: _connectionRequestedByUser);
       } else if (current()) {
         _stealth.profileRefusal = error;
@@ -693,9 +693,7 @@ extension StealthFlow on AppController {
           await _issueStealth(cache, token);
         }
       } on ApiException catch (error) {
-        if (_currentActivation(cache) &&
-            error.isUnauthorized &&
-            !_hasLocalApiCause(error)) {
+        if (_currentActivation(cache) && _sessionRefused(error)) {
           await _expireLocalSession();
         }
       } catch (_) {

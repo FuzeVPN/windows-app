@@ -202,7 +202,7 @@ extension AmneziaWgFlow on AppController {
     } on ApiException catch (error) {
       _recordAmneziaWgApiFailure('profile_read_failed', error);
       if (!current()) return;
-      if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (_sessionRefused(error)) {
         await _expireLocalSession();
         return;
       }
@@ -699,7 +699,7 @@ extension AmneziaWgFlow on AppController {
     } catch (error) {
       if (error is ApiException) {
         _recordAmneziaWgApiFailure('profile_revocation_failed', error);
-        if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+        if (current() && _sessionRefused(error)) {
           await _expireLocalSession();
         }
       }
@@ -866,7 +866,7 @@ extension AmneziaWgFlow on AppController {
       if (!current()) return false;
       if (error is ApiException) {
         _recordAmneziaWgApiFailure('profile_revocation_failed', error);
-        if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+        if (_sessionRefused(error)) {
           await _expireLocalSession();
         }
       }

@@ -316,7 +316,7 @@ extension AutomaticFlow on AppController {
       if (reading != null) await reading;
       await _prepareAlternatives(cache, token, location, current);
     } on ApiException catch (error) {
-      if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (current() && _sessionRefused(error)) {
         await _expireLocalSession();
       }
     } catch (_) {
@@ -554,7 +554,7 @@ extension AutomaticFlow on AppController {
       );
     } on ApiException catch (error) {
       if (!current()) return false;
-      if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (_sessionRefused(error)) {
         await _expireLocalSession(resumeConnection: _connectionRequestedByUser);
         return false;
       }
@@ -712,7 +712,7 @@ extension AutomaticFlow on AppController {
         try {
           await _prepareAlternatives(cache, token, location, current);
         } on ApiException catch (error) {
-          if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+          if (current() && _sessionRefused(error)) {
             await _expireLocalSession();
             return;
           }
