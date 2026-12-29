@@ -667,17 +667,9 @@ class DiagnosticsController extends ChangeNotifier {
         await _reload(generation);
         if (!_current(generation)) return;
         final now = _now().toUtc();
-        final reports = [..._stored.reports]
-          ..sort(
-            (a, b) => a.manual == b.manual
-                ? a.report.createdAt.compareTo(b.report.createdAt)
-                : a.manual
-                ? -1
-                : 1,
-          );
         QueuedDiagnosticReport? next;
         DateTime? wake;
-        for (final report in reports) {
+        for (final report in _inSendingOrder(_stored.reports)) {
           if (!now.isBefore(report.expiresAt)) {
             await _store.remove(
               generation: generation,
@@ -685,40 +677,10 @@ class DiagnosticsController extends ChangeNotifier {
             );
             continue;
           }
-          if (report.terminalCode != null ||
-              report.pausedForAuth ||
-              _cancelledReports.contains(report.reportId) ||
-              _receipts.any((r) => r.clientReportId == report.reportId) ||
-              (!report.manual && !_consent)) {
-            continue;
-          }
+          if (!_isToSend(report)) continue;
           final explicit = _manualRequests.contains(report.reportId);
           if (!explicit && report.automaticAttempts >= 5) continue;
-          // The report's own backoff paces automatic attempts. An explicit
-          // request only waits for the server and for the hourly budget.
-          var eligible = explicit ? now : report.nextAttemptAt ?? now;
-          final accountDelay = _stored.retryAfterUntil;
-          if (accountDelay != null && accountDelay.isAfter(eligible)) {
-            eligible = accountDelay;
-          }
-          final rates =
-              _stored.rateAttempts
-                  .where((a) => now.difference(a.at) < const Duration(hours: 1))
-                  .toList()
-                ..sort((a, b) => a.at.compareTo(b.at));
-          if (rates.length >= 20) {
-            final after = rates[rates.length - 20].at.add(
-              const Duration(hours: 1),
-            );
-            if (after.isAfter(eligible)) eligible = after;
-          }
-          final autoRates = rates.where((a) => a.automatic).toList();
-          if (!explicit && autoRates.length >= 10) {
-            final after = autoRates[autoRates.length - 10].at.add(
-              const Duration(hours: 1),
-            );
-            if (after.isAfter(eligible)) eligible = after;
-          }
+          final eligible = _eligibleAt(report, now, explicit: explicit);
           if (!eligible.isBefore(report.expiresAt)) continue;
           if (eligible.isAfter(now)) {
             if (explicit) _requestedAt[report.reportId] = eligible;
@@ -762,6 +724,59 @@ class DiagnosticsController extends ChangeNotifier {
     }
   }
 
+  /// The reports the person asked for first, then the oldest.
+  static List<QueuedDiagnosticReport> _inSendingOrder(
+    List<QueuedDiagnosticReport> reports,
+  ) => [...reports]
+    ..sort(
+      (a, b) => a.manual == b.manual
+          ? a.report.createdAt.compareTo(b.report.createdAt)
+          : a.manual
+          ? -1
+          : 1,
+    );
+
+  bool _isToSend(QueuedDiagnosticReport report) =>
+      report.terminalCode == null &&
+      !report.pausedForAuth &&
+      !_cancelledReports.contains(report.reportId) &&
+      !_receipts.any((r) => r.clientReportId == report.reportId) &&
+      (report.manual || _consent);
+
+  /// When [report] may leave, at the earliest [now].
+  DateTime _eligibleAt(
+    QueuedDiagnosticReport report,
+    DateTime now, {
+    required bool explicit,
+  }) {
+    // The report's own backoff paces automatic attempts. An explicit
+    // request only waits for the server and for the hourly budget.
+    var eligible = explicit ? now : report.nextAttemptAt ?? now;
+    final recent =
+        _stored.rateAttempts
+            .where((a) => now.difference(a.at) < const Duration(hours: 1))
+            .toList()
+          ..sort((a, b) => a.at.compareTo(b.at));
+    for (final wait in [
+      _stored.retryAfterUntil,
+      _hourlyBudgetFrom(recent, 20),
+      if (!explicit)
+        _hourlyBudgetFrom(recent.where((a) => a.automatic).toList(), 10),
+    ]) {
+      if (wait != null && wait.isAfter(eligible)) eligible = wait;
+    }
+    return eligible;
+  }
+
+  /// When one more than [recent], sorted by date, fits in [limit] an hour; null
+  /// if it already does.
+  static DateTime? _hourlyBudgetFrom(
+    List<DiagnosticRateAttempt> recent,
+    int limit,
+  ) => recent.length < limit
+      ? null
+      : recent[recent.length - limit].at.add(const Duration(hours: 1));
+
   Future<void> _send(
     QueuedDiagnosticReport pending,
     int generation, {
@@ -780,12 +795,7 @@ class DiagnosticsController extends ChangeNotifier {
       final token = await cancellation.wait(provider());
       if (!_current(generation)) return;
       if (token == null || token.isEmpty) {
-        _authPaused = true;
-        await _store.updateReport(
-          generation: generation,
-          reportId: pending.reportId,
-          pausedForAuth: true,
-        );
+        await _pauseForAuth(pending, generation);
         return;
       }
       // Persist the quota reservation BEFORE sending. A crash cannot reset the budget.
@@ -828,50 +838,9 @@ class DiagnosticsController extends ChangeNotifier {
       );
       _failedReport = pending.reportId;
       if (error is ApiException && error.apiStatus == 401) {
-        _authPaused = true;
-        await _store.updateReport(
-          generation: generation,
-          reportId: pending.reportId,
-          pausedForAuth: true,
-        );
+        await _pauseForAuth(pending, generation);
       } else {
-        final terminal =
-            error is ApiException &&
-            error.apiStatus != null &&
-            ((error.statusCode >= 400 &&
-                    error.statusCode < 500 &&
-                    error.statusCode != 408 &&
-                    error.statusCode != 429) ||
-                error.errorCode == 'diagnostic_content_unavailable' ||
-                (error.statusCode >= 300 && error.statusCode < 400));
-        final delay = error is ApiException && error.retryAfterSeconds != null
-            ? Duration(seconds: error.retryAfterSeconds!)
-            : Duration(
-                seconds:
-                    (30 *
-                            pow(2, min(pending.automaticAttempts, 5)) *
-                            (1 + _random() * 0.25))
-                        .ceil(),
-              );
-        await _store.updateReport(
-          generation: generation,
-          reportId: pending.reportId,
-          terminalCode: terminal ? code : null,
-          accountRetryAfter:
-              error is ApiException &&
-                  error.observedHttpStatus != null &&
-                  (error.statusCode == 429 || error.statusCode == 503) &&
-                  error.retryAfterSeconds != null
-              ? _now().add(delay)
-              : null,
-          nextAttemptAt: terminal
-              ? null
-              : _now().add(
-                  delay < const Duration(seconds: 1)
-                      ? const Duration(seconds: 1)
-                      : delay,
-                ),
-        );
+        await _storeFailedAttempt(pending, generation, error, code);
       }
     } finally {
       if (_current(generation)) {
@@ -880,6 +849,62 @@ class DiagnosticsController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  Future<void> _pauseForAuth(QueuedDiagnosticReport pending, int generation) {
+    _authPaused = true;
+    return _store.updateReport(
+      generation: generation,
+      reportId: pending.reportId,
+      pausedForAuth: true,
+    );
+  }
+
+  /// Stores when to send [pending] again, or [code] when the API refused it for
+  /// good.
+  Future<void> _storeFailedAttempt(
+    QueuedDiagnosticReport pending,
+    int generation,
+    Object error,
+    String code,
+  ) {
+    final terminal =
+        error is ApiException &&
+        error.apiStatus != null &&
+        ((error.statusCode >= 400 &&
+                error.statusCode < 500 &&
+                error.statusCode != 408 &&
+                error.statusCode != 429) ||
+            error.errorCode == 'diagnostic_content_unavailable' ||
+            (error.statusCode >= 300 && error.statusCode < 400));
+    final delay = error is ApiException && error.retryAfterSeconds != null
+        ? Duration(seconds: error.retryAfterSeconds!)
+        : Duration(
+            seconds:
+                (30 *
+                        pow(2, min(pending.automaticAttempts, 5)) *
+                        (1 + _random() * 0.25))
+                    .ceil(),
+          );
+    return _store.updateReport(
+      generation: generation,
+      reportId: pending.reportId,
+      terminalCode: terminal ? code : null,
+      accountRetryAfter:
+          error is ApiException &&
+              error.observedHttpStatus != null &&
+              (error.statusCode == 429 || error.statusCode == 503) &&
+              error.retryAfterSeconds != null
+          ? _now().add(delay)
+          : null,
+      nextAttemptAt: terminal
+          ? null
+          : _now().add(
+              delay < const Duration(seconds: 1)
+                  ? const Duration(seconds: 1)
+                  : delay,
+            ),
+    );
   }
 
   Future<void> _reload(int generation) async {
