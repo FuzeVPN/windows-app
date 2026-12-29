@@ -35,7 +35,7 @@ List<String> _uncheckedWrites(
     r'\bawait (_refuseConnection|_settleFailedPreparation|'
     r'_settleFailedIdentityReset|_settleFailedReconnect|'
     r'_followReconnectPlan)\(|'
-    r'^ +_showReconnectError\(',
+    r'^ +(_showReconnectError|_refuseChosenLocation)\(',
   );
   final leaves = RegExp(r'^(return|throw|rethrow|continue|break)\b');
   final found = <String>[];

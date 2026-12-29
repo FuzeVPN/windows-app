@@ -6499,18 +6499,14 @@ class AppController extends ChangeNotifier {
         await _refuseMissingEngine(operationId, vpnProtocol)) {
       return;
     }
-    Location? compatibleLocation() => preferredLocation(
-      protocolPreference == VpnProtocolPreference.stealth
-          ? _stealthLocations
-          : locations,
-    );
     // An offline resume always has its location selected: it never waits. The
     // chosen server is gone from the last catalogue, which may be old: a
     // connection the user asks for reads it again before it says so.
     final again = _locationSelectionUnavailable && _connectionRequestedByUser;
     if (selectedLocation == null &&
         (again ||
-            !_locationSelectionUnavailable && compatibleLocation() == null)) {
+            !_locationSelectionUnavailable &&
+                _firstCompatibleLocation == null)) {
       await _reloadMissingLocations(
         () => _acceptConnectionOperation(operationId),
         again: again,
@@ -6520,21 +6516,15 @@ class AppController extends ChangeNotifier {
     }
     if (selectedLocation != null &&
         preferredLocation([selectedLocation!]) == null) {
-      _transitionConnection(operationId, VpnStatus.error);
-      errorMessage = _incompatibleLocationMessage;
-      section = AppSection.locations;
-      notifyListeners();
+      _refuseChosenLocation(operationId, _incompatibleLocationMessage);
       return;
     }
     if (selectedLocation == null) {
       if (_locationSelectionUnavailable) {
-        _transitionConnection(operationId, VpnStatus.error);
-        errorMessage = _removedLocationMessage;
-        section = AppSection.locations;
-        notifyListeners();
+        _refuseChosenLocation(operationId, _removedLocationMessage);
         return;
       }
-      final fallback = compatibleLocation();
+      final fallback = _firstCompatibleLocation;
       if (fallback == null) {
         _transitionConnection(operationId, VpnStatus.error);
         errorMessage = noCompatibleLocationReason;
@@ -6553,6 +6543,20 @@ class AppController extends ChangeNotifier {
       identityWasReset: false,
       operationId: operationId,
     );
+  }
+
+  Location? get _firstCompatibleLocation => preferredLocation(
+    protocolPreference == VpnProtocolPreference.stealth
+        ? _stealthLocations
+        : locations,
+  );
+
+  /// Only the user replaces the server they chose: the list opens.
+  void _refuseChosenLocation(int operationId, String message) {
+    _transitionConnection(operationId, VpnStatus.error);
+    errorMessage = message;
+    section = AppSection.locations;
+    notifyListeners();
   }
 
   /// The directory and Quick Connect use the same local engines and catalogue.
