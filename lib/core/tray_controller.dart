@@ -476,54 +476,23 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     final canCancel = _controller.canCancelConnection;
     // Nothing runs, but a server change will connect once it ends.
     final cancelsPlanned = _controller.canCancelPlannedConnection;
-    final stops =
-        canCancel || cancelsPlanned || _controller.requiresExplicitDisconnect;
-    final intent = verificationPending
-        ? _ConnectionItemIntent.retryVerification
-        : stops
-        ? _ConnectionItemIntent.stop
-        // As in the window: nothing can connect before that verification, or
-        // the new sign-in that the page it opens then offers.
-        : _controller.savedSessionVerificationPending &&
-              !_controller.canResumeOffline
-        ? _ConnectionItemIntent.retrySession
-        : _ConnectionItemIntent.connect;
+    final intent = _connectionIntent();
     // The unknown state keeps its passive retry and adds the explicit stop.
     final offersForcedStop =
         verificationPending && _controller.canDisconnectVpn;
     final isBusy = _controller.isConnectionBusy;
     final canQuickConnect =
         _controller.profile != null || _controller.canResumeOffline;
-    final trayLanguage = _controller.language == AppLanguage.system
-        ? AppLanguageLocale.fromLocales(
-            WidgetsBinding.instance.platformDispatcher.locales,
-          )
-        : _controller.language;
+    final trayLanguage = _shownLanguage;
     final strings = AppStrings.forLanguage(trayLanguage);
-    // The startup resume runs before the controller is initialized: its
-    // live state is shown, as in the window.
-    final status = verificationPending
-        ? strings.text('État VPN inconnu')
-        : !(_controller.isInitialized ||
-              _controller.isConnectionCommandRunning ||
-              _controller.isStoppingVpn)
-        ? strings.text('VPN : vérification en cours')
-        : switch (_controller.vpnStatus) {
-            VpnStatus.connected when _controller.runtimeOwnedByAnotherUser =>
-              strings.text('VPN connecté'),
-            VpnStatus.connected
-                when _controller.splitTunnel.effectiveMode == 'include' =>
-              strings.text('VPN : protection partielle'),
-            VpnStatus.connected => strings.text('VPN : protégé'),
-            VpnStatus.preparing => strings.text('VPN : préparation'),
-            VpnStatus.connecting => strings.text('VPN : connexion en cours'),
-            VpnStatus.disconnecting => strings.text(
-              'VPN : déconnexion en cours',
-            ),
-            VpnStatus.blocked => strings.text('VPN : trafic bloqué'),
-            VpnStatus.error => strings.text('VPN : connexion impossible'),
-            VpnStatus.disconnected => strings.text('VPN : non protégé'),
-          };
+    final status = _statusLabel(strings);
+    final connectionLabel = strings.text(switch (intent) {
+      _ConnectionItemIntent.retryVerification ||
+      _ConnectionItemIntent.retrySession => 'Réessayer',
+      _ConnectionItemIntent.stop => cancelsPlanned ? 'Annuler' : 'Déconnecter',
+      _ConnectionItemIntent.connect =>
+        canQuickConnect ? 'Connexion rapide' : 'Se connecter',
+    });
 
     await tray.trayManager.setToolTip('FuzeVPN — $status');
     if (!_isReady || generation != _generation) return;
@@ -532,10 +501,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     final badge = trayIconBadgeFor(
       status: _controller.vpnStatus,
       verificationPending: verificationPending,
-      initialized:
-          _controller.isInitialized ||
-          _controller.isConnectionCommandRunning ||
-          _controller.isStoppingVpn,
+      initialized: _showsLiveState,
     );
     if (badge != _appliedBadge) {
       try {
@@ -557,53 +523,18 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     // to a call made after that comes after the click: replaced earlier, the
     // menu would no longer know the line that was clicked.
     if (closedMenus != _closedMenus) return _applyMenuRefresh(generation);
-    final menu = tray.Menu(
-      items: [
-        tray.MenuItem(key: 'open', label: strings.text('Ouvrir FuzeVPN')),
-        tray.MenuItem(label: status, disabled: true),
-        tray.MenuItem.separator(),
-        tray.MenuItem(
-          key: 'connection',
-          label: switch (intent) {
-            _ConnectionItemIntent.retryVerification ||
-            _ConnectionItemIntent.retrySession => strings.text('Réessayer'),
-            _ConnectionItemIntent.stop => strings.text(
-              cancelsPlanned ? 'Annuler' : 'Déconnecter',
-            ),
-            _ConnectionItemIntent.connect =>
-              canQuickConnect
-                  ? strings.text('Connexion rapide')
-                  : strings.text('Se connecter'),
-          },
-          disabled:
-              (isBusy && !canCancel) ||
-              _controller.runtimeOwnedByAnotherUser ||
-              // The controller ignores both during a sign-in.
-              ((intent == _ConnectionItemIntent.connect ||
-                      intent == _ConnectionItemIntent.retrySession) &&
-                  _controller.isSigningIn),
-        ),
-        if (offersForcedStop)
-          tray.MenuItem(key: 'disconnect', label: strings.text('Déconnecter')),
-        // The item above lifts the block; this one connects again under it.
-        if (_controller.offersRetryWhileBlocked)
-          tray.MenuItem(key: 'retry', label: strings.text('Réessayer')),
-        // The item above connects now; this one gives up what would connect
-        // by itself.
-        if (_controller.canCancelAutomaticConnection)
-          tray.MenuItem(
-            key: 'cancel-automatic',
-            label: strings.text('Annuler'),
-          ),
-        tray.MenuItem(
-          key: 'locations',
-          label: strings.text('Choisir un emplacement'),
-        ),
-        tray.MenuItem(key: 'settings', label: strings.text('Réglages')),
-        tray.MenuItem(key: 'help', label: strings.text('Aide')),
-        tray.MenuItem.separator(),
-        tray.MenuItem(key: 'quit', label: strings.text('Quitter FuzeVPN')),
-      ],
+    final menu = _buildMenu(
+      strings,
+      status: status,
+      connectionLabel: connectionLabel,
+      connectionDisabled:
+          (isBusy && !canCancel) ||
+          _controller.runtimeOwnedByAnotherUser ||
+          // The controller ignores both during a sign-in.
+          ((intent == _ConnectionItemIntent.connect ||
+                  intent == _ConnectionItemIntent.retrySession) &&
+              _controller.isSigningIn),
+      offersForcedStop: offersForcedStop,
     );
     // Without the identifiers, which are new for every menu.
     final content = [
@@ -622,6 +553,88 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     );
     _appliedMenu = content;
   }
+
+  _ConnectionItemIntent _connectionIntent() {
+    if (_controller.runtimeVerificationPending) {
+      return _ConnectionItemIntent.retryVerification;
+    }
+    if (_controller.canCancelConnection ||
+        _controller.canCancelPlannedConnection ||
+        _controller.requiresExplicitDisconnect) {
+      return _ConnectionItemIntent.stop;
+    }
+    // As in the window: nothing can connect before that verification, or
+    // the new sign-in that the page it opens then offers.
+    if (_controller.savedSessionVerificationPending &&
+        !_controller.canResumeOffline) {
+      return _ConnectionItemIntent.retrySession;
+    }
+    return _ConnectionItemIntent.connect;
+  }
+
+  /// The startup resume runs before the controller is initialized: its
+  /// live state is shown, as in the window.
+  bool get _showsLiveState =>
+      _controller.isInitialized ||
+      _controller.isConnectionCommandRunning ||
+      _controller.isStoppingVpn;
+
+  String _statusLabel(AppStrings strings) {
+    if (_controller.runtimeVerificationPending) {
+      return strings.text('État VPN inconnu');
+    }
+    if (!_showsLiveState) return strings.text('VPN : vérification en cours');
+    return strings.text(switch (_controller.vpnStatus) {
+      VpnStatus.connected when _controller.runtimeOwnedByAnotherUser =>
+        'VPN connecté',
+      VpnStatus.connected
+          when _controller.splitTunnel.effectiveMode == 'include' =>
+        'VPN : protection partielle',
+      VpnStatus.connected => 'VPN : protégé',
+      VpnStatus.preparing => 'VPN : préparation',
+      VpnStatus.connecting => 'VPN : connexion en cours',
+      VpnStatus.disconnecting => 'VPN : déconnexion en cours',
+      VpnStatus.blocked => 'VPN : trafic bloqué',
+      VpnStatus.error => 'VPN : connexion impossible',
+      VpnStatus.disconnected => 'VPN : non protégé',
+    });
+  }
+
+  tray.Menu _buildMenu(
+    AppStrings strings, {
+    required String status,
+    required String connectionLabel,
+    required bool connectionDisabled,
+    required bool offersForcedStop,
+  }) => tray.Menu(
+    items: [
+      tray.MenuItem(key: 'open', label: strings.text('Ouvrir FuzeVPN')),
+      tray.MenuItem(label: status, disabled: true),
+      tray.MenuItem.separator(),
+      tray.MenuItem(
+        key: 'connection',
+        label: connectionLabel,
+        disabled: connectionDisabled,
+      ),
+      if (offersForcedStop)
+        tray.MenuItem(key: 'disconnect', label: strings.text('Déconnecter')),
+      // The item above lifts the block; this one connects again under it.
+      if (_controller.offersRetryWhileBlocked)
+        tray.MenuItem(key: 'retry', label: strings.text('Réessayer')),
+      // The item above connects now; this one gives up what would connect
+      // by itself.
+      if (_controller.canCancelAutomaticConnection)
+        tray.MenuItem(key: 'cancel-automatic', label: strings.text('Annuler')),
+      tray.MenuItem(
+        key: 'locations',
+        label: strings.text('Choisir un emplacement'),
+      ),
+      tray.MenuItem(key: 'settings', label: strings.text('Réglages')),
+      tray.MenuItem(key: 'help', label: strings.text('Aide')),
+      tray.MenuItem.separator(),
+      tray.MenuItem(key: 'quit', label: strings.text('Quitter FuzeVPN')),
+    ],
+  );
 
   @override
   void onTrayIconUnavailable() {
