@@ -821,25 +821,16 @@ extension StealthFlow on AppController {
         _renewedMeanwhile(replay);
   }
 
-  /// No entry carried the tunnel. [answers]: how many had been received about
-  /// Stealth when the connection began.
-  void _settleFailedEntries(
-    Location location,
-    int? operationId, {
-    required int answers,
-  }) {
-    _traceStealthFailure(
-      _stealth.entryFailure ??
-          PlatformException(code: 'stealth_transport_failed'),
-    );
-    if (!_transitionConnection(operationId, VpnStatus.error)) return;
+  /// Why no entry carried the tunnel. [answers]: how many had been received
+  /// about Stealth when the connection began.
+  String _failedEntriesMessage(Location location, int answers) {
     // The saved entries failed because Stealth is closed: this command
     // has just learnt it.
     final closed =
         _stealthRefusedAt(location) ||
         _stealth.answers != answers &&
             _stealth.availability?.available == false;
-    errorMessage = closed || !stealthAvailable
+    return closed || !stealthAvailable
         ? _stealthUnavailableMessage
         : _stealthFailureMessage;
   }
@@ -920,7 +911,13 @@ extension StealthFlow on AppController {
       if (await _renewUnansweredActivation(activation, operationId)) {
         return true;
       }
-      _settleFailedEntries(activation.location, operationId, answers: answers);
+      _traceStealthFailure(
+        _stealth.entryFailure ??
+            PlatformException(code: 'stealth_transport_failed'),
+      );
+      if (_transitionConnection(operationId, VpnStatus.error)) {
+        errorMessage = _failedEntriesMessage(activation.location, answers);
+      }
     } on ApiException catch (error) {
       if (!current()) return true;
       if (deferFailure && _temporaryApiFailure(error)) return false;
