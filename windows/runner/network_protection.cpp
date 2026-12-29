@@ -1439,12 +1439,27 @@ void AddBootTimeForwardingBlocks(HANDLE engine, const GUID& sublayer) {
   identifiers.insert(identifiers.end(), added.begin(), added.end());
 }
 
-bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
-                           NetworkProtectionOwner owner,
-                           const NetworkProtectionOptions& options,
-                           HANDLE* installed_engine, HANDLE* installed_transient,
-                           bool established, bool enable_transient = true,
-                           bool reset_provider = false, bool transient_only = false) {
+// One installation of the policy. Its persistent part and its dynamic session
+// are both replaced unless a field says otherwise.
+struct FilterInstall {
+  // The setup phase or a retained block; otherwise the tunnel of `interface_luid`.
+  bool prepared;
+  NET_LUID interface_luid{};
+  NetworkProtectionOwner owner;
+  const NetworkProtectionOptions& options;
+  bool established;
+  bool enable_transient = true;
+  bool reset_provider = false;
+  // Rebuilds the dynamic session alone, against the persistent part already
+  // published (which it leaves untouched).
+  bool transient_only = false;
+};
+
+bool InstallFiltersLocked(const FilterInstall& install, HANDLE* installed_engine,
+                          HANDLE* installed_transient) {
+  const auto& options = install.options;
+  const auto owner = install.owner;
+  const bool prepared = install.prepared;
   const auto plan =
       fuzevpn::BuildNetworkProtectionFilterPlan(prepared, options);
   *installed_engine = nullptr;
@@ -1453,7 +1468,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   // AmneziaWG and IPv4-only connections also protect the setup phase. Only a
   // tunnel that replaces a block installs its empty persistent part alone.
   if (!plan.persistent_baseline && prepared &&
-      (!enable_transient || (!options.amneziawg && !options.ipv4_only)))
+      (!install.enable_transient || (!options.amneziawg && !options.ipv4_only)))
     return false;
   if (options.amneziawg &&
       (owner != NetworkProtectionOwner::wire_guard || options.split.active())) return false;
@@ -1463,9 +1478,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
     if ((!prepared || attempt_transport.declared) && !attempt_transport.IsStealthRelay(options.ipv4_only))
       return false;
   }
-  // `transient_only` rebuilds the dynamic session alone, against the
-  // persistent part already published (which it leaves untouched).
-  if (transient_only && (!enable_transient || reset_provider)) return false;
+  if (install.transient_only && (!install.enable_transient || install.reset_provider)) return false;
   HANDLE candidate_engine = nullptr;
   bool transaction_open = false;
   auto fail = [&]() {
@@ -1485,9 +1498,9 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   intent.dns = options.dns_protection;
   intent.web_rtc = options.web_rtc_protection;
   // The owner becomes durable only with its tunnel (Encode).
-  intent.established = established;
+  intent.established = install.established;
 
-  if (!transient_only) {
+  if (!install.transient_only) {
     FWPM_SESSION0 session{};
     // Persistent objects outlive process crashes. Their BFE/boot enforcement is
     // an integration-test requirement (see network-protection-recovery.md). A
@@ -1516,7 +1529,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
     // Removal and replacement are one transaction. Failure or termination before
     // commit leaves the complete previous policy and its intent in BFE intact.
     installing_intents[candidate_engine] = intent;
-    if (reset_provider &&
+    if (install.reset_provider &&
         fuzevpn_network_persistence::RemoveInTransaction(
             candidate_engine, false,
             fuzevpn::SplitTunnelDriverForNetworkProtection().sublayer_in_use()) != ERROR_SUCCESS)
@@ -1545,8 +1558,8 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
 
   if (!prepared) {
     NET_IFINDEX interface_index = 0;
-    if (interface_luid.Value == 0 ||
-        ConvertInterfaceLuidToIndex(&interface_luid, &interface_index) !=
+    if (install.interface_luid.Value == 0 ||
+        ConvertInterfaceLuidToIndex(&install.interface_luid, &interface_index) !=
             NO_ERROR ||
         interface_index == 0) {
       return fail();
@@ -1567,7 +1580,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   // Only the transport image beside this engine, never a path the caller
   // chooses. The same helper hosts either AmneziaWG or the stealth transport.
   AppId tunnel_host_app_id;
-  if (enable_transient && ((options.amneziawg && attempt_transport.Matches(owner, true)) ||
+  if (install.enable_transient && ((options.amneziawg && attempt_transport.Matches(owner, true)) ||
                            (options.stealth && attempt_transport.IsStealthRelay(options.ipv4_only)))) {
     const auto tunnel_host = std::filesystem::path(executable).parent_path() / L"fuzevpn-amneziawg.exe";
     FWP_BYTE_BLOB* raw_tunnel_host_app_id = nullptr;
@@ -1576,7 +1589,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
       return fail();
     }
     tunnel_host_app_id.reset(raw_tunnel_host_app_id);
-  } else if (enable_transient && owner == NetworkProtectionOwner::wire_guard && !options.amneziawg &&
+  } else if (install.enable_transient && owner == NetworkProtectionOwner::wire_guard && !options.amneziawg &&
              !options.stealth) {
     const std::wstring tunnel_host = fuzevpn_tunnel_host::ExecutableBeside(executable).wstring();
     FWP_BYTE_BLOB* raw_tunnel_host_app_id = nullptr;
@@ -1589,7 +1602,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
 
   AppId ui_app_id;
   std::wstring ui_executable;
-  if (plan.permit_ui && enable_transient) {
+  if (plan.permit_ui && install.enable_transient) {
     if (!PreConnectUiPath(executable, &ui_executable)) {
       return fail();
     }
@@ -1652,7 +1665,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
            (!plan.block_all_ipv6 || AddIpv6Blocks(engine, sublayer, not_loopback));
   };
 
-  if (!transient_only) {
+  if (!install.transient_only) {
     if (plan.persistent_baseline && !add_baseline(candidate_engine)) return fail();
 
     if (Capture(Stage::transaction_commit, FwpmTransactionCommit0(candidate_engine)) != ERROR_SUCCESS) {
@@ -1663,7 +1676,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
     *installed_engine = candidate_engine;
     if (plan.boot_time_blocks) AddBootTimeForwardingBlocks(candidate_engine, sublayer);
   }
-  if (!enable_transient) return true;
+  if (!install.enable_transient) return true;
   FWPM_SESSION0 transient_session{};
   transient_session.flags = FWPM_SESSION_FLAG_DYNAMIC;
   HANDLE transient = nullptr;
@@ -1680,8 +1693,9 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   // An IPv4 AmneziaWG profile gives its interface no IPv6 route: IPv6 stays
   // blocked there too. A dual-stack profile opens that interface, and nothing
   // else, to IPv6.
+  auto tunnel_luid = install.interface_luid.Value;
   if (plan.permit_tunnel)
-    success = success && AddTunnelPermits(transient, sublayer, &interface_luid.Value,
+    success = success && AddTunnelPermits(transient, sublayer, &tunnel_luid,
                                           options.amneziawg && !options.amneziawg_ipv6);
   // A stealth attempt never installs the direct WireGuard UDP exception.
   if (options.stealth) {
@@ -1703,7 +1717,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
   // Runtime-only: interface identifiers are never trusted across a restart,
   // so a crash or reboot falls back to blocking these services.
   if (plan.block_ipv4) {
-    auto internal = HostInternalInterfaces(plan.permit_tunnel ? interface_luid.Value : protected_tunnel_luid);
+    auto internal = HostInternalInterfaces(plan.permit_tunnel ? tunnel_luid : protected_tunnel_luid);
     success = success && AddHostServicePermits(transient, sublayer, control_app_id.get(), &internal);
   }
   if (!success || Capture(Stage::transaction_commit, FwpmTransactionCommit0(transient)) != ERROR_SUCCESS) {
@@ -1860,11 +1874,10 @@ bool PrepareAfterTunnelLossLocked(NetworkProtectionOwner owner) {
   const auto options = protection_lifecycle.options();
   HANDLE unused = nullptr;
   HANDLE prepared = nullptr;
-  NET_LUID none{};
   const auto previous = attempt_transport;
   if (options.stealth) attempt_transport = {};
-  if (!InstallFiltersLocked(true, none, owner, options, &unused, &prepared,
-                            false, true, false, true)) {
+  if (!InstallFiltersLocked({.prepared = true, .owner = owner, .options = options, .established = false,
+                             .transient_only = true}, &unused, &prepared)) {
     attempt_transport = previous;
     return false;
   }
@@ -1886,8 +1899,9 @@ bool RecordEstablishedLocked(NetworkProtectionOwner owner, const NetworkProtecti
                              NET_LUID interface_luid) {
   HANDLE candidate_engine = nullptr;
   HANDLE unused = nullptr;
-  if (!InstallFiltersLocked(false, interface_luid, owner, options, &candidate_engine, &unused, true, false))
-    return false;
+  if (!InstallFiltersLocked({.prepared = false, .interface_luid = interface_luid, .owner = owner,
+                             .options = options, .established = true, .enable_transient = false},
+                            &candidate_engine, &unused)) return false;
   SwapPersistentLocked(candidate_engine);
   return true;
 }
@@ -1923,12 +1937,11 @@ bool BeginTransportAttemptLocked(NetworkProtectionOwner owner, const NetworkProt
 // replacement preserves the active policy through each reconnect attempt.
 bool InstallAttemptLocked(NetworkProtectionOwner owner, const NetworkProtectionOptions& options,
                           const TransportDeclaration& previous_transport, bool established) {
-  NET_LUID no_interface{};
   HANDLE candidate_engine = nullptr;
   HANDLE candidate_transient = nullptr;
   const auto previous_intent = protection_intent;
-  if (!InstallFiltersLocked(true, no_interface, owner, options, &candidate_engine, &candidate_transient,
-                            established)) {
+  if (!InstallFiltersLocked({.prepared = true, .owner = owner, .options = options, .established = established},
+                            &candidate_engine, &candidate_transient)) {
     if (KeepIpv4OnlySessionLocked(candidate_engine, owner, options, previous_intent) || !candidate_engine) {
       attempt_transport = previous_transport;
       return false;
@@ -1974,16 +1987,18 @@ bool PromoteUnderBlockLocked(NetworkProtectionOwner owner, std::uint64_t tunnel_
   HANDLE candidate_engine = nullptr;
   HANDLE candidate_transient = nullptr;
   HANDLE unused = nullptr;
-  if (!InstallFiltersLocked(false, interface_luid, owner, options, &unused, &candidate_transient,
-                            true, true, false, true)) return false;
+  if (!InstallFiltersLocked({.prepared = false, .interface_luid = interface_luid, .owner = owner,
+                             .options = options, .established = true, .transient_only = true},
+                            &unused, &candidate_transient)) return false;
   if (!establish) {
     SwapTransientLocked(candidate_transient);
     protection_lifecycle.ActivateTunnel(owner, options);
     protected_tunnel_luid = tunnel_luid;
     return true;
   }
-  if (!InstallFiltersLocked(false, interface_luid, owner, options, &candidate_engine, &unused,
-                            true, false)) {
+  if (!InstallFiltersLocked({.prepared = false, .interface_luid = interface_luid, .owner = owner,
+                             .options = options, .established = true, .enable_transient = false},
+                            &candidate_engine, &unused)) {
     CloseEngine(&candidate_transient);
     return false;
   }
@@ -2089,8 +2104,9 @@ bool ApplyNetworkProtectionEngineEndpoints(NetworkProtectionOwner owner,
   interface_luid.Value = tunnel ? protected_tunnel_luid : 0;
   HANDLE unused = nullptr;
   HANDLE candidate_transient = nullptr;
-  if (!InstallFiltersLocked(!tunnel, interface_luid, owner, options, &unused, &candidate_transient,
-                            protection_intent.established, true, false, true)) {
+  if (!InstallFiltersLocked({.prepared = !tunnel, .interface_luid = interface_luid, .owner = owner,
+                             .options = options, .established = protection_intent.established,
+                             .transient_only = true}, &unused, &candidate_transient)) {
     attempt_transport = previous;
     return false;
   }
@@ -2146,12 +2162,12 @@ bool RestoreNetworkProtection(std::string* recovered_user, std::string* recovere
   const auto options = IntentOptions(intent);
   const auto owner = IntentOwner(intent);
   HANDLE restored = nullptr;
-  NET_LUID none{};
   // Never trust a tunnel LUID left by an earlier process or boot. Revoke its
   // exception before stopping orphaned tunnels or accepting frontend requests.
   HANDLE transient = nullptr;
-  if (!InstallFiltersLocked(true, none, owner, options, &restored, &transient, intent.established,
-                            false, true)) return false;
+  if (!InstallFiltersLocked({.prepared = true, .owner = owner, .options = options,
+                             .established = intent.established, .enable_transient = false,
+                             .reset_provider = true}, &restored, &transient)) return false;
   SwapProtectionLocked(restored, transient, owner, options, true, 0);
   protected_tunnel_luid = 0;
   // An attempt that never reached its tunnel left no owner. Its
@@ -2182,13 +2198,13 @@ bool PrepareNetworkProtectionForInternalStop() {
   // it could never verify by waiting, and the service would never stop.
   const auto options = IntentOptions(protection_intent);
   HANDLE prepared = nullptr;
-  NET_LUID none{};
   HANDLE transient = nullptr;
   // A retention, not a new attempt: the policy keeps its established state
   // and, for a restored pending block, its absence of owner.
   const bool unowned = unowned_retained;
-  if (!InstallFiltersLocked(true, none, owner, options, &prepared, &transient,
-                            protection_intent.established, false, retained)) return false;
+  if (!InstallFiltersLocked({.prepared = true, .owner = owner, .options = options,
+                             .established = protection_intent.established, .enable_transient = false,
+                             .reset_provider = retained}, &prepared, &transient)) return false;
   SwapProtectionLocked(prepared, transient, owner, options, true, 0);
   protected_tunnel_luid = 0;
   unowned_retained = unowned;
@@ -2296,8 +2312,9 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
   // that fails half-way never leaves a durable owner without a tunnel.
   const auto previous_intent = protection_intent;
   const bool was_established = previous_intent.established;
-  if (!InstallFiltersLocked(false, interface_luid, owner, options,
-                            &candidate_engine, &candidate_transient, was_established)) {
+  if (!InstallFiltersLocked({.prepared = false, .interface_luid = interface_luid, .owner = owner,
+                             .options = options, .established = was_established},
+                            &candidate_engine, &candidate_transient)) {
     if (KeepIpv4OnlySessionLocked(candidate_engine, owner, options, previous_intent)) return false;
     if (candidate_engine && options.amneziawg && !options.kill_switch) {
       // The old dynamic preparation is still enforcing confinement. Keep it
