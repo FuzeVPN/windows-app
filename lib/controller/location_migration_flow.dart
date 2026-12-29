@@ -8,6 +8,15 @@ part of '../app_controller.dart';
 // action, which is why they extend [AppController] instead of standing
 // apart; the migration's own state lives in [LocationMigrationTracker].
 extension LocationMigrationFlow on AppController {
+  static const _notStartedMessage =
+      'Le changement de serveur n’a pas pu être démarré. Réessayez plus tard.';
+  static const _resumesLaterMessage =
+      'Le changement de serveur sera repris lorsque la connexion sera disponible.';
+  static const _progressUnavailableMessage =
+      'La progression du changement de serveur est momentanément indisponible.';
+  static const _abandonedMessage =
+      'Le changement de serveur ne peut pas être poursuivi. Actualisez les emplacements puis réessayez.';
+
   Future<void> _confirmPreparedLocationChange(int operationId) async {
     final target = pendingTargetLocation;
     if (target == null) return;
@@ -108,7 +117,7 @@ extension LocationMigrationFlow on AppController {
         : currentDeviceId == null
         ? removedDeviceNotice ??
               'Impossible de vérifier cet appareil pour le moment.'
-        : 'Le changement de serveur n’a pas pu être démarré. Réessayez plus tard.';
+        : _notStartedMessage;
   }
 
   /// Stops the source tunnel of a location change. Returns true once it is
@@ -166,7 +175,7 @@ extension LocationMigrationFlow on AppController {
       if (!_acceptConnectionOperation(operationId)) return false;
       if (!runtimeOwnedByAnotherUser) {
         errorMessage = switch (vpnStatus) {
-          VpnStatus.blocked => 'La connexion VPN s’est interrompue. Le kill switch bloque toujours le trafic réseau.',
+          VpnStatus.blocked => AppController._interruptedWhileBlockedMessage,
           VpnStatus.error when requiresExplicitDisconnect => errorMessage,
           _ => AppController._locationChangeFailedMessage,
         };
@@ -240,7 +249,7 @@ extension LocationMigrationFlow on AppController {
         // state is already settled from native reads.
         if (locationMigration == null) locationMigrationMessage = null;
         if (_acceptConnectionOperation(operationId)) {
-          locationMigrationError = 'Le changement de serveur n’a pas pu être démarré. Réessayez plus tard.';
+          locationMigrationError = _notStartedMessage;
           _migration.reconnectProtocol = null;
           _noteLocationChangeLostTunnel();
           _notify();
@@ -314,7 +323,7 @@ extension LocationMigrationFlow on AppController {
       if (!_acceptConnectionOperation(operationId)) return;
       refused = true;
       unidentified = requested;
-      locationMigrationError = 'Le changement de serveur n’a pas pu être démarré. Réessayez plus tard.';
+      locationMigrationError = _notStartedMessage;
       locationMigrationMessage = null;
       _notify();
     }
@@ -559,7 +568,7 @@ extension LocationMigrationFlow on AppController {
     if (token == null) {
       // The marker says a migration may be running: an unreadable session
       // postpones following it, never abandons it.
-      locationMigrationError = 'Le changement de serveur sera repris lorsque la connexion sera disponible.';
+      locationMigrationError = _resumesLaterMessage;
       _scheduleLocationMigrationPoll(5);
       _notify();
       return;
@@ -613,7 +622,7 @@ extension LocationMigrationFlow on AppController {
           epoch != _migration.epoch) {
         return;
       }
-      locationMigrationError = 'Le changement de serveur sera repris lorsque la connexion sera disponible.';
+      locationMigrationError = _resumesLaterMessage;
       _scheduleLocationMigrationPoll(2);
       _notify();
     }
@@ -721,7 +730,7 @@ extension LocationMigrationFlow on AppController {
       if (token == null) {
         // An unreadable session is not the end of the migration: it still
         // refuses connections, so it is followed again shortly.
-        locationMigrationError = 'La progression du changement de serveur est momentanément indisponible.';
+        locationMigrationError = _progressUnavailableMessage;
         _scheduleLocationMigrationPoll(5);
         return;
       }
@@ -756,7 +765,7 @@ extension LocationMigrationFlow on AppController {
           !_isCurrentSession(sessionEpoch, userId)) {
         return;
       }
-      locationMigrationError = 'La progression du changement de serveur est momentanément indisponible.';
+      locationMigrationError = _progressUnavailableMessage;
       _scheduleLocationMigrationPoll(2);
     } finally {
       if (epoch == _migration.epoch &&
@@ -933,7 +942,7 @@ extension LocationMigrationFlow on AppController {
             error.statusCode == 408 ||
             error.statusCode == 429 ||
             error.statusCode >= 500)) {
-      locationMigrationError = localMessage ?? 'La progression du changement de serveur est momentanément indisponible.';
+      locationMigrationError = localMessage ?? _progressUnavailableMessage;
       _scheduleLocationMigrationPoll(
         error.retryAfterSeconds ?? 2,
         longest: LocationMigrationTracker.longestServerDelaySeconds,
@@ -980,7 +989,7 @@ extension LocationMigrationFlow on AppController {
     } else {
       switch (error.errorCode) {
         case 'location_migration_pending':
-          locationMigrationError = 'Le changement de serveur est en cours. Réessayez dans quelques instants.';
+          locationMigrationError = AppController._serverChangePendingMessage;
           break;
         case 'location_migration_blocked':
         case 'target_ca_mismatch':
@@ -993,7 +1002,7 @@ extension LocationMigrationFlow on AppController {
         case 'invalid_location':
         case 'not_found':
         case 'location_migration_conflict':
-          locationMigrationError = 'Le changement de serveur ne peut pas être poursuivi. Actualisez les emplacements puis réessayez.';
+          locationMigrationError = _abandonedMessage;
           break;
         default:
           locationMigrationError = 'Le changement de serveur est momentanément indisponible. Réessayez plus tard.';
@@ -1030,7 +1039,7 @@ extension LocationMigrationFlow on AppController {
   }
 
   Future<void> _reconcileMissingLocationMigration({
-    String message = 'Le changement de serveur ne peut pas être poursuivi. Actualisez les emplacements puis réessayez.',
+    String message = _abandonedMessage,
     int? operationId,
   }) async {
     // A delayed terminal response runs outside the connection command that
@@ -1174,7 +1183,7 @@ extension LocationMigrationFlow on AppController {
   void _noteLocationMigrationEndedWithoutReconnect() {
     _migration.reconnectProtocol = null;
     if (_connectionCommand == null && vpnStatus == VpnStatus.blocked) {
-      errorMessage = 'La connexion VPN s’est interrompue. Le kill switch bloque toujours le trafic réseau.';
+      errorMessage = AppController._interruptedWhileBlockedMessage;
     }
   }
 }

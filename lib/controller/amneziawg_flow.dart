@@ -644,7 +644,7 @@ extension AmneziaWgFlow on AppController {
           // held another server: what locks the device now is a server
           // change that has not finished yet.
           _transitionConnection(operationId, VpnStatus.error);
-          errorMessage = 'Le changement de serveur est en cours. Réessayez dans quelques instants.';
+          errorMessage = AppController._serverChangePendingMessage;
           return;
         // The catalogue that offered this location is stale.
         case 'amneziawg_version_unsupported'

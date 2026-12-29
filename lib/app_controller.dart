@@ -2329,7 +2329,7 @@ class AppController extends ChangeNotifier {
       if (token == null) {
         notice = unreadable
             ? _sessionUnreadableMessage
-            : 'Connectez-vous à votre compte avant de vous connecter.';
+            : _signInToConnectMessage;
       } else {
         await _api.resendVerificationEmail(token);
         notice = 'E-mail envoyé. Ouvrez le lien qu’il contient, puis réessayez de vous connecter.';
@@ -3337,7 +3337,8 @@ class AppController extends ChangeNotifier {
         await _safe<void>(_expireLocalSession());
         if (!_disposed) notifyListeners();
       } else {
-        subscriptionErrorMessage = _localApiFailureMessage(error) ?? 'Les informations de votre abonnement ne peuvent pas être chargées pour le moment. Réessayez.';
+        subscriptionErrorMessage =
+            _localApiFailureMessage(error) ?? _subscriptionUnavailableMessage;
       }
     } catch (error) {
       _traceControllerFailure(
@@ -3347,7 +3348,7 @@ class AppController extends ChangeNotifier {
         durationMs: clock.elapsedMilliseconds,
       );
       if (!current()) return;
-      subscriptionErrorMessage = 'Les informations de votre abonnement ne peuvent pas être chargées pour le moment. Réessayez.';
+      subscriptionErrorMessage = _subscriptionUnavailableMessage;
     } finally {
       _traceControllerPhase(
         'account',
@@ -3363,6 +3364,9 @@ class AppController extends ChangeNotifier {
       }
     }
   }
+
+  static const _subscriptionUnavailableMessage =
+      'Les informations de votre abonnement ne peuvent pas être chargées pour le moment. Réessayez.';
 
   /// Re-read access before preparing WFP. Cached billing cannot decide a new
   /// connection: the user may have subscribed since the previous refusal.
@@ -3444,7 +3448,8 @@ class AppController extends ChangeNotifier {
         await _showBlockedTrafficAfterRefusal(operationId);
         return false;
       }
-      subscriptionErrorMessage = _localApiFailureMessage(error) ?? 'Les informations de votre abonnement ne peuvent pas être chargées pour le moment. Réessayez.';
+      subscriptionErrorMessage =
+          _localApiFailureMessage(error) ?? _subscriptionUnavailableMessage;
       return true;
     } catch (error) {
       _traceControllerFailure(
@@ -3454,7 +3459,7 @@ class AppController extends ChangeNotifier {
         durationMs: clock.elapsedMilliseconds,
       );
       if (!current()) return false;
-      subscriptionErrorMessage = 'Les informations de votre abonnement ne peuvent pas être chargées pour le moment. Réessayez.';
+      subscriptionErrorMessage = _subscriptionUnavailableMessage;
       return true;
     } finally {
       _traceControllerPhase(
@@ -3826,7 +3831,7 @@ class AppController extends ChangeNotifier {
           ? null
           : _knownTunnelLocationIds[activeProtocol];
       if (vpnStatus == VpnStatus.blocked) {
-        errorMessage = 'La connexion VPN s’est interrompue. Le kill switch bloque toujours le trafic réseau.';
+        errorMessage = _interruptedWhileBlockedMessage;
       } else if (_retainedProtectionProtocol != null) {
         errorMessage = _partialProtectionMessage;
       }
@@ -4381,7 +4386,7 @@ class AppController extends ChangeNotifier {
       }
       final retainedProtection = await _restoreRetainedNetworkProtection(
         expectedGeneration: generation,
-        message: 'La connexion VPN s’est interrompue. Le kill switch bloque toujours le trafic réseau.',
+        message: _interruptedWhileBlockedMessage,
       );
       if (!_isCurrentConnectionGeneration(generation)) return;
       if (retainedProtection) {
@@ -4563,6 +4568,21 @@ class AppController extends ChangeNotifier {
       'Ce protocole n’est pas disponible sur cet emplacement.';
   static const _amneziaWgSplitTunnelMessage =
       'Désactivez le tunnel fractionné pour utiliser AmneziaWG.';
+
+  static const _locationUnverifiedMessage =
+      'Impossible de vérifier l’emplacement de cet appareil.';
+  static const _signInToConnectMessage =
+      'Connectez-vous à votre compte avant de vous connecter.';
+  static const _openVpnNotStartedMessage =
+      'Le tunnel OpenVPN n’a pas pu être démarré.';
+  static const _interruptedWhileBlockedMessage =
+      'La connexion VPN s’est interrompue. Le kill switch bloque toujours le trafic réseau.';
+  static const _reconnectUnfinishedMessage =
+      'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
+  static const _serverChangeInProgressMessage =
+      'Changement de serveur en cours…';
+  static const _serverChangePendingMessage =
+      'Le changement de serveur est en cours. Réessayez dans quelques instants.';
 
   /// The failures that another server settles.
   static const _otherLocationMessages = {
@@ -5442,13 +5462,13 @@ class AppController extends ChangeNotifier {
         // again and the attempt waits for the tunnel monitor.
         if (!await _restoreRetainedNetworkProtection(
               operationId: operationId,
-              message: 'La connexion VPN s’est interrompue. Le kill switch bloque toujours le trafic réseau.',
+              message: _interruptedWhileBlockedMessage,
             ) &&
             vpnStatus == VpnStatus.preparing) {
           // Nothing is retained any more: the attempt must still end in a
           // state the next command can begin from.
           if (_transitionConnection(operationId, VpnStatus.error)) {
-            errorMessage ??= 'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
+            errorMessage ??= _reconnectUnfinishedMessage;
           }
         }
         return;
@@ -5713,7 +5733,7 @@ class AppController extends ChangeNotifier {
           }
           if (deviceEnrollmentIssue?.kind !=
               DeviceEnrollmentIssueKind.deviceRemoved) {
-            errorMessage ??= 'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
+            errorMessage ??= _reconnectUnfinishedMessage;
           }
         }
         // Every request would get the same answer: only the card's action
@@ -5790,7 +5810,7 @@ class AppController extends ChangeNotifier {
             ? _removedLocationMessage
             : blocked
             ? _reconnectFailedWhileBlockedMessage
-            : 'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
+            : _reconnectUnfinishedMessage;
       }
     } finally {
       _automaticReconnectInProgress = false;
@@ -6655,7 +6675,7 @@ class AppController extends ChangeNotifier {
     if (!devicesReachable) {
       // A failure, which an automatic recovery then follows.
       _transitionConnection(operationId, VpnStatus.error);
-      errorMessage = 'Impossible de vérifier l’emplacement de cet appareil.';
+      errorMessage = _locationUnverifiedMessage;
       notifyListeners();
       return true;
     }
@@ -6730,7 +6750,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _followRunningChange(LocationMigration migration) {
-    locationMigrationMessage ??= 'Changement de serveur en cours…';
+    locationMigrationMessage ??= _serverChangeInProgressMessage;
     _scheduleLocationMigrationPoll(migration.retryAfterSeconds);
     errorMessage = locationMigrationMessage;
   }
@@ -6741,7 +6761,7 @@ class AppController extends ChangeNotifier {
     pendingTargetLocation =
         locations.where((item) => item.id == targetId).firstOrNull ?? desired;
     _migration.reconnectProtocol = VpnProtocol.openVpn;
-    errorMessage = 'Le changement de serveur est en cours. Réessayez dans quelques instants.';
+    errorMessage = _serverChangePendingMessage;
   }
 
   /// A retry is offered only when it cannot hide a state that needs an
@@ -6938,8 +6958,7 @@ class AppController extends ChangeNotifier {
             ? _sessionUnreadableMessage
             : activeProfile != null && token != null
             ? _chooseLocationMessage
-            : savedSessionVerificationErrorMessage ??
-                  'Connectez-vous à votre compte avant de vous connecter.',
+            : savedSessionVerificationErrorMessage ?? _signInToConnectMessage,
       );
       return;
     }
@@ -7171,9 +7190,7 @@ class AppController extends ChangeNotifier {
     if ((profile == null && replay == null) || token == null) {
       await _refuseConnection(
         operationId,
-        unreadable
-            ? _sessionUnreadableMessage
-            : 'Connectez-vous à votre compte avant de vous connecter.',
+        unreadable ? _sessionUnreadableMessage : _signInToConnectMessage,
       );
       return;
     }
@@ -7232,8 +7249,7 @@ class AppController extends ChangeNotifier {
       if (activeProtocol == null) {
         _migration.reconnectProtocol = vpnProtocol;
       }
-      errorMessage =
-          locationMigrationMessage ?? 'Changement de serveur en cours…';
+      errorMessage = locationMigrationMessage ?? _serverChangeInProgressMessage;
       // A migration that nothing follows any more is followed again now.
       if (!_migration.hasScheduledPoll && !isPollingLocationMigration) {
         _scheduleLocationMigrationPoll(1);
@@ -7394,8 +7410,8 @@ class AppController extends ChangeNotifier {
       final deviceLocation = device?.location ?? realDeviceLocation;
       if (locationLockedByAmneziaWg(_requestedLocation!)) {
         final message = deviceLocation == null
-            ? 'Impossible de vérifier l’emplacement de cet appareil.'
-            : 'Sélectionnez le serveur actuel de cet appareil.';
+            ? _locationUnverifiedMessage
+            : _currentLocationMessage;
         _transitionConnection(operationId, VpnStatus.error);
         await _restoreRetainedNetworkProtection(
           operationId: operationId,
@@ -7604,7 +7620,7 @@ class AppController extends ChangeNotifier {
         ),
       );
       errorMessage = switch (vpnProtocol) {
-        VpnProtocol.openVpn => 'Le tunnel OpenVPN n’a pas pu être démarré.',
+        VpnProtocol.openVpn => _openVpnNotStartedMessage,
         VpnProtocol.stealth => _stealthConnectionFailedMessage,
         VpnProtocol.wireGuard => _wireGuardPlatformErrorMessage(
           'unexpected_error',
@@ -8525,7 +8541,7 @@ class AppController extends ChangeNotifier {
         ),
       );
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      errorMessage = 'Le tunnel OpenVPN n’a pas pu être démarré.';
+      errorMessage = _openVpnNotStartedMessage;
     }
   }
 
@@ -9716,7 +9732,8 @@ class AppController extends ChangeNotifier {
     }
     if (attachingWireGuardProfile) {
       final message = switch (error.errorCode) {
-        'device_location_locked' || 'location_migration_pending' => 'Le changement de serveur est en cours. Réessayez dans quelques instants.',
+        'device_location_locked' ||
+        'location_migration_pending' => _serverChangePendingMessage,
         'manual_configuration_managed' =>
           'Cet appareil est géré par une configuration manuelle.',
         'device_identity_revoked' => _wireGuardPlatformErrorMessage(
@@ -9964,7 +9981,7 @@ class AppController extends ChangeNotifier {
           ? null
           : protectionOwner != null
           ? _retainedProtectionBlocksTraffic
-                ? 'La connexion VPN s’est interrompue. Le kill switch bloque toujours le trafic réseau.'
+                ? _interruptedWhileBlockedMessage
                 : _partialProtectionMessage
           : _unknownProtectionMessage;
     } else {
