@@ -37,6 +37,7 @@ const _writers = <String, List<String>>{
   '_recordAmneziaWgApiFailure': ['event'],
   '_trace': ['event'],
   '_tracePhase': ['phase', 'stage'],
+  '_traceCheck': ['check', 'stage'],
   '_traceSuccessfulCheck': ['code'],
   'WindowsUpdateFailure': ['code'],
 };
@@ -111,8 +112,13 @@ Map<(String, String), String> _written() {
       final values = expression.replaceAll(RegExp(r"[!=]=\s*'[^']*'"), '');
       for (final literal in _identifier.allMatches(values)) {
         final value = literal[1]!;
-        if (field == 'phase') {
-          for (final suffix in ['started', 'completed', 'failed']) {
+        if (field == 'phase' || field == 'check') {
+          for (final suffix in [
+            'started',
+            'completed',
+            // A check has a result, and no failure.
+            if (field == 'phase') 'failed',
+          ]) {
             written[('event', '${value}_$suffix')] = file.path;
           }
           continue;
