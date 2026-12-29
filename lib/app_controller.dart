@@ -2706,6 +2706,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool get _protectionPartlyUnread => _nativeOwners.any(
+    (protocol) => _nativeProtectionPresence[protocol] == null,
+  );
+
   bool get _retainedProtectionBlocksTraffic =>
       _nativeProtectionStates[_retainedProtectionProtocol?.nativeOwner]
           ?.blocksTraffic ??
@@ -2806,11 +2810,7 @@ class AppController extends ChangeNotifier {
     if (superseded()) return false;
     _retainedProtectionProtocol = owner;
     if (owner == null) {
-      if (!_nativeOwners.any(
-        (protocol) => _nativeProtectionPresence[protocol] == null,
-      )) {
-        return false;
-      }
+      if (!_protectionPartlyUnread) return false;
       // An unknown protection is not an absent one: it may still block
       // traffic, so the state keeps its explicit Disconnect.
       if (!_transitionConnection(operationId, VpnStatus.error)) return false;
@@ -3856,9 +3856,7 @@ class AppController extends ChangeNotifier {
       }
       if (activeProtocol == null &&
           protectionOwner == null &&
-          _nativeOwners.any(
-            (protocol) => _nativeProtectionPresence[protocol] == null,
-          )) {
+          _protectionPartlyUnread) {
         // A stopped tunnel does not prove that its persistent filters are
         // absent. Retry the snapshot and retain a stop action if still unknown.
         await _restoreNetworkStateAfterFailedDisconnect(
