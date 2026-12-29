@@ -297,24 +297,31 @@ void main() {
       final broker = source('windows/runner/privileged_broker.cpp');
 
       expect(broker, contains('SERVICE_CONFIG_FAILURE_ACTIONS'));
-      final recoveryPaths = RegExp(
-        r'const bool recovered = RestoreNetworkProtection\(&recovered_user, &recovered_session_user\)',
-      ).allMatches(broker);
-      expect(recoveryPaths, hasLength(2));
-      for (final recovery in recoveryPaths) {
-        final ownership = broker.indexOf(
-          'runtime_ownership.AuthorizeMutation(recovered_user, true)',
-          recovery.start,
+      final recovery = broker.indexOf(
+        'const bool recovered = RestoreNetworkProtection(recovered_user, &recovered_session_user)',
+      );
+      final ownership = broker.indexOf(
+        'runtime_ownership.AuthorizeMutation(*recovered_user, true)',
+        recovery,
+      );
+      // The cleanup is skipped, as before, when the recovery failed.
+      final cleanup = broker.indexOf(
+        'if (!recovered || !StopBrokerTunnels())',
+        recovery,
+      );
+      expect(recovery, greaterThan(-1));
+      expect(ownership, greaterThan(recovery));
+      expect(cleanup, greaterThan(ownership));
+      expect('RestoreNetworkProtection('.allMatches(broker), hasLength(1));
+      for (final runtime in ['int RunVpnServiceLoop()', 'int RunBroker(']) {
+        final start = broker.indexOf(runtime);
+        final recovered = broker.indexOf(
+          'RecoverPreviousRuntime(&recovered_user)',
+          start,
         );
-        // The cleanup is skipped, as before, when the recovery failed.
-        final cleanup = broker.indexOf(
-          'if (!recovered || !StopBrokerTunnels())',
-          recovery.start,
-        );
-        final status = broker.indexOf('PublishTunnelStatus', cleanup);
-        expect(ownership, greaterThan(recovery.start));
-        expect(cleanup, greaterThan(ownership));
-        expect(status, greaterThan(cleanup));
+        final status = broker.indexOf('PublishTunnelStatus', start);
+        expect(recovered, greaterThan(start));
+        expect(status, greaterThan(recovered));
       }
       expect(broker, contains('RemoveWireGuardTunnelService();'));
       expect(broker, contains('runtime_lock.AcquireMachineRuntime()'));

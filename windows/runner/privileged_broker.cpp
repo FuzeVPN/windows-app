@@ -2184,6 +2184,26 @@ std::unique_lock<std::timed_mutex> LockGateForControl(ServiceRequestGate* gate) 
   return lock;
 }
 
+// Cleans what the previous process of the runtime left behind, before anything
+// is published. `recovered_user` receives the owner of the restored policy.
+DWORD RecoverPreviousRuntime(std::string* recovered_user) {
+  // The persistent baseline survived the earlier process. Rebuild it with the
+  // current executable paths, without inheriting a stale tunnel/UI exception,
+  // and recover the Windows owner before cleanup or publishing availability.
+  std::string recovered_session_user;
+  const bool recovered = RestoreNetworkProtection(recovered_user, &recovered_session_user) &&
+      (recovered_user->empty() || runtime_ownership.AuthorizeMutation(*recovered_user, true) ==
+          fuzevpn::RuntimeOwnership::Authorization::allowed);
+  runtime_ownership.BindSession(recovered_session_user);
+  if (!recovered || !StopBrokerTunnels()) return ERROR_BUSY;
+  // Best effort: a stale split-domain rule only affects the listed names.
+  fuzevpn::RecoverSplitTunnelDomainState();
+#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
+  if (!OpenVpnCoreRecoverNetworkState()) return ERROR_INVALID_DATA;
+#endif
+  return ERROR_SUCCESS;
+}
+
 int RunVpnServiceLoop() {
   SECURITY_ATTRIBUTES security{};
   PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -2213,33 +2233,15 @@ int RunVpnServiceLoop() {
     return ERROR_NOT_ENOUGH_MEMORY;
   }
 
-  // The persistent baseline survived the earlier process. Rebuild it with the
-  // current executable paths, without inheriting a stale tunnel/UI exception,
-  // and recover the Windows owner before cleanup or publishing availability.
   std::string recovered_user;
-  std::string recovered_session_user;
-  const bool recovered = RestoreNetworkProtection(&recovered_user, &recovered_session_user) &&
-      (recovered_user.empty() || runtime_ownership.AuthorizeMutation(recovered_user, true) ==
-          fuzevpn::RuntimeOwnership::Authorization::allowed);
-  runtime_ownership.BindSession(recovered_session_user);
-  if (!recovered || !StopBrokerTunnels()) {
+  const DWORD recovery_error = RecoverPreviousRuntime(&recovered_user);
+  if (recovery_error != ERROR_SUCCESS) {
     CloseHandle(openvpn_status);
     CloseHandle(wireguard_status);
     CloseHandle(ready_event);
     LocalFree(descriptor);
-    return ERROR_BUSY;
+    return static_cast<int>(recovery_error);
   }
-  // Best effort: a stale split-domain rule only affects the listed names.
-  fuzevpn::RecoverSplitTunnelDomainState();
-#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
-  if (!OpenVpnCoreRecoverNetworkState()) {
-    CloseHandle(openvpn_status);
-    CloseHandle(wireguard_status);
-    CloseHandle(ready_event);
-    LocalFree(descriptor);
-    return ERROR_INVALID_DATA;
-  }
-#endif
   PublishTunnelStatus(wireguard_status, openvpn_status);
   restored_block_untouched = IsNetworkProtectionActive(NetworkProtectionOwner::wire_guard) ||
       IsNetworkProtectionActive(NetworkProtectionOwner::open_vpn);
@@ -2721,24 +2723,11 @@ int RunBroker(DWORD parent_process_id, bool portable) {
   // Holding the machine lock proves that no supported broker/service owns an
   // active tunnel. Recover resources orphaned by a previous hard process exit.
   std::string recovered_user;
-  std::string recovered_session_user;
-  const bool recovered = RestoreNetworkProtection(&recovered_user, &recovered_session_user) &&
-      (recovered_user.empty() || runtime_ownership.AuthorizeMutation(recovered_user, true) ==
-          fuzevpn::RuntimeOwnership::Authorization::allowed);
-  runtime_ownership.BindSession(recovered_session_user);
-  if (!recovered || !StopBrokerTunnels()) {
+  if (RecoverPreviousRuntime(&recovered_user) != ERROR_SUCCESS) {
     CloseHandle(user_token);
     CloseHandle(parent);
     return EXIT_FAILURE;
   }
-  fuzevpn::RecoverSplitTunnelDomainState();
-#ifdef FUZEVPN_ENABLE_OPENVPN3_CORE
-  if (!OpenVpnCoreRecoverNetworkState()) {
-    CloseHandle(user_token);
-    CloseHandle(parent);
-    return EXIT_FAILURE;
-  }
-#endif
 
   SECURITY_ATTRIBUTES security{};
   PSECURITY_DESCRIPTOR descriptor = nullptr;
