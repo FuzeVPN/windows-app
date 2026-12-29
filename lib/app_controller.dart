@@ -7031,23 +7031,22 @@ class AppController extends ChangeNotifier {
           code: DiagnosticLog.nativeFailureCode(error.code),
         ),
       );
-      errorMessage =
-          'L’identité VPN de cet appareil n’a pas pu être réinitialisée.';
-      await _restoreRetainedNetworkProtection(
-        operationId: operationId,
-        message: errorMessage,
-      );
+      await _settleFailedIdentityReset(operationId);
     } catch (_) {
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      errorMessage =
-          'L’identité VPN de cet appareil n’a pas pu être réinitialisée.';
-      await _restoreRetainedNetworkProtection(
-        operationId: operationId,
-        message: errorMessage,
-      );
+      await _settleFailedIdentityReset(operationId);
     } finally {
       notifyListeners();
     }
+  }
+
+  Future<void> _settleFailedIdentityReset(int operationId) async {
+    errorMessage =
+        'L’identité VPN de cet appareil n’a pas pu être réinitialisée.';
+    await _restoreRetainedNetworkProtection(
+      operationId: operationId,
+      message: errorMessage,
+    );
   }
 
   /// Nobody asked for this connection and the account no longer has this PC:

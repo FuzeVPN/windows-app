@@ -741,12 +741,7 @@ extension AmneziaWgFlow on AppController {
       );
     } on PlatformException {
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      errorMessage =
-          'L’identité VPN de cet appareil n’a pas pu être réinitialisée.';
-      await _restoreRetainedNetworkProtection(
-        operationId: operationId,
-        message: errorMessage,
-      );
+      await _settleFailedIdentityReset(operationId);
       _notify();
     }
   }

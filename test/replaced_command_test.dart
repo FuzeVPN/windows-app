@@ -32,7 +32,8 @@ List<String> _uncheckedWrites(
   );
   // These write the message they are given before they wait.
   final refusals = RegExp(
-    r'\bawait (_refuseConnection|_settleFailedPreparation)\(',
+    r'\bawait (_refuseConnection|_settleFailedPreparation|'
+    r'_settleFailedIdentityReset)\(',
   );
   final leaves = RegExp(r'^(return|throw|rethrow|continue|break)\b');
   final found = <String>[];
