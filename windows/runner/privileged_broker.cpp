@@ -2437,6 +2437,31 @@ bool StartExistingExpectedVpnService(SC_HANDLE service,
       GetLastError() == ERROR_SERVICE_ALREADY_RUNNING;
 }
 
+bool ConfigureNewVpnService(SC_HANDLE service, const wchar_t* service_description) {
+  SERVICE_SID_INFO sid_info{};
+  sid_info.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
+  SERVICE_DELAYED_AUTO_START_INFO delayed{};
+  delayed.fDelayedAutostart = TRUE;
+  SERVICE_DESCRIPTIONW description{};
+  description.lpDescription = const_cast<LPWSTR>(service_description);
+  SC_ACTION recovery_actions[3] = {
+      {SC_ACTION_RESTART, 1000},
+      {SC_ACTION_RESTART, 5000},
+      {SC_ACTION_RESTART, 30000},
+  };
+  SERVICE_FAILURE_ACTIONSW recovery{};
+  recovery.dwResetPeriod = 24 * 60 * 60;
+  recovery.cActions = 3;
+  recovery.lpsaActions = recovery_actions;
+  SERVICE_FAILURE_ACTIONS_FLAG recovery_flag{};
+  recovery_flag.fFailureActionsOnNonCrashFailures = TRUE;
+  return ChangeServiceConfig2W(service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info) &&
+         ChangeServiceConfig2W(service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &delayed) &&
+         ChangeServiceConfig2W(service, SERVICE_CONFIG_DESCRIPTION, &description) &&
+         ChangeServiceConfig2W(service, SERVICE_CONFIG_FAILURE_ACTIONS, &recovery) &&
+         ChangeServiceConfig2W(service, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, &recovery_flag);
+}
+
 int InstallVpnService() {
   if (fuzevpn_maintenance::IsBlocked()) return ERROR_BUSY;
   if (!IsElevated() || !IsCurrentExecutableTrusted()) {
@@ -2495,34 +2520,7 @@ int InstallVpnService() {
     CloseServiceHandle(manager);
     return EXIT_FAILURE;
   }
-  SERVICE_SID_INFO sid_info{};
-  sid_info.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
-  SERVICE_DELAYED_AUTO_START_INFO delayed{};
-  delayed.fDelayedAutostart = TRUE;
-  SERVICE_DESCRIPTIONW description{};
-  description.lpDescription = const_cast<LPWSTR>(texts.service_description);
-  SC_ACTION recovery_actions[3] = {
-      {SC_ACTION_RESTART, 1000},
-      {SC_ACTION_RESTART, 5000},
-      {SC_ACTION_RESTART, 30000},
-  };
-  SERVICE_FAILURE_ACTIONSW recovery{};
-  recovery.dwResetPeriod = 24 * 60 * 60;
-  recovery.cActions = 3;
-  recovery.lpsaActions = recovery_actions;
-  SERVICE_FAILURE_ACTIONS_FLAG recovery_flag{};
-  recovery_flag.fFailureActionsOnNonCrashFailures = TRUE;
-  const bool configured =
-      ChangeServiceConfig2W(service, SERVICE_CONFIG_SERVICE_SID_INFO,
-                            &sid_info) &&
-      ChangeServiceConfig2W(service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
-                            &delayed) &&
-      ChangeServiceConfig2W(service, SERVICE_CONFIG_DESCRIPTION,
-                            &description) &&
-      ChangeServiceConfig2W(service, SERVICE_CONFIG_FAILURE_ACTIONS,
-                            &recovery) &&
-      ChangeServiceConfig2W(service, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
-                            &recovery_flag);
+  const bool configured = ConfigureNewVpnService(service, texts.service_description);
   // Best effort, as at an installer commit: without it, the UI keeps using
   // the elevated start for this service.
   if (configured) fuzevpn_maintenance::ApplyServiceSecurity(service, SetServiceObjectSecurity);
