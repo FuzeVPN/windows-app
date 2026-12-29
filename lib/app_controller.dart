@@ -4311,6 +4311,10 @@ class AppController extends ChangeNotifier {
     await _resumeDeferredStartupAutoConnect();
   }
 
+  /// The tunnel is shown connected, or was until its checks went unanswered.
+  bool get _tunnelExpected =>
+      vpnStatus == VpnStatus.connected || _tunnelHealthUnconfirmed;
+
   Future<void> _checkTunnelHealth() async {
     // A skipped timer tick is not a new observation. In particular it
     // cannot break a sequence of negative replies from a slow runtime.
@@ -4327,8 +4331,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     final protocol = activeProtocol;
-    if ((vpnStatus != VpnStatus.connected && !_tunnelHealthUnconfirmed) ||
-        protocol == null) {
+    if (!_tunnelExpected || protocol == null) {
       _consecutiveDisconnectedChecks = 0;
       return;
     }
@@ -4337,7 +4340,7 @@ class AppController extends ChangeNotifier {
     try {
       final tunnel = await _tunnelOf(protocol.nativeOwner);
       if (!_isCurrentConnectionGeneration(generation) ||
-          (vpnStatus != VpnStatus.connected && !_tunnelHealthUnconfirmed) ||
+          !_tunnelExpected ||
           activeProtocol != protocol) {
         _consecutiveDisconnectedChecks = 0;
         return;
@@ -4349,52 +4352,19 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (tunnel?.protocol == protocol) {
-        _noteTunnelClock(protocol, fresh: false);
-        _consecutiveDisconnectedChecks = 0;
-        _consecutiveHealthFailures = 0;
-        if (_tunnelHealthUnconfirmed) {
-          _tunnelHealthUnconfirmed = false;
-          _disconnectUnconfirmed = false;
-          _transitionConnection(null, VpnStatus.connected);
-          errorMessage = null;
-          notifyListeners();
-          // Nothing could verify the saved session in that unknown state.
-          unawaited(_safe<void>(_recoverSavedSession(allowAutoConnect: false)));
-        }
+        _noteRunningTunnel(protocol);
         final excludesApps =
             splitTunnel.effectiveMode == 'exclude' &&
             splitTunnel.excludedApps.isNotEmpty &&
             protocol != VpnProtocol.amneziaWg;
         final killSwitchUnread = _tunnelFound && _foundKillSwitch == null;
         if (excludesApps || killSwitchUnread) {
-          final status = await _readProtection(protocol.nativeOwner);
-          if (!_isCurrentConnectionGeneration(generation) ||
-              isConnectionBusy ||
-              activeProtocol != protocol ||
-              vpnStatus != VpnStatus.connected ||
-              status?.ownedByAnotherUser == true) {
-            return;
-          }
-          if (killSwitchUnread) {
-            final rangesNotice = splitTunnelNotice;
-            _readFoundTunnel(status);
-            if (killSwitchNotice != null || splitTunnelNotice != rangesNotice) {
-              notifyListeners();
-            }
-          }
-          if (!excludesApps) return;
-          // An older broker has no app state. Keep its original notice.
-          final state = status?.phase == 'tunnel'
-              ? status?.splitAppsState
-              : SplitAppsState.unknown;
-          if (state == null) return;
-          final notice = state == SplitAppsState.applied
-              ? null
-              : splitTunnelAppsUnavailableMessage;
-          if (_splitTunnelNotice != notice) {
-            _splitTunnelNotice = notice;
-            notifyListeners();
-          }
+          await _readRunningProtection(
+            protocol,
+            generation,
+            excludesApps: excludesApps,
+            killSwitchUnread: killSwitchUnread,
+          );
         }
         return;
       }
@@ -4402,65 +4372,125 @@ class AppController extends ChangeNotifier {
       _consecutiveDisconnectedChecks++;
       if (_consecutiveDisconnectedChecks < 2) return;
       _consecutiveDisconnectedChecks = 0;
-      // The person stopped it, and only the answer of the service was lost.
-      final stopped = _userStoppedVpn && _tunnelHealthUnconfirmed;
-      _tunnelHealthUnconfirmed = false;
-      _disconnectUnconfirmed = false;
-      _interruptedOwner = protocol.nativeOwner;
-      _interruptedPeriods = 0;
-      if (automaticReconnectEnabled && _hasSession) {
-        _automaticReconnectIntent = protocol;
-        _automaticReconnectAttempts = 0;
-        // A fresh tunnel drop opens a new episode.
-        _connectivityCycleRestarts = 0;
-        _connectivityEventsPause = null;
-      }
-      final retainedProtection = await _restoreRetainedNetworkProtection(
-        expectedGeneration: generation,
-        message: _interruptedWhileBlockedMessage,
-      );
-      if (!_isCurrentConnectionGeneration(generation)) return;
-      if (retainedProtection) {
-        notifyListeners();
-        return;
-      }
-      if (stopped) {
-        _markNativeDisconnected();
-        notifyListeners();
-        return;
-      }
-      if (_lostItsKillSwitch(protocol.nativeOwner)) _leaveVpnReleased();
-      _markTunnelInterrupted();
+      await _settleLostTunnel(protocol, generation);
     } catch (_) {
-      // Failure to observe the tunnel does not prove it is down. Bound the
-      // time for which the UI may retain its last verified connected status.
-      if (_isCurrentConnectionGeneration(generation) &&
-          !isConnectionBusy &&
-          activeProtocol == protocol &&
-          (vpnStatus == VpnStatus.connected || _tunnelHealthUnconfirmed)) {
-        _consecutiveDisconnectedChecks = 0;
-        _consecutiveHealthFailures++;
-        if (_consecutiveHealthFailures >= 3) {
-          if (_consecutiveHealthFailures == 3) {
-            _emitDiagnosticFailure(
-              'runtime_status_unavailable',
-              operation: 'probe',
-              stage: 'network_check',
-            );
-          }
-          _tunnelHealthUnconfirmed = true;
-          _disconnectUnconfirmed = true;
-          _transitionConnection(null, VpnStatus.error);
-          errorMessage = 'L’état du tunnel VPN ne peut plus être confirmé. Réessayez la déconnexion ou attendez sa vérification.';
-          notifyListeners();
-        }
-      }
+      _noteUnansweredHealthCheck(protocol, generation);
     } finally {
       _tunnelHealthCheckInProgress = false;
-      if (_isCurrentConnectionGeneration(generation) &&
-          vpnStatus != VpnStatus.connected &&
-          !_tunnelHealthUnconfirmed) {
+      if (_isCurrentConnectionGeneration(generation) && !_tunnelExpected) {
         _scheduleAutomaticReconnect();
+      }
+    }
+  }
+
+  void _noteRunningTunnel(VpnProtocol protocol) {
+    _noteTunnelClock(protocol, fresh: false);
+    _consecutiveDisconnectedChecks = 0;
+    _consecutiveHealthFailures = 0;
+    if (_tunnelHealthUnconfirmed) {
+      _tunnelHealthUnconfirmed = false;
+      _disconnectUnconfirmed = false;
+      _transitionConnection(null, VpnStatus.connected);
+      errorMessage = null;
+      notifyListeners();
+      // Nothing could verify the saved session in that unknown state.
+      unawaited(_safe<void>(_recoverSavedSession(allowAutoConnect: false)));
+    }
+  }
+
+  /// Reads what only the service knows of the running tunnel: whether the
+  /// chosen apps are excluded, and the kill switch of a tunnel found running.
+  Future<void> _readRunningProtection(
+    VpnProtocol protocol,
+    int generation, {
+    required bool excludesApps,
+    required bool killSwitchUnread,
+  }) async {
+    final status = await _readProtection(protocol.nativeOwner);
+    if (!_isCurrentConnectionGeneration(generation) ||
+        isConnectionBusy ||
+        activeProtocol != protocol ||
+        vpnStatus != VpnStatus.connected ||
+        status?.ownedByAnotherUser == true) {
+      return;
+    }
+    if (killSwitchUnread) {
+      final rangesNotice = splitTunnelNotice;
+      _readFoundTunnel(status);
+      if (killSwitchNotice != null || splitTunnelNotice != rangesNotice) {
+        notifyListeners();
+      }
+    }
+    if (!excludesApps) return;
+    // An older broker has no app state. Keep its original notice.
+    final state = status?.phase == 'tunnel'
+        ? status?.splitAppsState
+        : SplitAppsState.unknown;
+    if (state == null) return;
+    final notice = state == SplitAppsState.applied
+        ? null
+        : splitTunnelAppsUnavailableMessage;
+    if (_splitTunnelNotice != notice) {
+      _splitTunnelNotice = notice;
+      notifyListeners();
+    }
+  }
+
+  /// Two checks in a row found the tunnel down.
+  Future<void> _settleLostTunnel(VpnProtocol protocol, int generation) async {
+    // The person stopped it, and only the answer of the service was lost.
+    final stopped = _userStoppedVpn && _tunnelHealthUnconfirmed;
+    _tunnelHealthUnconfirmed = false;
+    _disconnectUnconfirmed = false;
+    _interruptedOwner = protocol.nativeOwner;
+    _interruptedPeriods = 0;
+    if (automaticReconnectEnabled && _hasSession) {
+      _automaticReconnectIntent = protocol;
+      _automaticReconnectAttempts = 0;
+      // A fresh tunnel drop opens a new episode.
+      _connectivityCycleRestarts = 0;
+      _connectivityEventsPause = null;
+    }
+    final retainedProtection = await _restoreRetainedNetworkProtection(
+      expectedGeneration: generation,
+      message: _interruptedWhileBlockedMessage,
+    );
+    if (!_isCurrentConnectionGeneration(generation)) return;
+    if (retainedProtection) {
+      notifyListeners();
+      return;
+    }
+    if (stopped) {
+      _markNativeDisconnected();
+      notifyListeners();
+      return;
+    }
+    if (_lostItsKillSwitch(protocol.nativeOwner)) _leaveVpnReleased();
+    _markTunnelInterrupted();
+  }
+
+  void _noteUnansweredHealthCheck(VpnProtocol protocol, int generation) {
+    // Failure to observe the tunnel does not prove it is down. Bound the
+    // time for which the UI may retain its last verified connected status.
+    if (_isCurrentConnectionGeneration(generation) &&
+        !isConnectionBusy &&
+        activeProtocol == protocol &&
+        _tunnelExpected) {
+      _consecutiveDisconnectedChecks = 0;
+      _consecutiveHealthFailures++;
+      if (_consecutiveHealthFailures >= 3) {
+        if (_consecutiveHealthFailures == 3) {
+          _emitDiagnosticFailure(
+            'runtime_status_unavailable',
+            operation: 'probe',
+            stage: 'network_check',
+          );
+        }
+        _tunnelHealthUnconfirmed = true;
+        _disconnectUnconfirmed = true;
+        _transitionConnection(null, VpnStatus.error);
+        errorMessage = 'L’état du tunnel VPN ne peut plus être confirmé. Réessayez la déconnexion ou attendez sa vérification.';
+        notifyListeners();
       }
     }
   }
