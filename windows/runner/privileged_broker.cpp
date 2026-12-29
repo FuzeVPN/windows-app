@@ -2960,6 +2960,124 @@ ExchangeFailure PortableRefusal(DWORD error) {
   }
 }
 
+// Retries the pipe of the service process `pid`, which runs. `error` is that of
+// the first attempt.
+HANDLE RetryServicePipe(DWORD pid, DWORD error) {
+  return fuzevpn_ipc::RetryRunningServicePipe(pid, error,
+      [] { return OpenAuthenticatedPipe(true); },
+      [] {
+        bool still_running = false;
+        const auto current = QueryServiceProcessId(&still_running);
+        return !current.has_value() ? current :
+            std::optional<DWORD>(still_running ? *current : 0);
+      }, [] { return ClientCancelled(); }, [] { return GetTickCount64(); },
+      [](DWORD milliseconds) {
+        if (client_cancel_event != nullptr)
+          WaitForSingleObject(client_cancel_event, milliseconds);
+        else std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+      });
+}
+
+// Waits for the pipe of a service that starts: `started` by this process, by
+// `installer` unless it is null, or by another one. `pipe_error` receives the
+// error of the last attempt.
+HANDLE WaitForStartingServicePipe(bool started, HANDLE installer, DWORD* pipe_error) {
+  const ULONGLONG deadline = GetTickCount64() + kBrokerStartupTimeoutMs;
+  HANDLE pipe = INVALID_HANDLE_VALUE;
+  while (!ClientCancelled() && GetTickCount64() < deadline) {
+    pipe = OpenAuthenticatedPipe(true);
+    *pipe_error = GetLastError();
+    if (pipe != INVALID_HANDLE_VALUE || *pipe_error == ERROR_ACCESS_DENIED)
+      break;
+    if (installer != nullptr &&
+        WaitForSingleObject(installer, 0) != WAIT_TIMEOUT &&
+        ServiceProcessId() == 0) break;
+    // The service refused to run (maintenance, invalid installation or a
+    // runtime held elsewhere) and stopped again: waiting cannot help.
+    if (started && QueryServiceProcessId() == std::optional<DWORD>(0)) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(75));
+  }
+  return pipe;
+}
+
+// Connects to the installed service, after starting it, or installing it with
+// an elevation prompt, when it does not run.
+HANDLE ConnectToInstalledService(bool* installation_required, DWORD* elevation_error,
+                                 ExchangeFailure* refusal) {
+  const auto service_pid = QueryServiceProcessId();
+  if (!service_pid.has_value()) return INVALID_HANDLE_VALUE;
+  // A registered but stopped service, typically before its delayed start
+  // after a reboot, is started directly: no elevation prompt is needed.
+  const auto start = *service_pid == 0 ? StartRegisteredService() : ServiceStart::refused;
+  const bool started = start == ServiceStart::started;
+  const auto refuse_for_portable_copy = [refusal] {
+    if (refusal != nullptr) *refusal = ExchangeFailure::kPortableCopyActive;
+    SetLastError(ERROR_BUSY);
+    return INVALID_HANDLE_VALUE;
+  };
+  // The elevated installer needs the reservation that copy holds: its
+  // prompt could only end in a failure.
+  if (start == ServiceStart::portable_copy_active) return refuse_for_portable_copy();
+  HANDLE installer = nullptr;
+  if (*service_pid == 0 && !started) {
+    installer = LaunchServiceInstaller(installation_required, elevation_error);
+    if (installer == nullptr) return INVALID_HANDLE_VALUE;
+  }
+  DWORD pipe_error = ERROR_FILE_NOT_FOUND;
+  const HANDLE pipe = WaitForStartingServicePipe(started, installer, &pipe_error);
+  if (installer != nullptr) {
+    RecordServiceInstallerResult(installer);
+    // The portable copy was still starting its engine before the prompt.
+    DWORD exit_code = ERROR_SUCCESS;
+    const bool busy = pipe == INVALID_HANDLE_VALUE &&
+        GetExitCodeProcess(installer, &exit_code) && exit_code == ERROR_BUSY;
+    CloseHandle(installer);
+    if (busy && PortableEngineActive()) return refuse_for_portable_copy();
+  }
+  // The caller reports the connection's own error, not that of a status
+  // query made while waiting.
+  if (pipe == INVALID_HANDLE_VALUE)
+    SetLastError(ClientCancelled() ? ERROR_CANCELLED : pipe_error);
+  return pipe;
+}
+
+// Launches the elevated broker of this copy, with client_mutex held.
+bool LaunchMissingBroker(bool portable, bool* installation_required, DWORD* elevation_error,
+                         ExchangeFailure* refusal) {
+  std::filesystem::path engine;
+#if FUZEVPN_DEVELOPMENT_BROKER
+  HANDLE launched = portable
+      ? LaunchPortableRuntime(client_cancel_event, &engine, elevation_error)
+      : LaunchBroker(installation_required, elevation_error);
+#else
+  // Only the portable distribution reaches this point in production.
+  HANDLE launched = portable
+      ? LaunchPortableRuntime(client_cancel_event, &engine, elevation_error)
+      : nullptr;
+#endif
+  if (launched == nullptr) {
+    if (portable && refusal != nullptr) {
+      *refusal = PortableRefusal(
+          *elevation_error != ERROR_SUCCESS ? *elevation_error : GetLastError());
+    }
+    return false;
+  }
+  RetainLaunchedBroker(launched, engine);
+  return true;
+}
+
+HANDLE WaitForLaunchedBrokerPipe(ULONGLONG timeout_ms) {
+  const ULONGLONG deadline = GetTickCount64() + timeout_ms;
+  while (!ClientCancelled() && GetTickCount64() < deadline) {
+    HANDLE pipe = OpenAuthenticatedPipe(false);
+    if (pipe != INVALID_HANDLE_VALUE || GetLastError() == ERROR_ACCESS_DENIED)
+      return pipe;
+    if (WaitForSingleObject(launched_broker_process, 0) != WAIT_TIMEOUT) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(75));
+  }
+  return INVALID_HANDLE_VALUE;
+}
+
 HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
                        bool* installation_required, DWORD* elevation_error,
                        bool single_attempt = false, ExchangeFailure* refusal = nullptr) {
@@ -2986,19 +3104,7 @@ HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
       const auto pid = QueryServiceProcessId(&running);
       if (!pid.has_value()) return INVALID_HANDLE_VALUE;
       if (running && *pid != 0) {
-        return fuzevpn_ipc::RetryRunningServicePipe(*pid, service_pipe_error,
-            [] { return OpenAuthenticatedPipe(true); },
-            [] {
-              bool still_running = false;
-              const auto current = QueryServiceProcessId(&still_running);
-              return !current.has_value() ? current :
-                  std::optional<DWORD>(still_running ? *current : 0);
-            }, [] { return ClientCancelled(); }, [] { return GetTickCount64(); },
-            [](DWORD milliseconds) {
-              if (client_cancel_event != nullptr)
-                WaitForSingleObject(client_cancel_event, milliseconds);
-              else std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
-            });
+        return RetryServicePipe(*pid, service_pipe_error);
       }
     }
   }
@@ -3009,54 +3115,7 @@ HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
     // A signed or invalidly signed distribution never falls back to an
     // unsigned elevated broker, even when service installation fails.
     if (!allow_service || !start_if_missing) return INVALID_HANDLE_VALUE;
-    const auto service_pid = QueryServiceProcessId();
-    if (!service_pid.has_value()) return INVALID_HANDLE_VALUE;
-    // A registered but stopped service, typically before its delayed start
-    // after a reboot, is started directly: no elevation prompt is needed.
-    const auto start = *service_pid == 0 ? StartRegisteredService() : ServiceStart::refused;
-    const bool started = start == ServiceStart::started;
-    const auto refuse_for_portable_copy = [refusal] {
-      if (refusal != nullptr) *refusal = ExchangeFailure::kPortableCopyActive;
-      SetLastError(ERROR_BUSY);
-      return INVALID_HANDLE_VALUE;
-    };
-    // The elevated installer needs the reservation that copy holds: its
-    // prompt could only end in a failure.
-    if (start == ServiceStart::portable_copy_active) return refuse_for_portable_copy();
-    HANDLE installer = *service_pid == 0 && !started
-        ? LaunchServiceInstaller(installation_required, elevation_error) : nullptr;
-    if (*service_pid == 0 && !started && installer == nullptr)
-      return INVALID_HANDLE_VALUE;
-    const ULONGLONG deadline = GetTickCount64() + kBrokerStartupTimeoutMs;
-    HANDLE pipe = INVALID_HANDLE_VALUE;
-    DWORD pipe_error = ERROR_FILE_NOT_FOUND;
-    while (!ClientCancelled() && GetTickCount64() < deadline) {
-      pipe = OpenAuthenticatedPipe(true);
-      pipe_error = GetLastError();
-      if (pipe != INVALID_HANDLE_VALUE || pipe_error == ERROR_ACCESS_DENIED)
-        break;
-      if (installer != nullptr &&
-          WaitForSingleObject(installer, 0) != WAIT_TIMEOUT &&
-          ServiceProcessId() == 0) break;
-      // The service refused to run (maintenance, invalid installation or a
-      // runtime held elsewhere) and stopped again: waiting cannot help.
-      if (started && QueryServiceProcessId() == std::optional<DWORD>(0)) break;
-      std::this_thread::sleep_for(std::chrono::milliseconds(75));
-    }
-    if (installer != nullptr) {
-      RecordServiceInstallerResult(installer);
-      // The portable copy was still starting its engine before the prompt.
-      DWORD exit_code = ERROR_SUCCESS;
-      const bool busy = pipe == INVALID_HANDLE_VALUE &&
-          GetExitCodeProcess(installer, &exit_code) && exit_code == ERROR_BUSY;
-      CloseHandle(installer);
-      if (busy && PortableEngineActive()) return refuse_for_portable_copy();
-    }
-    // The caller reports the connection's own error, not that of a status
-    // query made while waiting.
-    if (pipe == INVALID_HANDLE_VALUE)
-      SetLastError(ClientCancelled() ? ERROR_CANCELLED : pipe_error);
-    return pipe;
+    return ConnectToInstalledService(installation_required, elevation_error, refusal);
   }
 
   if (launched_broker_process != nullptr &&
@@ -3067,38 +3126,12 @@ HANDLE ConnectToBroker(bool start_if_missing, bool allow_service,
       if (allow_service) SetLastError(service_pipe_error);
       return INVALID_HANDLE_VALUE;
     }
-    std::filesystem::path engine;
-#if FUZEVPN_DEVELOPMENT_BROKER
-    HANDLE launched = portable
-        ? LaunchPortableRuntime(client_cancel_event, &engine, elevation_error)
-        : LaunchBroker(installation_required, elevation_error);
-#else
-    // Only the portable distribution reaches this point in production.
-    HANDLE launched = portable
-        ? LaunchPortableRuntime(client_cancel_event, &engine, elevation_error)
-        : nullptr;
-#endif
-    if (launched == nullptr) {
-      if (portable && refusal != nullptr) {
-        *refusal = PortableRefusal(
-            *elevation_error != ERROR_SUCCESS ? *elevation_error : GetLastError());
-      }
+    if (!LaunchMissingBroker(portable, installation_required, elevation_error, refusal))
       return INVALID_HANDLE_VALUE;
-    }
-    RetainLaunchedBroker(launched, engine);
   }
   // A diagnostic cache poll never waits for another client's pipe transaction.
   if (single_attempt) return OpenAuthenticatedPipe(false);
-  const ULONGLONG deadline = GetTickCount64() +
-      (start_if_missing ? kBrokerStartupTimeoutMs : 2000);
-  while (!ClientCancelled() && GetTickCount64() < deadline) {
-    HANDLE pipe = OpenAuthenticatedPipe(false);
-    if (pipe != INVALID_HANDLE_VALUE || GetLastError() == ERROR_ACCESS_DENIED)
-      return pipe;
-    if (WaitForSingleObject(launched_broker_process, 0) != WAIT_TIMEOUT) break;
-    std::this_thread::sleep_for(std::chrono::milliseconds(75));
-  }
-  return INVALID_HANDLE_VALUE;
+  return WaitForLaunchedBrokerPipe(start_if_missing ? kBrokerStartupTimeoutMs : 2000);
 }
 
 // One request and its response on an authenticated pipe, which it closes.
