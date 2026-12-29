@@ -367,7 +367,7 @@ void main() {
     expect(server, contains('kMaxConnectionsPerAccount = 4'));
     expect(endpoint, contains('first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0'));
     final serviceLoop = broker.substring(
-      broker.indexOf('int RunVpnServiceLoop()'),
+      broker.indexOf('void RunServiceControlLoop('),
       broker.indexOf('void WINAPI VpnServiceMain('),
     );
     expect(serviceLoop, contains('fuzevpn_ipc::kServiceRequestPipeInstances'));
@@ -375,7 +375,7 @@ void main() {
     // The control thread never serves a client; runtime decisions share the
     // requests' gate.
     expect(serviceLoop, isNot(contains('ReadFrameOverlapped')));
-    expect(serviceLoop, contains('ProcessOwnerLogoffs(gate.wireguard_status'));
+    expect(serviceLoop, contains('ProcessOwnerLogoffs(gate->wireguard_status'));
     final client = broker.substring(
       broker.indexOf('void ServeServiceClient('),
       broker.indexOf('int RunVpnServiceLoop()'),

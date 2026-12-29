@@ -2184,6 +2184,31 @@ std::unique_lock<std::timed_mutex> LockGateForControl(ServiceRequestGate* gate) 
   return lock;
 }
 
+// The instances live for the entire runtime: no name-squatting window
+// exists between authenticated requests. This control thread decides the
+// idle handoff and the owner-logoff releases under the same gate as the
+// requests; it never serves a client itself. Returns once the service stops or
+// has yielded.
+void RunServiceControlLoop(ServiceRequestGate* gate) {
+  while (WaitForSingleObject(service_stop_event, 0) == WAIT_TIMEOUT) {
+    {
+      const auto lock = LockGateForControl(gate);
+      if (!gate->yielded_idle && ConsumeServiceIdleHandoff()) {
+        gate->accepting = false;
+        gate->yielded_idle = true;
+      }
+      if (gate->yielded_idle) return;
+      ProcessOwnerLogoffs(gate->wireguard_status, gate->openvpn_status);
+    }
+    const HANDLE wakes[] = {service_stop_event, service_yield_event, gate->yielded};
+    const DWORD waited = WaitForMultipleObjects(3, wakes, FALSE,
+        service_logoff_queue.NextTimeout(fuzevpn_session::UnbiasedMilliseconds()));
+    if (waited == WAIT_OBJECT_0) return;
+    // Never spin on a failed wait; the next pass re-reads every wake.
+    if (waited == WAIT_FAILED) Sleep(fuzevpn_ipc::kListenRetryMaximumMs);
+  }
+}
+
 // Attributes and the descriptor they point to.
 struct ObjectSecurity {
   SECURITY_ATTRIBUTES attributes{};
@@ -2285,36 +2310,13 @@ int RunVpnServiceLoop() {
     dco_upgrade.Start();
   }
   service_accepts_yield.store(serving);
-  // The instances live for the entire runtime: no name-squatting window
-  // exists between authenticated requests. This control thread decides the
-  // idle handoff and the owner-logoff releases under the same gate as the
-  // requests; it never serves a client itself.
+  if (serving) RunServiceControlLoop(&gate);
   bool yielded_idle = false;
-  while (serving && WaitForSingleObject(service_stop_event, 0) == WAIT_TIMEOUT) {
-    {
-      const auto lock = LockGateForControl(&gate);
-      if (!gate.yielded_idle && ConsumeServiceIdleHandoff()) {
-        gate.accepting = false;
-        gate.yielded_idle = true;
-      }
-      if (gate.yielded_idle) {
-        yielded_idle = true;
-        break;
-      }
-      ProcessOwnerLogoffs(gate.wireguard_status, gate.openvpn_status);
-    }
-    const HANDLE wakes[] = {service_stop_event, service_yield_event, gate.yielded};
-    const DWORD waited = WaitForMultipleObjects(3, wakes, FALSE,
-        service_logoff_queue.NextTimeout(fuzevpn_session::UnbiasedMilliseconds()));
-    if (waited == WAIT_OBJECT_0) break;
-    // Never spin on a failed wait; the next pass re-reads every wake.
-    if (waited == WAIT_FAILED) Sleep(fuzevpn_ipc::kListenRetryMaximumMs);
-  }
   {
     // No request is dispatched once the service stops or has yielded.
     const auto lock = LockGateForControl(&gate);
     gate.accepting = false;
-    yielded_idle = yielded_idle || gate.yielded_idle;
+    yielded_idle = gate.yielded_idle;
   }
   service_accepts_yield.store(false);
   request_workers.Stop();
