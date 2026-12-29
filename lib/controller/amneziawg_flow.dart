@@ -274,12 +274,10 @@ extension AmneziaWgFlow on AppController {
           familiesChanged = true;
           dualStack = false;
           unawaited(refreshLocations());
-          unawaited(
-            DiagnosticLog.record(
-              area: 'network',
-              event: 'ipv6_enrollment_fallback',
-              code: 'ipv6_unavailable',
-            ),
+          await DiagnosticLog.record(
+            area: 'network',
+            event: 'ipv6_enrollment_fallback',
+            code: 'ipv6_unavailable',
           );
           if (!current()) return null;
           continue;

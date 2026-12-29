@@ -144,19 +144,15 @@ extension LocationMigrationFlow on AppController {
         if (protocol.nativeOwner == VpnProtocol.wireGuard) {
           await _wireguard.suspendForMigration();
         } else {
-          unawaited(
-            DiagnosticLog.record(
-              area: 'openvpn',
-              event: 'migration_tunnel_suspend_started',
-            ),
+          await DiagnosticLog.record(
+            area: 'openvpn',
+            event: 'migration_tunnel_suspend_started',
           );
           await _openVpn.suspendForMigration();
           _openVpnEngineMayRun = false;
-          unawaited(
-            DiagnosticLog.record(
-              area: 'openvpn',
-              event: 'migration_tunnel_suspend_succeeded',
-            ),
+          await DiagnosticLog.record(
+            area: 'openvpn',
+            event: 'migration_tunnel_suspend_succeeded',
           );
         }
       } else {

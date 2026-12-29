@@ -1874,12 +1874,10 @@ class AppController extends ChangeNotifier {
     if (!_acceptConnectionOperation(operationId)) return;
     _recordNativeConnectionFailure(operationId, connectionCancelledCode);
     _cancelAutomaticReconnect();
-    unawaited(
-      DiagnosticLog.recordFailure(
-        area: area,
-        event: 'native_connect_cancelled',
-        error: error,
-      ),
+    await DiagnosticLog.recordFailure(
+      area: area,
+      event: 'native_connect_cancelled',
+      error: error,
     );
     if (!_acceptConnectionOperation(operationId)) return;
     errorMessage = null;
@@ -4789,11 +4787,9 @@ class AppController extends ChangeNotifier {
   }) async {
     if (!_preparesConnectionNetworkProtection) return true;
     final area = protocol.diagnosticArea;
-    unawaited(
-      DiagnosticLog.record(
-        area: area,
-        event: 'network_protection_prepare_started',
-      ),
+    await DiagnosticLog.record(
+      area: area,
+      event: 'network_protection_prepare_started',
     );
     try {
       await switch (protocol) {
@@ -4807,11 +4803,9 @@ class AppController extends ChangeNotifier {
       };
       if (!_acceptConnectionOperation(operationId)) return false;
       _retainedProtectionProtocol = protocol;
-      unawaited(
-        DiagnosticLog.record(
-          area: area,
-          event: 'network_protection_prepare_succeeded',
-        ),
+      await DiagnosticLog.record(
+        area: area,
+        event: 'network_protection_prepare_succeeded',
       );
       return true;
     } on PlatformException catch (error) {
@@ -4822,14 +4816,13 @@ class AppController extends ChangeNotifier {
         notifyListeners();
         return false;
       }
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: area,
-          event: 'network_protection_prepare_failed',
-          stage: 'network_protection_prepare',
-          error: error,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: area,
+        event: 'network_protection_prepare_failed',
+        stage: 'network_protection_prepare',
+        error: error,
       );
+      if (!_acceptConnectionOperation(operationId)) return false;
       final failure = protocol.nativeOwner == VpnProtocol.wireGuard
           ? _wireGuardPlatformErrorMessage(error.code, error.details)
           : _openVpnPlatformErrorMessage(error.code, error.details);
@@ -4837,14 +4830,13 @@ class AppController extends ChangeNotifier {
       return false;
     } catch (error) {
       if (!_acceptConnectionOperation(operationId)) return false;
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: area,
-          event: 'network_protection_prepare_failed',
-          stage: 'network_protection_prepare',
-          error: error,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: area,
+        event: 'network_protection_prepare_failed',
+        stage: 'network_protection_prepare',
+        error: error,
       );
+      if (!_acceptConnectionOperation(operationId)) return false;
       final failure = killSwitchEnabled
           ? 'Windows n’a pas pu préparer le kill switch avant la connexion VPN.'
           : protocol.nativeOwner == VpnProtocol.wireGuard
@@ -7118,8 +7110,9 @@ class AppController extends ChangeNotifier {
     )) {
       return;
     }
-    unawaited(
-      DiagnosticLog.record(area: 'wireguard', event: 'identity_reset_started'),
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'identity_reset_started',
     );
     if (replaceCurrentDevice) {
       await _retireUnreadableDevice(token);
@@ -7158,13 +7151,12 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      unawaited(
-        DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'identity_reset_failed',
-          code: DiagnosticLog.nativeFailureCode(error.code),
-        ),
+      await DiagnosticLog.record(
+        area: 'wireguard',
+        event: 'identity_reset_failed',
+        code: DiagnosticLog.nativeFailureCode(error.code),
       );
+      if (!_acceptConnectionOperation(operationId)) return;
       await _settleFailedIdentityReset(operationId);
     } catch (_) {
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
@@ -7757,8 +7749,9 @@ class AppController extends ChangeNotifier {
     deviceEnrollmentIssue = null;
     notifyListeners();
     final diagnosticArea = vpnProtocol.diagnosticArea;
-    unawaited(
-      DiagnosticLog.record(area: diagnosticArea, event: 'connection_started'),
+    await DiagnosticLog.record(
+      area: diagnosticArea,
+      event: 'connection_started',
     );
     try {
       if (_openVpnEngineMayRun &&
@@ -7813,13 +7806,12 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: diagnosticArea,
-          event: 'connection_failed',
-          error: error,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: diagnosticArea,
+        event: 'connection_failed',
+        error: error,
       );
+      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = _engineFailureMessage(error);
       if (vpnProtocol != VpnProtocol.openVpn &&
           error.code == 'key_unavailable') {
@@ -7831,13 +7823,12 @@ class AppController extends ChangeNotifier {
       );
     } catch (_) {
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      unawaited(
-        DiagnosticLog.record(
-          area: diagnosticArea,
-          event: 'connection_failed',
-          code: 'unexpected_error',
-        ),
+      await DiagnosticLog.record(
+        area: diagnosticArea,
+        event: 'connection_failed',
+        code: 'unexpected_error',
       );
+      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = switch (vpnProtocol) {
         VpnProtocol.openVpn => _openVpnNotStartedMessage,
         VpnProtocol.stealth => _stealthConnectionFailedMessage,
@@ -7974,11 +7965,9 @@ class AppController extends ChangeNotifier {
     if (!_acceptConnectionOperation(operationId)) return;
     _deviceRegistry.invalidateSnapshots();
     _nativeConnectionFailure = null;
-    unawaited(
-      DiagnosticLog.record(
-        area: 'wireguard',
-        event: 'device_enrollment_started',
-      ),
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'device_enrollment_started',
     );
     if (!_acceptConnectionOperation(operationId)) return;
     try {
@@ -7989,8 +7978,9 @@ class AppController extends ChangeNotifier {
         accountId: profile!.userId,
       );
       if (!_acceptConnectionOperation(operationId)) return;
-      unawaited(
-        DiagnosticLog.record(area: 'wireguard', event: 'local_identity_ready'),
+      await DiagnosticLog.record(
+        area: 'wireguard',
+        event: 'local_identity_ready',
       );
       final registration = await _registerDevice(
         token: token,
@@ -8001,12 +7991,11 @@ class AppController extends ChangeNotifier {
       if (registration == null) return;
       final configuration = registration.configuration;
       if (!_acceptConnectionOperation(operationId)) return;
-      unawaited(
-        DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'api_configuration_received',
-        ),
+      await DiagnosticLog.record(
+        area: 'wireguard',
+        event: 'api_configuration_received',
       );
+      if (!_acceptConnectionOperation(operationId)) return;
       currentDeviceId = configuration.deviceId;
       if (!await _saveDeviceBinding(
         configuration.deviceId,
@@ -8039,11 +8028,9 @@ class AppController extends ChangeNotifier {
       nativeConnectAttempted = true;
       if (!_transitionConnection(operationId, VpnStatus.connecting)) return;
       notifyListeners();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'native_connect_started',
-        ),
+      await DiagnosticLog.record(
+        area: 'wireguard',
+        event: 'native_connect_started',
       );
       if (!_acceptConnectionOperation(operationId)) return;
       _forgetTunnelLocation(VpnProtocol.wireGuard);
@@ -8060,11 +8047,9 @@ class AppController extends ChangeNotifier {
       )) {
         _noteUnroutedSplitTunnelRanges(VpnProtocol.wireGuard);
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'native_connect_acknowledged',
-        ),
+      await DiagnosticLog.record(
+        area: 'wireguard',
+        event: 'native_connect_acknowledged',
       );
     } on ApiException catch (error) {
       if (!_acceptConnectionOperation(operationId)) return;
@@ -8105,13 +8090,11 @@ class AppController extends ChangeNotifier {
         }
         // OpenVPN still holds this device's location: the expected first
         // step of a protocol switch, so neither a failure nor an incident.
-        unawaited(
-          DiagnosticLog.record(
-            area: 'wireguard',
-            event: 'openvpn_profile_release_required',
-            code: error.diagnosticFailureCode,
-            httpStatus: error.diagnosticHttpStatus,
-          ),
+        await DiagnosticLog.record(
+          area: 'wireguard',
+          event: 'openvpn_profile_release_required',
+          code: error.diagnosticFailureCode,
+          httpStatus: error.diagnosticHttpStatus,
         );
         if (await _releaseOpenVpnProfileForWireGuard(token)) {
           await _enrollAndConnect(
@@ -8124,13 +8107,11 @@ class AppController extends ChangeNotifier {
         }
         if (!_acceptConnectionOperation(operationId)) return;
       }
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'wireguard',
-          event: 'api_enrollment_failed',
-          error: error,
-          stage: 'enrollment',
-        ),
+      await DiagnosticLog.recordFailure(
+        area: 'wireguard',
+        event: 'api_enrollment_failed',
+        error: error,
+        stage: 'enrollment',
       );
       if (attachmentDeviceId != null &&
           operationId != null &&
@@ -8189,12 +8170,10 @@ class AppController extends ChangeNotifier {
             VpnProtocol.wireGuard,
             operationId: operationId,
           )) {
-        unawaited(
-          DiagnosticLog.record(
-            area: 'wireguard',
-            event: 'native_state_recovered',
-            code: DiagnosticLog.nativeFailureCode(error.code),
-          ),
+        await DiagnosticLog.record(
+          area: 'wireguard',
+          event: 'native_state_recovered',
+          code: DiagnosticLog.nativeFailureCode(error.code),
         );
         return;
       }
@@ -8203,12 +8182,10 @@ class AppController extends ChangeNotifier {
       // Automatic goes on from this enrollment to AmneziaWG: its failure is
       // named as such.
       final amneziaWg = vpnProtocol == VpnProtocol.amneziaWg;
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: amneziaWg ? vpnProtocol.diagnosticArea : 'wireguard',
-          event: 'native_connect_failed',
-          error: error,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: amneziaWg ? vpnProtocol.diagnosticArea : 'wireguard',
+        event: 'native_connect_failed',
+        error: error,
       );
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
       errorMessage = amneziaWg
@@ -8223,12 +8200,10 @@ class AppController extends ChangeNotifier {
             VpnProtocol.wireGuard,
             operationId: operationId,
           )) {
-        unawaited(
-          DiagnosticLog.record(
-            area: 'wireguard',
-            event: 'native_state_recovered',
-            code: 'unexpected_error',
-          ),
+        await DiagnosticLog.record(
+          area: 'wireguard',
+          event: 'native_state_recovered',
+          code: 'unexpected_error',
         );
         return;
       }
@@ -8242,12 +8217,10 @@ class AppController extends ChangeNotifier {
           )) {
         return;
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: amneziaWg ? vpnProtocol.diagnosticArea : 'wireguard',
-          event: 'native_connect_failed',
-          code: 'unexpected_error',
-        ),
+      await DiagnosticLog.record(
+        area: amneziaWg ? vpnProtocol.diagnosticArea : 'wireguard',
+        event: 'native_connect_failed',
+        code: 'unexpected_error',
       );
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
       errorMessage = amneziaWg
@@ -8276,13 +8249,11 @@ class AppController extends ChangeNotifier {
     if (!untrusted && error is! SocketException && error is! HttpException) {
       return false;
     }
-    unawaited(
-      DiagnosticLog.recordFailure(
-        area: area,
-        event: 'api_enrollment_failed',
-        error: error,
-        stage: 'enrollment',
-      ),
+    await DiagnosticLog.recordFailure(
+      area: area,
+      event: 'api_enrollment_failed',
+      error: error,
+      stage: 'enrollment',
     );
     if (!_transitionConnection(operationId, VpnStatus.error)) return true;
     _diagnosticCandidate = DiagnosticError(
@@ -8306,12 +8277,10 @@ class AppController extends ChangeNotifier {
       return false;
     }
     final epoch = _session.epoch;
-    unawaited(
-      DiagnosticLog.record(
-        area: 'wireguard',
-        event: 'identity_reset_started',
-        code: 'automatic_revocation_recovery',
-      ),
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'identity_reset_started',
+      code: 'automatic_revocation_recovery',
     );
     if (!_isCurrentSession(epoch, userId)) return false;
     try {
@@ -8322,11 +8291,9 @@ class AppController extends ChangeNotifier {
         await _forgetCurrentDeviceBinding();
       }
       if (!_acceptConnectionOperation(operationId)) return false;
-      unawaited(
-        DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'identity_reset_completed',
-        ),
+      await DiagnosticLog.record(
+        area: 'wireguard',
+        event: 'identity_reset_completed',
       );
       return true;
     } on PlatformException catch (error) {
@@ -8338,21 +8305,17 @@ class AppController extends ChangeNotifier {
         );
         return false;
       }
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'wireguard',
-          event: 'identity_reset_failed',
-          error: error,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: 'wireguard',
+        event: 'identity_reset_failed',
+        error: error,
       );
       return false;
     } catch (_) {
-      unawaited(
-        DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'identity_reset_failed',
-          code: 'unexpected_error',
-        ),
+      await DiagnosticLog.record(
+        area: 'wireguard',
+        event: 'identity_reset_failed',
+        code: 'unexpected_error',
       );
       return false;
     }
@@ -8366,11 +8329,9 @@ class AppController extends ChangeNotifier {
     final deviceId = currentDeviceId;
     if (deviceId == null || deviceId.isEmpty) return false;
     final clock = Stopwatch()..start();
-    unawaited(
-      DiagnosticLog.record(
-        area: 'wireguard',
-        event: 'openvpn_profile_release_started',
-      ),
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'openvpn_profile_release_started',
     );
     try {
       await _disconnectProtocol(VpnProtocol.openVpn);
@@ -8379,35 +8340,29 @@ class AppController extends ChangeNotifier {
       // The pending key goes with the profile: nothing remains to replay.
       await _forgetOpenVpnRenewalRequest();
       _forgetOpenVpnCertificate();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'openvpn_profile_release_completed',
-          durationMs: clock.elapsedMilliseconds,
-        ),
+      await DiagnosticLog.record(
+        area: 'wireguard',
+        event: 'openvpn_profile_release_completed',
+        durationMs: clock.elapsedMilliseconds,
       );
       return true;
     } on ApiException catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'wireguard',
-          event: 'openvpn_profile_release_failed',
-          error: error,
-          durationMs: clock.elapsedMilliseconds,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: 'wireguard',
+        event: 'openvpn_profile_release_failed',
+        error: error,
+        durationMs: clock.elapsedMilliseconds,
       );
       if (error.isUnauthorized) {
         await _expireLocalSession(resumeConnection: _connectionRequestedByUser);
       }
       return false;
     } catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'wireguard',
-          event: 'openvpn_profile_release_failed',
-          error: error,
-          durationMs: clock.elapsedMilliseconds,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: 'wireguard',
+        event: 'openvpn_profile_release_failed',
+        error: error,
+        durationMs: clock.elapsedMilliseconds,
       );
       return false;
     }
@@ -8488,12 +8443,10 @@ class AppController extends ChangeNotifier {
           error.errorCode != 'ipv6_unavailable') {
         rethrow;
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: 'network',
-          event: 'ipv6_enrollment_fallback',
-          code: 'ipv6_unavailable',
-        ),
+      await DiagnosticLog.record(
+        area: 'network',
+        event: 'ipv6_enrollment_fallback',
+        code: 'ipv6_unavailable',
       );
       if (!current() || _enrollmentNeedsUser) return null;
       final configuration = await _api.registerDevice(
@@ -8534,14 +8487,13 @@ class AppController extends ChangeNotifier {
     } on PlatformException catch (error) {
       _deviceRegistry.unsavedDeviceId = deviceId;
       if (!_acceptConnectionOperation(operationId)) return false;
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: protocol.diagnosticArea,
-          event: 'device_binding_failed',
-          stage: 'device_binding_storage',
-          error: error,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: protocol.diagnosticArea,
+        event: 'device_binding_failed',
+        stage: 'device_binding_storage',
+        error: error,
       );
+      if (!_acceptConnectionOperation(operationId)) return false;
       // The tunnel observer cannot tell this local write from an engine
       // failure; the incident must name the protected store instead.
       final details = error.details;
@@ -8653,11 +8605,9 @@ class AppController extends ChangeNotifier {
         )) {
       return;
     }
-    unawaited(
-      DiagnosticLog.record(
-        area: 'openvpn',
-        event: 'profile_enrollment_started',
-      ),
+    await DiagnosticLog.record(
+      area: 'openvpn',
+      event: 'profile_enrollment_started',
     );
     if (!_acceptConnectionOperation(operationId)) return;
     try {
@@ -8678,14 +8628,16 @@ class AppController extends ChangeNotifier {
         return;
       }
       final activation = prepared.activation;
-      unawaited(
-        DiagnosticLog.record(area: 'openvpn', event: 'api_activation_received'),
+      await DiagnosticLog.record(
+        area: 'openvpn',
+        event: 'api_activation_received',
       );
       nativeConnectAttempted = true;
       if (!_transitionConnection(operationId, VpnStatus.connecting)) return;
       notifyListeners();
-      unawaited(
-        DiagnosticLog.record(area: 'openvpn', event: 'native_connect_started'),
+      await DiagnosticLog.record(
+        area: 'openvpn',
+        event: 'native_connect_started',
       );
       if (!_acceptConnectionOperation(operationId)) return;
       _forgetTunnelLocation(VpnProtocol.openVpn);
@@ -8706,11 +8658,9 @@ class AppController extends ChangeNotifier {
       // A tunnel started with the current certificate after a failed renewal
       // keeps the pending CSR for the next attempt.
       if (prepared.renewed) await _forgetOpenVpnRenewalRequest();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'openvpn',
-          event: 'native_connect_acknowledged',
-        ),
+      await DiagnosticLog.record(
+        area: 'openvpn',
+        event: 'native_connect_acknowledged',
       );
     } on ApiException catch (error) {
       if (!_acceptConnectionOperation(operationId)) return;
@@ -8725,13 +8675,11 @@ class AppController extends ChangeNotifier {
         }
         if (!_acceptConnectionOperation(operationId)) return;
       }
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'openvpn',
-          event: 'api_enrollment_failed',
-          error: error,
-          stage: 'enrollment',
-        ),
+      await DiagnosticLog.recordFailure(
+        area: 'openvpn',
+        event: 'api_enrollment_failed',
+        error: error,
+        stage: 'enrollment',
       );
       if (error.statusCode == HttpStatus.conflict &&
           error.errorCode == 'device_identity_revoked' &&
@@ -8777,24 +8725,20 @@ class AppController extends ChangeNotifier {
             VpnProtocol.openVpn,
             operationId: operationId,
           )) {
-        unawaited(
-          DiagnosticLog.record(
-            area: 'openvpn',
-            event: 'native_state_recovered',
-            code: DiagnosticLog.nativeFailureCode(error.code),
-          ),
+        await DiagnosticLog.record(
+          area: 'openvpn',
+          event: 'native_state_recovered',
+          code: DiagnosticLog.nativeFailureCode(error.code),
         );
         return;
       }
       if (!_acceptConnectionOperation(operationId)) return;
       _rememberOpenVpnCertificateRefusal(error.code);
       _recordNativeConnectionFailure(operationId, error.code);
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'openvpn',
-          event: 'native_connect_failed',
-          error: error,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: 'openvpn',
+        event: 'native_connect_failed',
+        error: error,
       );
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
       errorMessage = _openVpnPlatformErrorMessage(error.code, error.details);
@@ -8817,12 +8761,10 @@ class AppController extends ChangeNotifier {
             VpnProtocol.openVpn,
             operationId: operationId,
           )) {
-        unawaited(
-          DiagnosticLog.record(
-            area: 'openvpn',
-            event: 'native_state_recovered',
-            code: 'unexpected_error',
-          ),
+        await DiagnosticLog.record(
+          area: 'openvpn',
+          event: 'native_state_recovered',
+          code: 'unexpected_error',
         );
         return;
       }
@@ -8835,12 +8777,10 @@ class AppController extends ChangeNotifier {
           )) {
         return;
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: 'openvpn',
-          event: 'native_connect_failed',
-          code: 'unexpected_error',
-        ),
+      await DiagnosticLog.record(
+        area: 'openvpn',
+        event: 'native_connect_failed',
+        code: 'unexpected_error',
       );
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
       errorMessage = _openVpnNotStartedMessage;
@@ -8988,9 +8928,7 @@ class AppController extends ChangeNotifier {
       rethrow;
     }
     if (!_acceptConnectionOperation(operationId)) return null;
-    unawaited(
-      DiagnosticLog.record(area: 'openvpn', event: 'local_identity_ready'),
-    );
+    await DiagnosticLog.record(area: 'openvpn', event: 'local_identity_ready');
     final created = await _createReadyOpenVpnProfile(
       token: token,
       deviceId: deviceId,
@@ -9139,14 +9077,12 @@ class AppController extends ChangeNotifier {
     final previousOperation = _diagnosticOperation;
     _diagnosticOperation = 'renew';
     final notAfter = _knownOpenVpnNotAfter(deviceId);
-    unawaited(
-      DiagnosticLog.record(
-        area: 'openvpn',
-        event: 'started',
-        code: trigger,
-        stage: 'certificate_renewal',
-        count: _validityDays(notAfter),
-      ),
+    await DiagnosticLog.record(
+      area: 'openvpn',
+      event: 'started',
+      code: trigger,
+      stage: 'certificate_renewal',
+      count: _validityDays(notAfter),
     );
     try {
       for (var attempt = 1; ; attempt++) {
@@ -9179,14 +9115,12 @@ class AppController extends ChangeNotifier {
           );
           _openVpnCertificateRefusal = null;
           _diagnosticOperation = previousOperation;
-          unawaited(
-            DiagnosticLog.record(
-              area: 'openvpn',
-              event: 'completed',
-              code: trigger,
-              stage: 'certificate_renewal',
-              count: _validityDays(renewed.notAfter),
-            ),
+          await DiagnosticLog.record(
+            area: 'openvpn',
+            event: 'completed',
+            code: trigger,
+            stage: 'certificate_renewal',
+            count: _validityDays(renewed.notAfter),
           );
           return renewed;
         } on ApiException catch (error) {
@@ -9196,14 +9130,12 @@ class AppController extends ChangeNotifier {
               !_acceptConnectionOperation(operationId)) {
             rethrow;
           }
-          unawaited(
-            DiagnosticLog.recordFailure(
-              area: 'openvpn',
-              event: 'attempt_failed',
-              error: error,
-              stage: 'certificate_renewal',
-              attempt: attempt,
-            ),
+          await DiagnosticLog.recordFailure(
+            area: 'openvpn',
+            event: 'attempt_failed',
+            error: error,
+            stage: 'certificate_renewal',
+            attempt: attempt,
           );
           // The certificate issued for this pending key expired before any
           // tunnel used it, and the server only signs it again: both local
@@ -9216,14 +9148,12 @@ class AppController extends ChangeNotifier {
       }
     } on ApiException catch (error) {
       if (_acceptConnectionOperation(operationId)) {
-        unawaited(
-          DiagnosticLog.recordFailure(
-            area: 'openvpn',
-            event: 'certificate_renewal_failed',
-            error: error,
-            stage: 'certificate_renewal',
-            count: _validityDays(notAfter),
-          ),
+        await DiagnosticLog.recordFailure(
+          area: 'openvpn',
+          event: 'certificate_renewal_failed',
+          error: error,
+          stage: 'certificate_renewal',
+          count: _validityDays(notAfter),
         );
         _diagnosticCandidate = _apiFailureDiagnostic(
           error,
@@ -9270,12 +9200,10 @@ class AppController extends ChangeNotifier {
           error.errorCode != 'ipv6_unavailable') {
         rethrow;
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: 'openvpn',
-          event: 'ipv6_profile_fallback',
-          code: 'ipv6_unavailable',
-        ),
+      await DiagnosticLog.record(
+        area: 'openvpn',
+        event: 'ipv6_profile_fallback',
+        code: 'ipv6_unavailable',
       );
       return _openVpnProfileWithPendingRetries(
         token: token,
@@ -9359,26 +9287,22 @@ class AppController extends ChangeNotifier {
           final spent = _elapsed() - started;
           final elapsedMs = spent.inMilliseconds;
           if (attempt >= maxAttempts || spent + delay > pendingBudget) {
-            unawaited(
-              DiagnosticLog.record(
-                area: 'openvpn',
-                event: 'profile_pending_exhausted',
-                attempt: attempt,
-                durationMs: elapsedMs,
-              ),
+            await DiagnosticLog.record(
+              area: 'openvpn',
+              event: 'profile_pending_exhausted',
+              attempt: attempt,
+              durationMs: elapsedMs,
             );
             rethrow;
           }
-          unawaited(
-            DiagnosticLog.record(
-              area: 'openvpn',
-              event: 'profile_pending_wait',
-              attempt: attempt,
-              // The server's hint itself, absent without Retry-After. The
-              // applied delay follows from consecutive wait timestamps.
-              count: error.retryAfterSeconds,
-              durationMs: elapsedMs,
-            ),
+          await DiagnosticLog.record(
+            area: 'openvpn',
+            event: 'profile_pending_wait',
+            attempt: attempt,
+            // The server's hint itself, absent without Retry-After. The
+            // applied delay follows from consecutive wait timestamps.
+            count: error.retryAfterSeconds,
+            durationMs: elapsedMs,
           );
           if (!progressShown &&
               _acceptConnectionOperation(operationId) &&
@@ -9482,13 +9406,12 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'openvpn',
-          event: 'certificate_renewal_failed',
-          error: error,
-        ),
+      await DiagnosticLog.recordFailure(
+        area: 'openvpn',
+        event: 'certificate_renewal_failed',
+        error: error,
       );
+      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = _openVpnRenewalFailureMessage(error.code, error.details);
     } catch (_) {
       if (nativeConnectAttempted &&
@@ -9499,13 +9422,12 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      unawaited(
-        DiagnosticLog.record(
-          area: 'openvpn',
-          event: 'certificate_renewal_failed',
-          code: 'unexpected_error',
-        ),
+      await DiagnosticLog.record(
+        area: 'openvpn',
+        event: 'certificate_renewal_failed',
+        code: 'unexpected_error',
       );
+      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = _openVpnRenewalFailureMessage(null);
     } finally {
       if (!preparationRefused &&
@@ -9618,14 +9540,13 @@ class AppController extends ChangeNotifier {
       await _openVpn.deleteProfile();
     } catch (error) {
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'openvpn',
-          event: 'certificate_renewal_failed',
-          error: error,
-          stage: 'certificate_renewal',
-        ),
+      await DiagnosticLog.recordFailure(
+        area: 'openvpn',
+        event: 'certificate_renewal_failed',
+        error: error,
+        stage: 'certificate_renewal',
       );
+      if (!_acceptConnectionOperation(operationId)) return;
       errorMessage = _openVpnRenewalFailureMessage(
         error is PlatformException ? error.code : null,
       );
