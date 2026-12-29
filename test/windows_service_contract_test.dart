@@ -380,13 +380,20 @@ void main() {
     final read = client.indexOf('ReadFrameOverlapped');
     final gate = client.indexOf('LockGateForClient(gate, pipe, stop, &lock)');
     final dispatch = client.indexOf('Dispatch(request');
-    final write = client.indexOf('WriteFrameOverlapped');
+    final write = client.indexOf('SendResponse(pipe, stop');
     expect(lease, greaterThan(-1));
     expect(authentication, greaterThan(lease));
     expect(read, greaterThan(authentication));
     expect(gate, greaterThan(read));
     expect(dispatch, greaterThan(gate));
     expect(write, greaterThan(dispatch));
+    expect(
+      broker.substring(
+        broker.indexOf('void SendResponse('),
+        broker.indexOf('void ServeServiceClient('),
+      ),
+      contains('WriteFrameOverlapped(pipe, stop, *response'),
+    );
     expect(client, contains('TokenUserSidString(user_token) == lease.account()'));
     expect(client, contains('PipeClientAwaitingResponse(pipe)'));
     // A worker queued behind a long dispatch notices an abandoned client.

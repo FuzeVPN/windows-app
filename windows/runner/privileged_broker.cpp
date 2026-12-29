@@ -2112,6 +2112,22 @@ std::vector<uint8_t> DispatchAdmitted(std::unique_lock<std::timed_mutex>* lock,
   return admit() ? AnswerApiAddressLookup(addresses) : std::vector<uint8_t>();
 }
 
+// Sends the response of a request, waits for its acknowledgement, then erases it.
+void SendResponse(HANDLE pipe, HANDLE stop, std::vector<uint8_t>* response) {
+  uint32_t response_ack = 0;
+  const ULONGLONG response_deadline = ServerResponseDeadline();
+  if (WriteFrameOverlapped(pipe, stop, *response, response_deadline) &&
+      ReadExactOverlapped(pipe, stop, &response_ack, sizeof(response_ack),
+                          response_deadline) &&
+      response_ack == kResponseAckMagic) {
+    // DisconnectNamedPipe may discard unread response bytes. The UI
+    // sends this acknowledgement only after it has consumed the entire
+    // response frame, making the one-request instance deterministic.
+    WriteSafeStage("response_acknowledged");
+  }
+  Wipe(response);
+}
+
 // One connected client of one request instance, on that instance's thread.
 // The same caller authentication, per-account bound, ownership checks
 // (Dispatch) and short client I/O deadlines apply to every instance. The
@@ -2149,20 +2165,7 @@ void ServeServiceClient(HANDLE pipe, HANDLE stop, ServiceRequestGate* gate) {
           });
     }
     Wipe(&request);
-    if (!response.empty()) {
-      uint32_t response_ack = 0;
-      const ULONGLONG response_deadline = ServerResponseDeadline();
-      if (WriteFrameOverlapped(pipe, stop, response, response_deadline) &&
-          ReadExactOverlapped(pipe, stop, &response_ack, sizeof(response_ack),
-                              response_deadline) &&
-          response_ack == kResponseAckMagic) {
-        // DisconnectNamedPipe may discard unread response bytes. The UI
-        // sends this acknowledgement only after it has consumed the entire
-        // response frame, making the one-request instance deterministic.
-        WriteSafeStage("response_acknowledged");
-      }
-    }
-    Wipe(&response);
+    if (!response.empty()) SendResponse(pipe, stop, &response);
   }
   Wipe(&request);
   CloseHandle(user_token);
@@ -2597,18 +2600,7 @@ void ServeParentClient(HANDLE pipe, HANDLE stop, DWORD parent_process_id, HANDLE
   }
   Wipe(&request);
   if (response.empty()) return;
-  uint32_t response_ack = 0;
-  const ULONGLONG response_deadline = ServerResponseDeadline();
-  if (WriteFrameOverlapped(pipe, stop, response, response_deadline) &&
-      ReadExactOverlapped(pipe, stop, &response_ack, sizeof(response_ack),
-                          response_deadline) &&
-      response_ack == kResponseAckMagic) {
-    // Do not close the pipe until Flutter has consumed the complete
-    // response. This removes the intermittent native-success/UI-error
-    // race for small WireGuard replies.
-    WriteSafeStage("response_acknowledged");
-  }
-  Wipe(&response);
+  SendResponse(pipe, stop, &response);
   if (shutdown_requested) SetEvent(shutdown);
 }
 
