@@ -747,16 +747,7 @@ class _LocationGroupRow extends StatelessWidget {
                         ? scheme.primaryContainer
                         : Colors.transparent,
                     child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: BorderDirectional(
-                          start: BorderSide(
-                            color: selected
-                                ? AppTheme.signal
-                                : Colors.transparent,
-                            width: 3,
-                          ),
-                        ),
-                      ),
+                      decoration: _selectionEdge(selected),
                       child: InkWell(
                         key: selectionKey,
                         onTap: onSelect,

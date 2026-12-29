@@ -927,16 +927,8 @@ class _LocationRow extends StatelessWidget {
           color: selected
               ? Theme.of(context).colorScheme.primaryContainer
               : Colors.transparent,
-          // Same selection marking as the country and city rows.
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: BorderDirectional(
-                start: BorderSide(
-                  color: selected ? AppTheme.signal : Colors.transparent,
-                  width: 3,
-                ),
-              ),
-            ),
+            decoration: _selectionEdge(selected),
             child: InkWell(
               onTap: onTap,
               child: Padding(
@@ -2978,3 +2970,13 @@ double _textGrowth(BuildContext context) =>
 /// Whether the chosen text size asks for the layout of a narrow window.
 bool _largeText(BuildContext context) =>
     MediaQuery.textScalerOf(context).scale(14) > 18;
+
+/// The same selection marking for a server as for the country and city rows.
+BoxDecoration _selectionEdge(bool selected) => BoxDecoration(
+  border: BorderDirectional(
+    start: BorderSide(
+      color: selected ? AppTheme.signal : Colors.transparent,
+      width: 3,
+    ),
+  ),
+);
