@@ -2004,50 +2004,8 @@ class AppController extends ChangeNotifier {
     // Asked before any VPN command: Windows may end the session during
     // startup. Not awaited: a lost reply never holds startup.
     unawaited(updates.ensureInstallationMode());
-    await _preferences.load();
-    _startupAutoConnectRequested = autoConnectOnLaunch;
-    _traceControllerPhase('startup', 'native_preferences', 'begin');
-    _preferences.configureNative(_wireguard, _openVpn);
-    _traceControllerPhase('startup', 'native_preferences', 'completed');
-    _traceControllerPhase('startup', 'connectivity_listener', 'begin');
-    _window.startConnectivityListener(_handleWindowsEvent);
-    _windowListenerStarted = true;
-    _traceControllerPhase('startup', 'connectivity_listener', 'completed');
-    await _preferences.loadLanguage();
-    final savedLocation = await _preferences.loadSelectedLocation();
-    _unavailableLocationId = savedLocation;
-    var deviceBindingRead = false;
-    _chosenLocationId = savedLocation;
-    // The native caches outlive this window. Every confirmed tunnel puts its
-    // server first in the saved recent ones; with none, assume the saved
-    // choice, as nothing says otherwise. After an attempt to another server,
-    // neither is known to be there.
-    _cachedLocationId = _preferences.lastServerInDoubt
-        ? ''
-        : recentLocationIds.firstOrNull ?? savedLocation;
-    currentDeviceId = await _traceOptionalLoad<String?>(
-      _store.currentDeviceId().then((value) {
-        deviceBindingRead = true;
-        return value;
-      }),
-      stage: 'stored_device_binding',
-    );
-    final storedDevice = currentDeviceId;
-    if (storedDevice == null) {
-      _profiles.removedDeviceFor = await _safe<String?>(
-        _store.removedDeviceAccount(),
-      );
-    } else {
-      // Not awaited: startup does not depend on it, and an unknown account
-      // keeps the cautious reading of a missing device.
-      unawaited(
-        _safe<String?>(_store.deviceAccount(storedDevice)).then((userId) {
-          if (currentDeviceId == storedDevice) {
-            _deviceRegistry.currentDeviceAccount ??= userId;
-          }
-        }),
-      );
-    }
+    final savedLocation = await _loadSavedChoices();
+    final deviceBindingRead = await _loadDeviceBinding();
     unawaited(_loadTunnelClocks());
     await _loadOpenVpnRenewalRequest();
     final startupSessionEpoch = _session.epoch;
@@ -2084,22 +2042,7 @@ class AppController extends ChangeNotifier {
         _forgetStealthActivation();
       }
     }
-    // Preserve only the launch request that was deferred by an unavailable
-    // service. A later preference change or an explicit retry is not a request
-    // to connect automatically.
-    // A connectivity hint received during this startup deferred it too (see
-    // [_handleWindowsConnectivityEvent]).
-    if (currentStartupSession()) {
-      // An unreadable storage does not say that no session exists.
-      if (token == null && !_session.storageUnavailable) {
-        _cancelStartupAutoConnect();
-      }
-      _deferredStartupAutoConnect =
-          _canAutoConnectOnLaunch &&
-          (_deferredStartupAutoConnect ||
-              (_runtimeVerificationPending &&
-                  _runtimeVerificationFailureCode == 'broker_unavailable'));
-    }
+    if (currentStartupSession()) _settleLaunchRequest(token);
     _traceControllerPhase(
       'startup',
       'runtime_observation',
@@ -2124,52 +2067,17 @@ class AppController extends ChangeNotifier {
     if (vpnStatus != VpnStatus.blocked &&
         !_disconnectUnconfirmed &&
         !_runtimeVerificationPending) {
-      await Future.wait([
-        refreshLocations(savedLocation),
-        // The resume above may have verified the account already. Another
-        // check that got no answer would put it in doubt again, and a refusal
-        // that came later would leave it on screen without its session.
-        if (profile == null || savedSessionVerificationPending)
-          _loadProfile(token, expectedSessionEpoch: startupSessionEpoch),
-      ]);
-      if (currentStartupSession() && profile != null) {
-        await refreshDevices();
-        await _resumeStoredLocationMigration();
-      }
-    } else {
-      // Keep the saved token for validation after protection is restored or
-      // explicitly released. Do not send requests into a known/unknown lock.
-      // What the resume above loaded for a newly chosen server stays.
-      if (profile == null) {
-        isLoadingLocations = false;
-        apiReachable = false;
-        devicesReachable = false;
-      }
-      _traceControllerPhase(
-        'startup',
-        'initial_remote_data',
-        'deferred',
-        code: _runtimeVerificationPending
-            ? 'runtime_verification_pending'
-            : 'retained_protection',
+      await _loadStartupRemoteData(
+        savedLocation,
+        token,
+        startupSessionEpoch,
+        current: currentStartupSession,
       );
+    } else {
+      _deferStartupRemoteData();
     }
     isInitialized = true;
-    // A hint received after the startup assignment above may have deferred
-    // a launch connection for a session that does not exist: nothing is left
-    // for a later retry to start after a manual sign-in.
-    if (profile == null && !savedSessionVerificationPending) {
-      _cancelStartupAutoConnect();
-    } else if (_canAutoConnectOnLaunch &&
-        vpnStatus == VpnStatus.disconnected &&
-        (profile == null || !apiReachable || isLocationMigrationActive)) {
-      // The network may not be ready yet when Windows starts FuzeVPN: the
-      // launch connection waits until the account is verified and the
-      // catalogue, from which quickConnect chooses a server, is loaded.
-      // It also waits for the end of a server change, which refuses every
-      // connection meanwhile.
-      _deferredStartupAutoConnect = true;
-    }
+    _settleUnstartedLaunchRequest();
     _scheduleRuntimeVerificationRetry();
     _scheduleSavedSessionVerificationRetry();
     _startTunnelHealthMonitoring();
@@ -2182,6 +2090,135 @@ class AppController extends ChangeNotifier {
         !isLocationMigrationActive &&
         !isConnectionBusy) {
       await _startQuickConnect(requestedByUser: false);
+    }
+  }
+
+  /// Reads the preferences and starts to listen to Windows. Returns the saved
+  /// server.
+  Future<String?> _loadSavedChoices() async {
+    await _preferences.load();
+    _startupAutoConnectRequested = autoConnectOnLaunch;
+    _traceControllerPhase('startup', 'native_preferences', 'begin');
+    _preferences.configureNative(_wireguard, _openVpn);
+    _traceControllerPhase('startup', 'native_preferences', 'completed');
+    _traceControllerPhase('startup', 'connectivity_listener', 'begin');
+    _window.startConnectivityListener(_handleWindowsEvent);
+    _windowListenerStarted = true;
+    _traceControllerPhase('startup', 'connectivity_listener', 'completed');
+    await _preferences.loadLanguage();
+    final savedLocation = await _preferences.loadSelectedLocation();
+    _unavailableLocationId = savedLocation;
+    _chosenLocationId = savedLocation;
+    // The native caches outlive this window. Every confirmed tunnel puts its
+    // server first in the saved recent ones; with none, assume the saved
+    // choice, as nothing says otherwise. After an attempt to another server,
+    // neither is known to be there.
+    _cachedLocationId = _preferences.lastServerInDoubt
+        ? ''
+        : recentLocationIds.firstOrNull ?? savedLocation;
+    return savedLocation;
+  }
+
+  /// Returns whether the storage answered: no device is then really none.
+  Future<bool> _loadDeviceBinding() async {
+    var deviceBindingRead = false;
+    currentDeviceId = await _traceOptionalLoad<String?>(
+      _store.currentDeviceId().then((value) {
+        deviceBindingRead = true;
+        return value;
+      }),
+      stage: 'stored_device_binding',
+    );
+    final storedDevice = currentDeviceId;
+    if (storedDevice == null) {
+      _profiles.removedDeviceFor = await _safe<String?>(
+        _store.removedDeviceAccount(),
+      );
+    } else {
+      // Not awaited: startup does not depend on it, and an unknown account
+      // keeps the cautious reading of a missing device.
+      unawaited(
+        _safe<String?>(_store.deviceAccount(storedDevice)).then((userId) {
+          if (currentDeviceId == storedDevice) {
+            _deviceRegistry.currentDeviceAccount ??= userId;
+          }
+        }),
+      );
+    }
+    return deviceBindingRead;
+  }
+
+  /// Preserves only the launch request that was deferred by an unavailable
+  /// service. A later preference change or an explicit retry is not a request
+  /// to connect automatically.
+  /// A connectivity hint received during this startup deferred it too (see
+  /// [_handleWindowsConnectivityEvent]).
+  void _settleLaunchRequest(String? token) {
+    // An unreadable storage does not say that no session exists.
+    if (token == null && !_session.storageUnavailable) {
+      _cancelStartupAutoConnect();
+    }
+    _deferredStartupAutoConnect =
+        _canAutoConnectOnLaunch &&
+        (_deferredStartupAutoConnect ||
+            (_runtimeVerificationPending &&
+                _runtimeVerificationFailureCode == 'broker_unavailable'));
+  }
+
+  Future<void> _loadStartupRemoteData(
+    String? savedLocation,
+    String? token,
+    int sessionEpoch, {
+    required bool Function() current,
+  }) async {
+    await Future.wait([
+      refreshLocations(savedLocation),
+      // Resuming a retained protection may have verified the account already.
+      // Another check that got no answer would put it in doubt again, and a
+      // refusal that came later would leave it on screen without its session.
+      if (profile == null || savedSessionVerificationPending)
+        _loadProfile(token, expectedSessionEpoch: sessionEpoch),
+    ]);
+    if (current() && profile != null) {
+      await refreshDevices();
+      await _resumeStoredLocationMigration();
+    }
+  }
+
+  void _deferStartupRemoteData() {
+    // Keep the saved token for validation after protection is restored or
+    // explicitly released. Do not send requests into a known/unknown lock.
+    // What resuming it loaded for a newly chosen server stays.
+    if (profile == null) {
+      isLoadingLocations = false;
+      apiReachable = false;
+      devicesReachable = false;
+    }
+    _traceControllerPhase(
+      'startup',
+      'initial_remote_data',
+      'deferred',
+      code: _runtimeVerificationPending
+          ? 'runtime_verification_pending'
+          : 'retained_protection',
+    );
+  }
+
+  void _settleUnstartedLaunchRequest() {
+    // A hint received after [_settleLaunchRequest] may have deferred a launch
+    // connection for a session that does not exist: nothing is left for a
+    // later retry to start after a manual sign-in.
+    if (profile == null && !savedSessionVerificationPending) {
+      _cancelStartupAutoConnect();
+    } else if (_canAutoConnectOnLaunch &&
+        vpnStatus == VpnStatus.disconnected &&
+        (profile == null || !apiReachable || isLocationMigrationActive)) {
+      // The network may not be ready yet when Windows starts FuzeVPN: the
+      // launch connection waits until the account is verified and the
+      // catalogue, from which quickConnect chooses a server, is loaded.
+      // It also waits for the end of a server change, which refuses every
+      // connection meanwhile.
+      _deferredStartupAutoConnect = true;
     }
   }
 
