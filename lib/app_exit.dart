@@ -198,71 +198,7 @@ class _ExitDialogState extends State<_ExitDialog> {
     listenable: Listenable.merge([_controller, _controller.updates]),
     builder: (context, _) {
       final theme = Theme.of(context);
-      final controller = _controller;
-      // Anything not known to be installed (portable, unknown or unreadable)
-      // is treated as portable: quitting it without the stop would leave the
-      // kill switch with nothing to release it.
-      final portable = !controller.updates.canUseInstaller;
-      final stopping = _stopping;
-      // Something a Disconnect would stop or release right now. A healthy
-      // tunnel counts only in a portable copy, whose Quit stops it, and there
-      // even while another operation briefly holds the stop back:
-      // disconnectVpn() waits for it.
-      final engaged = portable
-          ? controller.canCancelConnection ||
-                controller.requiresExplicitDisconnect ||
-                controller.retainsBlockingProtection ||
-                controller.runtimeVerificationPending
-          : controller.canDisconnectVpn &&
-                (controller.canCancelConnection ||
-                    controller.retainsBlockingProtection ||
-                    controller.runtimeVerificationPending);
-      // Busy with something a stop cannot interrupt.
-      final otherBusy =
-          controller.isConnectionBusy &&
-          !controller.canCancelConnection &&
-          !stopping;
-      final failed = _stopFailed && !stopping && !_idle;
-      final String message;
-      if (stopping) {
-        message = 'Nous arrêtons le tunnel VPN en toute sécurité.';
-      } else if (failed) {
-        message = controller.shownErrorMessage ?? 'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.';
-      } else if (otherBusy) {
-        message = 'Veuillez patienter pendant l’opération VPN en cours.';
-      } else if (portable) {
-        message =
-            'FuzeVPN va se fermer. En version portable, le VPN sera arrêté et ses protections seront retirées si le nettoyage réussit.';
-      } else if (engaged &&
-          controller.retainsBlockingProtection &&
-          controller.killSwitchEnabled) {
-        message = controller.blockMayBePartial
-            ? controller.trafficBlockMessage
-            : 'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.';
-      } else {
-        message =
-            'FuzeVPN va se fermer. Le VPN peut rester actif si le service Windows est installé.';
-      }
-      // Installed: offered beside Quit while something is engaged. Portable:
-      // only as the retry of a stop that failed, since Quit stops by itself.
-      // It stays in place, disabled, while the stop it started runs, so that
-      // no other button slides under the pointer.
-      final offersDisconnect =
-          (failed && controller.canDisconnectVpn) ||
-          (!portable && engaged) ||
-          (_stopRequested && !_quitWhenStopped);
-      // Installed: the service outlives this window with whatever it holds.
-      final interfaceOnly =
-          !portable && (engaged || stopping || otherBusy || failed);
-      // Portable: the first press stops, then closes once that is confirmed.
-      // A press while that stop runs, or after it failed, closes at once.
-      final stopsBeforeQuit =
-          portable && !_quitWhenStopped && !failed && (engaged || stopping);
-      // Portable: Quit now closes without a confirmed stop (it failed, or
-      // Quit is pressed again while it runs). The engine ends with this
-      // window and nothing is left to release a kill switch it holds.
-      final quitLeavesProtection =
-          portable && !stopsBeforeQuit && (failed || stopping || engaged);
+      final view = _view();
       return AlertDialog(
         scrollable: true,
         icon: Align(
@@ -279,74 +215,167 @@ class _ExitDialogState extends State<_ExitDialog> {
         ),
         titleTextStyle: theme.textTheme.headlineSmall,
         title: FocusTitle(child: Text(context.tr('Quitter FuzeVPN ?'))),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Divider(height: 1),
-            const SizedBox(height: 20),
-            Announced(
-              message: [
-                context.tr(message),
-                if (quitLeavesProtection) context.tr(_protectionPersists),
-              ].join('\n'),
-              onAppear: false,
-              child: Text(
-                context.tr(message),
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            if (quitLeavesProtection) ...[
-              const SizedBox(height: 12),
-              Text(
-                context.tr(_protectionPersists),
-                key: const ValueKey('exit-protection-persists'),
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            ],
-            if (stopping || otherBusy) ...[
-              const SizedBox(height: 20),
-              const LinearProgressIndicator(),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(context.tr('Annuler')),
-          ),
-          if (offersDisconnect)
-            OutlinedButton(
-              key: const ValueKey('exit-disconnect'),
-              onPressed: stopping || !controller.canDisconnectVpn
-                  ? null
-                  : _stop,
-              child: Text(context.tr('Déconnecter')),
-            ),
-          // Never disabled: an operation in progress, an update that could
-          // not close the window or a kill switch cannot keep the user here.
-          Focus(
-            canRequestFocus: false,
-            includeSemantics: false,
-            onKeyEvent: _ignoreHeldKey,
-            child: FilledButton(
-              key: const ValueKey('exit-quit'),
-              onPressed: stopsBeforeQuit ? _stopThenQuit : _pressQuit,
-              child: Text(
-                context.tr(
-                  interfaceOnly
-                      ? 'Quitter l’interface FuzeVPN'
-                      : 'Quitter FuzeVPN',
-                ),
-              ),
-            ),
-          ),
-        ],
+        content: _content(context, view),
+        actions: _actions(context, view),
       );
     },
   );
+
+  Widget _content(BuildContext context, _ExitView view) {
+    final theme = Theme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: 1),
+        const SizedBox(height: 20),
+        Announced(
+          message: [
+            context.tr(view.message),
+            if (view.quitLeavesProtection) context.tr(_protectionPersists),
+          ].join('\n'),
+          onAppear: false,
+          child: Text(
+            context.tr(view.message),
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        if (view.quitLeavesProtection) ...[
+          const SizedBox(height: 12),
+          Text(
+            context.tr(_protectionPersists),
+            key: const ValueKey('exit-protection-persists'),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+          ),
+        ],
+        if (view.showsProgress) ...[
+          const SizedBox(height: 20),
+          const LinearProgressIndicator(),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _actions(BuildContext context, _ExitView view) => [
+    TextButton(
+      onPressed: () => Navigator.pop(context),
+      child: Text(context.tr('Annuler')),
+    ),
+    if (view.offersDisconnect)
+      OutlinedButton(
+        key: const ValueKey('exit-disconnect'),
+        onPressed: view.stopping || !_controller.canDisconnectVpn
+            ? null
+            : _stop,
+        child: Text(context.tr('Déconnecter')),
+      ),
+    // Never disabled: an operation in progress, an update that could
+    // not close the window or a kill switch cannot keep the user here.
+    Focus(
+      canRequestFocus: false,
+      includeSemantics: false,
+      onKeyEvent: _ignoreHeldKey,
+      child: FilledButton(
+        key: const ValueKey('exit-quit'),
+        onPressed: view.stopsBeforeQuit ? _stopThenQuit : _pressQuit,
+        child: Text(
+          context.tr(
+            view.interfaceOnly
+                ? 'Quitter l’interface FuzeVPN'
+                : 'Quitter FuzeVPN',
+          ),
+        ),
+      ),
+    ),
+  ];
+
+  /// Everything the dialog shows and offers, from one reading of the state.
+  _ExitView _view() {
+    final controller = _controller;
+    // Anything not known to be installed (portable, unknown or unreadable)
+    // is treated as portable: quitting it without the stop would leave the
+    // kill switch with nothing to release it.
+    final portable = !controller.updates.canUseInstaller;
+    final stopping = _stopping;
+    final engaged = _engaged(controller, portable: portable);
+    // Busy with something a stop cannot interrupt.
+    final otherBusy =
+        controller.isConnectionBusy &&
+        !controller.canCancelConnection &&
+        !stopping;
+    final failed = _stopFailed && !stopping && !_idle;
+    final String message;
+    if (stopping) {
+      message = 'Nous arrêtons le tunnel VPN en toute sécurité.';
+    } else if (failed) {
+      message = controller.shownErrorMessage ?? 'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.';
+    } else if (otherBusy) {
+      message = 'Veuillez patienter pendant l’opération VPN en cours.';
+    } else if (portable) {
+      message = 'FuzeVPN va se fermer. En version portable, le VPN sera arrêté et ses protections seront retirées si le nettoyage réussit.';
+    } else if (engaged &&
+        controller.retainsBlockingProtection &&
+        controller.killSwitchEnabled) {
+      message = controller.blockMayBePartial ? controller.trafficBlockMessage : 'Le kill switch empêche toute fuite. Déconnecter rétablit votre accès Internet.';
+    } else {
+      message = 'FuzeVPN va se fermer. Le VPN peut rester actif si le service Windows est installé.';
+    }
+    // Installed: offered beside Quit while something is engaged. Portable:
+    // only as the retry of a stop that failed, since Quit stops by itself.
+    // It stays in place, disabled, while the stop it started runs, so that
+    // no other button slides under the pointer.
+    final offersDisconnect =
+        (failed && controller.canDisconnectVpn) ||
+        (!portable && engaged) ||
+        (_stopRequested && !_quitWhenStopped);
+    // Installed: the service outlives this window with whatever it holds.
+    final interfaceOnly =
+        !portable && (engaged || stopping || otherBusy || failed);
+    // Portable: the first press stops, then closes once that is confirmed.
+    // A press while that stop runs, or after it failed, closes at once.
+    final stopsBeforeQuit =
+        portable && !_quitWhenStopped && !failed && (engaged || stopping);
+    // Portable: Quit now closes without a confirmed stop (it failed, or
+    // Quit is pressed again while it runs). The engine ends with this
+    // window and nothing is left to release a kill switch it holds.
+    final quitLeavesProtection =
+        portable && !stopsBeforeQuit && (failed || stopping || engaged);
+    return (
+      message: message,
+      stopping: stopping,
+      showsProgress: stopping || otherBusy,
+      offersDisconnect: offersDisconnect,
+      interfaceOnly: interfaceOnly,
+      stopsBeforeQuit: stopsBeforeQuit,
+      quitLeavesProtection: quitLeavesProtection,
+    );
+  }
 }
+
+typedef _ExitView = ({
+  String message,
+  bool stopping,
+  bool showsProgress,
+  bool offersDisconnect,
+  bool interfaceOnly,
+  bool stopsBeforeQuit,
+  bool quitLeavesProtection,
+});
+
+// Something a Disconnect would stop or release right now. A healthy
+// tunnel counts only in a portable copy, whose Quit stops it, and there
+// even while another operation briefly holds the stop back:
+// disconnectVpn() waits for it.
+bool _engaged(AppController controller, {required bool portable}) => portable
+    ? controller.canCancelConnection ||
+          controller.requiresExplicitDisconnect ||
+          controller.retainsBlockingProtection ||
+          controller.runtimeVerificationPending
+    : controller.canDisconnectVpn &&
+          (controller.canCancelConnection ||
+              controller.retainsBlockingProtection ||
+              controller.runtimeVerificationPending);
