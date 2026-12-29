@@ -30,10 +30,11 @@ List<String> _uncheckedWrites(
     r'^(\} else )?(errorMessage|deviceEnrollmentIssue|_refusalReason|'
     r'_migration\.error) (\?\?)?=( |$)',
   );
-  // These write the message they are given before they wait.
+  // These write a message before they wait, or without waiting.
   final refusals = RegExp(
     r'\bawait (_refuseConnection|_settleFailedPreparation|'
-    r'_settleFailedIdentityReset)\(',
+    r'_settleFailedIdentityReset|_settleFailedReconnect)\(|'
+    r'^ +_showReconnectError\(',
   );
   final leaves = RegExp(r'^(return|throw|rethrow|continue|break)\b');
   final found = <String>[];
