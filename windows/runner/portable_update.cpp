@@ -329,6 +329,173 @@ struct Output {
 int InflateOutput(const void* data, int length, void* context) {
   return length >= 0 && static_cast<Output*>(context)->Write(static_cast<const BYTE*>(data), length);
 }
+struct CentralDirectory {
+  uint32_t offset = 0;
+  unsigned count = 0;
+  std::vector<BYTE> records;
+};
+bool ReadCentralDirectory(HANDLE archive, CentralDirectory* directory, Failure* failure) {
+  LARGE_INTEGER size{};
+  if (!GetFileSizeEx(archive, &size) || size.QuadPart < 22 ||
+      static_cast<uint64_t>(size.QuadPart) > fuzevpn_update::kMaximumDownloadBytes)
+    return Fail(failure, "update_archive_invalid", "portable_archive");
+  const uint64_t length = static_cast<uint64_t>(size.QuadPart);
+  const auto tail_size = static_cast<DWORD>(std::min<uint64_t>(length, 65557));
+  std::vector<BYTE> tail(tail_size);
+  if (!Read(archive, length - tail_size, tail.data(), tail_size))
+    return Fail(failure, "update_archive_invalid", "portable_archive", GetLastError());
+  size_t end = tail.size();
+  for (size_t i = tail.size() - 22;; --i) {
+    if (U32(tail.data() + i) == 0x06054b50 && i + 22 + U16(tail.data() + i + 20) == tail.size()) { end = i; break; }
+    if (i == 0) break;
+  }
+  if (end == tail.size()) return Fail(failure, "update_archive_invalid", "portable_archive");
+  const BYTE* eocd = tail.data() + end;
+  const unsigned count = U16(eocd + 10);
+  const uint32_t central_size = U32(eocd + 12), central_offset = U32(eocd + 16);
+  if (U16(eocd + 4) || U16(eocd + 6) || U16(eocd + 8) != count || !count ||
+      count == 65535 || count > kMaximumArchiveEntries || central_size > 1024 * 1024 ||
+      static_cast<uint64_t>(central_offset) + central_size != length - tail_size + end)
+    return Fail(failure, count > kMaximumArchiveEntries ? "update_archive_too_large" :
+        "update_archive_invalid", "portable_archive");
+  directory->offset = central_offset;
+  directory->count = count;
+  directory->records.resize(central_size);
+  if (!Read(archive, central_offset, directory->records.data(), central_size))
+    return Fail(failure, "update_archive_invalid", "portable_archive", GetLastError());
+  return true;
+}
+bool ParseEntries(const CentralDirectory& directory, std::vector<Entry>* entries, Failure* failure) {
+  std::set<std::string> names, file_names;
+  const auto& central = directory.records;
+  size_t position = 0;
+  uint64_t expanded = 0;
+  for (unsigned i = 0; i < directory.count; ++i) {
+    if (central.size() - position < 46 || U32(central.data() + position) != 0x02014b50)
+      return Fail(failure, "update_archive_invalid", "portable_archive");
+    const BYTE* header = central.data() + position;
+    const unsigned name_size = U16(header + 28), extra_size = U16(header + 30), comment_size = U16(header + 32);
+    const size_t record_size = 46ull + name_size + extra_size + comment_size;
+    if (!name_size || record_size > central.size() - position || U16(header + 34))
+      return Fail(failure, "update_archive_invalid", "portable_archive");
+    Entry entry;
+    entry.name.assign(reinterpret_cast<const char*>(header + 46), name_size);
+    entry.flags = U16(header + 8); entry.method = U16(header + 10);
+    entry.crc = U32(header + 16); entry.compressed = U32(header + 20);
+    entry.expanded = U32(header + 24); entry.offset = U32(header + 42);
+    entry.directory = entry.name.back() == '/';
+    const uint32_t attributes = U32(header + 38), unix_type = (attributes >> 16) & 0170000;
+    if ((entry.flags & ~0x080e) != 0 || (entry.method != 0 && entry.method != 8) ||
+        (attributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        (unix_type && unix_type != 0100000 && unix_type != 0040000) ||
+        (unix_type == 0040000 && !entry.directory) ||
+        !SafeName(entry.name, entry.directory, &entry.relative) ||
+        !ExtraSafe(header + 46 + name_size, extra_size) ||
+        !names.insert(Lower(entry.relative)).second)
+      return Fail(failure, "update_archive_unsafe", "portable_archive");
+    if ((entry.directory && (entry.expanded || entry.compressed || entry.crc)) ||
+        entry.expanded > kMaximumEntryBytes || entry.compressed > fuzevpn_update::kMaximumDownloadBytes ||
+        entry.expanded > kMaximumExpandedBytes - expanded ||
+        (entry.method == 0 && entry.compressed != entry.expanded))
+      return Fail(failure, "update_archive_too_large", "portable_archive");
+    expanded += entry.expanded;
+    if (!entry.directory) file_names.insert(Lower(entry.relative));
+    entries->push_back(std::move(entry));
+    position += record_size;
+  }
+  if (position != central.size()) return Fail(failure, "update_archive_invalid", "portable_archive");
+  for (const auto& name : names) {
+    for (auto slash = name.find('/'); slash != std::string::npos; slash = name.find('/', slash + 1))
+      if (file_names.count(name.substr(0, slash))) return Fail(failure, "update_archive_unsafe", "portable_archive");
+  }
+  return true;
+}
+// Finds the data of one entry behind its local record, which must agree with
+// the central metadata.
+bool LocateEntry(HANDLE archive, uint32_t central_offset, Entry* entry) {
+  std::array<BYTE, 30> local{};
+  if (entry->offset > central_offset || central_offset - entry->offset < local.size() ||
+      !Read(archive, entry->offset, local.data(), static_cast<DWORD>(local.size())) ||
+      U32(local.data()) != 0x04034b50 || U16(local.data() + 6) != entry->flags ||
+      U16(local.data() + 8) != entry->method || U16(local.data() + 26) != entry->name.size())
+    return false;
+  const unsigned extra_size = U16(local.data() + 28);
+  std::vector<BYTE> extra(entry->name.size() + extra_size);
+  entry->data_offset = static_cast<uint64_t>(entry->offset) + local.size() + extra.size();
+  if (entry->data_offset > central_offset || entry->compressed > central_offset - entry->data_offset ||
+      !Read(archive, entry->offset + local.size(), extra.data(), static_cast<DWORD>(extra.size())) ||
+      !std::equal(entry->name.begin(), entry->name.end(), extra.begin()) ||
+      !ExtraSafe(extra.data() + entry->name.size(), extra_size))
+    return false;
+  entry->end_offset = entry->data_offset + entry->compressed;
+  if ((entry->flags & 8) == 0) {
+    if (U32(local.data() + 14) != entry->crc || U32(local.data() + 18) != entry->compressed ||
+        U32(local.data() + 22) != entry->expanded)
+      return false;
+  } else {
+    std::array<BYTE, 16> descriptor{};
+    if (entry->end_offset > central_offset || central_offset - entry->end_offset < 12 ||
+        !Read(archive, entry->end_offset, descriptor.data(), 12))
+      return false;
+    unsigned offset = 0;
+    if (U32(descriptor.data()) == 0x08074b50) {
+      if (central_offset - entry->end_offset < 16 || !Read(archive, entry->end_offset, descriptor.data(), 16))
+        return false;
+      offset = 4;
+    }
+    if (U32(descriptor.data() + offset) != entry->crc || U32(descriptor.data() + offset + 4) != entry->compressed ||
+        U32(descriptor.data() + offset + 8) != entry->expanded)
+      return false;
+    entry->end_offset += offset + 12;
+  }
+  return true;
+}
+// Local records may not overlap nor leave a gap before the central directory.
+bool LocateEntries(HANDLE archive, uint32_t central_offset, std::vector<Entry>* entries) {
+  std::vector<std::pair<uint64_t, uint64_t>> ranges;
+  for (auto& entry : *entries) {
+    if (!LocateEntry(archive, central_offset, &entry)) return false;
+    ranges.emplace_back(entry.offset, entry.end_offset);
+  }
+  std::sort(ranges.begin(), ranges.end());
+  uint64_t last = 0;
+  for (const auto& range : ranges) {
+    if (range.first != last) return false;
+    last = range.second;
+  }
+  return last == central_offset;
+}
+bool ExtractFile(HANDLE archive, const Entry& entry, const std::filesystem::path& destination,
+                 decltype(&WriteFile) write_file, Failure* failure) {
+  const auto slash = entry.relative.rfind('/');
+  if (slash != std::string::npos && !MakeDirectories(destination, entry.relative.substr(0, slash)))
+    return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
+  const auto path = destination / fuzevpn_update::Wide(entry.relative);
+  Output output;
+  output.write_file = write_file;
+  output.limit = entry.expanded;
+  output.handle = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (output.handle == INVALID_HANDLE_VALUE)
+    return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
+  std::vector<BYTE> compressed(entry.compressed);
+  if (!Read(archive, entry.data_offset, compressed.data(), entry.compressed))
+    return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
+  bool copied = false;
+  if (entry.method == 0) copied = output.Write(compressed.data(), compressed.size());
+  else {
+    size_t consumed = compressed.size();
+    copied = tinfl_decompress_mem_to_callback(compressed.data(), &consumed,
+        InflateOutput, &output, 0) != 0 && consumed == compressed.size();
+  }
+  if (output.error != ERROR_SUCCESS)
+    return Fail(failure, "update_archive_extract_failed", "portable_extract", output.error);
+  if (!copied || output.written != entry.expanded || (output.crc ^ 0xffffffffu) != entry.crc)
+    return Fail(failure, "update_archive_invalid", "portable_extract");
+  if (!FlushFileBuffers(output.handle))
+    return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
+  return true;
+}
 }  // namespace
 
 bool ParseInventory(std::string_view text, Inventory* inventory) {
@@ -440,156 +607,20 @@ bool ExtractArchive(const PinnedFile& archive, const std::string& sha256,
   if (failure) *failure = {};
   if (!fuzevpn_update::MatchesHash(archive.get(), sha256))
     return Fail(failure, "update_hash_mismatch", "portable_hash");
-  LARGE_INTEGER size{};
-  if (!GetFileSizeEx(archive.get(), &size) || size.QuadPart < 22 ||
-      static_cast<uint64_t>(size.QuadPart) > fuzevpn_update::kMaximumDownloadBytes)
-    return Fail(failure, "update_archive_invalid", "portable_archive");
-  const uint64_t length = static_cast<uint64_t>(size.QuadPart);
-  const auto tail_size = static_cast<DWORD>(std::min<uint64_t>(length, 65557));
-  std::vector<BYTE> tail(tail_size);
-  if (!Read(archive.get(), length - tail_size, tail.data(), tail_size))
-    return Fail(failure, "update_archive_invalid", "portable_archive", GetLastError());
-  size_t end = tail.size();
-  for (size_t i = tail.size() - 22;; --i) {
-    if (U32(tail.data() + i) == 0x06054b50 && i + 22 + U16(tail.data() + i + 20) == tail.size()) { end = i; break; }
-    if (i == 0) break;
-  }
-  if (end == tail.size()) return Fail(failure, "update_archive_invalid", "portable_archive");
-  const BYTE* eocd = tail.data() + end;
-  const unsigned count = U16(eocd + 10);
-  const uint32_t central_size = U32(eocd + 12), central_offset = U32(eocd + 16);
-  if (U16(eocd + 4) || U16(eocd + 6) || U16(eocd + 8) != count || !count ||
-      count == 65535 || count > kMaximumArchiveEntries || central_size > 1024 * 1024 ||
-      static_cast<uint64_t>(central_offset) + central_size != length - tail_size + end)
-    return Fail(failure, count > kMaximumArchiveEntries ? "update_archive_too_large" :
-        "update_archive_invalid", "portable_archive");
-  std::vector<BYTE> central(central_size);
-  if (!Read(archive.get(), central_offset, central.data(), central_size))
-    return Fail(failure, "update_archive_invalid", "portable_archive", GetLastError());
+  CentralDirectory directory;
   std::vector<Entry> entries;
-  std::set<std::string> names, file_names;
-  size_t position = 0;
-  uint64_t expanded = 0;
-  for (unsigned i = 0; i < count; ++i) {
-    if (central.size() - position < 46 || U32(central.data() + position) != 0x02014b50)
-      return Fail(failure, "update_archive_invalid", "portable_archive");
-    const BYTE* header = central.data() + position;
-    const unsigned name_size = U16(header + 28), extra_size = U16(header + 30), comment_size = U16(header + 32);
-    const size_t record_size = 46ull + name_size + extra_size + comment_size;
-    if (!name_size || record_size > central.size() - position || U16(header + 34))
-      return Fail(failure, "update_archive_invalid", "portable_archive");
-    Entry entry;
-    entry.name.assign(reinterpret_cast<const char*>(header + 46), name_size);
-    entry.flags = U16(header + 8); entry.method = U16(header + 10);
-    entry.crc = U32(header + 16); entry.compressed = U32(header + 20);
-    entry.expanded = U32(header + 24); entry.offset = U32(header + 42);
-    entry.directory = entry.name.back() == '/';
-    const uint32_t attributes = U32(header + 38), unix_type = (attributes >> 16) & 0170000;
-    if ((entry.flags & ~0x080e) != 0 || (entry.method != 0 && entry.method != 8) ||
-        (attributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-        (unix_type && unix_type != 0100000 && unix_type != 0040000) ||
-        (unix_type == 0040000 && !entry.directory) ||
-        !SafeName(entry.name, entry.directory, &entry.relative) ||
-        !ExtraSafe(header + 46 + name_size, extra_size) ||
-        !names.insert(Lower(entry.relative)).second)
-      return Fail(failure, "update_archive_unsafe", "portable_archive");
-    if ((entry.directory && (entry.expanded || entry.compressed || entry.crc)) ||
-        entry.expanded > kMaximumEntryBytes || entry.compressed > fuzevpn_update::kMaximumDownloadBytes ||
-        entry.expanded > kMaximumExpandedBytes - expanded ||
-        (entry.method == 0 && entry.compressed != entry.expanded))
-      return Fail(failure, "update_archive_too_large", "portable_archive");
-    expanded += entry.expanded;
-    if (!entry.directory) file_names.insert(Lower(entry.relative));
-    entries.push_back(std::move(entry));
-    position += record_size;
-  }
-  if (position != central.size()) return Fail(failure, "update_archive_invalid", "portable_archive");
-  for (const auto& name : names) {
-    for (auto slash = name.find('/'); slash != std::string::npos; slash = name.find('/', slash + 1))
-      if (file_names.count(name.substr(0, slash))) return Fail(failure, "update_archive_unsafe", "portable_archive");
-  }
-  // Local records must agree with central metadata and may not overlap.
-  std::vector<std::pair<uint64_t, uint64_t>> ranges;
-  for (auto& entry : entries) {
-    std::array<BYTE, 30> local{};
-    if (entry.offset > central_offset || central_offset - entry.offset < local.size() ||
-        !Read(archive.get(), entry.offset, local.data(), static_cast<DWORD>(local.size())) ||
-        U32(local.data()) != 0x04034b50 || U16(local.data() + 6) != entry.flags ||
-        U16(local.data() + 8) != entry.method || U16(local.data() + 26) != entry.name.size())
-      return Fail(failure, "update_archive_invalid", "portable_archive");
-    const unsigned extra_size = U16(local.data() + 28);
-    std::vector<BYTE> extra(entry.name.size() + extra_size);
-    entry.data_offset = static_cast<uint64_t>(entry.offset) + local.size() + extra.size();
-    if (entry.data_offset > central_offset || entry.compressed > central_offset - entry.data_offset ||
-        !Read(archive.get(), entry.offset + local.size(), extra.data(), static_cast<DWORD>(extra.size())) ||
-        !std::equal(entry.name.begin(), entry.name.end(), extra.begin()) ||
-        !ExtraSafe(extra.data() + entry.name.size(), extra_size))
-      return Fail(failure, "update_archive_invalid", "portable_archive");
-    entry.end_offset = entry.data_offset + entry.compressed;
-    if ((entry.flags & 8) == 0) {
-      if (U32(local.data() + 14) != entry.crc || U32(local.data() + 18) != entry.compressed ||
-          U32(local.data() + 22) != entry.expanded)
-        return Fail(failure, "update_archive_invalid", "portable_archive");
-    } else {
-      std::array<BYTE, 16> descriptor{};
-      if (entry.end_offset > central_offset || central_offset - entry.end_offset < 12 ||
-          !Read(archive.get(), entry.end_offset, descriptor.data(), 12))
-        return Fail(failure, "update_archive_invalid", "portable_archive");
-      unsigned offset = 0;
-      if (U32(descriptor.data()) == 0x08074b50) {
-        if (central_offset - entry.end_offset < 16 || !Read(archive.get(), entry.end_offset, descriptor.data(), 16))
-          return Fail(failure, "update_archive_invalid", "portable_archive");
-        offset = 4;
-      }
-      if (U32(descriptor.data() + offset) != entry.crc || U32(descriptor.data() + offset + 4) != entry.compressed ||
-          U32(descriptor.data() + offset + 8) != entry.expanded)
-        return Fail(failure, "update_archive_invalid", "portable_archive");
-      entry.end_offset += offset + 12;
-    }
-    ranges.emplace_back(entry.offset, entry.end_offset);
-  }
-  std::sort(ranges.begin(), ranges.end());
-  uint64_t last = 0;
-  for (const auto& range : ranges) {
-    if (range.first != last) return Fail(failure, "update_archive_invalid", "portable_archive");
-    last = range.second;
-  }
-  if (last != central_offset) return Fail(failure, "update_archive_invalid", "portable_archive");
+  if (!ReadCentralDirectory(archive.get(), &directory, failure) ||
+      !ParseEntries(directory, &entries, failure)) return false;
+  if (!LocateEntries(archive.get(), directory.offset, &entries))
+    return Fail(failure, "update_archive_invalid", "portable_archive");
   if (!destination.is_absolute() || !EmptyDirectory(destination))
     return Fail(failure, "update_archive_extract_failed", "portable_extract", ERROR_ACCESS_DENIED);
   for (const auto& entry : entries) {
-    if (entry.directory) {
-      if (!MakeDirectories(destination, entry.relative))
-        return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
-      continue;
+    if (!entry.directory) {
+      if (!ExtractFile(archive.get(), entry, destination, write_file, failure)) return false;
+    } else if (!MakeDirectories(destination, entry.relative)) {
+      return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
     }
-    const auto slash = entry.relative.rfind('/');
-    if (slash != std::string::npos && !MakeDirectories(destination, entry.relative.substr(0, slash)))
-      return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
-    const auto path = destination / fuzevpn_update::Wide(entry.relative);
-    Output output;
-    output.write_file = write_file;
-    output.limit = entry.expanded;
-    output.handle = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (output.handle == INVALID_HANDLE_VALUE)
-      return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
-    std::vector<BYTE> compressed(entry.compressed);
-    if (!Read(archive.get(), entry.data_offset, compressed.data(), entry.compressed))
-      return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
-    bool copied = false;
-    if (entry.method == 0) copied = output.Write(compressed.data(), compressed.size());
-    else {
-      size_t consumed = compressed.size();
-      copied = tinfl_decompress_mem_to_callback(compressed.data(), &consumed,
-          InflateOutput, &output, 0) != 0 && consumed == compressed.size();
-    }
-    if (output.error != ERROR_SUCCESS)
-      return Fail(failure, "update_archive_extract_failed", "portable_extract", output.error);
-    if (!copied || output.written != entry.expanded || (output.crc ^ 0xffffffffu) != entry.crc)
-      return Fail(failure, "update_archive_invalid", "portable_extract");
-    if (!FlushFileBuffers(output.handle))
-      return Fail(failure, "update_archive_extract_failed", "portable_extract", GetLastError());
   }
   return true;
 }
