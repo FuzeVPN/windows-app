@@ -37,6 +37,11 @@ class FlutterWindow : public Win32Window {
 
  private:
   void RegisterWindowChannel();
+  void HandleWindowCall(
+      HWND window, const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void BeginSessionEndCleanup(HWND window, const flutter::EncodableValue* arguments,
+                              flutter::MethodResult<flutter::EncodableValue>* result);
   void NotifyDart(const char* method);
   // A message can come from the loop of a menu or a dialog that a call of the
   // Flutter engine opened: destroying the engine there would leave that call
