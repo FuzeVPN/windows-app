@@ -151,8 +151,9 @@ void main() {
   test(
     'native validation returns before protection, SCM or configuration writes',
     () {
-      final source = File('windows/runner/wireguard_tunnel.cpp')
-          .readAsStringSync();
+      final source = File(
+        'windows/runner/wireguard_tunnel.cpp',
+      ).readAsStringSync();
       final start = source.indexOf('bool ConnectTunnel(');
       final end = source.indexOf('bool DisconnectTunnel(', start);
       final connect = source.substring(start, end);
@@ -180,8 +181,7 @@ void main() {
         'StopTunnelsLeftUnprotected(',
         'PrepareStealthEndpoint(',
         'PrepareDirectEndpoints(',
-        'WriteWireGuardConfiguration(',
-        'StartServiceForConfig(',
+        'CandidateAttempt(',
       ]) {
         expect(
           connect.indexOf(mutation),

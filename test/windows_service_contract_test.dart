@@ -557,28 +557,40 @@ void main() {
     expect(tunnel, isNot(contains('8000, connection_deadline')));
     // A stuck adapter lookup is reported as adapter_open, not starting.
     final adapterStage = tunnel.indexOf(
-      'snapshot.stage = Stage::adapter_open;',
+      'snapshot_.stage = Stage::adapter_open;',
     );
     final adapterLookup = tunnel.indexOf(
-      'TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)',
+      'TunnelRuntime::AdapterLuid(&interface_luid_, connection_.attempts_deadline)',
     );
     expect(adapterStage, isNot(-1));
     expect(adapterLookup, greaterThan(adapterStage));
     // Every exit of a candidate attempt writes its snapshot.
-    final attemptStart = tunnel.indexOf('[&](const std::string& endpoint');
-    final attemptEnd = tunnel.indexOf(
-      'if (!connected && *failure',
-      adapterLookup,
-    );
+    final attemptStart = tunnel.indexOf('class CandidateAttempt {');
+    final attemptEnd = tunnel.indexOf('\n};', attemptStart);
     expect(attemptStart, greaterThanOrEqualTo(0));
     expect(attemptEnd, greaterThan(adapterLookup));
     final attempt = tunnel.substring(attemptStart, attemptEnd);
+    String method(String signature) {
+      final from = attempt.indexOf(signature);
+      expect(from, greaterThanOrEqualTo(0), reason: signature);
+      return attempt.substring(from, attempt.indexOf('\n  }', from));
+    }
+
     expect(
       attempt,
-      contains('WaitForAuthenticatedPeer(resolved, interface_luid'),
+      contains('WaitForAuthenticatedPeer(resolved_, interface_luid_'),
     );
-    expect(attempt, contains('WriteAttemptSnapshot(snapshot);'));
-    expect('return finish('.allMatches(attempt), hasLength(5));
-    expect(attempt, isNot(contains('return Outcome::')));
+    expect(
+      method('Outcome Finish(Outcome outcome) {'),
+      contains('WriteAttemptSnapshot(snapshot_);'),
+    );
+    // Run is the only way in, and Finish its only way out.
+    expect(
+      attempt.substring(0, attempt.indexOf(' private:')),
+      contains('Outcome Run() {'),
+    );
+    final run = method('Outcome Run() {');
+    expect('return Finish('.allMatches(run), hasLength(5));
+    expect(RegExp(r'\breturn\b').allMatches(run), hasLength(5));
   });
 }

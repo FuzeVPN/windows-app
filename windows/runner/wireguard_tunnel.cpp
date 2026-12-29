@@ -1938,6 +1938,232 @@ bool PrepareDirectEndpoints(const TunnelConfiguration& configuration,
   return true;
 }
 
+// What every candidate address of one connection shares.
+struct TunnelConnection {
+  const TunnelConfiguration& configuration;
+  const std::optional<StealthAttempt>& stealth;
+  const fuzevpn::VpnReconnectBinding& identity;
+  const std::string& private_key;
+  const std::vector<std::string>& dns;
+  size_t candidates;
+  // The waits end at attempts_deadline; the cleanup may use the rest.
+  std::uint64_t attempts_deadline;
+  std::uint64_t connection_deadline;
+  std::unique_ptr<fuzevpn_awg::Process>& relay;
+  TunnelFailure* failure;
+  fuzevpn_installation::RuntimeStorageFailure* storage_failure;
+};
+
+// One attempt at one address of the server. Unless it ends connected, it stops
+// what it started and goes back to the prepared policy.
+class CandidateAttempt {
+ public:
+  using Outcome = fuzevpn::WireGuardAttemptResult;
+
+  CandidateAttempt(const TunnelConnection& connection, const std::string& endpoint,
+                   std::uint64_t attempt_deadline, size_t candidate_index)
+      : connection_(connection), resolved_(connection.configuration) {
+    snapshot_.candidates = connection.candidates;
+    snapshot_.candidate_index = candidate_index;
+    snapshot_.budget_ms = attempt_deadline > started_ ? attempt_deadline - started_ : 0;
+    resolved_.endpoint = endpoint;
+    resolved_.dns = connection.dns;
+    if (connection.stealth)
+      resolved_.persistent_keepalive = connection.stealth->transport.persistent_keepalive;
+  }
+
+  Outcome Run() {
+    if (!WriteConfiguration()) return Finish(Outcome::failed);
+    // Read before the tunnel adds its own routes.
+    other_vpn_ = OtherVpnCarriesServer();
+    if (!StartService()) return Finish(Outcome::failed);
+    // The tunnel service reads its configuration once, before it reports
+    // RUNNING, and never again (wireguard-windows tunnel/service.go). The
+    // private key must not stay on disk for the session: every start,
+    // reconnect and next candidate writes a fresh file first.
+    RemoveLoadedConfiguration();
+    if (!Authenticate() || fuzevpn_cancel::ConnectCancellationRequested())
+      return Finish(AbandonUnanswered());
+    if (!PromoteAndAttach()) return Finish(Outcome::failed);
+    Commit();
+    return Finish(Outcome::connected);
+  }
+
+ private:
+  using Stage = fuzevpn::WireGuardAttemptStage;
+
+  bool WriteConfiguration() {
+    // No next candidate (and no key on disk) once the owner
+    // cancelled the connect.
+    const bool cancelled_before = fuzevpn_cancel::ConnectCancellationRequested();
+    bool written = false;
+    if (!cancelled_before) {
+      std::string config_text = ToWgQuickConfiguration(resolved_, connection_.private_key);
+      written = fuzevpn_installation::WriteWireGuardConfiguration(config_text, connection_.storage_failure);
+      SecureErase(&config_text);
+    }
+    if (!written) {
+      *connection_.failure = cancelled_before ? TunnelFailure::kConnectionCancelled
+                                              : TunnelFailure::kStorageFailure;
+    }
+    return written;
+  }
+
+  bool OtherVpnCarriesServer() const {
+    if (connection_.stealth) return fuzevpn::OtherVpnCarries(connection_.stealth->transport.address);
+    fuzevpn::WireGuardEndpoint server;
+    return fuzevpn::ParseWireGuardEndpoint(resolved_.endpoint, &server) && fuzevpn::OtherVpnCarries(server.host);
+  }
+
+  bool StartService() {
+    const bool service_started = fuzevpn::TimeWireGuardServiceStart(
+        [] { return GetTickCount64(); }, [&] {
+          const auto path = TunnelConfigPath();
+          // Not limited to the share of this address: a driver being
+          // installed would be interrupted for each of them.
+          return path && StartServiceForConfig(*path, connection_.failure, connection_.attempts_deadline);
+        }, &snapshot_.service_start_ms);
+    if (!service_started) {
+      TunnelFailure cleanup = TunnelFailure::kNone;
+      const bool stopped = CleanUp(&cleanup);
+      if (stopped && fuzevpn_cancel::ConnectCancellationRequested())
+        *connection_.failure = TunnelFailure::kConnectionCancelled;
+    }
+    return service_started;
+  }
+
+  bool Authenticate() {
+    // An adapter that cannot be opened and an unanswered handshake share
+    // the public failure; the snapshot stage keeps them apart.
+    snapshot_.stage = Stage::adapter_open;
+    if (!TunnelRuntime::AdapterLuid(&interface_luid_, connection_.attempts_deadline)) return false;
+    snapshot_.stage = Stage::peer_ready;
+    const auto wait_started = GetTickCount64();
+    const bool authenticated = WaitForPeer(connection_.relay.get()) &&
+        StealthTransportAlive(connection_.relay.get());
+    snapshot_.handshake_wait_ms = GetTickCount64() - wait_started;
+    return authenticated;
+  }
+
+  bool WaitForPeer(fuzevpn_awg::Process* relay) {
+    return WaitForAuthenticatedPeer(resolved_, interface_luid_, &stats_, &snapshot_.stats_reads,
+                                    connection_.attempts_deadline, relay);
+  }
+
+  // A cancelled candidate is cleaned up like a failed one; the
+  // prepared protection is kept and no further candidate is tried.
+  Outcome AbandonUnanswered() {
+    const bool cancelled = fuzevpn_cancel::ConnectCancellationRequested();
+    TunnelFailure cleanup = TunnelFailure::kNone;
+    const bool stopped = CleanUp(&cleanup);
+    *connection_.failure = !stopped ? cleanup
+                           : cancelled ? TunnelFailure::kConnectionCancelled
+                           : other_vpn_ ? TunnelFailure::kOtherVpnActive
+                                        : TunnelFailure::kHandshakeFailure;
+    return stopped && !cancelled ? Outcome::retry : Outcome::failed;
+  }
+
+  bool PromoteAndAttach() {
+    const auto& protection = connection_.configuration.protection;
+    const bool promoted = PromoteNetworkProtection(kWireGuardOwner, interface_luid_, protection);
+    // Without kill switch, another VPN that leads to the server only loses
+    // its transport now, unless the user excluded it. The tunnel must still
+    // answer, or it would pass for connected without carrying anything.
+    // The relay already knows WireGuard's port.
+    const bool answers = promoted && (!other_vpn_ || protection.kill_switch || WaitForPeer(nullptr));
+    auto resolver = fuzevpn::SplitTunnelDomainFailure::other;
+    const bool attached = answers &&
+        fuzevpn::AttachSplitTunnelDomains(SplitDomainSession(resolved_, interface_luid_), &resolver);
+    const bool cancelled = fuzevpn_cancel::ConnectCancellationRequested();
+    if (attached && !(connection_.stealth &&
+                      (cancelled || !StealthTransportAlive(connection_.relay.get())))) return true;
+
+    if (attached) fuzevpn::DetachSplitTunnelDomains(kWireGuardOwner);
+    TunnelFailure cleanup = TunnelFailure::kNone;
+    const bool stopped = CleanUp(&cleanup);
+    // A promoted policy must not survive the failed connection: it
+    // keeps the relay permit of Stealth, records an established owner
+    // and gives the interface no access to the API. Prepare consumes no
+    // declaration here, keeping only the baseline.
+    const bool protected_again = !promoted || PrepareNetworkProtection(kWireGuardOwner, protection);
+    *connection_.failure = !protected_again || !promoted ? TunnelFailure::kNetworkProtectionFailure
+                           : !stopped ? cleanup
+                           : cancelled ? TunnelFailure::kConnectionCancelled
+                           : !answers ? TunnelFailure::kOtherVpnActive
+                           : !attached ? ResolverFailure(resolver)
+                                       : TunnelFailure::kStealthTransportFailure;
+    return false;
+  }
+
+  void Commit() {
+    const auto& configuration = connection_.configuration;
+    active_peer.Activate(configuration.server_public_key, stats_, GetTickCount64());
+    RecordDiagnostics();
+    if (connection_.stealth)
+      stealth_process = std::move(connection_.relay);
+    else
+      reconnect_cache = ReconnectCache{configuration, connection_.identity};
+    SetSplitTunnelUnroutedRanges(kWireGuardOwner, UnroutedRanges(configuration));
+    snapshot_.stage = Stage::connected;
+  }
+
+  // Keep only the native expectations needed for a later passive check.
+  // Diagnostic allocations never alter whether the tunnel connected.
+  void RecordDiagnostics() {
+    diagnostic_amneziawg = false;
+    try {
+      NET_LUID luid{}; luid.Value = interface_luid_;
+      NET_IFINDEX index = 0;
+      if (ConvertInterfaceLuidToIndex(&luid, &index) == NO_ERROR) {
+        diagnostic_network = fuzevpn_diagnostics::NetworkExpectation{
+            interface_luid_, index, connection_.configuration.addresses,
+            TunnelRoutes(resolved_),
+            resolved_.dns, {}};
+      } else diagnostic_network.reset();
+      diagnostic_user = connection_.identity.user;
+      diagnostic_connected_at = GetTickCount64();
+      diagnostic_observed_at = diagnostic_connected_at;
+      diagnostic_stop_failed = false;
+      diagnostic_attempt_failed = false;
+    } catch (...) { diagnostic_network.reset(); }
+  }
+
+  bool CleanUp(TunnelFailure* cleanup_failure) {
+    const auto stop_started = GetTickCount64();
+    const bool stopped = StopServiceForReuse(cleanup_failure, connection_.connection_deadline);
+    snapshot_.stop_ms = GetTickCount64() - stop_started;
+    // A tunnel service that could not be stopped stays visible to
+    // diagnostics; the next Connect or Disconnect stops it first.
+    if (!stopped) diagnostic_stop_failed = true;
+    RemoveRestrictedConfiguration();
+    return stopped;
+  }
+
+  // One snapshot per candidate. tx/rx come from the last driver reading,
+  // taken before the stop: bytes sent but none received point to the
+  // server or path, nothing sent to a local send problem. Zero counters
+  // with stats_reads=0 only mean the driver was never read; with
+  // readings they can also mean the adapter was reported down.
+  Outcome Finish(Outcome outcome) {
+    snapshot_.handshake = stats_.handshake != 0;
+    snapshot_.tx_bytes = stats_.tx;
+    snapshot_.rx_bytes = stats_.rx;
+    snapshot_.success = outcome == Outcome::connected;
+    snapshot_.elapsed_ms = GetTickCount64() - started_;
+    WriteAttemptSnapshot(snapshot_);
+    return outcome;
+  }
+
+  const TunnelConnection& connection_;
+  const std::uint64_t started_ = GetTickCount64();
+  fuzevpn::WireGuardAttemptSnapshot snapshot_;
+  fuzevpn::WireGuardPeerStats stats_;
+  // The configuration of the connection, for this address.
+  TunnelConfiguration resolved_;
+  bool other_vpn_ = false;
+  std::uint64_t interface_luid_ = 0;
+};
+
 bool ConnectTunnel(const TunnelConfiguration& configuration,
                     TunnelFailure* failure,
                     fuzevpn_installation::RuntimeStorageFailure* storage_failure,
@@ -1992,165 +2218,22 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
   // stop it before the connection deadline.
   const auto attempts_deadline =
       connection_deadline - fuzevpn::kWireGuardCleanupReserveMs;
+  const TunnelConnection connection{
+      .configuration = configuration,
+      .stealth = stealth,
+      .identity = identity,
+      .private_key = private_key,
+      .dns = effective_dns,
+      .candidates = numeric_endpoints.size(),
+      .attempts_deadline = attempts_deadline,
+      .connection_deadline = connection_deadline,
+      .relay = relay.process,
+      .failure = failure,
+      .storage_failure = storage_failure};
   const bool connected = fuzevpn::TryWireGuardEndpoints(numeric_endpoints,
       attempts_deadline, []() { return GetTickCount64(); },
       [&](const std::string& endpoint, std::uint64_t attempt_deadline, size_t candidate_index) {
-        using Outcome = fuzevpn::WireGuardAttemptResult;
-        using Stage = fuzevpn::WireGuardAttemptStage;
-        const auto started = GetTickCount64();
-        fuzevpn::WireGuardAttemptSnapshot snapshot;
-        snapshot.candidates = numeric_endpoints.size();
-        snapshot.candidate_index = candidate_index;
-        snapshot.budget_ms = attempt_deadline > started ? attempt_deadline - started : 0;
-        fuzevpn::WireGuardPeerStats stats;
-        // One snapshot per candidate. tx/rx come from the last driver reading,
-        // taken before the stop: bytes sent but none received point to the
-        // server or path, nothing sent to a local send problem. Zero counters
-        // with stats_reads=0 only mean the driver was never read; with
-        // readings they can also mean the adapter was reported down.
-        const auto finish = [&](Outcome outcome) {
-          snapshot.handshake = stats.handshake != 0;
-          snapshot.tx_bytes = stats.tx;
-          snapshot.rx_bytes = stats.rx;
-          snapshot.success = outcome == Outcome::connected;
-          snapshot.elapsed_ms = GetTickCount64() - started;
-          WriteAttemptSnapshot(snapshot);
-          return outcome;
-        };
-        const auto stop = [&](TunnelFailure* cleanup_failure) {
-          const auto stop_started = GetTickCount64();
-          const bool stopped = StopServiceForReuse(cleanup_failure, connection_deadline);
-          snapshot.stop_ms = GetTickCount64() - stop_started;
-          // A tunnel service that could not be stopped stays visible to
-          // diagnostics; the next Connect or Disconnect stops it first.
-          if (!stopped) diagnostic_stop_failed = true;
-          return stopped;
-        };
-        TunnelConfiguration resolved = configuration;
-        resolved.endpoint = endpoint;
-        resolved.dns = effective_dns;
-        if (stealth) resolved.persistent_keepalive = stealth->transport.persistent_keepalive;
-        // No next candidate (and no key on disk) once the owner
-        // cancelled the connect.
-        const bool cancelled_before = fuzevpn_cancel::ConnectCancellationRequested();
-        bool written = false;
-        if (!cancelled_before) {
-          std::string config_text = ToWgQuickConfiguration(resolved, private_key);
-          written = fuzevpn_installation::WriteWireGuardConfiguration(config_text, storage_failure);
-          SecureErase(&config_text);
-        }
-        if (!written) {
-          *failure = cancelled_before ? TunnelFailure::kConnectionCancelled
-                                      : TunnelFailure::kStorageFailure;
-          return finish(Outcome::failed);
-        }
-        // Read before the tunnel adds its own routes.
-        fuzevpn::WireGuardEndpoint server;
-        const bool other_vpn = stealth ? fuzevpn::OtherVpnCarries(stealth->transport.address)
-            : fuzevpn::ParseWireGuardEndpoint(endpoint, &server) && fuzevpn::OtherVpnCarries(server.host);
-        const bool service_started = fuzevpn::TimeWireGuardServiceStart(
-            [] { return GetTickCount64(); }, [&] {
-              const auto path = TunnelConfigPath();
-              // Not limited to the share of this address: a driver being
-              // installed would be interrupted for each of them.
-              return path && StartServiceForConfig(*path, failure, attempts_deadline);
-            }, &snapshot.service_start_ms);
-        if (!service_started) {
-          TunnelFailure cleanup = TunnelFailure::kNone;
-          const bool stopped = stop(&cleanup);
-          RemoveRestrictedConfiguration();
-          if (stopped && fuzevpn_cancel::ConnectCancellationRequested())
-            *failure = TunnelFailure::kConnectionCancelled;
-          return finish(Outcome::failed);
-        }
-        // The tunnel service reads its configuration once, before it reports
-        // RUNNING, and never again (wireguard-windows tunnel/service.go). The
-        // private key must not stay on disk for the session: every start,
-        // reconnect and next candidate writes a fresh file first.
-        RemoveLoadedConfiguration();
-        // An adapter that cannot be opened and an unanswered handshake share
-        // the public failure; the snapshot stage keeps them apart.
-        snapshot.stage = Stage::adapter_open;
-        std::uint64_t interface_luid = 0;
-        bool authenticated = false;
-        if (TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)) {
-          snapshot.stage = Stage::peer_ready;
-          const auto wait_started = GetTickCount64();
-          authenticated = WaitForAuthenticatedPeer(resolved, interface_luid, &stats,
-              &snapshot.stats_reads, attempts_deadline, relay.process.get()) && StealthTransportAlive(relay.process.get());
-          snapshot.handshake_wait_ms = GetTickCount64() - wait_started;
-        }
-        if (!authenticated || fuzevpn_cancel::ConnectCancellationRequested()) {
-          // A cancelled candidate is cleaned up like a failed one; the
-          // prepared protection is kept and no further candidate is tried.
-          const bool cancelled = fuzevpn_cancel::ConnectCancellationRequested();
-          TunnelFailure cleanup = TunnelFailure::kNone;
-          const bool stopped = stop(&cleanup);
-          RemoveRestrictedConfiguration();
-          *failure = !stopped ? cleanup
-                     : cancelled ? TunnelFailure::kConnectionCancelled
-                     : other_vpn ? TunnelFailure::kOtherVpnActive
-                                 : TunnelFailure::kHandshakeFailure;
-          return finish(stopped && !cancelled ? Outcome::retry : Outcome::failed);
-        }
-        const bool promoted = PromoteNetworkProtection(kWireGuardOwner,
-                                                       interface_luid, configuration.protection);
-        // Without kill switch, another VPN that leads to the server only loses
-        // its transport now, unless the user excluded it. The tunnel must still
-        // answer, or it would pass for connected without carrying anything.
-        // The relay already knows WireGuard's port.
-        const bool answers = promoted && (!other_vpn || configuration.protection.kill_switch ||
-            WaitForAuthenticatedPeer(resolved, interface_luid, &stats, &snapshot.stats_reads,
-                                     attempts_deadline, nullptr));
-        auto resolver = fuzevpn::SplitTunnelDomainFailure::other;
-        const bool attached = answers &&
-            fuzevpn::AttachSplitTunnelDomains(SplitDomainSession(resolved, interface_luid), &resolver);
-        const bool cancelled = fuzevpn_cancel::ConnectCancellationRequested();
-        if (!attached || (stealth && (cancelled || !StealthTransportAlive(relay.process.get())))) {
-          if (attached) fuzevpn::DetachSplitTunnelDomains(kWireGuardOwner);
-          TunnelFailure cleanup = TunnelFailure::kNone;
-          const bool stopped = stop(&cleanup);
-          RemoveRestrictedConfiguration();
-          // A promoted policy must not survive the failed connection: it
-          // keeps the relay permit of Stealth, records an established owner
-          // and gives the interface no access to the API. Prepare consumes no
-          // declaration here, keeping only the baseline.
-          const bool protected_again = !promoted ||
-              PrepareNetworkProtection(kWireGuardOwner, configuration.protection);
-          *failure = !protected_again || !promoted ? TunnelFailure::kNetworkProtectionFailure
-                     : !stopped ? cleanup
-                     : cancelled ? TunnelFailure::kConnectionCancelled
-                     : !answers ? TunnelFailure::kOtherVpnActive
-                     : !attached ? ResolverFailure(resolver)
-                                 : TunnelFailure::kStealthTransportFailure;
-          return finish(Outcome::failed);
-        }
-        active_peer.Activate(configuration.server_public_key, stats, GetTickCount64());
-        diagnostic_amneziawg = false;
-        // Keep only the native expectations needed for a later passive check.
-        // Diagnostic allocations never alter whether the tunnel connected.
-        try {
-          NET_LUID luid{}; luid.Value = interface_luid;
-          NET_IFINDEX index = 0;
-          if (ConvertInterfaceLuidToIndex(&luid, &index) == NO_ERROR) {
-            diagnostic_network = fuzevpn_diagnostics::NetworkExpectation{
-                interface_luid, index, configuration.addresses,
-                TunnelRoutes(resolved),
-                resolved.dns, {}};
-          } else diagnostic_network.reset();
-          diagnostic_user = identity.user;
-          diagnostic_connected_at = GetTickCount64();
-          diagnostic_observed_at = diagnostic_connected_at;
-          diagnostic_stop_failed = false;
-          diagnostic_attempt_failed = false;
-        } catch (...) { diagnostic_network.reset(); }
-        if (stealth)
-          stealth_process = std::move(relay.process);
-        else
-          reconnect_cache = ReconnectCache{configuration, identity};
-        SetSplitTunnelUnroutedRanges(kWireGuardOwner, UnroutedRanges(configuration));
-        snapshot.stage = Stage::connected;
-        return finish(Outcome::connected);
+        return CandidateAttempt(connection, endpoint, attempt_deadline, candidate_index).Run();
       });
   if (!connected && *failure == TunnelFailure::kNone)
     *failure = TunnelFailure::kHandshakeFailure;

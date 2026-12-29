@@ -508,25 +508,35 @@ void main() {
     // The historical API form cannot narrow AllowedIPs.
     expect(source, contains('configuration.allowed_ips.size() != 1 ||'));
     // The private configuration leaves disk once the service has loaded it.
-    final start = source.indexOf(
-      'StartServiceForConfig(*path, failure, attempts_deadline)',
-    );
+    String method(String signature) {
+      final from = source.indexOf(
+        signature,
+        source.indexOf('class CandidateAttempt {'),
+      );
+      expect(from, greaterThanOrEqualTo(0), reason: signature);
+      return source.substring(from, source.indexOf('\n  }', from));
+    }
+
+    const startService =
+        'StartServiceForConfig(*path, connection_.failure, connection_.attempts_deadline)';
+    const openAdapter =
+        'TunnelRuntime::AdapterLuid(&interface_luid_, connection_.attempts_deadline)';
+    expect(method('bool StartService() {'), contains(startService));
+    expect(method('bool Authenticate() {'), contains(openAdapter));
+    expect(startService.allMatches(source), hasLength(1));
+    expect(openAdapter.allMatches(source), hasLength(1));
     // RemoveLoadedConfiguration is only called once the service is RUNNING,
     // unlike the RemoveRestrictedConfiguration of the failure branches.
-    final removal = source.indexOf('RemoveLoadedConfiguration();', start);
-    final adapter = source.indexOf(
-      'TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)',
-      start,
+    final run = method('Outcome Run() {');
+    final start = run.indexOf(
+      'if (!StartService()) return Finish(Outcome::failed);',
     );
-    final failedBranch = source.indexOf('if (!service_started) {', start);
-    final failedReturn = source.indexOf(
-      'return finish(Outcome::failed);',
-      failedBranch,
-    );
+    final removal = run.indexOf('RemoveLoadedConfiguration();', start);
+    final adapter = run.indexOf('Authenticate()');
     expect(start, greaterThanOrEqualTo(0));
-    expect(failedBranch, greaterThan(start));
-    expect(removal, greaterThan(failedReturn));
+    expect(removal, greaterThan(start));
     expect(adapter, greaterThan(removal));
+    expect('RemoveLoadedConfiguration();'.allMatches(source), hasLength(1));
     // A briefly held file is retried for its overwrite, then still unlinked.
     expect(
       source,
@@ -669,10 +679,10 @@ void main() {
     expect(end, greaterThan(start));
     String flat(int from, int to) =>
         wireGuard.substring(from, to).replaceAll(RegExp(r'\s+'), ' ');
-    String function(String signature) {
+    String function(String signature, {String end = '\n}'}) {
       final from = wireGuard.indexOf(signature, steps);
       expect(from, greaterThanOrEqualTo(0), reason: signature);
-      return flat(from, wireGuard.indexOf('\n}', from));
+      return flat(from, wireGuard.indexOf(end, from));
     }
 
     void expectOrder(String text, List<String> expected) {
@@ -707,15 +717,43 @@ void main() {
       'stealth ? PrepareStealthEndpoint(',
       ': PrepareDirectEndpoints(',
       'if (!prepared) return false;',
-      'StartServiceForConfig(*path, failure, attempts_deadline)',
-      'TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)',
-      'authenticated = WaitForAuthenticatedPeer(resolved, interface_luid',
-      'if (!authenticated || fuzevpn_cancel::ConnectCancellationRequested())',
-      'PromoteNetworkProtection(kWireGuardOwner, interface_luid, configuration.protection)',
+      'CandidateAttempt(connection, endpoint',
+    ]);
+    // Each candidate, then what each of its steps does.
+    expectOrder(function('Outcome Run() {', end: '\n  }'), [
+      'if (!WriteConfiguration()) return Finish(Outcome::failed);',
+      'if (!StartService()) return Finish(Outcome::failed);',
+      'if (!Authenticate() || fuzevpn_cancel::ConnectCancellationRequested()) return Finish(AbandonUnanswered());',
+      'if (!PromoteAndAttach()) return Finish(Outcome::failed);',
+      'Commit();',
+      'return Finish(Outcome::connected);',
+    ]);
+    expect(
+      function('bool StartService() {', end: '\n  }'),
+      contains(
+        'StartServiceForConfig(*path, connection_.failure, connection_.attempts_deadline)',
+      ),
+    );
+    expectOrder(function('bool Authenticate() {', end: '\n  }'), [
+      'TunnelRuntime::AdapterLuid(&interface_luid_, connection_.attempts_deadline)',
+      'authenticated = WaitForPeer(connection_.relay.get())',
+    ]);
+    expect(
+      function('bool WaitForPeer(', end: '\n  }'),
+      contains('return WaitForAuthenticatedPeer(resolved_, interface_luid_'),
+    );
+    expectOrder(function('bool PromoteAndAttach() {', end: '\n  }'), [
+      'PromoteNetworkProtection(kWireGuardOwner, interface_luid_, protection)',
       'const bool answers = promoted &&',
       'const bool attached = answers &&',
-      'active_peer.Activate(',
+      'if (attached && ',
+      'return true;',
     ]);
+    expect(
+      function('void Commit() {', end: '\n  }'),
+      contains('active_peer.Activate('),
+    );
+    expect('active_peer.Activate('.allMatches(wireGuard), hasLength(1));
     final openVpnPrepare = openVpn.indexOf(
       '!PrepareNetworkProtection(NetworkProtectionOwner::open_vpn',
     );
