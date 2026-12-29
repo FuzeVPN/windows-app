@@ -7971,42 +7971,13 @@ class AppController extends ChangeNotifier {
     );
     if (!_acceptConnectionOperation(operationId)) return;
     try {
-      // The native bridge creates and retains the private key. Dart receives
-      // the public key only, then asks the API for a short, complete tunnel
-      // configuration for the selected location.
-      final publicKey = await _wireguard.getOrCreatePublicKey(
-        accountId: profile!.userId,
-      );
-      if (!_acceptConnectionOperation(operationId)) return;
-      await DiagnosticLog.record(
-        area: 'wireguard',
-        event: 'local_identity_ready',
-      );
-      final registration = await _registerDevice(
-        token: token,
-        publicKey: publicKey,
+      final enrolled = await _enrollWireGuard(
+        token,
         attachmentDeviceId: attachmentDeviceId,
         operationId: operationId,
       );
-      if (registration == null) return;
-      final configuration = registration.configuration;
-      if (!_acceptConnectionOperation(operationId)) return;
-      await DiagnosticLog.record(
-        area: 'wireguard',
-        event: 'api_configuration_received',
-      );
-      if (!_acceptConnectionOperation(operationId)) return;
-      currentDeviceId = configuration.deviceId;
-      if (!await _saveDeviceBinding(
-        configuration.deviceId,
-        protocol: VpnProtocol.wireGuard,
-        operationId: operationId,
-      )) {
-        // A local storage failure is not a WireGuard startup failure.
-        return;
-      }
-      if (!_acceptConnectionOperation(operationId)) return;
-      realDeviceLocation = _requestedLocation;
+      if (enrolled == null || !_acceptConnectionOperation(operationId)) return;
+      final (:publicKey, :configuration) = enrolled;
       if (_supportsPreparedProfiles) {
         final activation = await _rememberActivation(publicKey, configuration);
         if (!_acceptConnectionOperation(operationId)) return;
@@ -8026,133 +7997,15 @@ class AppController extends ChangeNotifier {
         return;
       }
       nativeConnectAttempted = true;
-      if (!_transitionConnection(operationId, VpnStatus.connecting)) return;
-      notifyListeners();
-      await DiagnosticLog.record(
-        area: 'wireguard',
-        event: 'native_connect_started',
-      );
-      if (!_acceptConnectionOperation(operationId)) return;
-      _forgetTunnelLocation(VpnProtocol.wireGuard);
-      _rememberTunnelIpv6(VpnProtocol.wireGuard, configuration.supportsIpv6);
-      await _watchHandshake(_wireguard.connect(configuration));
-      if (!_acceptConnectionOperation(operationId)) return;
-      // The native connect call returns success only after Windows reports the
-      // WireGuard service running and the requested protections are active.
-      // A second SCM query from the unelevated UI can briefly be denied even
-      // though that confirmed tunnel is already carrying traffic.
-      if (_markNativeConnected(
-        VpnProtocol.wireGuard,
-        operationId: operationId,
-      )) {
-        _noteUnroutedSplitTunnelRanges(VpnProtocol.wireGuard);
-      }
-      await DiagnosticLog.record(
-        area: 'wireguard',
-        event: 'native_connect_acknowledged',
-      );
+      await _connectEnrolledWireGuard(configuration, operationId: operationId);
     } on ApiException catch (error) {
-      if (!_acceptConnectionOperation(operationId)) return;
-      if (attachmentDeviceId == null &&
-          allowOpenVpnProfileRelease &&
-          _isDeviceLocationLocked(error)) {
-        if (currentDeviceId == null) {
-          await _findLockedDevice(
-            token,
-            protocol: VpnProtocol.wireGuard,
-            operationId: operationId,
-          );
-          if (!_acceptConnectionOperation(operationId)) return;
-        }
-        await _readFor(operationId, _refreshCurrentAmneziaWgProfile(token));
-        if (!_acceptConnectionOperation(operationId)) return;
-        if (currentDeviceHasAmneziaWgProfile) {
-          // The profile was not known when the connection started. Give
-          // it back now and enroll once more on the requested server.
-          if (allowAmneziaWgRelease &&
-              await _releaseAmneziaWgLock(
-                token,
-                current: () => _acceptConnectionOperation(operationId),
-              )) {
-            await _enrollAndConnect(
-              token,
-              identityWasReset: identityWasReset,
-              allowOpenVpnProfileRelease: allowOpenVpnProfileRelease,
-              allowAmneziaWgRelease: false,
-              operationId: operationId,
-            );
-            return;
-          }
-          if (!_acceptConnectionOperation(operationId)) return;
-          _transitionConnection(operationId, VpnStatus.error);
-          errorMessage = _locationChangeFailedMessage;
-          return;
-        }
-        // OpenVPN still holds this device's location: the expected first
-        // step of a protocol switch, so neither a failure nor an incident.
-        await DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'openvpn_profile_release_required',
-          code: error.diagnosticFailureCode,
-          httpStatus: error.diagnosticHttpStatus,
-        );
-        if (await _releaseOpenVpnProfileForWireGuard(token)) {
-          await _enrollAndConnect(
-            token,
-            identityWasReset: identityWasReset,
-            allowOpenVpnProfileRelease: false,
-            operationId: operationId,
-          );
-          return;
-        }
-        if (!_acceptConnectionOperation(operationId)) return;
-      }
-      await DiagnosticLog.recordFailure(
-        area: 'wireguard',
-        event: 'api_enrollment_failed',
-        error: error,
-        stage: 'enrollment',
-      );
-      if (attachmentDeviceId != null &&
-          operationId != null &&
-          error.apiStatus == HttpStatus.notFound &&
-          !_hasLocalApiCause(error) &&
-          _profiles.recoveredBy != operationId) {
-        // The account may no longer hold this device: its list says so, and
-        // drops the stale binding.
-        _profiles.recoveredBy = operationId;
-        await _readFor(operationId, refreshDevices());
-        if (!_acceptConnectionOperation(operationId)) return;
-        if (devicesReachable && currentDeviceId == null) {
-          _profiles.startOverFor = operationId;
-          return;
-        }
-      }
-      if (error.statusCode == HttpStatus.conflict &&
-          error.errorCode == 'device_identity_revoked' &&
-          !identityWasReset) {
-        if (attachmentDeviceId == null && !_connectionRequestedByUser) {
-          await _settleRevokedDevice(operationId);
-          return;
-        }
-        if (await _recreateWireGuardIdentityForRecovery(
-          operationId: operationId,
-          preserveDeviceBinding: attachmentDeviceId != null,
-        )) {
-          await _enrollAndConnect(
-            token,
-            identityWasReset: true,
-            attachmentDeviceId: attachmentDeviceId,
-            operationId: operationId,
-          );
-          return;
-        }
-        if (operationId != null && _connectCancelled(operationId)) return;
-      }
-      await _handleDeviceEnrollmentError(
+      await _settleWireGuardRefusal(
         error,
+        token,
         identityWasReset: identityWasReset,
-        attachingWireGuardProfile: attachmentDeviceId != null,
+        attachmentDeviceId: attachmentDeviceId,
+        allowOpenVpnProfileRelease: allowOpenVpnProfileRelease,
+        allowAmneziaWgRelease: allowAmneziaWgRelease,
         operationId: operationId,
       );
     } on PlatformException catch (error) {
@@ -8170,6 +8023,219 @@ class AppController extends ChangeNotifier {
         operationId: operationId,
       );
     }
+  }
+
+  /// Enrolls this PC's key, or attaches it to the device
+  /// [attachmentDeviceId], and saves the binding. Null when the attempt ended
+  /// here: settled, or replaced by another command.
+  Future<({String publicKey, DeviceConfiguration configuration})?>
+  _enrollWireGuard(
+    String token, {
+    required String? attachmentDeviceId,
+    int? operationId,
+  }) async {
+    // The native bridge creates and retains the private key. Dart receives
+    // the public key only, then asks the API for a short, complete tunnel
+    // configuration for the selected location.
+    final publicKey = await _wireguard.getOrCreatePublicKey(
+      accountId: profile!.userId,
+    );
+    if (!_acceptConnectionOperation(operationId)) return null;
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'local_identity_ready',
+    );
+    final registration = await _registerDevice(
+      token: token,
+      publicKey: publicKey,
+      attachmentDeviceId: attachmentDeviceId,
+      operationId: operationId,
+    );
+    if (registration == null) return null;
+    final configuration = registration.configuration;
+    if (!_acceptConnectionOperation(operationId)) return null;
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'api_configuration_received',
+    );
+    if (!_acceptConnectionOperation(operationId)) return null;
+    currentDeviceId = configuration.deviceId;
+    if (!await _saveDeviceBinding(
+      configuration.deviceId,
+      protocol: VpnProtocol.wireGuard,
+      operationId: operationId,
+    )) {
+      // A local storage failure is not a WireGuard startup failure.
+      return null;
+    }
+    if (!_acceptConnectionOperation(operationId)) return null;
+    realDeviceLocation = _requestedLocation;
+    return (publicKey: publicKey, configuration: configuration);
+  }
+
+  Future<void> _connectEnrolledWireGuard(
+    DeviceConfiguration configuration, {
+    int? operationId,
+  }) async {
+    if (!_transitionConnection(operationId, VpnStatus.connecting)) return;
+    notifyListeners();
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'native_connect_started',
+    );
+    if (!_acceptConnectionOperation(operationId)) return;
+    _forgetTunnelLocation(VpnProtocol.wireGuard);
+    _rememberTunnelIpv6(VpnProtocol.wireGuard, configuration.supportsIpv6);
+    await _watchHandshake(_wireguard.connect(configuration));
+    if (!_acceptConnectionOperation(operationId)) return;
+    // The native connect call returns success only after Windows reports the
+    // WireGuard service running and the requested protections are active.
+    // A second SCM query from the unelevated UI can briefly be denied even
+    // though that confirmed tunnel is already carrying traffic.
+    if (_markNativeConnected(VpnProtocol.wireGuard, operationId: operationId)) {
+      _noteUnroutedSplitTunnelRanges(VpnProtocol.wireGuard);
+    }
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'native_connect_acknowledged',
+    );
+  }
+
+  /// Answers a refused enrollment: enrolls once more when what refused it can
+  /// be put right, otherwise shows it.
+  Future<void> _settleWireGuardRefusal(
+    ApiException error,
+    String token, {
+    required bool identityWasReset,
+    required String? attachmentDeviceId,
+    required bool allowOpenVpnProfileRelease,
+    required bool allowAmneziaWgRelease,
+    int? operationId,
+  }) async {
+    if (!_acceptConnectionOperation(operationId)) return;
+    if (attachmentDeviceId == null &&
+        allowOpenVpnProfileRelease &&
+        _isDeviceLocationLocked(error)) {
+      if (await _enrollAfterProfileRelease(
+        error,
+        token,
+        identityWasReset: identityWasReset,
+        allowAmneziaWgRelease: allowAmneziaWgRelease,
+        operationId: operationId,
+      )) {
+        return;
+      }
+      if (!_acceptConnectionOperation(operationId)) return;
+    }
+    await DiagnosticLog.recordFailure(
+      area: 'wireguard',
+      event: 'api_enrollment_failed',
+      error: error,
+      stage: 'enrollment',
+    );
+    if (attachmentDeviceId != null &&
+        operationId != null &&
+        error.apiStatus == HttpStatus.notFound &&
+        !_hasLocalApiCause(error) &&
+        _profiles.recoveredBy != operationId) {
+      // The account may no longer hold this device: its list says so, and
+      // drops the stale binding.
+      _profiles.recoveredBy = operationId;
+      await _readFor(operationId, refreshDevices());
+      if (!_acceptConnectionOperation(operationId)) return;
+      if (devicesReachable && currentDeviceId == null) {
+        _profiles.startOverFor = operationId;
+        return;
+      }
+    }
+    if (error.statusCode == HttpStatus.conflict &&
+        error.errorCode == 'device_identity_revoked' &&
+        !identityWasReset) {
+      if (attachmentDeviceId == null && !_connectionRequestedByUser) {
+        await _settleRevokedDevice(operationId);
+        return;
+      }
+      if (await _recreateWireGuardIdentityForRecovery(
+        operationId: operationId,
+        preserveDeviceBinding: attachmentDeviceId != null,
+      )) {
+        await _enrollAndConnect(
+          token,
+          identityWasReset: true,
+          attachmentDeviceId: attachmentDeviceId,
+          operationId: operationId,
+        );
+        return;
+      }
+      if (operationId != null && _connectCancelled(operationId)) return;
+    }
+    await _handleDeviceEnrollmentError(
+      error,
+      identityWasReset: identityWasReset,
+      attachingWireGuardProfile: attachmentDeviceId != null,
+      operationId: operationId,
+    );
+  }
+
+  /// Gives back the profile that locks this device to another server, then
+  /// enrolls once more. True once the attempt is over; false when an OpenVPN
+  /// profile could not be given back, and the refusal stands.
+  Future<bool> _enrollAfterProfileRelease(
+    ApiException error,
+    String token, {
+    required bool identityWasReset,
+    required bool allowAmneziaWgRelease,
+    int? operationId,
+  }) async {
+    if (currentDeviceId == null) {
+      await _findLockedDevice(
+        token,
+        protocol: VpnProtocol.wireGuard,
+        operationId: operationId,
+      );
+      if (!_acceptConnectionOperation(operationId)) return true;
+    }
+    await _readFor(operationId, _refreshCurrentAmneziaWgProfile(token));
+    if (!_acceptConnectionOperation(operationId)) return true;
+    if (currentDeviceHasAmneziaWgProfile) {
+      // The profile was not known when the connection started. Give it back
+      // now and enroll once more on the requested server.
+      if (allowAmneziaWgRelease &&
+          await _releaseAmneziaWgLock(
+            token,
+            current: () => _acceptConnectionOperation(operationId),
+          )) {
+        await _enrollAndConnect(
+          token,
+          identityWasReset: identityWasReset,
+          allowAmneziaWgRelease: false,
+          operationId: operationId,
+        );
+        return true;
+      }
+      if (!_acceptConnectionOperation(operationId)) return true;
+      _transitionConnection(operationId, VpnStatus.error);
+      errorMessage = _locationChangeFailedMessage;
+      return true;
+    }
+    // OpenVPN still holds this device's location: the expected first step of
+    // a protocol switch, so neither a failure nor an incident.
+    await DiagnosticLog.record(
+      area: 'wireguard',
+      event: 'openvpn_profile_release_required',
+      code: error.diagnosticFailureCode,
+      httpStatus: error.diagnosticHttpStatus,
+    );
+    if (await _releaseOpenVpnProfileForWireGuard(token)) {
+      await _enrollAndConnect(
+        token,
+        identityWasReset: identityWasReset,
+        allowOpenVpnProfileRelease: false,
+        operationId: operationId,
+      );
+      return true;
+    }
+    return false;
   }
 
   /// Settles an enrollment and its connection ended by a native error.
