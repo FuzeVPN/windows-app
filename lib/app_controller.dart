@@ -7829,14 +7829,7 @@ class AppController extends ChangeNotifier {
         code: 'unexpected_error',
       );
       if (!_acceptConnectionOperation(operationId)) return;
-      errorMessage = switch (vpnProtocol) {
-        VpnProtocol.openVpn => _openVpnNotStartedMessage,
-        VpnProtocol.stealth => _stealthConnectionFailedMessage,
-        VpnProtocol.wireGuard => _wireGuardPlatformErrorMessage(
-          'unexpected_error',
-        ),
-        VpnProtocol.amneziaWg => _amneziaWgConnectionFailedMessage,
-      };
+      errorMessage = _unexpectedFailureMessage(vpnProtocol);
       await _restoreRetainedNetworkProtection(
         operationId: operationId,
         message: _engineFailureNotice(stealth: start.stealth),
@@ -7897,6 +7890,13 @@ class AppController extends ChangeNotifier {
       );
     }
   }
+
+  String _unexpectedFailureMessage(VpnProtocol protocol) => switch (protocol) {
+    VpnProtocol.openVpn => _openVpnNotStartedMessage,
+    VpnProtocol.stealth => _stealthConnectionFailedMessage,
+    VpnProtocol.wireGuard => _wireGuardPlatformErrorMessage('unexpected_error'),
+    VpnProtocol.amneziaWg => _amneziaWgConnectionFailedMessage,
+  };
 
   String _engineFailureMessage(PlatformException error) {
     // No protocol works until this is settled.
@@ -8156,77 +8156,136 @@ class AppController extends ChangeNotifier {
         operationId: operationId,
       );
     } on PlatformException catch (error) {
-      if (error.code == connectionCancelledCode) {
-        await _settleCancelledConnect(
-          operationId,
-          area: 'wireguard',
-          error: error,
-        );
-        return;
-      }
-      if (nativeConnectAttempted &&
-          error.code != 'runtime_owned_by_another_user' &&
-          await _recoverNativeConnection(
-            VpnProtocol.wireGuard,
-            operationId: operationId,
-          )) {
-        await DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'native_state_recovered',
-          code: DiagnosticLog.nativeFailureCode(error.code),
-        );
-        return;
-      }
-      if (!_acceptConnectionOperation(operationId)) return;
-      _recordNativeConnectionFailure(operationId, error.code);
-      // Automatic goes on from this enrollment to AmneziaWG: its failure is
-      // named as such.
-      final amneziaWg = vpnProtocol == VpnProtocol.amneziaWg;
-      await DiagnosticLog.recordFailure(
-        area: amneziaWg ? vpnProtocol.diagnosticArea : 'wireguard',
-        event: 'native_connect_failed',
+      await _settleNativeConnectFailure(
+        error,
+        protocol: VpnProtocol.wireGuard,
+        attempted: nativeConnectAttempted,
+        operationId: operationId,
+      );
+    } catch (error) {
+      await _settleUnexpectedConnectFailure(
+        error,
+        protocol: VpnProtocol.wireGuard,
+        attempted: nativeConnectAttempted,
+        operationId: operationId,
+      );
+    }
+  }
+
+  /// Settles an enrollment and its connection ended by a native error.
+  /// [attempted] once the tunnel of [protocol] was asked for.
+  Future<void> _settleNativeConnectFailure(
+    PlatformException error, {
+    required VpnProtocol protocol,
+    required bool attempted,
+    int? operationId,
+  }) async {
+    if (error.code == connectionCancelledCode) {
+      await _settleCancelledConnect(
+        operationId,
+        area: protocol.diagnosticArea,
         error: error,
       );
-      if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      errorMessage = amneziaWg
-          ? _amneziaWgFailureMessage(error)
-          : _wireGuardPlatformErrorMessage(error.code, error.details);
-      if (error.code == 'key_unavailable') {
-        deviceEnrollmentIssue = _localIdentityUnavailableIssue;
-      }
-    } catch (error) {
-      if (nativeConnectAttempted &&
-          await _recoverNativeConnection(
-            VpnProtocol.wireGuard,
-            operationId: operationId,
-          )) {
-        await DiagnosticLog.record(
-          area: 'wireguard',
-          event: 'native_state_recovered',
-          code: 'unexpected_error',
-        );
-        return;
-      }
-      if (!_acceptConnectionOperation(operationId)) return;
-      final amneziaWg = vpnProtocol == VpnProtocol.amneziaWg;
-      if (!nativeConnectAttempted &&
-          await _reportEnrollmentTransportFailure(
-            error,
-            area: amneziaWg ? vpnProtocol.diagnosticArea : 'wireguard',
-            operationId: operationId,
-          )) {
-        return;
-      }
-      await DiagnosticLog.record(
-        area: amneziaWg ? vpnProtocol.diagnosticArea : 'wireguard',
-        event: 'native_connect_failed',
-        code: 'unexpected_error',
-      );
-      if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      errorMessage = amneziaWg
-          ? _amneziaWgConnectionFailedMessage
-          : _wireGuardPlatformErrorMessage('unexpected_error');
+      return;
     }
+    if (attempted &&
+        error.code != 'runtime_owned_by_another_user' &&
+        await _recoverFailedConnect(
+          protocol,
+          code: DiagnosticLog.nativeFailureCode(error.code),
+          operationId: operationId,
+        )) {
+      return;
+    }
+    if (!_acceptConnectionOperation(operationId)) return;
+    final openVpn = protocol == VpnProtocol.openVpn;
+    if (openVpn) _rememberOpenVpnCertificateRefusal(error.code);
+    _recordNativeConnectionFailure(operationId, error.code);
+    final failed = _failedProtocol(protocol);
+    await DiagnosticLog.recordFailure(
+      area: failed.diagnosticArea,
+      event: 'native_connect_failed',
+      error: error,
+    );
+    if (!_transitionConnection(operationId, VpnStatus.error)) return;
+    errorMessage = switch (failed) {
+      VpnProtocol.openVpn => _openVpnPlatformErrorMessage(
+        error.code,
+        error.details,
+      ),
+      VpnProtocol.amneziaWg => _amneziaWgFailureMessage(error),
+      _ => _wireGuardPlatformErrorMessage(error.code, error.details),
+    };
+    if (openVpn && !attempted && error.code == _openVpnIdentityUnreadableCode) {
+      // Trying again would read the same lost key: the renewal prepares
+      // another one beside it.
+      _setOpenVpnIssue(
+        DeviceEnrollmentIssueKind.openVpnIdentityUnreadable,
+        _openVpnPlatformErrorMessage(_openVpnIdentityUnreadableCode),
+      );
+    }
+    // OpenVPN too enrolls this PC with its WireGuard identity.
+    if (error.code == 'key_unavailable') {
+      deviceEnrollmentIssue = _localIdentityUnavailableIssue;
+    }
+  }
+
+  /// [_settleNativeConnectFailure] for any other error.
+  Future<void> _settleUnexpectedConnectFailure(
+    Object error, {
+    required VpnProtocol protocol,
+    required bool attempted,
+    int? operationId,
+  }) async {
+    if (attempted &&
+        await _recoverFailedConnect(
+          protocol,
+          code: 'unexpected_error',
+          operationId: operationId,
+        )) {
+      return;
+    }
+    if (!_acceptConnectionOperation(operationId)) return;
+    final failed = _failedProtocol(protocol);
+    if (!attempted &&
+        await _reportEnrollmentTransportFailure(
+          error,
+          area: failed.diagnosticArea,
+          operationId: operationId,
+        )) {
+      return;
+    }
+    await DiagnosticLog.record(
+      area: failed.diagnosticArea,
+      event: 'native_connect_failed',
+      code: 'unexpected_error',
+    );
+    if (!_transitionConnection(operationId, VpnStatus.error)) return;
+    errorMessage = _unexpectedFailureMessage(failed);
+  }
+
+  /// Automatic goes on from a WireGuard enrollment to AmneziaWG: its failure
+  /// is named as such.
+  VpnProtocol _failedProtocol(VpnProtocol enrolled) =>
+      enrolled == VpnProtocol.wireGuard && vpnProtocol == VpnProtocol.amneziaWg
+      ? VpnProtocol.amneziaWg
+      : enrolled;
+
+  /// True when the tunnel is up although its native call failed with [code].
+  Future<bool> _recoverFailedConnect(
+    VpnProtocol protocol, {
+    required String code,
+    int? operationId,
+  }) async {
+    if (!await _recoverNativeConnection(protocol, operationId: operationId)) {
+      return false;
+    }
+    await DiagnosticLog.record(
+      area: protocol.diagnosticArea,
+      event: 'native_state_recovered',
+      code: code,
+    );
+    return true;
   }
 
   /// The refusal is how an automatic attempt learns of the removal: the
@@ -8711,79 +8770,19 @@ class AppController extends ChangeNotifier {
         operationId: operationId,
       );
     } on PlatformException catch (error) {
-      if (error.code == connectionCancelledCode) {
-        await _settleCancelledConnect(
-          operationId,
-          area: 'openvpn',
-          error: error,
-        );
-        return;
-      }
-      if (nativeConnectAttempted &&
-          error.code != 'runtime_owned_by_another_user' &&
-          await _recoverNativeConnection(
-            VpnProtocol.openVpn,
-            operationId: operationId,
-          )) {
-        await DiagnosticLog.record(
-          area: 'openvpn',
-          event: 'native_state_recovered',
-          code: DiagnosticLog.nativeFailureCode(error.code),
-        );
-        return;
-      }
-      if (!_acceptConnectionOperation(operationId)) return;
-      _rememberOpenVpnCertificateRefusal(error.code);
-      _recordNativeConnectionFailure(operationId, error.code);
-      await DiagnosticLog.recordFailure(
-        area: 'openvpn',
-        event: 'native_connect_failed',
-        error: error,
+      await _settleNativeConnectFailure(
+        error,
+        protocol: VpnProtocol.openVpn,
+        attempted: nativeConnectAttempted,
+        operationId: operationId,
       );
-      if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      errorMessage = _openVpnPlatformErrorMessage(error.code, error.details);
-      if (!nativeConnectAttempted &&
-          error.code == _openVpnIdentityUnreadableCode) {
-        // Trying again would read the same lost key: the renewal prepares
-        // another one beside it.
-        _setOpenVpnIssue(
-          DeviceEnrollmentIssueKind.openVpnIdentityUnreadable,
-          _openVpnPlatformErrorMessage(_openVpnIdentityUnreadableCode),
-        );
-      }
-      // OpenVPN enrolls this PC with its WireGuard identity.
-      if (error.code == 'key_unavailable') {
-        deviceEnrollmentIssue = _localIdentityUnavailableIssue;
-      }
     } catch (error) {
-      if (nativeConnectAttempted &&
-          await _recoverNativeConnection(
-            VpnProtocol.openVpn,
-            operationId: operationId,
-          )) {
-        await DiagnosticLog.record(
-          area: 'openvpn',
-          event: 'native_state_recovered',
-          code: 'unexpected_error',
-        );
-        return;
-      }
-      if (!_acceptConnectionOperation(operationId)) return;
-      if (!nativeConnectAttempted &&
-          await _reportEnrollmentTransportFailure(
-            error,
-            area: 'openvpn',
-            operationId: operationId,
-          )) {
-        return;
-      }
-      await DiagnosticLog.record(
-        area: 'openvpn',
-        event: 'native_connect_failed',
-        code: 'unexpected_error',
+      await _settleUnexpectedConnectFailure(
+        error,
+        protocol: VpnProtocol.openVpn,
+        attempted: nativeConnectAttempted,
+        operationId: operationId,
       );
-      if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      errorMessage = _openVpnNotStartedMessage;
     }
   }
 
