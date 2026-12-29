@@ -518,39 +518,9 @@ extension DeviceFlow on AppController {
         _runConnectionCommand(
           (operationId) async {
             ran = true;
-            _cancelAutomaticReconnect();
-            _migration.reconnectProtocol = null;
-            var cleanupFailed = false;
-            try {
-              await _disconnectActiveTunnel();
-            } catch (_) {
-              cleanupFailed = true;
-            }
-            await _restoreNetworkStateAfterFailedDisconnect(
-              activeProtocol ?? _retainedProtectionProtocol,
-              operationId: operationId,
+            localCleanupFailed = !await _eraseIdentityWithoutDevice(
+              operationId,
             );
-            // An identity is erased only once its tunnel is confirmed down.
-            if (!cleanupFailed && vpnStatus == VpnStatus.disconnected) {
-              for (final erase in [
-                _wireguard.resetIdentity,
-                _wireguard.resetAmneziaWgIdentity,
-                _openVpn.deleteProfile,
-                _eraseStealthActivation,
-                // It names the device this identity belonged to, which the
-                // next sign-in would take back without its key.
-                _store.clearLocationMigration,
-              ]) {
-                try {
-                  await erase();
-                } catch (_) {
-                  cleanupFailed = true;
-                }
-              }
-            } else {
-              cleanupFailed = true;
-            }
-            localCleanupFailed = cleanupFailed;
           },
           initialState: VpnStatus.disconnecting,
           // Like the revocation of this device, this stop is not cancellable.
@@ -577,6 +547,44 @@ extension DeviceFlow on AppController {
     return deviceId == null
         ? DeviceForgetResult.forgottenLocallyOnly
         : DeviceForgetResult.forgotten;
+  }
+
+  /// Stops the VPN and erases the identity of this PC, which has no device.
+  /// Returns whether every step succeeded.
+  Future<bool> _eraseIdentityWithoutDevice(int operationId) async {
+    _cancelAutomaticReconnect();
+    _migration.reconnectProtocol = null;
+    var cleanupFailed = false;
+    try {
+      await _disconnectActiveTunnel();
+    } catch (_) {
+      cleanupFailed = true;
+    }
+    await _restoreNetworkStateAfterFailedDisconnect(
+      activeProtocol ?? _retainedProtectionProtocol,
+      operationId: operationId,
+    );
+    // An identity is erased only once its tunnel is confirmed down.
+    if (!cleanupFailed && vpnStatus == VpnStatus.disconnected) {
+      for (final erase in [
+        _wireguard.resetIdentity,
+        _wireguard.resetAmneziaWgIdentity,
+        _openVpn.deleteProfile,
+        _eraseStealthActivation,
+        // It names the device this identity belonged to, which the
+        // next sign-in would take back without its key.
+        _store.clearLocationMigration,
+      ]) {
+        try {
+          await erase();
+        } catch (_) {
+          cleanupFailed = true;
+        }
+      }
+    } else {
+      cleanupFailed = true;
+    }
+    return !cleanupFailed;
   }
 
   /// Removes the session from this PC at once: a window closed while the VPN
