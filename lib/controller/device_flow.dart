@@ -222,38 +222,36 @@ extension DeviceFlow on AppController {
       stage: 'device_catalogue_session_storage',
       area: 'storage',
     );
-    if (!current()) {
-      _traceControllerPhase(
-        'devices',
-        'device_catalogue_refresh',
-        'discarded',
-        code: 'superseded',
-        durationMs: clock.elapsedMilliseconds,
-      );
-      finishLoading();
-      return;
-    }
-    if (token == null || token.isEmpty || profile == null) {
-      _traceControllerPhase(
-        'devices',
-        'device_catalogue_refresh',
-        'skipped',
-        code: 'session_unavailable',
-        durationMs: clock.elapsedMilliseconds,
-      );
-      if (profile == null) {
-        devices = const [];
-      } else {
-        // A failed local read says nothing about the last server snapshot.
-        // Keep it for this account, but don't present its quota as current.
-        devicesReachable = false;
-        deviceErrorMessage = AppController._sessionUnreadableMessage;
-      }
-      finishLoading();
-      return;
-    }
-
     try {
+      if (!current()) {
+        _traceControllerPhase(
+          'devices',
+          'device_catalogue_refresh',
+          'discarded',
+          code: 'superseded',
+          durationMs: clock.elapsedMilliseconds,
+        );
+        return;
+      }
+      if (token == null || token.isEmpty || profile == null) {
+        _traceControllerPhase(
+          'devices',
+          'device_catalogue_refresh',
+          'skipped',
+          code: 'session_unavailable',
+          durationMs: clock.elapsedMilliseconds,
+        );
+        if (profile == null) {
+          devices = const [];
+        } else {
+          // A failed local read says nothing about the last server snapshot.
+          // Keep it for this account, but don't present its quota as current.
+          devicesReachable = false;
+          deviceErrorMessage = AppController._sessionUnreadableMessage;
+        }
+        return;
+      }
+
       final deviceList = await _api.devices(token);
       if (!current()) return;
       deviceLimit = deviceList.limit;
@@ -273,22 +271,7 @@ extension DeviceFlow on AppController {
         if (!current()) return;
         _migration.clear();
       }
-      if (_deviceRegistry.current != null) _noteDeviceAccount();
-      final currentLocation = _deviceRegistry.current?.location;
-      if (_deviceRegistry.current?.hasWireGuardProfile == false) {
-        // A missing profile invalidates the grant that depended on it.
-        // Preparation, or the next connection, will attach WireGuard again
-        // to this same device: Stealth is then no longer refused for it.
-        _forgetStealthActivation();
-        _stealth.missingWireGuard = null;
-      }
-      if (currentLocation != null) {
-        realDeviceLocation = currentLocation;
-        if (_stealth.cache != null &&
-            _stealth.cache!.location.id != currentLocation.id) {
-          _forgetStealthActivation();
-        }
-      }
+      _applyCurrentDevice();
       await _refreshCurrentAmneziaWgProfile(
         token,
         expectedRefreshEpoch: refreshEpoch,
@@ -318,6 +301,26 @@ extension DeviceFlow on AppController {
           'La liste de vos appareils ne peut pas être chargée pour le moment.';
     } finally {
       finishLoading();
+    }
+  }
+
+  /// What the list just accepted says about this PC's device.
+  void _applyCurrentDevice() {
+    if (_deviceRegistry.current != null) _noteDeviceAccount();
+    final currentLocation = _deviceRegistry.current?.location;
+    if (_deviceRegistry.current?.hasWireGuardProfile == false) {
+      // A missing profile invalidates the grant that depended on it.
+      // Preparation, or the next connection, will attach WireGuard again
+      // to this same device: Stealth is then no longer refused for it.
+      _forgetStealthActivation();
+      _stealth.missingWireGuard = null;
+    }
+    if (currentLocation != null) {
+      realDeviceLocation = currentLocation;
+      if (_stealth.cache != null &&
+          _stealth.cache!.location.id != currentLocation.id) {
+        _forgetStealthActivation();
+      }
     }
   }
 
