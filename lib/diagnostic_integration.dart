@@ -125,6 +125,37 @@ String _diagnosticApiCheckLabel(String? code, int? httpStatus) {
   };
 }
 
+// No incident: someone chose it, or another user or a maintenance holds the
+// VPN. The installed copy also keeps what it holds, on purpose.
+const _expectedRefusalCodes = {
+  'operation_cancelled',
+  connectionCancelledCode,
+  installedCopyActiveCode,
+  'permission_denied',
+  'runtime_owned_by_another_user',
+  'maintenance_in_progress',
+};
+
+/// The step of the versioned report an event of the tunnels belongs to.
+String _diagnosticStageOf(String event) => switch (event) {
+  _ when event.contains('disconnect') => 'disconnect',
+  _ when event.contains('protection') => 'guard_verify',
+  _ when event.contains('enrollment') => 'enrollment',
+  _ when event.contains('renew') => 'certificate_renewal',
+  _ when event.contains('identity') || event.contains('binding') => 'storage',
+  _ when event.contains('release') => 'profile_revoke',
+  _ when event.contains('profile') => 'profile_create',
+  _ => 'tunnel_start',
+};
+
+String _diagnosticOutcomeOf(String event) => switch (event) {
+  _ when event.endsWith('_failed') => 'error',
+  _ when event.endsWith('_started') => 'begin',
+  _ when event.contains('cancel') => 'cancelled',
+  _ when event.contains('pending') => 'waiting',
+  _ => 'end',
+};
+
 String _diagnosticCheckLabel(
   DiagnosticCheck check,
   String? code,
@@ -1286,31 +1317,9 @@ extension AppDiagnostics on AppController {
         const {'started', 'completed', 'attempt_failed'}.contains(event);
     final stage = renewalStep
         ? 'certificate_renewal'
-        : event.contains('disconnect')
-        ? 'disconnect'
-        : event.contains('protection')
-        ? 'guard_verify'
-        : event.contains('enrollment')
-        ? 'enrollment'
-        : event.contains('renew')
-        ? 'certificate_renewal'
-        : event.contains('identity') || event.contains('binding')
-        ? 'storage'
-        : event.contains('release')
-        ? 'profile_revoke'
-        : event.contains('profile')
-        ? 'profile_create'
-        : 'tunnel_start';
+        : _diagnosticStageOf(event);
     final failed = event.endsWith('_failed');
-    // The installed copy keeps what it holds, on purpose: no incident either.
-    final cancelled = const {
-      'operation_cancelled',
-      connectionCancelledCode,
-      installedCopyActiveCode,
-      'permission_denied',
-      'runtime_owned_by_another_user',
-      'maintenance_in_progress',
-    }.contains(code);
+    final cancelled = _expectedRefusalCodes.contains(code);
     final outcome = cancelled
         ? 'cancelled'
         : renewalStep
@@ -1319,15 +1328,7 @@ extension AppDiagnostics on AppController {
             'attempt_failed' => 'retry',
             _ => 'end',
           }
-        : failed
-        ? 'error'
-        : event.endsWith('_started')
-        ? 'begin'
-        : event.contains('cancel')
-        ? 'cancelled'
-        : event.contains('pending')
-        ? 'waiting'
-        : 'end';
+        : _diagnosticOutcomeOf(event);
     diagnostics.recordEvent(
       DiagnosticEvent(
         stage: stage,
@@ -1399,12 +1400,7 @@ extension AppDiagnostics on AppController {
     int? httpStatus,
   }) {
     if (const {
-      'operation_cancelled',
-      connectionCancelledCode,
-      installedCopyActiveCode,
-      'permission_denied',
-      'runtime_owned_by_another_user',
-      'maintenance_in_progress',
+      ..._expectedRefusalCodes,
       'update_cancelled',
       'update_busy',
       'update_portable_manual',
