@@ -7187,170 +7187,29 @@ class AppController extends ChangeNotifier {
       _requestedLocation,
       forced: forcedProtocol,
     );
-    final apiBlocked = replay == null && blocked;
-    var (:token, :unreadable) = await _readSession(
-      replay == null && !apiBlocked ? _accessToken() : _store.token(),
+    final start = (
+      stealth: stealth,
+      replay: replay,
+      apiBlocked: replay == null && blocked,
+    );
+    var token = await _openSession(start, operationId: operationId);
+    if (token == null || !_acceptConnectionOperation(operationId)) return;
+    token = await _admitConnection(
+      token,
+      start,
+      forcedProtocol: forcedProtocol,
       operationId: operationId,
     );
-    if (!_acceptConnectionOperation(operationId)) return;
-    // A location switch may begin by stopping the previous tunnel. Its
-    // enrollment/recovery result belongs to the new connection attempt.
-    if (_diagnosticOperation != 'renew') _diagnosticOperation = 'connect';
-    if ((profile == null && replay == null) || token == null) {
-      await _refuseConnection(
-        operationId,
-        unreadable ? _sessionUnreadableMessage : _signInToConnectMessage,
-      );
-      return;
-    }
-    if (replay == null && _enrollmentNeedsUser) {
-      await _settleRemovedDevice(operationId);
-      return;
-    }
-    if (operationId != null &&
-        _requestedLocation == null &&
-        (!_locationSelectionUnavailable || _connectionRequestedByUser)) {
-      // The catalogue never arrived: the chosen server is only known by its
-      // identifier. Or the last one no longer had it, and may be old.
-      if (!await _loadChosenLocation(vpnProtocol, operationId: operationId)) {
-        return;
-      }
-      _connectionTargetLocation = selectedLocation;
-    }
-    if (_requestedLocation == null) {
-      await _refuseConnection(
-        operationId,
-        locations.isEmpty ? noCompatibleLocationReason : _chooseLocationMessage,
-      );
-      return;
-    }
-    final resolvedProtocol = _protocolForConnection(
-      forcedProtocol: forcedProtocol,
-    );
-    if (resolvedProtocol == null) {
-      await _refuseConnection(operationId, _noProtocolHereMessage);
-      return;
-    }
-    vpnProtocol = resolvedProtocol;
-    final amneziaWgRetry = _amneziaWgRetry;
-    if (replay == null &&
-        vpnProtocol == VpnProtocol.amneziaWg &&
-        amneziaWgRetry != null &&
-        amneziaWgRetry.userId == profile?.userId) {
-      if (amneziaWgRetry.pause.isActive) {
-        final seconds = amneziaWgRetry.pause.remainingSeconds;
-        _transitionConnection(operationId, VpnStatus.error);
-        deviceEnrollmentIssue = DeviceEnrollmentIssue(
-          kind: DeviceEnrollmentIssueKind.rateLimited,
-          title: 'Trop de tentatives',
-          message: 'Réessayez dans $seconds secondes.',
-          retryAfterSeconds: seconds,
-        );
-        await _restoreRetainedNetworkProtection(operationId: operationId);
-        notifyListeners();
-        return;
-      }
-    }
-    if (isLocationMigrationActive) {
-      // This command is the Connect request itself, so its state is already
-      // `preparing`: with no tunnel up, the request waits for the migration
-      // and connects once the server confirms the destination.
-      if (activeProtocol == null) {
-        _migration.reconnectProtocol = vpnProtocol;
-      }
-      errorMessage = locationMigrationMessage ?? _serverChangeInProgressMessage;
-      // A migration that nothing follows any more is followed again now.
-      if (!_migration.hasScheduledPoll && !isPollingLocationMigration) {
-        _scheduleLocationMigrationPoll(1);
-      }
-      await _leaveToServerChange(operationId, errorMessage);
-      return;
-    }
-    // Under the block, the preparation comes before what may allow Stealth.
-    final asksForStealth =
-        stealth &&
-        apiBlocked &&
-        (_stealthOfferRefuses(_requestedLocation) ||
-            _stealthRejected ||
-            _stealthLacksWireGuard);
-    if (stealth &&
-        !asksForStealth &&
-        await _refuseUnsupportedStealth(operationId)) {
-      return;
-    }
-    if (await _refuseMissingEngine(operationId, vpnProtocol)) return;
-    if (!stealth &&
-        !_requestedLocation!.supportedProtocols.contains(vpnProtocol)) {
-      await _refuseConnection(
-        operationId,
-        vpnProtocol == VpnProtocol.openVpn
-            ? _openVpnNotHereMessage
-            : _protocolNotHereMessage,
-      );
-      return;
-    }
-    // AmneziaWG has no split tunnel. The setting itself is refused, even
-    // with an empty list, so that the refusal does not depend on its content.
-    if (vpnProtocol == VpnProtocol.amneziaWg && splitTunnel.enabled) {
-      await _refuseConnection(operationId, _amneziaWgSplitTunnelMessage);
-      return;
-    }
-    // Preparing the connection now opens the API to this window while the
-    // protections stay in place. From an unblocked network, it waits until the
-    // account is checked: nothing is cut for a refusal.
-    if (apiBlocked) {
-      if (!await _prepareConnectionThroughApi(
-        vpnProtocol,
-        operationId: operationId,
-      )) {
-        return;
-      }
-      final renewed = await _readSession(
-        _accessToken(),
-        operationId: operationId,
-      );
-      if (!_acceptConnectionOperation(operationId)) return;
-      token = renewed.token ?? token;
-    }
-    if (asksForStealth) {
-      if (_stealth.reading != null) {
-        // Sent before the preparation: the block may have stopped it.
-        await _readStealthFor(operationId);
-        if (!_acceptConnectionOperation(operationId)) return;
-      }
-      await _askForStealth(operationId);
-      if (!_acceptConnectionOperation(operationId)) return;
-      if (_enrollmentNeedsUser) {
-        await _settleRemovedDevice(operationId);
-        return;
-      }
-      if (await _refuseUnsupportedStealth(operationId)) return;
-    }
-    final subscriptionEpoch = _session.epoch;
-    final subscriptionUserId = profile?.userId;
-    if (replay == null &&
-        !await _checkSubscriptionBeforeConnection(
-          token,
-          operationId: operationId,
-        )) {
-      _finishAbandonedSubscriptionPreflight(operationId);
-      return;
-    }
-    final serverUnknown =
-        vpnProtocol.usesWireGuardActivation &&
-        _currentStealthLocation == null &&
-        locationLockedByAmneziaWg(_requestedLocation!);
-    if (serverUnknown ||
-        replay == null &&
-            currentDeviceId != null &&
-            !_connectionRequestedByUser) {
-      // Forgotten with an activation, or never read: only the device list
-      // says which server holds this PC. It also says whether the account
-      // still holds it, which an attempt nobody asked for must know before it
-      // enrolls anything.
-      await _readFor(operationId, refreshDevices());
-    }
-    if (!_isCurrentSession(subscriptionEpoch, subscriptionUserId) ||
+    if (token == null || !_acceptConnectionOperation(operationId)) return;
+    final sessionEpoch = _session.epoch;
+    final userId = profile?.userId;
+    if ((replay == null || _deviceServerUnknown) &&
+            !await _checkAccountForConnection(
+              token,
+              replays: replay != null,
+              operationId: operationId,
+            ) ||
+        !_isCurrentSession(sessionEpoch, userId) ||
         !_acceptConnectionOperation(operationId)) {
       _finishAbandonedSubscriptionPreflight(operationId);
       return;
@@ -7361,12 +7220,235 @@ class AppController extends ChangeNotifier {
     }
     await _connectOnRequestedServer(
       token,
-      (stealth: stealth, replay: replay, apiBlocked: apiBlocked),
+      start,
       identityWasReset: identityWasReset,
       skipLocationMigrationCheck: skipLocationMigrationCheck,
       forcedProtocol: forcedProtocol,
       operationId: operationId,
     );
+  }
+
+  /// The token of this connection. The stored one is enough while the API is
+  /// not asked anything: it is renewed only for a connection that needs it now.
+  /// Null once the outcome is settled.
+  Future<String?> _openSession(
+    _ConnectionStart start, {
+    int? operationId,
+  }) async {
+    final (:token, :unreadable) = await _readSession(
+      start.replay == null && !start.apiBlocked
+          ? _accessToken()
+          : _store.token(),
+      operationId: operationId,
+    );
+    if (!_acceptConnectionOperation(operationId)) return null;
+    // A location switch may begin by stopping the previous tunnel. Its
+    // enrollment/recovery result belongs to the new connection attempt.
+    if (_diagnosticOperation != 'renew') _diagnosticOperation = 'connect';
+    if ((profile == null && start.replay == null) || token == null) {
+      await _refuseConnection(
+        operationId,
+        unreadable ? _sessionUnreadableMessage : _signInToConnectMessage,
+      );
+      return null;
+    }
+    if (start.replay == null && _enrollmentNeedsUser) {
+      await _settleRemovedDevice(operationId);
+      return null;
+    }
+    return token;
+  }
+
+  /// Refuses what this PC, the chosen server or the settings rule out, before
+  /// anything is stopped or prepared, then opens the API under a block. The
+  /// token to go on with, or null once the outcome is settled.
+  Future<String?> _admitConnection(
+    String token,
+    _ConnectionStart start, {
+    VpnProtocol? forcedProtocol,
+    int? operationId,
+  }) async {
+    if (operationId != null &&
+        _requestedLocation == null &&
+        (!_locationSelectionUnavailable || _connectionRequestedByUser)) {
+      // The catalogue never arrived: the chosen server is only known by its
+      // identifier. Or the last one no longer had it, and may be old.
+      if (!await _loadChosenLocation(vpnProtocol, operationId: operationId)) {
+        return null;
+      }
+      _connectionTargetLocation = selectedLocation;
+    }
+    if (_chooseConnectionProtocol(forcedProtocol) case final refusal?) {
+      await _refuseConnection(operationId, refusal);
+      return null;
+    }
+    if (start.replay == null && _amneziaWgPaused) {
+      await _refusePausedAmneziaWg(operationId);
+      return null;
+    }
+    if (isLocationMigrationActive) {
+      await _waitForServerChange(operationId);
+      return null;
+    }
+    // Under the block, the preparation comes before what may allow Stealth.
+    final asksForStealth =
+        start.stealth &&
+        start.apiBlocked &&
+        (_stealthOfferRefuses(_requestedLocation) ||
+            _stealthRejected ||
+            _stealthLacksWireGuard);
+    if (start.stealth &&
+        !asksForStealth &&
+        await _refuseUnsupportedStealth(operationId)) {
+      return null;
+    }
+    if (await _refuseMissingEngine(operationId, vpnProtocol)) return null;
+    if (_protocolRefusal(stealth: start.stealth) case final refusal?) {
+      await _refuseConnection(operationId, refusal);
+      return null;
+    }
+    // Preparing the connection now opens the API to this window while the
+    // protections stay in place. From an unblocked network, it waits until the
+    // account is checked: nothing is cut for a refusal.
+    if (!start.apiBlocked) return token;
+    return _openApiUnderBlock(
+      token,
+      asksForStealth: asksForStealth,
+      operationId: operationId,
+    );
+  }
+
+  /// Sets the protocol of this connection, or says why there is none.
+  String? _chooseConnectionProtocol(VpnProtocol? forcedProtocol) {
+    if (_requestedLocation == null) {
+      return locations.isEmpty
+          ? noCompatibleLocationReason
+          : _chooseLocationMessage;
+    }
+    final resolved = _protocolForConnection(forcedProtocol: forcedProtocol);
+    if (resolved == null) return _noProtocolHereMessage;
+    vpnProtocol = resolved;
+    return null;
+  }
+
+  /// The service asked this account to wait before another AmneziaWG profile.
+  bool get _amneziaWgPaused {
+    final retry = _amneziaWgRetry;
+    return vpnProtocol == VpnProtocol.amneziaWg &&
+        retry != null &&
+        retry.userId == profile?.userId &&
+        retry.pause.isActive;
+  }
+
+  Future<void> _refusePausedAmneziaWg(int? operationId) async {
+    final seconds = _amneziaWgRetry!.pause.remainingSeconds;
+    _transitionConnection(operationId, VpnStatus.error);
+    deviceEnrollmentIssue = DeviceEnrollmentIssue(
+      kind: DeviceEnrollmentIssueKind.rateLimited,
+      title: 'Trop de tentatives',
+      message: 'Réessayez dans $seconds secondes.',
+      retryAfterSeconds: seconds,
+    );
+    await _restoreRetainedNetworkProtection(operationId: operationId);
+    notifyListeners();
+  }
+
+  Future<void> _waitForServerChange(int? operationId) async {
+    // This command is the Connect request itself, so its state is already
+    // `preparing`: with no tunnel up, the request waits for the migration
+    // and connects once the server confirms the destination.
+    if (activeProtocol == null) {
+      _migration.reconnectProtocol = vpnProtocol;
+    }
+    errorMessage = locationMigrationMessage ?? _serverChangeInProgressMessage;
+    // A migration that nothing follows any more is followed again now.
+    if (!_migration.hasScheduledPoll && !isPollingLocationMigration) {
+      _scheduleLocationMigrationPoll(1);
+    }
+    await _leaveToServerChange(operationId, errorMessage);
+  }
+
+  /// Why the requested server or the settings rule out [vpnProtocol].
+  String? _protocolRefusal({required bool stealth}) {
+    if (!stealth &&
+        !_requestedLocation!.supportedProtocols.contains(vpnProtocol)) {
+      return vpnProtocol == VpnProtocol.openVpn
+          ? _openVpnNotHereMessage
+          : _protocolNotHereMessage;
+    }
+    // AmneziaWG has no split tunnel. The setting itself is refused, even
+    // with an empty list, so that the refusal does not depend on its content.
+    return vpnProtocol == VpnProtocol.amneziaWg && splitTunnel.enabled
+        ? _amneziaWgSplitTunnelMessage
+        : null;
+  }
+
+  /// Prepares the protection of this connection, which lets this window reach
+  /// the API, then asks for what the block held back: the access, and what may
+  /// allow Stealth. The token to go on with, or null once settled.
+  Future<String?> _openApiUnderBlock(
+    String token, {
+    required bool asksForStealth,
+    int? operationId,
+  }) async {
+    if (!await _prepareConnectionThroughApi(
+      vpnProtocol,
+      operationId: operationId,
+    )) {
+      return null;
+    }
+    final renewed = await _readSession(
+      _accessToken(),
+      operationId: operationId,
+    );
+    if (!_acceptConnectionOperation(operationId)) return null;
+    if (asksForStealth) {
+      if (_stealth.reading != null) {
+        // Sent before the preparation: the block may have stopped it.
+        await _readStealthFor(operationId);
+        if (!_acceptConnectionOperation(operationId)) return null;
+      }
+      await _askForStealth(operationId);
+      if (!_acceptConnectionOperation(operationId)) return null;
+      if (_enrollmentNeedsUser) {
+        await _settleRemovedDevice(operationId);
+        return null;
+      }
+      if (await _refuseUnsupportedStealth(operationId)) return null;
+    }
+    return renewed.token ?? token;
+  }
+
+  /// Only the device list says which server holds this PC: it was forgotten
+  /// with an activation, or never read.
+  bool get _deviceServerUnknown =>
+      vpnProtocol.usesWireGuardActivation &&
+      _currentStealthLocation == null &&
+      locationLockedByAmneziaWg(_requestedLocation!);
+
+  /// Asks the API what this connection depends on: the subscription, unless it
+  /// [replays] an activation, and the devices of the account. False when the
+  /// subscription check ended the connection.
+  Future<bool> _checkAccountForConnection(
+    String token, {
+    required bool replays,
+    int? operationId,
+  }) async {
+    if (!replays &&
+        !await _checkSubscriptionBeforeConnection(
+          token,
+          operationId: operationId,
+        )) {
+      return false;
+    }
+    if (_deviceServerUnknown ||
+        !replays && currentDeviceId != null && !_connectionRequestedByUser) {
+      // The device list also says whether the account still holds this PC,
+      // which an attempt nobody asked for must know before it enrolls
+      // anything.
+      await _readFor(operationId, refreshDevices());
+    }
+    return true;
   }
 
   /// Settles which server holds this PC, then hands the former tunnel and its
