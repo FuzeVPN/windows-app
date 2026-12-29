@@ -634,64 +634,81 @@ extension StealthFlow on AppController {
     if (grant == null) return;
     final now = _now();
     if (!grant.validUntil.isAfter(now)) return;
-    var at = grant.validUntil;
-    if (_canRequestStealth &&
-        activeProtocol != null &&
-        vpnStatus == VpnStatus.connected) {
-      at = grant.refreshAfter;
-      for (final pause in [
-        _stealth.retryAfter,
-        _stealth.nextAutomaticRefresh,
-        if (_stealthRefusedAt(cache.location)) _stealth.refusal,
-      ]) {
-        if (pause == null || !pause.isActive) continue;
-        final floor = now.add(pause.remaining);
-        if (floor.isAfter(at)) at = floor;
-      }
-      if (retry && !at.isAfter(now)) {
-        at = now.add(_minimumStealthRefreshPause);
-        _stealth.nextAutomaticRefresh = TimedPause(
-          _minimumStealthRefreshPause,
-          _elapsed,
-        );
-      }
-      if (at.isAfter(grant.validUntil)) at = grant.validUntil;
+    final at = _mayRefreshStealth
+        ? _nextStealthRefresh(cache.location, grant, now, retry: retry)
+        : grant.validUntil;
+    _stealth.timer = Timer(
+      at.difference(now),
+      () => _refreshStealthEntries(cache, grant),
+    );
+  }
+
+  bool get _mayRefreshStealth =>
+      _canRequestStealth &&
+      activeProtocol != null &&
+      vpnStatus == VpnStatus.connected;
+
+  /// When to ask for other entries than those of [grant], or its end if that
+  /// comes first. A [retry] already due also starts a new minimum pause.
+  DateTime _nextStealthRefresh(
+    Location location,
+    StealthGrant grant,
+    DateTime now, {
+    required bool retry,
+  }) {
+    var at = grant.refreshAfter;
+    for (final pause in [
+      _stealth.retryAfter,
+      _stealth.nextAutomaticRefresh,
+      if (_stealthRefusedAt(location)) _stealth.refusal,
+    ]) {
+      if (pause == null || !pause.isActive) continue;
+      final floor = now.add(pause.remaining);
+      if (floor.isAfter(at)) at = floor;
     }
-    _stealth.timer = Timer(at.difference(now), () async {
-      if (!_currentActivation(cache)) return;
-      _notify();
-      if (!_canRequestStealth ||
-          activeProtocol == null ||
-          vpnStatus != VpnStatus.connected) {
+    if (retry && !at.isAfter(now)) {
+      at = now.add(_minimumStealthRefreshPause);
+      _stealth.nextAutomaticRefresh = TimedPause(
+        _minimumStealthRefreshPause,
+        _elapsed,
+      );
+    }
+    return at.isAfter(grant.validUntil) ? grant.validUntil : at;
+  }
+
+  Future<void> _refreshStealthEntries(
+    StealthCache cache,
+    StealthGrant grant,
+  ) async {
+    if (!_currentActivation(cache)) return;
+    _notify();
+    if (!_mayRefreshStealth) return;
+    if (_stealthRefusedAt(cache.location)) {
+      _scheduleStealthRefresh();
+      return;
+    }
+    try {
+      final current = _now();
+      if (isConnectionBusy ||
+          !current.isBefore(grant.validUntil) ||
+          current.isBefore(grant.refreshAfter)) {
         return;
       }
-      if (_stealthRefusedAt(cache.location)) {
-        _scheduleStealthRefresh();
-        return;
+      final token = await _accessToken();
+      if (token != null &&
+          !isConnectionBusy &&
+          vpnStatus == VpnStatus.connected) {
+        await _issueStealth(cache, token);
       }
-      try {
-        final current = _now();
-        if (isConnectionBusy ||
-            !current.isBefore(grant.validUntil) ||
-            current.isBefore(grant.refreshAfter)) {
-          return;
-        }
-        final token = await _accessToken();
-        if (token != null &&
-            !isConnectionBusy &&
-            vpnStatus == VpnStatus.connected) {
-          await _issueStealth(cache, token);
-        }
-      } on ApiException catch (error) {
-        if (_currentActivation(cache) && _sessionRefused(error)) {
-          await _expireLocalSession();
-        }
-      } catch (_) {
-        // Keep the last working activation until its own expiry.
-      } finally {
-        if (_currentActivation(cache)) _scheduleStealthRefresh(retry: true);
+    } on ApiException catch (error) {
+      if (_currentActivation(cache) && _sessionRefused(error)) {
+        await _expireLocalSession();
       }
-    });
+    } catch (_) {
+      // Keep the last working activation until its own expiry.
+    } finally {
+      if (_currentActivation(cache)) _scheduleStealthRefresh(retry: true);
+    }
   }
 
   /// The entries stored, while a connection used [activation], by the answer to
