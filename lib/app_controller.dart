@@ -5587,84 +5587,14 @@ class AppController extends ChangeNotifier {
           if (protocol != VpnProtocol.amneziaWg) {
             _noteUnroutedSplitTunnelRanges(protocol);
           }
-        } else if (!await _resumeSavedActivation(protocol, operationId)) {
-          final protectionNow = await _networkProtectionOwner();
-          if (!_acceptConnectionOperation(operationId)) return;
-          final protectionStatus =
-              _nativeProtectionStates[protectionNow?.nativeOwner];
-          final ipv4OnlyPrepared =
-              ipv4OnlyEnabled &&
-              !killSwitchEnabled &&
-              protectionNow?.nativeOwner == protocol.nativeOwner &&
-              protectionStatus != null &&
-              protectionStatus.active &&
-              !protectionStatus.killSwitch &&
-              !protectionStatus.runtimeAbsent &&
-              protectionStatus.phase == 'prepared';
-          if (!ipv4OnlyPrepared &&
-              (protectionBeforeReconnect != null || protectionNow != null)) {
-            final confirmed =
-                protectionStatus != null && protectionStatus.active;
-            if (confirmed && profile == null && _reconnectLoadsAccount) {
-              await _loadAccountForConnection(operationId);
-              if (!_acceptConnectionOperation(operationId)) return;
-            }
-            _retainedProtectionProtocol =
-                protectionNow ?? protectionBeforeReconnect;
-            _transitionConnection(
+        } else if (!await _resumeSavedActivation(protocol, operationId) &&
+            !await _replaceMissingConfiguration(
               operationId,
-              _retainedProtectionBlocksTraffic
-                  ? VpnStatus.blocked
-                  : VpnStatus.error,
-            );
-            _forgetActiveTunnel();
-            if (profile == null || !confirmed) {
-              // Advise no Disconnect, which would let traffic out in clear:
-              // [retryConnection] connects under the same protection.
-              _reconnectConfigurationMissing =
-                  profile == null && !_reconnectLoadsAccount;
-              errorMessage = _retainedProtectionBlocksTraffic
-                  ? _reconnectFailedWhileBlockedMessage
-                  : _partialProtectionMessage;
-              return;
-            }
-            // The cleanup of an abandoned update, like a restart, leaves the
-            // service nothing to resume. With the account loaded, the control
-            // plane replaces it, under the same confirmed protection.
-            _transitionConnection(operationId, VpnStatus.preparing);
-            if (selectedLocation == null) {
-              await _readFor(operationId, refreshLocations(_chosenLocationId));
-              if (!_acceptConnectionOperation(operationId)) return;
-            }
-            _connectionTargetLocation = requested ?? selectedLocation;
-            await _startDeviceConnection(
-              identityWasReset: false,
-              forcedProtocol: protocol,
-              operationId: operationId,
-            );
-          } else {
-            // A verified IPv4-only preparation can remain in place while the
-            // control plane supplies a replacement for the missing cache.
-            if (!ipv4OnlyPrepared) {
-              final protectionStates = await Future.wait([
-                _safe<bool>(_wireguard.isNetworkProtectionActive()),
-                _safe<bool>(_openVpn.isNetworkProtectionActive()),
-              ]);
-              if (!_acceptConnectionOperation(operationId)) return;
-              if (protectionStates.any((active) => active != false)) {
-                _disconnectUnconfirmed = true;
-                _transitionConnection(operationId, VpnStatus.error);
-                errorMessage = _unknownProtectionMessage;
-                return;
-              }
-            }
-            _transitionConnection(operationId, VpnStatus.disconnected);
-            _transitionConnection(operationId, VpnStatus.preparing);
-            await _startAutomaticConnection(
-              operationId,
-              forcedProtocol: protocol,
-            );
-          }
+              protocol,
+              requested: requested,
+              protectionBefore: protectionBeforeReconnect,
+            )) {
+          return;
         }
       }
       if (!_acceptConnectionOperation(operationId)) return;
@@ -5832,6 +5762,111 @@ class AppController extends ChangeNotifier {
       }
       if (!_disposed) notifyListeners();
     }
+  }
+
+  /// The service has nothing to resume: a full connection replaces what it
+  /// lost, under the protection still in place. Returns false once the outcome
+  /// is settled.
+  Future<bool> _replaceMissingConfiguration(
+    int operationId,
+    VpnProtocol protocol, {
+    required Location? requested,
+    required VpnProtocol? protectionBefore,
+  }) async {
+    final protectionNow = await _networkProtectionOwner();
+    if (!_acceptConnectionOperation(operationId)) return false;
+    final ipv4OnlyPrepared = _ipv4OnlyPrepared(protocol, protectionNow);
+    final owner = protectionNow ?? protectionBefore;
+    if (!ipv4OnlyPrepared && owner != null) {
+      return _replaceUnderProtection(
+        operationId,
+        protocol,
+        requested: requested,
+        owner: owner,
+        confirmed:
+            _nativeProtectionStates[protectionNow?.nativeOwner]?.active ??
+            false,
+      );
+    }
+    // A verified IPv4-only preparation can remain in place while the
+    // control plane supplies a replacement for the missing cache.
+    if (!ipv4OnlyPrepared) {
+      final protectionStates = await Future.wait([
+        _safe<bool>(_wireguard.isNetworkProtectionActive()),
+        _safe<bool>(_openVpn.isNetworkProtectionActive()),
+      ]);
+      if (!_acceptConnectionOperation(operationId)) return false;
+      if (protectionStates.any((active) => active != false)) {
+        _disconnectUnconfirmed = true;
+        _transitionConnection(operationId, VpnStatus.error);
+        errorMessage = _unknownProtectionMessage;
+        return false;
+      }
+    }
+    _transitionConnection(operationId, VpnStatus.disconnected);
+    _transitionConnection(operationId, VpnStatus.preparing);
+    await _startAutomaticConnection(operationId, forcedProtocol: protocol);
+    return true;
+  }
+
+  /// Whether the protection of [owner] is only the verified IPv4-only
+  /// preparation made for [protocol].
+  bool _ipv4OnlyPrepared(VpnProtocol protocol, VpnProtocol? owner) {
+    final status = _nativeProtectionStates[owner?.nativeOwner];
+    return ipv4OnlyEnabled &&
+        !killSwitchEnabled &&
+        owner?.nativeOwner == protocol.nativeOwner &&
+        status != null &&
+        status.active &&
+        !status.killSwitch &&
+        !status.runtimeAbsent &&
+        status.phase == 'prepared';
+  }
+
+  /// [confirmed] tells that the runtime reports the protection of [owner]
+  /// active. Returns false once the outcome is settled.
+  Future<bool> _replaceUnderProtection(
+    int operationId,
+    VpnProtocol protocol, {
+    required Location? requested,
+    required VpnProtocol owner,
+    required bool confirmed,
+  }) async {
+    if (confirmed && profile == null && _reconnectLoadsAccount) {
+      await _loadAccountForConnection(operationId);
+      if (!_acceptConnectionOperation(operationId)) return false;
+    }
+    _retainedProtectionProtocol = owner;
+    _transitionConnection(
+      operationId,
+      _retainedProtectionBlocksTraffic ? VpnStatus.blocked : VpnStatus.error,
+    );
+    _forgetActiveTunnel();
+    if (profile == null || !confirmed) {
+      // Advise no Disconnect, which would let traffic out in clear:
+      // [retryConnection] connects under the same protection.
+      _reconnectConfigurationMissing =
+          profile == null && !_reconnectLoadsAccount;
+      errorMessage = _retainedProtectionBlocksTraffic
+          ? _reconnectFailedWhileBlockedMessage
+          : _partialProtectionMessage;
+      return false;
+    }
+    // The cleanup of an abandoned update, like a restart, leaves the
+    // service nothing to resume. With the account loaded, the control
+    // plane replaces it, under the same confirmed protection.
+    _transitionConnection(operationId, VpnStatus.preparing);
+    if (selectedLocation == null) {
+      await _readFor(operationId, refreshLocations(_chosenLocationId));
+      if (!_acceptConnectionOperation(operationId)) return false;
+    }
+    _connectionTargetLocation = requested ?? selectedLocation;
+    await _startDeviceConnection(
+      identityWasReset: false,
+      forcedProtocol: protocol,
+      operationId: operationId,
+    );
+    return true;
   }
 
   /// The full connection of an automatic attempt. With neither the account
