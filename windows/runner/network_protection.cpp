@@ -1455,6 +1455,47 @@ struct FilterInstall {
   bool transient_only = false;
 };
 
+// The images the filters name. They must outlive every filter addition.
+struct AppIds {
+  AppId engine;
+  AppId tunnel_host;  // null when no exception names it
+  AppId ui;
+  std::wstring ui_path;
+  AppId service_host;
+};
+
+bool ReadAppId(const std::wstring& path, AppId* app_id) {
+  FWP_BYTE_BLOB* raw = nullptr;
+  if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(path.c_str(), &raw)) != ERROR_SUCCESS) return false;
+  app_id->reset(raw);
+  return true;
+}
+
+bool LoadAppIdsLocked(const FilterInstall& install, const fuzevpn::NetworkProtectionFilterPlan& plan,
+                      AppIds* images) {
+  const auto& options = install.options;
+  std::wstring executable;
+  if (!ExecutablePath(&executable) || !ReadAppId(executable, &images->engine)) return false;
+  // Only the transport image beside this engine, never a path the caller
+  // chooses. The same helper hosts either AmneziaWG or the stealth transport.
+  if (install.enable_transient &&
+      ((options.amneziawg && attempt_transport.Matches(install.owner, true)) ||
+       (options.stealth && attempt_transport.IsStealthRelay(options.ipv4_only)))) {
+    const auto helper = std::filesystem::path(executable).parent_path() / L"fuzevpn-amneziawg.exe";
+    if (!ReadAppId(helper.wstring(), &images->tunnel_host)) return false;
+  } else if (install.enable_transient && install.owner == NetworkProtectionOwner::wire_guard &&
+             !options.amneziawg && !options.stealth) {
+    if (!ReadAppId(fuzevpn_tunnel_host::ExecutableBeside(executable).wstring(), &images->tunnel_host))
+      return false;
+  }
+  if (plan.permit_ui && install.enable_transient &&
+      (!PreConnectUiPath(executable, &images->ui_path) || !ReadAppId(images->ui_path, &images->ui)))
+    return false;
+  std::wstring service_host;
+  return SystemExecutablePath(L"svchost.exe", &service_host) &&
+         ReadAppId(service_host, &images->service_host);
+}
+
 bool InstallFiltersLocked(const FilterInstall& install, HANDLE* installed_engine,
                           HANDLE* installed_transient) {
   const auto& options = install.options;
@@ -1566,67 +1607,8 @@ bool InstallFiltersLocked(const FilterInstall& install, HANDLE* installed_engine
     }
   }
 
-  std::wstring executable;
-  if (!ExecutablePath(&executable)) {
-    return fail();
-  }
-  FWP_BYTE_BLOB* raw_app_id = nullptr;
-  if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(executable.c_str(), &raw_app_id)) !=
-      ERROR_SUCCESS) {
-    return fail();
-  }
-  AppId app_id(raw_app_id);
-
-  // Only the transport image beside this engine, never a path the caller
-  // chooses. The same helper hosts either AmneziaWG or the stealth transport.
-  AppId tunnel_host_app_id;
-  if (install.enable_transient && ((options.amneziawg && attempt_transport.Matches(owner, true)) ||
-                           (options.stealth && attempt_transport.IsStealthRelay(options.ipv4_only)))) {
-    const auto tunnel_host = std::filesystem::path(executable).parent_path() / L"fuzevpn-amneziawg.exe";
-    FWP_BYTE_BLOB* raw_tunnel_host_app_id = nullptr;
-    if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(tunnel_host.c_str(),
-                                  &raw_tunnel_host_app_id)) != ERROR_SUCCESS) {
-      return fail();
-    }
-    tunnel_host_app_id.reset(raw_tunnel_host_app_id);
-  } else if (install.enable_transient && owner == NetworkProtectionOwner::wire_guard && !options.amneziawg &&
-             !options.stealth) {
-    const std::wstring tunnel_host = fuzevpn_tunnel_host::ExecutableBeside(executable).wstring();
-    FWP_BYTE_BLOB* raw_tunnel_host_app_id = nullptr;
-    if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(tunnel_host.c_str(),
-                                  &raw_tunnel_host_app_id)) != ERROR_SUCCESS) {
-      return fail();
-    }
-    tunnel_host_app_id.reset(raw_tunnel_host_app_id);
-  }
-
-  AppId ui_app_id;
-  std::wstring ui_executable;
-  if (plan.permit_ui && install.enable_transient) {
-    if (!PreConnectUiPath(executable, &ui_executable)) {
-      return fail();
-    }
-    FWP_BYTE_BLOB* raw_ui_app_id = nullptr;
-    if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(ui_executable.c_str(), &raw_ui_app_id)) !=
-        ERROR_SUCCESS) {
-      return fail();
-    }
-    ui_app_id.reset(raw_ui_app_id);
-  }
-
-  AppId control_app_id;
-  {
-    std::wstring control_executable;
-    if (!SystemExecutablePath(L"svchost.exe", &control_executable)) {
-      return fail();
-    }
-    FWP_BYTE_BLOB* raw_control_app_id = nullptr;
-    if (Capture(Stage::app_id, FwpmGetAppIdFromFileName0(control_executable.c_str(),
-                                  &raw_control_app_id)) != ERROR_SUCCESS) {
-      return fail();
-    }
-    control_app_id.reset(raw_control_app_id);
-  }
+  AppIds images;
+  if (!LoadAppIdsLocked(install, plan, &images)) return fail();
 
   auto not_loopback = FlagsNoneSetCondition(FWP_CONDITION_FLAG_IS_LOOPBACK);
 
@@ -1636,7 +1618,7 @@ bool InstallFiltersLocked(const FilterInstall& install, HANDLE* installed_engine
     // Address assignment and neighbour discovery must survive a closed policy.
     // DNS is deliberately absent: API bootstrap uses a bounded direct resolver
     // in the permitted engine, never the shared DNS Client process.
-    if (!AddControlTrafficPermits(engine, sublayer, control_app_id.get(),
+    if (!AddControlTrafficPermits(engine, sublayer, images.service_host.get(),
                                   options.amneziawg && !prepared)) return false;
     if (plan.boot_time_blocks) {
       // Persistent ALE filters are loaded when BFE initializes. Boot-time packet
@@ -1659,7 +1641,7 @@ bool InstallFiltersLocked(const FilterInstall& install, HANDLE* installed_engine
         if (!AddFilter(engine, boot)) return false;
       }
     }
-    if (plan.permit_engine && !AddEnginePermits(engine, sublayer, app_id.get(), options.amneziawg))
+    if (plan.permit_engine && !AddEnginePermits(engine, sublayer, images.engine.get(), options.amneziawg))
       return false;
     return AddConfinementBlocks(engine, sublayer, plan, options, not_loopback) &&
            (!plan.block_all_ipv6 || AddIpv6Blocks(engine, sublayer, not_loopback));
@@ -1689,7 +1671,7 @@ bool InstallFiltersLocked(const FilterInstall& install, HANDLE* installed_engine
   }
   bool success = plan.persistent_baseline || add_baseline(transient);
   if (plan.permit_ui)
-    success = success && AddUiPermits(transient, sublayer, ui_app_id.get(), api_bootstrap_hosts);
+    success = success && AddUiPermits(transient, sublayer, images.ui.get(), api_bootstrap_hosts);
   // An IPv4 AmneziaWG profile gives its interface no IPv6 route: IPv6 stays
   // blocked there too. A dual-stack profile opens that interface, and nothing
   // else, to IPv6.
@@ -1699,26 +1681,26 @@ bool InstallFiltersLocked(const FilterInstall& install, HANDLE* installed_engine
                                           options.amneziawg && !options.amneziawg_ipv6);
   // A stealth attempt never installs the direct WireGuard UDP exception.
   if (options.stealth) {
-    if (tunnel_host_app_id)
-      success = success && AddStealthPermit(transient, sublayer, tunnel_host_app_id.get(),
+    if (images.tunnel_host)
+      success = success && AddStealthPermit(transient, sublayer, images.tunnel_host.get(),
                                            attempt_transport.endpoints.front());
   } else if (options.amneziawg) {
-    if (tunnel_host_app_id)
-      success = success && AddTransportPermits(transient, sublayer, tunnel_host_app_id.get(), owner,
+    if (images.tunnel_host)
+      success = success && AddTransportPermits(transient, sublayer, images.tunnel_host.get(), owner,
                                                L"FuzeVPN - VPN engine, AmneziaWG tunnel", true);
   } else if (plan.permit_engine) {
-    success = success && AddTransportPermits(transient, sublayer, app_id.get(), owner,
+    success = success && AddTransportPermits(transient, sublayer, images.engine.get(), owner,
                                              L"FuzeVPN - VPN engine, transport");
-    if (tunnel_host_app_id)
-      success = success && AddTunnelHostPermits(transient, sublayer, tunnel_host_app_id.get());
+    if (images.tunnel_host)
+      success = success && AddTunnelHostPermits(transient, sublayer, images.tunnel_host.get());
   }
   success = success && AddSplitTunnelFilters(transient, sublayer, options, plan.block_ipv4,
-                                             control_app_id.get(), not_loopback);
+                                             images.service_host.get(), not_loopback);
   // Runtime-only: interface identifiers are never trusted across a restart,
   // so a crash or reboot falls back to blocking these services.
   if (plan.block_ipv4) {
     auto internal = HostInternalInterfaces(plan.permit_tunnel ? tunnel_luid : protected_tunnel_luid);
-    success = success && AddHostServicePermits(transient, sublayer, control_app_id.get(), &internal);
+    success = success && AddHostServicePermits(transient, sublayer, images.service_host.get(), &internal);
   }
   if (!success || Capture(Stage::transaction_commit, FwpmTransactionCommit0(transient)) != ERROR_SUCCESS) {
     FwpmTransactionAbort0(transient);
@@ -1728,7 +1710,7 @@ bool InstallFiltersLocked(const FilterInstall& install, HANDLE* installed_engine
   *installed_transient = transient;
   if (plan.permit_ui && !api_bootstrap_hosts.empty()) {
     ui_permit_session = transient;
-    ui_permit_path = ui_executable;
+    ui_permit_path = images.ui_path;
     ui_permit_hosts = api_bootstrap_hosts;
   }
   return true;
