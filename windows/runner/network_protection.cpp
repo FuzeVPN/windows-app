@@ -914,6 +914,94 @@ bool AddSplitTunnelDomainFilters(HANDLE engine, const GUID& sublayer,
   return true;
 }
 
+// The ranges an exclusion opens outside the tunnel, and the local network it
+// blocks there. An inclusion has neither.
+struct SplitExclusions {
+  std::vector<fuzevpn::IpPrefix> bypass, blocked_lan;
+};
+
+SplitExclusions SplitExclusionRanges(const fuzevpn::SplitTunnelPolicy& split, bool confined) {
+  if (split.mode == fuzevpn::SplitTunnelMode::include) return {};
+  SplitExclusions ranges{split.prefixes, {}};
+  if (split.allow_lan) {
+    const auto& lan = fuzevpn::LocalNetworkPrefixes();
+    ranges.bypass.insert(ranges.bypass.end(), lan.begin(), lan.end());
+  } else if (confined) {
+    // Local network access switched off means blocked, kill switch or not:
+    // its on-link routes would otherwise keep it reachable.
+    ranges.blocked_lan = fuzevpn::BlockedLocalNetworkPrefixes(split);
+  }
+  return ranges;
+}
+
+// The forwarding layers expose no port: forwarded DNS follows the
+// address rules (see network-protection-recovery.md). The blocked local
+// network needs no rule here: the baseline already blocks it, and a
+// destination block would also catch replies to the clients.
+bool AddForwardedSplitFilters(HANDLE engine, const GUID& layer, const GUID& sublayer,
+                              const fuzevpn::SplitTunnelPolicy& split,
+                              const std::vector<fuzevpn::IpPrefix>& bypass) {
+  const bool ipv6_layer = IsIpv6Layer(layer);
+  if (split.mode == fuzevpn::SplitTunnelMode::include) {
+    for (const auto& prefix : split.prefixes) {
+      if (prefix.ipv6 != ipv6_layer) continue;
+      if (!AddForwardedRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_BLOCK,
+                                   kSplitTunnelBlockWeight, false,
+                                   L"FuzeVPN - split tunnel, protected range")) return false;
+    }
+    auto outside = FlagsNoneSetCondition(kPassThroughFlags);
+    return AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_PERMIT,
+                             kSplitTunnelPermitWeight, &outside, 1,
+                             L"FuzeVPN - split tunnel, outside the VPN");
+  }
+  for (const auto& prefix : bypass) {
+    if (prefix.ipv6 != ipv6_layer) continue;
+    for (const bool reply : {false, true})
+      if (!AddForwardedRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_PERMIT,
+                                   kSplitTunnelPermitWeight, reply,
+                                   L"FuzeVPN - split tunnel, exclusion")) return false;
+  }
+  return true;
+}
+
+// Split tunneling always keeps DNS in the VPN, whatever the selective
+// settings: without a /0, wireguard-windows never blocks physical DNS.
+bool AddSplitTunnelDnsBlocks(HANDLE engine, const GUID& layer, const GUID& sublayer,
+                             FWP_BYTE_BLOB* system_app_id, AccountMatch* dns_client,
+                             const FWPM_FILTER_CONDITION0& not_loopback) {
+  for (const UINT16 port : {UINT16(53), UINT16(853)}) {
+    FWPM_FILTER_CONDITION0 conditions[]{not_loopback,
+        NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, port)};
+    if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_BLOCK,
+                           kSplitTunnelBlockWeight, conditions,
+                           static_cast<UINT32>(std::size(conditions)),
+                           L"FuzeVPN - split tunnel, DNS in the VPN")) return false;
+  }
+  if (layer != FWPM_LAYER_ALE_AUTH_CONNECT_V4 && layer != FWPM_LAYER_ALE_AUTH_CONNECT_V6) return true;
+  // An encrypted resolver set on an adapter answers on port 443, over TCP or
+  // QUIC, like any web site: there, only the DNS Client is kept in the VPN.
+  FWPM_FILTER_CONDITION0 conditions[]{not_loopback, AppCondition(system_app_id),
+      dns_client->Condition(), NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 443)};
+  return AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_BLOCK,
+                           kSplitTunnelBlockWeight, conditions,
+                           static_cast<UINT32>(std::size(conditions)),
+                           L"FuzeVPN - split tunnel, encrypted DNS in the VPN");
+}
+
+// The ranges of the layer's family, for this host's own traffic.
+bool AddSplitTunnelRanges(HANDLE engine, const GUID& layer, const GUID& sublayer,
+                          const std::vector<fuzevpn::IpPrefix>& prefixes, FWP_ACTION_TYPE action,
+                          UINT8 weight, const FWPM_FILTER_CONDITION0& not_loopback,
+                          const wchar_t* name) {
+  const bool ipv6_layer = IsIpv6Layer(layer);
+  for (const auto& prefix : prefixes) {
+    if (prefix.ipv6 != ipv6_layer) continue;
+    if (!AddSplitTunnelRangeFilter(engine, layer, sublayer, prefix, action, weight, not_loopback, name))
+      return false;
+  }
+  return true;
+}
+
 // Installed only in the dynamic session, for both the prepared and tunnel
 // phases: exclusions keep working while the tunnel is down or reconnecting,
 // and vanish with the runtime so a crash falls back to the persistent policy.
@@ -933,103 +1021,37 @@ bool AddSplitTunnelFilters(HANDLE engine, const GUID& sublayer,
   if (!split.domains.empty() && fuzevpn::SameSplitTunnelPolicy(split_domain_policy, split) &&
       !AddSplitTunnelDomainFilters(engine, sublayer, options, split_domain_addresses,
                                    not_loopback)) return false;
-  const bool include = split.mode == fuzevpn::SplitTunnelMode::include;
-  std::vector<fuzevpn::IpPrefix> bypass, blocked_lan;
-  if (!include) {
-    bypass = split.prefixes;
-    if (split.allow_lan) {
-      const auto& lan = fuzevpn::LocalNetworkPrefixes();
-      bypass.insert(bypass.end(), lan.begin(), lan.end());
-    } else if (confined) {
-      // Local network access switched off means blocked, kill switch or not:
-      // its on-link routes would otherwise keep it reachable.
-      blocked_lan = fuzevpn::BlockedLocalNetworkPrefixes(split);
-    }
-  }
+  const auto exclusions = SplitExclusionRanges(split, confined);
   for (const GUID& layer :
        {FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
         FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
         FWPM_LAYER_IPFORWARD_V4, FWPM_LAYER_IPFORWARD_V6}) {
-    const bool ipv6_layer = IsIpv6Layer(layer);
     if (IsForwardLayer(layer)) {
-      // The forwarding layers expose no port: forwarded DNS follows the
-      // address rules (see network-protection-recovery.md). The blocked local
-      // network needs no rule here: the baseline already blocks it, and a
-      // destination block would also catch replies to the clients.
-      if (include) {
-        for (const auto& prefix : split.prefixes) {
-          if (prefix.ipv6 != ipv6_layer) continue;
-          if (!AddForwardedRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_BLOCK,
-                                       kSplitTunnelBlockWeight, false,
-                                       L"FuzeVPN - split tunnel, protected range")) return false;
-        }
-        auto outside = FlagsNoneSetCondition(kPassThroughFlags);
-        if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_PERMIT,
-                               kSplitTunnelPermitWeight, &outside, 1,
-                               L"FuzeVPN - split tunnel, outside the VPN")) return false;
-        continue;
-      }
-      for (const auto& prefix : bypass) {
-        if (prefix.ipv6 != ipv6_layer) continue;
-        if (!AddForwardedRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_PERMIT,
-                                     kSplitTunnelPermitWeight, false,
-                                     L"FuzeVPN - split tunnel, exclusion") ||
-            !AddForwardedRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_PERMIT,
-                                     kSplitTunnelPermitWeight, true,
-                                     L"FuzeVPN - split tunnel, exclusion")) return false;
-      }
+      if (!AddForwardedSplitFilters(engine, layer, sublayer, split, exclusions.bypass)) return false;
       continue;
     }
-    // Split tunneling always keeps DNS in the VPN, whatever the selective
-    // settings: without a /0, wireguard-windows never blocks physical DNS.
-    const std::vector<UINT16> dns_ports = confined ? std::vector<UINT16>{53, 853} : std::vector<UINT16>{};
-    for (const UINT16 port : dns_ports) {
-      FWPM_FILTER_CONDITION0 conditions[]{not_loopback,
-          NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, port)};
-      if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_BLOCK,
-                             kSplitTunnelBlockWeight, conditions,
-                             static_cast<UINT32>(std::size(conditions)),
-                             L"FuzeVPN - split tunnel, DNS in the VPN")) return false;
-    }
-    // An encrypted resolver set on an adapter answers on port 443, over TCP or
-    // QUIC, like any web site: there, only the DNS Client is kept in the VPN.
-    if (confined && (layer == FWPM_LAYER_ALE_AUTH_CONNECT_V4 || layer == FWPM_LAYER_ALE_AUTH_CONNECT_V6)) {
-      FWPM_FILTER_CONDITION0 conditions[]{not_loopback, AppCondition(system_app_id),
-          dns_client.Condition(), NumberCondition(FWPM_CONDITION_IP_REMOTE_PORT, 443)};
-      if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_BLOCK,
-                             kSplitTunnelBlockWeight, conditions,
-                             static_cast<UINT32>(std::size(conditions)),
-                             L"FuzeVPN - split tunnel, encrypted DNS in the VPN")) return false;
-    }
-    if (include) {
+    if (confined && !AddSplitTunnelDnsBlocks(engine, layer, sublayer, system_app_id, &dns_client,
+                                             not_loopback)) return false;
+    if (split.mode == fuzevpn::SplitTunnelMode::include) {
       // As long as this policy is in place, listed ranges never leave outside
       // the tunnel: not while it is down, not when an engine has no route for
       // their family (IPv6 range on an IPv4-only tunnel), and not for the VPN
       // endpoint carved out of the routes (TunnelCrack ServerIP), which only
       // the engine's own exception reaches.
-      for (const auto& prefix : split.prefixes) {
-        if (prefix.ipv6 != ipv6_layer) continue;
-        if (!AddSplitTunnelRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_BLOCK,
-                                       kSplitTunnelBlockWeight, not_loopback,
-                                       L"FuzeVPN - split tunnel, protected range")) return false;
-      }
       auto outside = not_loopback;
-      if (!AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_PERMIT,
+      if (!AddSplitTunnelRanges(engine, layer, sublayer, split.prefixes, FWP_ACTION_BLOCK,
+                                kSplitTunnelBlockWeight, not_loopback,
+                                L"FuzeVPN - split tunnel, protected range") ||
+          !AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_PERMIT,
                              kSplitTunnelPermitWeight, &outside, 1,
                              L"FuzeVPN - split tunnel, outside the VPN")) return false;
-      continue;
-    }
-    for (const auto& prefix : bypass) {
-      if (prefix.ipv6 != ipv6_layer) continue;
-      if (!AddSplitTunnelRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_PERMIT,
+    } else if (!AddSplitTunnelRanges(engine, layer, sublayer, exclusions.bypass, FWP_ACTION_PERMIT,
                                      kSplitTunnelPermitWeight, not_loopback,
-                                     L"FuzeVPN - split tunnel, exclusion")) return false;
-    }
-    for (const auto& prefix : blocked_lan) {
-      if (prefix.ipv6 != ipv6_layer) continue;
-      if (!AddSplitTunnelRangeFilter(engine, layer, sublayer, prefix, FWP_ACTION_BLOCK,
+                                     L"FuzeVPN - split tunnel, exclusion") ||
+               !AddSplitTunnelRanges(engine, layer, sublayer, exclusions.blocked_lan, FWP_ACTION_BLOCK,
                                      kSplitTunnelBlockWeight, not_loopback,
-                                     L"FuzeVPN - split tunnel, local network")) return false;
+                                     L"FuzeVPN - split tunnel, local network")) {
+      return false;
     }
   }
   return true;
