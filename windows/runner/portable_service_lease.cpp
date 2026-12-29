@@ -239,6 +239,10 @@ bool InstalledServiceLease::AcquireService(const fuzevpn_update::PinnedFile& hel
   if (!validated && !validate_(service_, helper, &installed_, &tree_, &command_, error)) return false;
   old_process_ = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, state.dwProcessId);
   if (!old_process_) return Fail(GetLastError(), error);
+  return RequestYield(parent, error) && AwaitYield(parent, error);
+}
+// Asks the running service to end, once the request is recorded durably.
+bool InstalledServiceLease::RequestYield(HANDLE parent, DWORD* error) {
   LeaseRecord pending;
   pending.token = fuzevpn_update::NewToken();
   pending.command = command_;
@@ -264,6 +268,10 @@ bool InstalledServiceLease::AcquireService(const fuzevpn_update::PinnedFile& hel
   // SCM can delay delivery; the worker starts its shorter queue TTL inside
   // the control handler, so the helper deadline starts after delivery.
   deadline_ = GetTickCount64() + kHelperWaitMs;
+  return true;
+}
+bool InstalledServiceLease::AwaitYield(HANDLE parent, DWORD* error) {
+  SERVICE_STATUS_PROCESS state{};
   unsigned polls = 0;
   bool deferred = false;
   do {
