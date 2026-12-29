@@ -1169,6 +1169,282 @@ bool OwnerLostRuntime() {
 // touched since. Guarded by the request gate.
 bool restored_block_untouched = false;
 
+// The outcome of a request, which ends in the log as well as in its response.
+std::vector<uint8_t> TakeRecorded(const std::string& name, EncodedMethodResult* result) {
+  WriteSafeDiagnostic(name, result->error_code());
+  WriteSafeOperation(name, result->error_code().empty() ? "succeeded" : "failed");
+  return result->Take();
+}
+
+// The broker requests that concern no tunnel. False for any other request.
+bool AnswerBrokerControl(const std::string& name, bool allow_shutdown,
+                         bool* shutdown_requested, EncodedMethodResult* result) {
+  if (name == "broker.shutdown") {
+    fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
+    if (allow_shutdown) {
+      *shutdown_requested = true;
+      result->Success();
+    } else {
+      result->NotImplemented();
+    }
+    return true;
+  }
+  if (name == "broker.cancelConnect") {
+    // Requests are dispatched one at a time: nothing is in flight while this
+    // runs. In-flight cancellation uses the separate cancellation channel.
+    result->Success(flutter::EncodableValue(flutter::EncodableMap{
+        {flutter::EncodableValue("cancelled"), flutter::EncodableValue(false)}}));
+    return true;
+  }
+  return false;
+}
+
+void AnswerDiagnosticsSnapshot(const std::string& user, EncodedMethodResult* result) {
+  // Authenticated, query-only, and never reserves/releases tunnel ownership.
+  // A damaged WFP session is reported as unknown rather than bypassing the
+  // report entirely. Other users never receive retained engine evidence.
+  try {
+    const bool other = runtime_ownership.OwnedByAnotherUser(user);
+    result->Success(flutter::EncodableValue(fuzevpn_diagnostics::RequestRuntimeSnapshot(
+        user, runtime_ownership.HasOwner() && !other, other)));
+  } catch (...) {
+    result->Error("runtime_status_unavailable", "Windows diagnostics are unavailable.");
+  }
+}
+
+// Stops the tunnels of an owner that is gone, as its own Disconnect would. An
+// unconfirmed stop keeps the owner.
+void ReleaseAbandonedRuntime(HANDLE wireguard_status, HANDLE openvpn_status) {
+  fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
+  EncodedMethodResult stopped;
+  ReleaseRuntimeTunnels(&stopped);
+  PublishTunnelStatus(wireguard_status, openvpn_status);
+  runtime_ownership.ReleaseIfIdle(RuntimeConfirmedIdle());
+}
+
+// A request about the runtime, and what its dispatch decides on the way.
+struct RuntimeRequest {
+  const std::string& name;
+  const std::string& user;
+  const flutter::EncodableValue* arguments;
+  // `client_token` is the authenticated caller's.
+  bool caller_is_administrator;
+  HANDLE client_token;
+  HANDLE wireguard_status;
+  HANDLE openvpn_status;
+
+  bool is_status = fuzevpn_ipc::IsRuntimeStatusMethod(name);
+  bool is_resolver = name == "wireguard.resolveApiAddresses";
+  bool reads_ownership = name == "wireguard.networkProtectionStatus" ||
+      name == "openvpn.networkProtectionStatus";
+  bool changes_runtime = !is_status && !is_resolver;
+  bool had_owner = false;
+  bool administrator_released = false;
+};
+
+// Reserves the runtime for the account of the request, or lets an
+// administrator stop it. False when `result` holds the refusal.
+bool AuthorizeRuntimeChange(RuntimeRequest* request, EncodedMethodResult* result) {
+  using Authorization = fuzevpn::RuntimeOwnership::Authorization;
+  const std::string& name = request->name;
+  const std::string& user = request->user;
+  fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
+  const auto confirmed_idle =
+      request->had_owner ? std::optional<bool>() : RuntimeConfirmedUnclaimed();
+  // Only the explicit recovery request may stop another account's runtime:
+  // an elevated UI's routine Disconnect (toggle, startup cleanup) must
+  // still be refused with runtime_owned_by_another_user.
+  const bool administrator_release =
+      request->caller_is_administrator && IsAdministratorReleaseMethod(name);
+  const auto authorization = IsRuntimeReleaseMethod(name)
+      ? runtime_ownership.AuthorizeRelease(user, administrator_release, confirmed_idle)
+      : runtime_ownership.AuthorizeMutation(user, confirmed_idle);
+  if (authorization != Authorization::allowed &&
+      authorization != Authorization::administrator_release) {
+    result->Error(
+        authorization == Authorization::another_user ?
+            "runtime_owned_by_another_user" : "runtime_status_unavailable",
+        "Windows could not authorize control of the VPN runtime.");
+    return false;
+  }
+  restored_block_untouched = false;
+  request->administrator_released = authorization == Authorization::administrator_release;
+  // A release by an administrator leaves the policy bound to the owner of
+  // the runtime until the stop is confirmed and ownership released.
+  if (request->administrator_released) return true;
+  lost_runtime_watch.Reset();
+  if (IsConnectionAttemptMethod(name)) runtime_ownership.NoteAttempt();
+  if (request->client_token != nullptr)
+    runtime_ownership.BindSession(client_session_account(request->client_token));
+  if (!SetNetworkProtectionUser(user, runtime_ownership.session_account())) {
+    result->Error("runtime_status_unavailable", "Windows could not bind the VPN filtering owner.");
+    return false;
+  }
+  return true;
+}
+
+// Hands an authorized request to the engine its name designates.
+void RunEngineRequest(const std::string& name, const flutter::EncodableValue* arguments,
+                      HANDLE wireguard_status, HANDLE openvpn_status,
+                      EncodedMethodResult* result) {
+  constexpr char kWireGuardPrefix[] = "wireguard.";
+  constexpr char kOpenVpnPrefix[] = "openvpn.";
+  auto copy_arguments = [&]() -> std::unique_ptr<flutter::EncodableValue> {
+    return arguments == nullptr
+               ? nullptr
+               : std::make_unique<flutter::EncodableValue>(*arguments);
+  };
+  if (name == "broker.releaseRuntime") {
+    ReleaseRuntimeTunnels(result);
+    PublishTunnelStatus(wireguard_status, openvpn_status);
+  } else if (name.rfind(kWireGuardPrefix, 0) == 0) {
+    WriteSafeStage("wireguard_dispatch");
+    flutter::MethodCall<flutter::EncodableValue> scoped(
+        name.substr(sizeof(kWireGuardPrefix) - 1), copy_arguments());
+    HandleWireGuardPrivilegedCall(scoped, result);
+    PublishTunnelStatus(wireguard_status, openvpn_status);
+    WriteSafeStage("wireguard_complete");
+  } else if (name.rfind(kOpenVpnPrefix, 0) == 0) {
+    WriteSafeStage("openvpn_dispatch");
+    flutter::MethodCall<flutter::EncodableValue> scoped(
+        name.substr(sizeof(kOpenVpnPrefix) - 1), copy_arguments());
+    try {
+      HandleOpenVpnPrivilegedCall(scoped, result);
+      PublishTunnelStatus(wireguard_status, openvpn_status);
+    } catch (...) {
+      // Keep the request pipe alive and retain ownership/filtering. Only an
+      // explicit, confirmed cleanup may release them after a native exception.
+      // Exception text may contain profile material and must never be returned.
+      result->Error("openvpn_connection_failed", "OpenVPN operation failed.",
+          flutter::EncodableValue(flutter::EncodableMap{
+              {flutter::EncodableValue("stage"),
+               flutter::EncodableValue("openvpn_native_exception")}}));
+    }
+    WriteSafeStage("openvpn_complete");
+  } else {
+    result->NotImplemented();
+  }
+}
+
+// Runs a request that ownership allows, unless its server or another tunnel
+// forbids it, then frees the runtime it leaves idle.
+std::vector<uint8_t> RunRuntimeRequest(const RuntimeRequest& request,
+                                       EncodedMethodResult* result) {
+  const std::string& name = request.name;
+  const flutter::EncodableValue* arguments = request.arguments;
+  std::optional<flutter::EncodableValue> sanitized_arguments;
+  const auto rejection = AuthorizeConnectServer(name, arguments, &sanitized_arguments);
+  const bool authorized = rejection == fuzevpn_authz::Rejection::none;
+  // An engine never receives a resolver its tunnel cannot carry.
+  if (sanitized_arguments.has_value()) arguments = &*sanitized_arguments;
+  const ScopedCancellableRequest cancellable(authorized && IsCancellableConnectMethod(name),
+                                             request.user);
+  // The engine arms its policy for this authorized server's
+  // endpoint only, for this request only.
+  const ScopedConnectEndpoint connect_endpoint(authorized, name, arguments);
+
+  const bool amneziawg_in_the_way =
+      (name == "openvpn.importAndConnect" || name == "openvpn.reconnect" ||
+       name == "openvpn.prepareConnection") && IsAmneziaWgTunnelRunning();
+
+  // The protection about to be armed also blocks what a resolver of this PC
+  // forwards: the API address it can still give is learnt first.
+  if (authorized && !amneziawg_in_the_way &&
+      (name == "wireguard.prepareConnection" || name == "wireguard.prepareAmneziaWgConnection" ||
+       name == "openvpn.prepareConnection"))
+    LearnApiBootstrapAddresses();
+
+  if (!authorized) {
+    // Same public code as an engine's own configuration refusal, which the UI
+    // already explains; the fixed reason identifies the rule for support.
+    result->Error("invalid_configuration", "The VPN server configuration was refused.",
+        flutter::EncodableValue(flutter::EncodableMap{
+            {flutter::EncodableValue("stage"), flutter::EncodableValue("server_authorization")},
+            {flutter::EncodableValue("reason"),
+             flutter::EncodableValue(fuzevpn_authz::RejectionReason(rejection))}}));
+  } else if (amneziawg_in_the_way) {
+    result->Error("tunnel_active", "Stop the AmneziaWG tunnel before connecting OpenVPN.");
+  } else {
+    RunEngineRequest(name, arguments, request.wireguard_status, request.openvpn_status, result);
+  }
+  // A failed attempt frees the runtime as well, unless a tunnel or a block is
+  // left: the next one reserves it again, and the account may never come back.
+  if (request.changes_runtime &&
+      (MayReleaseRuntimeOwnership(name, request.had_owner) ||
+       ((!request.had_owner || IsCancellableConnectMethod(name)) &&
+        !result->error_code().empty()))) {
+    // Counted from the start of Windows, so that no other release, even by
+    // another process of the service, has the same number.
+    runtime_ownership.ReleaseIfIdle(RuntimeConfirmedUnclaimed(),
+                                    request.administrator_released ? GetTickCount64() : 0,
+                                    IsConnectionAttemptMethod(name));
+  }
+  if (request.is_status) RecordStatusRead(request.user, name, result->error_code());
+  if (request.reads_ownership && result->error_code().empty())
+    runtime_ownership.NoteAdministratorReleaseRead(request.user);
+  return TakeRecorded(name, result);
+}
+
+// Refuses a request the state or the owner of the runtime forbids, and runs any
+// other one.
+std::vector<uint8_t> DispatchRuntimeRequest(RuntimeRequest request, bool* lookup_wanted,
+                                            EncodedMethodResult* result) {
+  const std::string& name = request.name;
+  const std::string& user = request.user;
+  if (fuzevpn_maintenance::IsBlocked() && !request.is_status && !IsRuntimeReleaseMethod(name)) {
+    result->Error("maintenance_in_progress", "FuzeVPN is being updated. Retry after setup completes.");
+    return TakeRecorded(name, result);
+  }
+  if (request.is_status && !IsNetworkProtectionStateKnown()) {
+    result->Error("runtime_status_unavailable",
+                  "Windows could not verify the VPN filtering policy.");
+    RecordStatusRead(user, name, result->error_code());
+    return result->Take();
+  }
+  bool owned_by_another_user = runtime_ownership.OwnedByAnotherUser(user);
+  // A runtime its owner lost is offered to the other accounts. Reading that
+  // changes nothing: only their own attempt stops what is left of it. A
+  // Disconnect is no attempt, and is still refused.
+  if (owned_by_another_user &&
+      (request.reads_ownership || (!request.is_status && !IsRuntimeReleaseMethod(name))) &&
+      OwnerLostRuntime()) {
+    owned_by_another_user = false;
+    // An unconfirmed stop keeps the owner: the request is refused below.
+    if (request.changes_runtime)
+      ReleaseAbandonedRuntime(request.wireguard_status, request.openvpn_status);
+  }
+  request.had_owner = runtime_ownership.HasOwner();
+  if (request.reads_ownership)
+    result->IncludeOwnership(owned_by_another_user, runtime_ownership.OwnedByAnotherUser(user),
+                             runtime_ownership.AdministratorRelease(user));
+  if (request.is_resolver && owned_by_another_user) {
+    result->Error("runtime_owned_by_another_user",
+                  "The VPN is managed by another Windows account.");
+    return result->Take();
+  }
+  if (request.is_resolver && lookup_wanted != nullptr) {
+    *lookup_wanted = true;
+    return {};
+  }
+  // Another account's traffic volume is never disclosed: no counters.
+  if ((name == "wireguard.trafficStatistics" ||
+       name == "openvpn.trafficStatistics") &&
+      runtime_ownership.OwnedByAnotherUser(user)) {
+    result->Success();
+    return result->Take();
+  }
+  // An administrator released the VPN of this account during an attempt of its
+  // window: that attempt ends as a cancelled one instead of taking it back.
+  if (IsConnectionAttemptMethod(name) && !runtime_ownership.OwnedByAnotherUser(user) &&
+      runtime_ownership.AdministratorReleaseUnread(user)) {
+    result->Error("connection_cancelled", "An administrator released the VPN.");
+    return TakeRecorded(name, result);
+  }
+  if (request.changes_runtime && !AuthorizeRuntimeChange(&request, result))
+    return TakeRecorded(name, result);
+  return RunRuntimeRequest(request, result);
+}
+
 // `client_token` is the authenticated caller's. The portable broker releases no
 // absent owner, but the installed service may restore its policy later.
 // `lookup_wanted` is set, without a response, for an authorized
@@ -1183,12 +1459,8 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
                               HANDLE client_token = nullptr,
                               bool* lookup_wanted = nullptr) {
   EncodedMethodResult result;
-  if (!fuzevpn_ipc::ValidateMethodRequest(request.data(), request.size())) {
-    result.Error("invalid_request", "Invalid broker request.");
-    return result.Take();
-  }
-  const auto& codec = flutter::StandardMethodCodec::GetInstance();
-  auto call = codec.DecodeMethodCall(request);
+  const auto call = fuzevpn_ipc::ValidateMethodRequest(request.data(), request.size())
+      ? flutter::StandardMethodCodec::GetInstance().DecodeMethodCall(request) : nullptr;
   if (call == nullptr) {
     result.Error("invalid_request", "Invalid broker request.");
     return result.Take();
@@ -1197,229 +1469,22 @@ std::vector<uint8_t> Dispatch(const std::vector<uint8_t>& request,
 
   const std::string& name = call->method_name();
   WriteSafeOperation(name, "started");
-  // A request refused before it reaches an engine ends in the log as well.
-  const auto refused = [&result, &name] {
-    WriteSafeDiagnostic(name, result.error_code());
-    WriteSafeOperation(name, "failed");
+  if (AnswerBrokerControl(name, allow_shutdown, shutdown_requested, &result))
     return result.Take();
-  };
-  if (name == "broker.shutdown") {
-    fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
-    if (allow_shutdown) {
-      *shutdown_requested = true;
-      result.Success();
-    } else {
-      result.NotImplemented();
-    }
-    return result.Take();
-  }
-  if (name == "broker.cancelConnect") {
-    // Requests are dispatched one at a time: nothing is in flight while this
-    // runs. In-flight cancellation uses the separate cancellation channel.
-    result.Success(flutter::EncodableValue(flutter::EncodableMap{
-        {flutter::EncodableValue("cancelled"), flutter::EncodableValue(false)}}));
-    return result.Take();
-  }
 
   const std::string user = ProtectedStoreUserId();
   if (user.empty()) {
     result.Error("runtime_status_unavailable", "Windows account is unavailable.");
-    return refused();
+    return TakeRecorded(name, &result);
   }
   if (name == "diagnostics.collectSnapshot") {
-    // Authenticated, query-only, and never reserves/releases tunnel ownership.
-    // A damaged WFP session is reported as unknown rather than bypassing the
-    // report entirely. Other users never receive retained engine evidence.
-    try {
-      const bool other = runtime_ownership.OwnedByAnotherUser(user);
-      result.Success(flutter::EncodableValue(fuzevpn_diagnostics::RequestRuntimeSnapshot(
-          user, runtime_ownership.HasOwner() && !other, other)));
-    } catch (...) {
-      result.Error("runtime_status_unavailable", "Windows diagnostics are unavailable.");
-    }
+    AnswerDiagnosticsSnapshot(user, &result);
     RecordStatusRead(user, name, result.error_code());
     return result.Take();
   }
-  const bool is_status = fuzevpn_ipc::IsRuntimeStatusMethod(name);
-  if (fuzevpn_maintenance::IsBlocked() && !is_status && !IsRuntimeReleaseMethod(name)) {
-    result.Error("maintenance_in_progress", "FuzeVPN is being updated. Retry after setup completes.");
-    return refused();
-  }
-  if (is_status && !IsNetworkProtectionStateKnown()) {
-    result.Error("runtime_status_unavailable",
-                 "Windows could not verify the VPN filtering policy.");
-    RecordStatusRead(user, name, result.error_code());
-    return result.Take();
-  }
-  const bool is_resolver = name == "wireguard.resolveApiAddresses";
-  const bool reads_ownership = name == "wireguard.networkProtectionStatus" ||
-      name == "openvpn.networkProtectionStatus";
-  bool owned_by_another_user = runtime_ownership.OwnedByAnotherUser(user);
-  // A runtime its owner lost is offered to the other accounts. Reading that
-  // changes nothing: only their own attempt stops what is left of it. A
-  // Disconnect is no attempt, and is still refused.
-  if (owned_by_another_user &&
-      (reads_ownership || (!is_status && !IsRuntimeReleaseMethod(name))) && OwnerLostRuntime()) {
-    owned_by_another_user = false;
-    if (!is_status && !is_resolver) {
-      fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
-      EncodedMethodResult stopped;
-      ReleaseRuntimeTunnels(&stopped);
-      PublishTunnelStatus(wireguard_status, openvpn_status);
-      // An unconfirmed stop keeps the owner: the request is refused below.
-      runtime_ownership.ReleaseIfIdle(RuntimeConfirmedIdle());
-    }
-  }
-  const bool had_owner = runtime_ownership.HasOwner();
-  if (reads_ownership)
-    result.IncludeOwnership(owned_by_another_user, runtime_ownership.OwnedByAnotherUser(user),
-                            runtime_ownership.AdministratorRelease(user));
-  if (is_resolver && owned_by_another_user) {
-    result.Error("runtime_owned_by_another_user",
-                 "The VPN is managed by another Windows account.");
-    return result.Take();
-  }
-  if (is_resolver && lookup_wanted != nullptr) {
-    *lookup_wanted = true;
-    return {};
-  }
-  // Another account's traffic volume is never disclosed: no counters.
-  if ((name == "wireguard.trafficStatistics" ||
-       name == "openvpn.trafficStatistics") &&
-      runtime_ownership.OwnedByAnotherUser(user)) {
-    result.Success();
-    return result.Take();
-  }
-  // An administrator released the VPN of this account during an attempt of its
-  // window: that attempt ends as a cancelled one instead of taking it back.
-  if (IsConnectionAttemptMethod(name) && !runtime_ownership.OwnedByAnotherUser(user) &&
-      runtime_ownership.AdministratorReleaseUnread(user)) {
-    result.Error("connection_cancelled", "An administrator released the VPN.");
-    return refused();
-  }
-  bool administrator_released = false;
-  if (!is_status && !is_resolver) {
-    using Authorization = fuzevpn::RuntimeOwnership::Authorization;
-    fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
-    const auto confirmed_idle = had_owner ? std::optional<bool>() : RuntimeConfirmedUnclaimed();
-    // Only the explicit recovery request may stop another account's runtime:
-    // an elevated UI's routine Disconnect (toggle, startup cleanup) must
-    // still be refused with runtime_owned_by_another_user.
-    const bool administrator_release =
-        caller_is_administrator && IsAdministratorReleaseMethod(name);
-    const auto authorization = IsRuntimeReleaseMethod(name)
-        ? runtime_ownership.AuthorizeRelease(user, administrator_release, confirmed_idle)
-        : runtime_ownership.AuthorizeMutation(user, confirmed_idle);
-    if (authorization != Authorization::allowed &&
-        authorization != Authorization::administrator_release) {
-      result.Error(
-          authorization == Authorization::another_user ?
-              "runtime_owned_by_another_user" : "runtime_status_unavailable",
-          "Windows could not authorize control of the VPN runtime.");
-      return refused();
-    }
-    restored_block_untouched = false;
-    administrator_released = authorization == Authorization::administrator_release;
-    // A release by an administrator leaves the policy bound to the owner of
-    // the runtime until the stop is confirmed and ownership released.
-    if (authorization == Authorization::allowed) {
-      lost_runtime_watch.Reset();
-      if (IsConnectionAttemptMethod(name)) runtime_ownership.NoteAttempt();
-      if (client_token != nullptr) runtime_ownership.BindSession(client_session_account(client_token));
-      if (!SetNetworkProtectionUser(user, runtime_ownership.session_account())) {
-        result.Error("runtime_status_unavailable", "Windows could not bind the VPN filtering owner.");
-        return refused();
-      }
-    }
-  }
-
-  constexpr char kWireGuardPrefix[] = "wireguard.";
-  constexpr char kOpenVpnPrefix[] = "openvpn.";
-  const flutter::EncodableValue* arguments = call->arguments();
-  std::optional<flutter::EncodableValue> sanitized_arguments;
-  const auto rejection = AuthorizeConnectServer(name, arguments, &sanitized_arguments);
-  // An engine never receives a resolver its tunnel cannot carry.
-  if (sanitized_arguments.has_value()) arguments = &*sanitized_arguments;
-  auto copy_arguments = [&]() -> std::unique_ptr<flutter::EncodableValue> {
-    return arguments == nullptr
-               ? nullptr
-               : std::make_unique<flutter::EncodableValue>(*arguments);
-  };
-  const ScopedCancellableRequest cancellable(
-      rejection == fuzevpn_authz::Rejection::none && IsCancellableConnectMethod(name), user);
-  // The engine arms its policy for this authorized server's
-  // endpoint only, for this request only.
-  const ScopedConnectEndpoint connect_endpoint(rejection == fuzevpn_authz::Rejection::none, name, arguments);
-
-  const bool amneziawg_in_the_way =
-      (name == "openvpn.importAndConnect" || name == "openvpn.reconnect" ||
-       name == "openvpn.prepareConnection") && IsAmneziaWgTunnelRunning();
-
-  // The protection about to be armed also blocks what a resolver of this PC
-  // forwards: the API address it can still give is learnt first.
-  if (rejection == fuzevpn_authz::Rejection::none && !amneziawg_in_the_way &&
-      (name == "wireguard.prepareConnection" || name == "wireguard.prepareAmneziaWgConnection" ||
-       name == "openvpn.prepareConnection"))
-    LearnApiBootstrapAddresses();
-
-  if (rejection != fuzevpn_authz::Rejection::none) {
-    // Same public code as an engine's own configuration refusal, which the UI
-    // already explains; the fixed reason identifies the rule for support.
-    result.Error("invalid_configuration", "The VPN server configuration was refused.",
-        flutter::EncodableValue(flutter::EncodableMap{
-            {flutter::EncodableValue("stage"), flutter::EncodableValue("server_authorization")},
-            {flutter::EncodableValue("reason"),
-             flutter::EncodableValue(fuzevpn_authz::RejectionReason(rejection))}}));
-  } else if (amneziawg_in_the_way) {
-    result.Error("tunnel_active", "Stop the AmneziaWG tunnel before connecting OpenVPN.");
-  } else if (name == "broker.releaseRuntime") {
-    ReleaseRuntimeTunnels(&result);
-    PublishTunnelStatus(wireguard_status, openvpn_status);
-  } else if (name.rfind(kWireGuardPrefix, 0) == 0) {
-    WriteSafeStage("wireguard_dispatch");
-    flutter::MethodCall<flutter::EncodableValue> scoped(
-        name.substr(sizeof(kWireGuardPrefix) - 1), copy_arguments());
-    HandleWireGuardPrivilegedCall(scoped, &result);
-    PublishTunnelStatus(wireguard_status, openvpn_status);
-    WriteSafeStage("wireguard_complete");
-  } else if (name.rfind(kOpenVpnPrefix, 0) == 0) {
-    WriteSafeStage("openvpn_dispatch");
-    flutter::MethodCall<flutter::EncodableValue> scoped(
-        name.substr(sizeof(kOpenVpnPrefix) - 1), copy_arguments());
-    try {
-      HandleOpenVpnPrivilegedCall(scoped, &result);
-      PublishTunnelStatus(wireguard_status, openvpn_status);
-    } catch (...) {
-      // Keep the request pipe alive and retain ownership/filtering. Only an
-      // explicit, confirmed cleanup may release them after a native exception.
-      // Exception text may contain profile material and must never be returned.
-      result.Error("openvpn_connection_failed", "OpenVPN operation failed.",
-          flutter::EncodableValue(flutter::EncodableMap{
-              {flutter::EncodableValue("stage"),
-               flutter::EncodableValue("openvpn_native_exception")}}));
-    }
-    WriteSafeStage("openvpn_complete");
-  } else {
-    result.NotImplemented();
-  }
-  // A failed attempt frees the runtime as well, unless a tunnel or a block is
-  // left: the next one reserves it again, and the account may never come back.
-  if (!is_status && !is_resolver &&
-      (MayReleaseRuntimeOwnership(name, had_owner) ||
-       ((!had_owner || IsCancellableConnectMethod(name)) && !result.error_code().empty()))) {
-    // Counted from the start of Windows, so that no other release, even by
-    // another process of the service, has the same number.
-    runtime_ownership.ReleaseIfIdle(RuntimeConfirmedUnclaimed(),
-                                    administrator_released ? GetTickCount64() : 0,
-                                    IsConnectionAttemptMethod(name));
-  }
-  if (is_status) RecordStatusRead(user, name, result.error_code());
-  if (reads_ownership && result.error_code().empty())
-    runtime_ownership.NoteAdministratorReleaseRead(user);
-  WriteSafeDiagnostic(name, result.error_code());
-  WriteSafeOperation(name,
-                     result.error_code().empty() ? "succeeded" : "failed");
-  return result.Take();
+  return DispatchRuntimeRequest({name, user, call->arguments(), caller_is_administrator,
+                                 client_token, wireguard_status, openvpn_status},
+                                lookup_wanted, &result);
 }
 
 bool StopBrokerTunnels() {
@@ -1728,11 +1793,7 @@ bool ProcessOwnerLogoffs(HANDLE wireguard_status, HANDLE openvpn_status) {
     case fuzevpn_session::LogoffAction::release:
       break;
   }
-  fuzevpn_diagnostics::InvalidateRuntimeSnapshots();
-  EncodedMethodResult released;
-  ReleaseRuntimeTunnels(&released);
-  PublishTunnelStatus(wireguard_status, openvpn_status);
-  runtime_ownership.ReleaseIfIdle(RuntimeConfirmedIdle());
+  ReleaseAbandonedRuntime(wireguard_status, openvpn_status);
   // An unconfirmed stop keeps ownership and protection; try again later.
   if (runtime_ownership.HasOwner())
     service_logoff_queue.Retry(fuzevpn_session::UnbiasedMilliseconds(), GetTickCount64());
@@ -2031,9 +2092,7 @@ std::vector<uint8_t> AnswerApiAddressLookup(const std::vector<std::string>& addr
   } else {
     AnswerApiAddressResolution(addresses, &result);
   }
-  WriteSafeDiagnostic(name, result.error_code());
-  WriteSafeOperation(name, result.error_code().empty() ? "succeeded" : "failed");
-  return result.Take();
+  return TakeRecorded(name, &result);
 }
 
 // Runs one request. `admit` takes the request gate into `lock` and tells
