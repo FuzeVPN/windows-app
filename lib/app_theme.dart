@@ -456,3 +456,14 @@ typedef _Palette = ({
   Color separator,
   BorderSide focusSide,
 });
+
+/// The gold tile at the head of a panel.
+Widget panelIcon(IconData icon) => Container(
+  width: 40,
+  height: 40,
+  decoration: BoxDecoration(
+    color: AppTheme.signal.withValues(alpha: 0.18),
+    borderRadius: BorderRadius.circular(12),
+  ),
+  child: Icon(icon, size: 20),
+);

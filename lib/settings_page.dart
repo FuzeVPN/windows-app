@@ -734,15 +734,7 @@ class _SettingsPanel extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppTheme.signal.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(icon, size: 20),
-                ),
+                panelIcon(icon),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(

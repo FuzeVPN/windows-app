@@ -145,15 +145,7 @@ class WindowsUpdatePanel extends StatelessWidget {
   Widget _header(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: AppTheme.signal.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: const Icon(Icons.system_update_alt, size: 20),
-      ),
+      panelIcon(Icons.system_update_alt),
       const SizedBox(width: 14),
       Expanded(
         child: Column(
