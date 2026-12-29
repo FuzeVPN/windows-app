@@ -220,6 +220,15 @@ void CloseEngine(HANDLE* handle) {
   }
 }
 
+NetworkProtectionOwner IntentOwner(const fuzevpn_network_persistence::Intent& intent) {
+  return intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn;
+}
+
+// The options a record keeps: the others are runtime-only.
+NetworkProtectionOptions IntentOptions(const fuzevpn_network_persistence::Intent& intent) {
+  return {intent.kill_switch, intent.dns, intent.web_rtc, {}, intent.amneziawg, false, intent.ipv4_only};
+}
+
 VOID CALLBACK TunnelWatchTick(PTP_CALLBACK_INSTANCE, PVOID, PTP_TIMER);
 
 bool GuardingPreparationLocked(NetworkProtectionOwner owner) {
@@ -231,10 +240,8 @@ bool GuardingPreparationLocked(NetworkProtectionOwner owner) {
 // Poll a kill-switch-off policy while it owns a tunnel or needs cleanup.
 // A prepared guard remains until the owner stops it or attempts again.
 void UpdateTunnelWatchLocked() {
-  const auto owner = protection_intent.wireguard ? NetworkProtectionOwner::wire_guard
-                                                : NetworkProtectionOwner::open_vpn;
   const bool wanted = engine_handle != nullptr && !protection_intent.kill_switch &&
-      !GuardingPreparationLocked(owner);
+      !GuardingPreparationLocked(IntentOwner(protection_intent));
   if (!wanted) tunnel_down_checks = 0;
   if (wanted == tunnel_watch.armed) return;
   if (wanted && !tunnel_watch.timer) {
@@ -269,10 +276,7 @@ bool CloseEngineLocked() {
   // conservative prepared baseline remains; never claim a live tunnel permit.
   CloseEngine(&transient_engine_handle);
   if (engine_handle) {
-    protection_lifecycle.ActivatePrepared(
-        protection_intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn,
-        {protection_intent.kill_switch, protection_intent.dns, protection_intent.web_rtc,
-         {}, protection_intent.amneziawg, false, protection_intent.ipv4_only});
+    protection_lifecycle.ActivatePrepared(IntentOwner(protection_intent), IntentOptions(protection_intent));
     protected_tunnel_luid = 0;
   }
   if (engine_handle != nullptr) {
@@ -385,8 +389,7 @@ bool PrepareAfterTunnelLossLocked(NetworkProtectionOwner owner);
 // kill-switch policy is never touched: blocking after a drop is its purpose.
 bool ReleaseVanishedTunnelLocked(bool periodic) {
   if (!engine_handle || protection_intent.kill_switch) return false;
-  const auto owner = protection_intent.wireguard ? NetworkProtectionOwner::wire_guard
-                                                 : NetworkProtectionOwner::open_vpn;
+  const auto owner = IntentOwner(protection_intent);
   if (transient_engine_handle && protection_lifecycle.IsTunnel(owner)) {
     const auto presence = ProtectedTunnelPresenceLocked();
     if (presence == TunnelPresence::up) {
@@ -2144,9 +2147,8 @@ bool RestoreNetworkProtection(std::string* recovered_user, std::string* recovere
            ERROR_SUCCESS;
   }
   protection_intent = intent;
-  NetworkProtectionOptions options{intent.kill_switch, intent.dns, intent.web_rtc, {},
-                                   intent.amneziawg, false, intent.ipv4_only};
-  const auto owner = intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn;
+  const auto options = IntentOptions(intent);
+  const auto owner = IntentOwner(intent);
   HANDLE restored = nullptr;
   NET_LUID none{};
   // Never trust a tunnel LUID left by an earlier process or boot. Revoke its
@@ -2175,17 +2177,14 @@ bool PrepareNetworkProtectionForInternalStop() {
   // Without the kill switch nothing is retained: the confinement stays while
   // the tunnels are stopped and vanishes with this process's dynamic session.
   if (!protection_intent.kill_switch) return true;
-  const auto retained_owner =protection_intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn;
+  const auto owner = IntentOwner(protection_intent);
   const bool retained = !transient_engine_handle &&
-      protection_lifecycle.Status(retained_owner).phase == NetworkProtectionStatus::Phase::prepared;
+      protection_lifecycle.Status(owner).phase == NetworkProtectionStatus::Phase::prepared;
   if (retained && VerifyFiltersLocked()) return true;
   // A retained block that no longer verifies (BFE restarted, a filter removed
   // by another tool) is installed again, provider included as after a restart:
   // it could never verify by waiting, and the service would never stop.
-  NetworkProtectionOptions options{protection_intent.kill_switch, protection_intent.dns,
-                                   protection_intent.web_rtc, {}, protection_intent.amneziawg, false,
-                                   protection_intent.ipv4_only};
-  const auto owner = protection_intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn;
+  const auto options = IntentOptions(protection_intent);
   HANDLE prepared = nullptr;
   NET_LUID none{};
   HANDLE transient = nullptr;
@@ -2396,9 +2395,7 @@ bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
   // Only a live dynamic session built for this very policy takes them now;
   // otherwise the next one built for it does.
   const auto& active = protection_lifecycle.options();
-  if (transient_engine_handle && protection_lifecycle.Status(
-          protection_intent.wireguard ? NetworkProtectionOwner::wire_guard
-                                      : NetworkProtectionOwner::open_vpn).active &&
+  if (transient_engine_handle && protection_lifecycle.Status(IntentOwner(protection_intent)).active &&
       fuzevpn::SameSplitTunnelPolicy(active.split, policy)) {
     auto& ids = installed_filter_ids[transient_engine_handle];
     const std::size_t previous = ids.size();
@@ -2623,7 +2620,7 @@ PersistedNetworkProtection ReadPersistedNetworkProtection(
       return PersistedNetworkProtection::unknown;
     }
   }
-  if (owner) *owner = intent.wireguard ? NetworkProtectionOwner::wire_guard : NetworkProtectionOwner::open_vpn;
+  if (owner) *owner = IntentOwner(intent);
   if (kill_switch) *kill_switch = intent.kill_switch;
   if (amneziawg) *amneziawg = intent.amneziawg;
   if (user) *user = std::move(releasing_account);
