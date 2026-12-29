@@ -5220,27 +5220,10 @@ class AppController extends ChangeNotifier {
     // After an explicit stop the saved session is still validated, but the
     // launch connection it could start is not.
     await _recoverSavedSession(allowAutoConnect: !_userStoppedVpn);
-    // A recovered session has just requested the catalogue itself. Nothing
-    // is sent into a retained or unknown protection.
+    // A recovered session has just requested the catalogue itself.
     if (event == WindowsConnectivityEvent.networkAvailable &&
         catalogueRequests == _locationsRefreshEpoch) {
-      unawaited(
-        _reloadMissingLocations(
-          () =>
-              !_disposed &&
-              isInitialized &&
-              !isLoadingLocations &&
-              !_session.recoveryInProgress &&
-              !_session.signInInProgress &&
-              !_session.isSigningOut &&
-              !isConnectionBusy &&
-              !_runtimeVerificationPending &&
-              !_disconnectUnconfirmed &&
-              (!requiresExplicitDisconnect ||
-                  vpnStatus == VpnStatus.connected) &&
-              !runtimeOwnedByAnotherUser,
-        ),
-      );
+      unawaited(_reloadMissingLocations(() => _mayReloadCatalogue));
     }
     if (!isConnectionBusy &&
         isInitialized &&
@@ -5279,6 +5262,27 @@ class AppController extends ChangeNotifier {
       }
       _automaticReconnectIntent = protocol;
     }
+    _restartReconnectCycle(event);
+  }
+
+  /// Whether a hint may ask for a catalogue still missing. Nothing is sent
+  /// into a retained or unknown protection.
+  bool get _mayReloadCatalogue =>
+      !_disposed &&
+      isInitialized &&
+      !isLoadingLocations &&
+      !_session.recoveryInProgress &&
+      !_session.signInInProgress &&
+      !_session.isSigningOut &&
+      !isConnectionBusy &&
+      !_runtimeVerificationPending &&
+      !_disconnectUnconfirmed &&
+      (!requiresExplicitDisconnect || vpnStatus == VpnStatus.connected) &&
+      !runtimeOwnedByAnotherUser;
+
+  /// Starts the attempts again from the first one, now that Windows reports a
+  /// change. The hints that the network is back are rationed in an episode.
+  void _restartReconnectCycle(WindowsConnectivityEvent event) {
     if (_automaticReconnectIntent == null ||
         _automaticReconnectInProgress ||
         isConnectionBusy ||
