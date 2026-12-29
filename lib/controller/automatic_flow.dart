@@ -263,53 +263,18 @@ extension AutomaticFlow on AppController {
       final token = await _accessToken();
       if (!current() || token == null || currentDeviceId != device) return;
       var cache = _boundActivation(location);
-      final unanswered = device != null && _profiles.unansweredDevice == device;
       if (cache == null ||
-          unanswered ||
-          (device != null && _stealth.missingWireGuard == device)) {
-        final key = await _wireguard.getOrCreatePublicKey(accountId: userId);
-        if (!current() || currentDeviceId != device) return;
-        final DeviceConfiguration activation;
-        if (device == null) {
-          if (selectedLocation?.id != location.id ||
-              !apiReachable ||
-              _profiles.removedDeviceFor == userId ||
-              devices.length >= deviceLimit) {
-            return;
-          }
-          final registered = await _registerNewActivation(
-            token,
-            key,
-            location,
-            current,
-          );
-          if (registered == null) return;
-          activation = registered.configuration;
-        } else {
-          try {
-            activation = await _api.attachWireGuardProfile(
-              token: token,
-              deviceId: device,
-              publicKey: key,
-            );
-          } on ApiException catch (error) {
-            // Only an answer closes the question. After a cut or an API
-            // that is unavailable for now, the next preparation asks again.
-            if (error.observedHttpStatus != null &&
-                !_temporaryApiFailure(error)) {
-              _profiles.unansweredDevice = null;
-            }
-            rethrow;
-          }
-          if (activation.deviceId != device) return;
-        }
-        if (!current() || currentDeviceId != device) return;
-        currentDeviceId = activation.deviceId;
-        realDeviceLocation = location;
-        await _store.saveCurrentDeviceId(activation.deviceId);
-        if (!current() || currentDeviceId != activation.deviceId) return;
-        _profiles.unansweredDevice = null;
-        cache = await _rememberActivation(key, activation, target: location);
+          (device != null &&
+              (_profiles.unansweredDevice == device ||
+                  _stealth.missingWireGuard == device))) {
+        cache = await _prepareActivation(
+          token,
+          userId: userId,
+          device: device,
+          location: location,
+          current: current,
+        );
+        if (cache == null) return;
       }
       if (!current()) return;
       final reading = _stealth.reading;
@@ -323,6 +288,59 @@ extension AutomaticFlow on AppController {
       // The next explicit connection can report an enrollment or local
       // storage failure. Never discard an unrelated, working configuration.
     }
+  }
+
+  /// Enrolls this PC, or asks again for the activation of the [device] it
+  /// already is. Null when nothing was prepared.
+  Future<StealthCache?> _prepareActivation(
+    String token, {
+    required String userId,
+    required String? device,
+    required Location location,
+    required bool Function() current,
+  }) async {
+    final key = await _wireguard.getOrCreatePublicKey(accountId: userId);
+    if (!current() || currentDeviceId != device) return null;
+    final DeviceConfiguration activation;
+    if (device == null) {
+      if (selectedLocation?.id != location.id ||
+          !apiReachable ||
+          _profiles.removedDeviceFor == userId ||
+          devices.length >= deviceLimit) {
+        return null;
+      }
+      final registered = await _registerNewActivation(
+        token,
+        key,
+        location,
+        current,
+      );
+      if (registered == null) return null;
+      activation = registered.configuration;
+    } else {
+      try {
+        activation = await _api.attachWireGuardProfile(
+          token: token,
+          deviceId: device,
+          publicKey: key,
+        );
+      } on ApiException catch (error) {
+        // Only an answer closes the question. After a cut or an API
+        // that is unavailable for now, the next preparation asks again.
+        if (error.observedHttpStatus != null && !_temporaryApiFailure(error)) {
+          _profiles.unansweredDevice = null;
+        }
+        rethrow;
+      }
+      if (activation.deviceId != device) return null;
+    }
+    if (!current() || currentDeviceId != device) return null;
+    currentDeviceId = activation.deviceId;
+    realDeviceLocation = location;
+    await _store.saveCurrentDeviceId(activation.deviceId);
+    if (!current() || currentDeviceId != activation.deviceId) return null;
+    _profiles.unansweredDevice = null;
+    return _rememberActivation(key, activation, target: location);
   }
 
   Future<void> _prepareAlternatives(
