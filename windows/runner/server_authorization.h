@@ -327,6 +327,83 @@ inline std::string CanonicalAttestationPayload(const ServerAuthorizationRequest&
   return payload;
 }
 
+namespace detail {
+
+inline bool RemoteEndpoint(const std::string& value, const std::vector<IpPrefix>& tunnel_hosts) {
+  std::string_view endpoint_host;
+  if (!EndpointHost(value, &endpoint_host) || endpoint_host.empty())
+    return false;
+  IpPrefix endpoint;
+  if (ParseHost(endpoint_host, &endpoint)) {
+    if (IsNonUnicastOrLocal(endpoint) ||
+        (!endpoint.ipv6 && InPrefix(endpoint, "255.255.255.255/32")))
+      return false;
+    for (const auto& host : tunnel_hosts) {
+      if (fuzevpn::SameIpPrefix(host, endpoint)) return false;
+    }
+  } else {
+    // A host name is resolved by the engine, which re-validates each address.
+    const std::string_view name = endpoint_host;
+    if (name == "localhost" || name.size() > 253 ||
+        (name.size() >= 10 && name.substr(name.size() - 10) == ".localhost"))
+      return false;
+  }
+  return true;
+}
+
+// The attestation covers the resolver list as the API sent it.
+inline Rejection VerifyAttestation(const ServerAuthorizationRequest& request,
+                                   const Policy& policy) {
+  bool keys_pinned = false;
+  for (std::size_t index = 0; index < policy.key_count; ++index)
+    keys_pinned |= policy.keys[index].id != nullptr && policy.keys[index].id[0] != '\0';
+  const bool present = !request.attestation_signature.empty() ||
+                       !request.attestation_key_id.empty() ||
+                       !request.attestation_expires.empty();
+  if (!present) {
+    return policy.require_attestation ? Rejection::attestation_required : Rejection::none;
+  }
+  if (!keys_pinned && !policy.require_attestation) return Rejection::none;
+  std::int64_t expires = 0;
+  std::vector<std::uint8_t> signature;
+  if (request.attestation_key_id.empty() || request.attestation_key_id.size() > 64 ||
+      HasControlOrSeparator(request.attestation_key_id, true) ||
+      !ParseUnixSeconds(request.attestation_expires, &expires) ||
+      !DecodeBase64(request.attestation_signature, &signature) ||
+      signature.size() != 64 ||
+      HasControlOrSeparator(request.endpoint, false) ||
+      HasControlOrSeparator(request.server_name, false))
+    return Rejection::attestation_malformed;
+  // PEM values (OpenVPN) are bound through their SHA-256 and may hold line
+  // breaks; every value written verbatim into the payload must not.
+  if (request.protocol == Protocol::wireguard &&
+      (HasControlOrSeparator(request.server_identity, false) ||
+       HasControlOrSeparator(request.client_binding, false)))
+    return Rejection::attestation_malformed;
+  for (const auto* list : {&request.addresses, &request.allowed_ips, &request.dns}) {
+    for (const auto& item : *list) {
+      if (HasControlOrSeparator(item, true)) return Rejection::attestation_malformed;
+    }
+  }
+  const PinnedApiKey* key = nullptr;
+  for (std::size_t index = 0; index < policy.key_count; ++index) {
+    const char* id = policy.keys[index].id;
+    if (id != nullptr && id[0] != '\0' && request.attestation_key_id == id) {
+      key = &policy.keys[index];
+      break;
+    }
+  }
+  if (key == nullptr) return Rejection::attestation_unknown_key;
+  if (expires <= policy.now_unix) return Rejection::attestation_expired;
+  if (expires - policy.now_unix > kMaximumAttestationLifetimeSeconds)
+    return Rejection::attestation_malformed;
+  if (!VerifyP256Sha256(key->public_key, CanonicalAttestationPayload(request), signature))
+    return Rejection::attestation_invalid;
+  return Rejection::none;
+}
+
+}  // namespace detail
+
 // `carried_dns`, when given, receives the resolvers the engine may use: the
 // listed resolvers of a family the tunnel carries. A resolver of a family the
 // tunnel does not carry (an IPv6 resolver on an IPv4-only tunnel) would be
@@ -381,74 +458,11 @@ inline Rejection AuthorizeServer(const ServerAuthorizationRequest& request,
   if (carried.empty()) return Rejection::dns_outside_tunnel;
 
   // The endpoint is a remote unicast server outside the tunnel itself.
-  std::string_view endpoint_host;
-  if (!detail::EndpointHost(request.endpoint, &endpoint_host) || endpoint_host.empty())
-    return Rejection::hostile_endpoint;
-  IpPrefix endpoint;
-  if (detail::ParseHost(endpoint_host, &endpoint)) {
-    if (detail::IsNonUnicastOrLocal(endpoint) ||
-        (!endpoint.ipv6 && detail::InPrefix(endpoint, "255.255.255.255/32")))
-      return Rejection::hostile_endpoint;
-    for (const auto& host : tunnel_hosts) {
-      if (fuzevpn::SameIpPrefix(host, endpoint)) return Rejection::hostile_endpoint;
-    }
-  } else {
-    // A host name is resolved by the engine, which re-validates each address.
-    const std::string_view name = endpoint_host;
-    if (name == "localhost" || name.size() > 253 ||
-        (name.size() >= 10 && name.substr(name.size() - 10) == ".localhost"))
-      return Rejection::hostile_endpoint;
-  }
+  if (!detail::RemoteEndpoint(request.endpoint, tunnel_hosts)) return Rejection::hostile_endpoint;
 
   if (carried_dns != nullptr) *carried_dns = std::move(carried);
 
-  // API attestation. It covers the resolver list as the API sent it.
-  bool keys_pinned = false;
-  for (std::size_t index = 0; index < policy.key_count; ++index)
-    keys_pinned |= policy.keys[index].id != nullptr && policy.keys[index].id[0] != '\0';
-  const bool present = !request.attestation_signature.empty() ||
-                       !request.attestation_key_id.empty() ||
-                       !request.attestation_expires.empty();
-  if (!present) {
-    return policy.require_attestation ? Rejection::attestation_required : Rejection::none;
-  }
-  if (!keys_pinned && !policy.require_attestation) return Rejection::none;
-  std::int64_t expires = 0;
-  std::vector<std::uint8_t> signature;
-  if (request.attestation_key_id.empty() || request.attestation_key_id.size() > 64 ||
-      detail::HasControlOrSeparator(request.attestation_key_id, true) ||
-      !detail::ParseUnixSeconds(request.attestation_expires, &expires) ||
-      !detail::DecodeBase64(request.attestation_signature, &signature) ||
-      signature.size() != 64 ||
-      detail::HasControlOrSeparator(request.endpoint, false) ||
-      detail::HasControlOrSeparator(request.server_name, false))
-    return Rejection::attestation_malformed;
-  // PEM values (OpenVPN) are bound through their SHA-256 and may hold line
-  // breaks; every value written verbatim into the payload must not.
-  if (request.protocol == Protocol::wireguard &&
-      (detail::HasControlOrSeparator(request.server_identity, false) ||
-       detail::HasControlOrSeparator(request.client_binding, false)))
-    return Rejection::attestation_malformed;
-  for (const auto* list : {&request.addresses, &request.allowed_ips, &request.dns}) {
-    for (const auto& item : *list) {
-      if (detail::HasControlOrSeparator(item, true)) return Rejection::attestation_malformed;
-    }
-  }
-  const PinnedApiKey* key = nullptr;
-  for (std::size_t index = 0; index < policy.key_count; ++index) {
-    const char* id = policy.keys[index].id;
-    if (id != nullptr && id[0] != '\0' && request.attestation_key_id == id) {
-      key = &policy.keys[index];
-      break;
-    }
-  }
-  if (key == nullptr) return Rejection::attestation_unknown_key;
-  if (expires <= policy.now_unix) return Rejection::attestation_expired;
-  if (expires - policy.now_unix > kMaximumAttestationLifetimeSeconds)
-    return Rejection::attestation_malformed;
-  if (!detail::VerifyP256Sha256(key->public_key, CanonicalAttestationPayload(request), signature))
-    return Rejection::attestation_invalid;
-  return Rejection::none;
+  return detail::VerifyAttestation(request, policy);
 }
 
 inline std::int64_t CurrentUnixSeconds() {
