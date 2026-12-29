@@ -549,19 +549,7 @@ extension StealthFlow on AppController {
             ..refusal = _newStealthRefusal();
         }
         if (stored.grant != null) {
-          await _safe<void>(
-            _storeStealthActivation(
-              StealthCache(
-                accountId: stored.accountId,
-                publicKey: stored.publicKey,
-                location: stored.location,
-                configuration: stored.configuration,
-                amneziaWg: stored.amneziaWg,
-                amneziaPublicKey: stored.amneziaPublicKey,
-                amneziaRemoved: stored.amneziaRemoved,
-              ),
-            ),
-          );
+          await _safe<void>(_storeStealthActivation(stored.withGrant(null)));
           if (!_isCurrentSession(epoch, cache.accountId)) return null;
         }
       } else if (error.errorCode == 'stealth_engine_outdated') {
@@ -596,16 +584,8 @@ extension StealthFlow on AppController {
     }
     final unchanged =
         afterFailure && cache.grant?.sameCredentials(grant) == true;
-    final stored = _storedCopy(cache) ?? cache;
-    final replacement = StealthCache(
-      accountId: stored.accountId,
-      publicKey: stored.publicKey,
-      location: stored.location,
-      configuration: stored.configuration,
-      amneziaWg: stored.amneziaWg,
-      amneziaPublicKey: stored.amneziaPublicKey,
-      amneziaRemoved: stored.amneziaRemoved,
-      grant: grant,
+    final replacement = (_storedCopy(cache) ?? cache).withGrant(
+      grant,
       suppressEarlyRefresh: unchanged,
     );
     _stealth
