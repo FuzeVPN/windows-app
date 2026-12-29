@@ -2735,6 +2735,46 @@ std::optional<bool> IsWireGuardTunnelStopped() {
   return state ? std::optional<bool>(*state == SERVICE_STOPPED) : std::nullopt;
 }
 
+namespace {
+
+// `lock` holds tunnel_mutex, released only while the network is observed.
+fuzevpn_diagnostics::EngineObservation AmneziaWgDiagnostics(
+    std::unique_lock<std::mutex>* lock, fuzevpn_diagnostics::EngineObservation out,
+    bool observe_owned_network) {
+  using namespace fuzevpn_diagnostics;
+  out.amneziawg = true;
+  out.available = true;
+  out.cleanup_eligible = diagnostic_stop_failed;
+  out.cleanup_state = diagnostic_stop_failed ? "failed" : amneziawg_process ? "not_requested" : "completed";
+  if (!amneziawg_authenticated || !amneziawg_process || !amneziawg_process->Running()) return out;
+  const auto state = amneziawg_process->Snapshot();
+  const auto tick = GetTickCount64();
+  if (state.failed || !state.observed_at || tick - state.observed_at > 5000) return {};
+  auto health = amneziawg_peer_health;
+  out.connected = health.Observe(state.stats, tick);
+  out.freshness_ms = tick - state.observed_at;
+  out.bytes_sent = state.stats.tx;
+  out.bytes_received = state.stats.rx;
+  // The Go engine supplies Unix seconds, the classic driver FILETIME.
+  const auto now = static_cast<std::uint64_t>(fuzevpn_authz::CurrentUnixSeconds());
+  if (state.stats.handshake && now >= state.stats.handshake &&
+      now - state.stats.handshake <= kMaximumDurationMs / 1000)
+    out.handshake_age_ms = (now - state.stats.handshake) * 1000;
+  if (out.connected) {
+    out.phase = "completed";
+    out.connection_duration_ms = BoundedAge(tick, diagnostic_connected_at);
+  }
+  const auto expected = diagnostic_network;
+  lock->unlock();
+  if (out.connected && observe_owned_network && expected)
+    out.network = ReadNetworkObservation(*expected);
+  if (!lock->try_lock() || diagnostic_generation != out.generation ||
+      !amneziawg_process || !amneziawg_process->Running()) return {};
+  return out;
+}
+
+}  // namespace
+
 fuzevpn_diagnostics::EngineObservation WireGuardDiagnostics(const std::string& user, bool observe_owned_network) {
   using namespace fuzevpn_diagnostics;
   std::unique_lock<std::mutex> lock(tunnel_mutex, std::try_to_lock);
@@ -2742,43 +2782,15 @@ fuzevpn_diagnostics::EngineObservation WireGuardDiagnostics(const std::string& u
   const auto generation = diagnostic_generation;
   auto peer = active_peer;  // Diagnostic Observe must not advance the live health tracker.
   if (!StealthTransportAlive(stealth_process.get())) peer.StopResult(true);
-  const auto expected = diagnostic_network;
-  const auto connected_at = diagnostic_connected_at;
-  const bool stop_failed = diagnostic_stop_failed;
   EngineObservation out;
   out.generation = generation;
   out.observation_tick = diagnostic_observed_at;
   out.attempt_failed = diagnostic_attempt_failed;
-  if (amneziawg_process || (diagnostic_amneziawg && peer.public_key().empty())) {
-    out.amneziawg = true;
-    out.available = true;
-    out.cleanup_eligible = stop_failed;
-    out.cleanup_state = stop_failed ? "failed" : amneziawg_process ? "not_requested" : "completed";
-    if (!amneziawg_authenticated || !amneziawg_process || !amneziawg_process->Running()) return out;
-    const auto state = amneziawg_process->Snapshot();
-    const auto tick = GetTickCount64();
-    if (state.failed || !state.observed_at || tick - state.observed_at > 5000) return {};
-    auto health = amneziawg_peer_health;
-    out.connected = health.Observe(state.stats, tick);
-    out.freshness_ms = tick - state.observed_at;
-    out.bytes_sent = state.stats.tx;
-    out.bytes_received = state.stats.rx;
-    // The Go engine supplies Unix seconds, the classic driver FILETIME.
-    const auto now = static_cast<std::uint64_t>(fuzevpn_authz::CurrentUnixSeconds());
-    if (state.stats.handshake && now >= state.stats.handshake &&
-        now - state.stats.handshake <= kMaximumDurationMs / 1000)
-      out.handshake_age_ms = (now - state.stats.handshake) * 1000;
-    if (out.connected) {
-      out.phase = "completed";
-      out.connection_duration_ms = BoundedAge(tick, connected_at);
-    }
-    lock.unlock();
-    if (out.connected && observe_owned_network && expected)
-      out.network = ReadNetworkObservation(*expected);
-    if (!lock.try_lock() || diagnostic_generation != generation ||
-        !amneziawg_process || !amneziawg_process->Running()) return {};
-    return out;
-  }
+  if (amneziawg_process || (diagnostic_amneziawg && peer.public_key().empty()))
+    return AmneziaWgDiagnostics(&lock, std::move(out), observe_owned_network);
+  const auto expected = diagnostic_network;
+  const auto connected_at = diagnostic_connected_at;
+  const bool stop_failed = diagnostic_stop_failed;
   lock.unlock();
   const auto service = QueryServiceState();
   if (!service) return out;
