@@ -232,20 +232,47 @@ extension AmneziaWgFlow on AppController {
     required bool Function() current,
   }) async {
     if (!current()) return null;
-    var restored = false;
     final publicKey = await _wireguard.getOrCreateAmneziaWgPublicKey(userId);
     if (!current()) return null;
     final name = deviceId == null ? await _deviceRegistry.name() : null;
     if (!current() || (deviceId == null && _enrollmentNeedsUser)) return null;
+    final accepted = await _sendAmneziaRequest(
+      token: token,
+      name: name,
+      publicKey: publicKey,
+      deviceId: deviceId,
+      location: location,
+      current: current,
+    );
+    if (accepted == null) return null;
+    final (profile: enrolled, :restored) = accepted;
+    if (!current()) {
+      _noteAbandonedDevice(enrolled.deviceId, userId);
+      return null;
+    }
+    _profiles.uncertainAmnezia = null;
+    return (profile: enrolled, publicKey: publicKey, restored: restored);
+  }
+
+  /// Repeats the request while the API names a reason to: IPv6 lost or already
+  /// held, or a node busy for a moment. Null when the command ended first.
+  Future<({AmneziaWgProfile profile, bool restored})?> _sendAmneziaRequest({
+    required String token,
+    required String? name,
+    required String publicKey,
+    required String? deviceId,
+    required Location location,
+    required bool Function() current,
+  }) async {
+    var restored = false;
     // A location that announces IPv6 for AmneziaWG receives a dual-stack
     // request. With the same key it also adds IPv6 to an IPv4 profile.
     var dualStack = location.amneziaWgDualStack;
     var familiesChanged = false;
     var nodeWaits = 0;
-    AmneziaWgProfile enrolled;
     while (true) {
       try {
-        enrolled = deviceId == null
+        final enrolled = deviceId == null
             ? await _api.createAmneziaWgDevice(
                 token: token,
                 name: name!,
@@ -260,7 +287,7 @@ extension AmneziaWgFlow on AppController {
                 locationId: location.id,
                 dualStack: dualStack,
               );
-        break;
+        return (profile: enrolled, restored: restored);
       } on ApiException catch (error) {
         if (!current()) return null;
         final status = error.observedHttpStatus;
@@ -297,9 +324,7 @@ extension AmneziaWgFlow on AppController {
                 locationId: location.id,
               ),
             );
-            if (kept == null) return null;
-            enrolled = kept;
-            break;
+            return kept == null ? null : (profile: kept, restored: restored);
           }
           // Without a known device, only the same key restores it.
           if (!familiesChanged) {
@@ -308,29 +333,30 @@ extension AmneziaWgFlow on AppController {
             continue;
           }
         }
-        // The API answers a short lock or allocation wait on the node with
-        // 503 and a brief Retry-After. The same key and device make the
-        // repeated request restore the same profile.
-        final retryAfter = error.retryAfterSeconds;
-        if (nodeWaits >= AppController._amneziaWgEnrollmentRetries ||
-            status != HttpStatus.serviceUnavailable ||
-            error.errorCode != 'node_unavailable' ||
-            retryAfter == null ||
-            retryAfter < 1 ||
-            retryAfter > 5) {
+        final wait = _shortNodeWait(error);
+        if (wait == null ||
+            nodeWaits >= AppController._amneziaWgEnrollmentRetries) {
           rethrow;
         }
         nodeWaits++;
-        await _pauseWhile(current, Duration(seconds: retryAfter));
+        await _pauseWhile(current, wait);
         if (!current()) return null;
       }
     }
-    if (!current()) {
-      _noteAbandonedDevice(enrolled.deviceId, userId);
-      return null;
-    }
-    _profiles.uncertainAmnezia = null;
-    return (profile: enrolled, publicKey: publicKey, restored: restored);
+  }
+
+  /// The API answers a short lock or allocation wait on the node with
+  /// 503 and a brief Retry-After. The same key and device make the
+  /// repeated request restore the same profile.
+  Duration? _shortNodeWait(ApiException error) {
+    final seconds = error.retryAfterSeconds;
+    return error.observedHttpStatus == HttpStatus.serviceUnavailable &&
+            error.errorCode == 'node_unavailable' &&
+            seconds != null &&
+            seconds >= 1 &&
+            seconds <= 5
+        ? Duration(seconds: seconds)
+        : null;
   }
 
   Future<AmneziaWgConfiguration?> _awaitAmneziaActivation(
