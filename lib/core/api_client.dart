@@ -1521,20 +1521,7 @@ class ApiClient {
   }) {
     final traceId = DiagnosticLog.nextRequestId();
     final timer = Stopwatch()..start();
-    // A fixed route category identifies the operation without exposing paths,
-    // query parameters, device/account identifiers or authentication data.
-    final category = switch (path.split('?').first) {
-      '/v1/locations' => 'locations',
-      '/v1/updates/windows/latest' => 'update_manifest',
-      '/v1/billing/subscription' => 'subscription',
-      '/v1/auth/login' => 'login',
-      '/v1/auth/desktop/token' => 'browser_auth_token',
-      '/v1/me' => 'account',
-      '/v1/devices' => 'devices',
-      '/v1/diagnostics' => 'diagnostic_report',
-      final route when route.startsWith('/v1/devices/') => 'device_operation',
-      _ => 'other',
-    };
+    final category = _routeCategory(path);
     return runZoned(() async {
       _traceRequest(
         'started',
@@ -1626,6 +1613,21 @@ class ApiClient {
     }, zoneValues: {_apiTraceZoneKey: traceId});
   }
 
+  /// A fixed route category identifies the operation without exposing paths,
+  /// query parameters, device/account identifiers or authentication data.
+  static String _routeCategory(String path) => switch (path.split('?').first) {
+    '/v1/locations' => 'locations',
+    '/v1/updates/windows/latest' => 'update_manifest',
+    '/v1/billing/subscription' => 'subscription',
+    '/v1/auth/login' => 'login',
+    '/v1/auth/desktop/token' => 'browser_auth_token',
+    '/v1/me' => 'account',
+    '/v1/devices' => 'devices',
+    '/v1/diagnostics' => 'diagnostic_report',
+    final route when route.startsWith('/v1/devices/') => 'device_operation',
+    _ => 'other',
+  };
+
   Future<HttpClientResponse> _requestImpl(
     String method,
     String path, {
@@ -1672,28 +1674,14 @@ class ApiClient {
         requestId: traceId,
         durationMs: clock.elapsedMilliseconds,
       );
-      // API responses must never redirect a request carrying a bearer token.
-      // Handle redirects as errors instead of allowing dart:io to follow them
-      // automatically, including to a subdomain of the API host.
-      activeRequest.followRedirects = false;
-      activeRequest.headers.contentType = ContentType.json;
-      activeRequest.headers.set(HttpHeaders.cacheControlHeader, cacheControl);
-      if (ifNoneMatch != null) {
-        activeRequest.headers.set(HttpHeaders.ifNoneMatchHeader, ifNoneMatch);
-      }
-      if (token != null) {
-        activeRequest.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Bearer $token',
-        );
-      }
-      if (body != null) {
-        activeRequest.write(jsonEncode(body));
-      }
-      if (bodyBytes != null) {
-        activeRequest.contentLength = bodyBytes.length;
-        activeRequest.add(bodyBytes);
-      }
+      _prepareRequest(
+        activeRequest,
+        token: token,
+        body: body,
+        bodyBytes: bodyBytes,
+        cacheControl: cacheControl,
+        ifNoneMatch: ifNoneMatch,
+      );
     } on TimeoutException {
       openingExpired = true;
       request?.abort();
@@ -1735,34 +1723,80 @@ class ApiClient {
     );
     if ((response.statusCode < 200 || response.statusCode >= 300) &&
         !(allowNotModified && response.statusCode == HttpStatus.notModified)) {
-      final reading = _readResponseBody(response, cancellation: cancellation);
-      String errorBody;
-      try {
-        errorBody = await (cancellation?.wait(reading) ?? reading);
-      } catch (error) {
-        // These decisions depend on headers alone, even for an old API's
-        // HTML error page or an oversized intermediary response.
-        final headersAlone =
-            path.endsWith('/stealth') &&
-            (response.statusCode == HttpStatus.notFound ||
-                response.statusCode == HttpStatus.tooManyRequests);
-        // A page in another encoding says no more than any other page.
-        final unreadable =
-            error is ApiException && error.errorCode == _invalidAnswerCode;
-        if (!headersAlone && !unreadable) rethrow;
-        errorBody = '';
-      }
-      throw ApiException.fromResponse(
-        statusCode: response.statusCode,
-        body: errorBody,
-        retryAfterHeader: _retryAfterSeconds(response)?.toString(),
+      throw await _refusal(
+        response,
+        path,
         keepServerRequestId:
             path.endsWith('/amneziawg') ||
             (path == '/v1/devices' && body?['protocol'] == 'amneziawg'),
-        now: _retryAfterClock(),
+        cancellation: cancellation,
       );
     }
     return response;
+  }
+
+  /// Fills [request] once its connection is open and still wanted: the token is
+  /// never written before that.
+  static void _prepareRequest(
+    HttpClientRequest request, {
+    required String? token,
+    required Map<String, dynamic>? body,
+    required Uint8List? bodyBytes,
+    required String cacheControl,
+    required String? ifNoneMatch,
+  }) {
+    // API responses must never redirect a request carrying a bearer token.
+    // Handle redirects as errors instead of allowing dart:io to follow them
+    // automatically, including to a subdomain of the API host.
+    request.followRedirects = false;
+    request.headers.contentType = ContentType.json;
+    request.headers.set(HttpHeaders.cacheControlHeader, cacheControl);
+    if (ifNoneMatch != null) {
+      request.headers.set(HttpHeaders.ifNoneMatchHeader, ifNoneMatch);
+    }
+    if (token != null) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    }
+    if (body != null) {
+      request.write(jsonEncode(body));
+    }
+    if (bodyBytes != null) {
+      request.contentLength = bodyBytes.length;
+      request.add(bodyBytes);
+    }
+  }
+
+  /// Reads the error that [response] gives in place of an answer.
+  Future<ApiException> _refusal(
+    HttpClientResponse response,
+    String path, {
+    required bool keepServerRequestId,
+    required DiagnosticRequestCancellation? cancellation,
+  }) async {
+    final reading = _readResponseBody(response, cancellation: cancellation);
+    String errorBody;
+    try {
+      errorBody = await (cancellation?.wait(reading) ?? reading);
+    } catch (error) {
+      // These decisions depend on headers alone, even for an old API's
+      // HTML error page or an oversized intermediary response.
+      final headersAlone =
+          path.endsWith('/stealth') &&
+          (response.statusCode == HttpStatus.notFound ||
+              response.statusCode == HttpStatus.tooManyRequests);
+      // A page in another encoding says no more than any other page.
+      final unreadable =
+          error is ApiException && error.errorCode == _invalidAnswerCode;
+      if (!headersAlone && !unreadable) rethrow;
+      errorBody = '';
+    }
+    return ApiException.fromResponse(
+      statusCode: response.statusCode,
+      body: errorBody,
+      retryAfterHeader: _retryAfterSeconds(response)?.toString(),
+      keepServerRequestId: keepServerRequestId,
+      now: _retryAfterClock(),
+    );
   }
 
   Future<Map<String, dynamic>> _readJsonObject(

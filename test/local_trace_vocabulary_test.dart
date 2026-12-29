@@ -163,7 +163,7 @@ Map<(String, String), String> _written() {
         add('code', codes[1]!);
       }
     }
-    final category = text.indexOf('final category = switch');
+    final category = text.indexOf('String _routeCategory(String path) => switch');
     if (category >= 0) {
       for (final value in RegExp(
         r"=>\s*('[a-z_]+')",
