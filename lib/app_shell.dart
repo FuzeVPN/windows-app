@@ -1156,40 +1156,10 @@ Future<void> _requestLocationChange(
     case LocationChangePreparation.confirmationRequired:
       context = windowContext(context);
       final blocked = controller.vpnStatus == VpnStatus.blocked;
-      final mayBePartial = controller.blockMayBePartial;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          scrollable: true,
-          title: Text(
-            context.tr(
-              blocked && !mayBePartial
-                  ? 'Trafic bloqué par le kill switch'
-                  : 'Changer de serveur ?',
-            ),
-          ),
-          content: Text(
-            context.tr(
-              blocked && mayBePartial
-                  ? controller.trafficBlockMessage
-                  : blocked
-                  ? 'FuzeVPN va se connecter à ce serveur. Internet reste bloqué jusqu’à la connexion.'
-                  : 'Souhaitez-vous vraiment changer de serveur ? Votre connexion VPN sera interrompue pendant le changement, puis rétablie automatiquement.',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(context.tr('Annuler')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(
-                context.tr(blocked ? 'Connecter' : 'Changer de serveur'),
-              ),
-            ),
-          ],
-        ),
+      final confirmed = await _askLocationChange(
+        context,
+        controller,
+        blocked: blocked,
       );
       if (confirmed == true && context.mounted) {
         // As for a quick connection: its page shows the progress, and why
@@ -1199,6 +1169,47 @@ Future<void> _requestLocationChange(
       }
       return;
   }
+}
+
+/// Not async: the answer must reach the caller without another suspension.
+Future<bool?> _askLocationChange(
+  BuildContext context,
+  AppController controller, {
+  required bool blocked,
+}) {
+  final mayBePartial = controller.blockMayBePartial;
+  return showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      scrollable: true,
+      title: Text(
+        context.tr(
+          blocked && !mayBePartial
+              ? 'Trafic bloqué par le kill switch'
+              : 'Changer de serveur ?',
+        ),
+      ),
+      content: Text(
+        context.tr(
+          blocked && mayBePartial
+              ? controller.trafficBlockMessage
+              : blocked
+              ? 'FuzeVPN va se connecter à ce serveur. Internet reste bloqué jusqu’à la connexion.'
+              : 'Souhaitez-vous vraiment changer de serveur ? Votre connexion VPN sera interrompue pendant le changement, puis rétablie automatiquement.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text(context.tr('Annuler')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(context.tr(blocked ? 'Connecter' : 'Changer de serveur')),
+        ),
+      ],
+    ),
+  );
 }
 
 Future<void> _showUpdatesDialog(
