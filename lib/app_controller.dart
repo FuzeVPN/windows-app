@@ -8893,18 +8893,8 @@ class AppController extends ChangeNotifier {
   }) async {
     String? pendingCsr;
     if (_openVpnRenewalRequestedDeviceId == deviceId) {
-      pendingCsr = await _openVpn.renewCsr(
-        accountId: profile!.userId,
-        deviceId: deviceId,
-      );
+      pendingCsr = await _pendingOpenVpnRenewalCsr(deviceId, operationId);
       if (!_acceptConnectionOperation(operationId)) return null;
-      final marked = _openVpnRenewalCsrSha256;
-      if (marked != null && marked != _csrSha256(pendingCsr)) {
-        // The marked key is gone: a connection this window did not see
-        // promoted it, or it was lost. Nothing is left to replay.
-        await _forgetOpenVpnRenewalRequest();
-        if (!_acceptConnectionOperation(operationId)) return null;
-      }
     }
     var trigger = _openVpnRenewalTrigger(deviceId);
     OpenVpnActivation? current;
@@ -8954,38 +8944,29 @@ class AppController extends ChangeNotifier {
       if (trigger != 'automatic' ||
           !currentUsable ||
           !_openVpnRenewalFailureTransient(error) ||
+          // Known only while the active key is the one whose certificate was
+          // read in this process: a renewal that replaced the local identity
+          // forgot it.
+          !_openVpnCertificateKnownValid(deviceId) ||
           !_acceptConnectionOperation(operationId)) {
         rethrow;
       }
-      // Only the readiness wait answers a pending renewal with Retry-After,
-      // once the server has stored the pending CSR and revoked the current
-      // certificate: nothing is left to fall back on.
-      final pendingStored =
-          error is ApiException &&
-          error.errorCode == 'openvpn_operation_pending' &&
-          error.retryAfterSeconds != null;
-      // Known only while the active key is the one whose certificate was
-      // read in this process: a renewal that replaced the local identity
-      // forgot it.
-      if (pendingStored || !_openVpnCertificateKnownValid(deviceId)) rethrow;
-      OpenVpnActivation? fallback = current;
-      if (fallback == null) {
-        // A renewal left pending by an earlier attempt was tried first:
-        // creating the profile with the active key replays its certificate
-        // for free while the server still holds it. If the server stored the
-        // renewal meanwhile, it refuses, and the renewal's failure stands.
-        try {
-          fallback = await _currentOpenVpnActivation(
-            token: token,
-            deviceId: deviceId,
-            ipFamilies: ipFamilies,
-            operationId: operationId,
+      // Without [current], a renewal left pending by an earlier attempt was
+      // tried first: creating the profile with the active key replays its
+      // certificate for free while the server still holds it. If the server
+      // stored the renewal meanwhile, it refuses, and the renewal's failure
+      // stands.
+      final fallback =
+          current ??
+          await _safe<OpenVpnActivation?>(
+            _currentOpenVpnActivation(
+              token: token,
+              deviceId: deviceId,
+              ipFamilies: ipFamilies,
+              operationId: operationId,
+            ),
           );
-        } catch (_) {
-          fallback = null;
-        }
-        if (!_acceptConnectionOperation(operationId)) return null;
-      }
+      if (!_acceptConnectionOperation(operationId)) return null;
       if (fallback == null || !fallback.notAfter.isAfter(_now())) rethrow;
       // The renewal's failure is not this connection's outcome: a native
       // failure of the tunnel that follows is reported as itself.
@@ -8993,6 +8974,26 @@ class AppController extends ChangeNotifier {
       _diagnosticOperation = operationBefore;
       return (activation: fallback, renewed: false);
     }
+  }
+
+  /// The CSR of the pending key. Its marker is forgotten when that key is no
+  /// longer the marked one.
+  Future<String?> _pendingOpenVpnRenewalCsr(
+    String deviceId,
+    int? operationId,
+  ) async {
+    final csrPem = await _openVpn.renewCsr(
+      accountId: profile!.userId,
+      deviceId: deviceId,
+    );
+    if (!_acceptConnectionOperation(operationId)) return null;
+    final marked = _openVpnRenewalCsrSha256;
+    if (marked != null && marked != _csrSha256(csrPem)) {
+      // The marked key is gone: a connection this window did not see
+      // promoted it, or it was lost. Nothing is left to replay.
+      await _forgetOpenVpnRenewalRequest();
+    }
+    return csrPem;
   }
 
   /// Creates the profile with the active key, which replays its stored
@@ -9036,6 +9037,13 @@ class AppController extends ChangeNotifier {
   static bool _openVpnRenewalFailureTransient(Object error) {
     if (error is IOException || error is TimeoutException) return true;
     if (error is! ApiException) return false;
+    // Only the readiness wait answers a pending renewal with Retry-After,
+    // once the server has stored the pending CSR and revoked the current
+    // certificate: nothing is left to fall back on.
+    if (error.errorCode == 'openvpn_operation_pending' &&
+        error.retryAfterSeconds != null) {
+      return false;
+    }
     final status = error.statusCode;
     return error.apiStatus == null ||
         status >= HttpStatus.internalServerError ||
