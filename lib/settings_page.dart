@@ -1145,121 +1145,147 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
     if (next != null) unawaited(_controller.setSplitTunnel(next));
   }
 
+  bool get _editable => _controller.canChangeNetworkProtection;
+
+  TextStyle? _muted(BuildContext context) => Theme.of(context)
+      .textTheme
+      .bodyMedium
+      ?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        height: 1.4,
+      );
+
+  /// An application or an address of the list, which keeps the focus when the
+  /// one before it is removed. [onRemove] is null while the list is locked.
+  Widget _entryTile({
+    required String entry,
+    required IconData icon,
+    required String title,
+    Widget? subtitle,
+    String? target,
+    required VoidCallback? onRemove,
+  }) => FocusLanding(
+    key: ValueKey(entry),
+    node: _landing(entry),
+    child: ListTile(
+      leading: Icon(icon),
+      title: Text(title, textDirection: TextDirection.ltr),
+      subtitle: subtitle,
+      trailing: onRemove == null
+          ? null
+          : _RowAction(
+              action: 'Retirer',
+              target: target ?? title,
+              icon: Icons.close,
+              onPressed: onRemove,
+            ),
+    ),
+  );
+
   List<Widget> _appsSection(
     BuildContext context,
     SplitTunnelSettings settings,
-    bool editable,
-    TextStyle? muted,
-  ) {
-    final theme = Theme.of(context);
-    final reason = switch (_apps.status) {
-      SplitTunnelAppsStatus.portable => 'Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.',
-      SplitTunnelAppsStatus.conflict => 'Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.',
-      SplitTunnelAppsStatus.restartRequired =>
-        'Redémarrez Windows pour exclure à nouveau des applications.',
-      SplitTunnelAppsStatus.notBundled => 'Composant manquant : réinstallez FuzeVPN pour exclure des applications.',
-      SplitTunnelAppsStatus.available || SplitTunnelAppsStatus.unknown => null,
-    };
-    return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            FocusLanding(
-              node: _emptyLanding(0),
-              child: Text(
-                context.tr('Applications exclues'),
-                style: theme.textTheme.titleSmall,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.warning_amber_outlined,
-                  size: 18,
-                  color: theme.colorScheme.error,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${context.tr('Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.')} '
-                    '${context.tr('Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.')}',
-                    style: muted,
-                  ),
-                ),
-              ],
-            ),
-            if (reason != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                context.tr(reason),
-                key: const ValueKey('split-tunnel-apps-unavailable'),
-                style: muted?.copyWith(color: theme.colorScheme.error),
-              ),
-              for (final product in _apps.products)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text('• $product', style: muted),
-                ),
-            ],
-          ],
+  ) => [
+    _appsHeader(context),
+    for (final app in settings.excludedApps)
+      _entryTile(
+        entry: _appEntry(app),
+        icon: Icons.apps_outlined,
+        title: app.fileName,
+        subtitle: Text(
+          app.path,
+          textDirection: TextDirection.ltr,
+          overflow: TextOverflow.ellipsis,
         ),
+        // Two applications can have the same file name.
+        target: '${app.fileName}, ${app.path}',
+        onRemove: _editable
+            ? () {
+                setState(() => _appError = null);
+                _save(settings.withoutApp(app));
+              }
+            : null,
       ),
-      for (final app in settings.excludedApps)
-        FocusLanding(
-          key: ValueKey(_appEntry(app)),
-          node: _landing(_appEntry(app)),
-          child: ListTile(
-            leading: const Icon(Icons.apps_outlined),
-            title: Text(app.fileName, textDirection: TextDirection.ltr),
-            subtitle: Text(
-              app.path,
-              textDirection: TextDirection.ltr,
-              overflow: TextOverflow.ellipsis,
+    if (_editable) _addAppButton(context),
+  ];
+
+  Widget _appsHeader(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = _muted(context);
+    final reason = _appsUnavailableReason(_apps.status);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FocusLanding(
+            node: _emptyLanding(0),
+            child: Text(
+              context.tr('Applications exclues'),
+              style: theme.textTheme.titleSmall,
             ),
-            trailing: editable
-                ? _RowAction(
-                    action: 'Retirer',
-                    // Two applications can have the same file name.
-                    target: '${app.fileName}, ${app.path}',
-                    icon: Icons.close,
-                    onPressed: () {
-                      setState(() => _appError = null);
-                      _save(settings.withoutApp(app));
-                    },
-                  )
-                : null,
           ),
-        ),
-      if (editable)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
-          child: Column(
+          const SizedBox(height: 6),
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              OutlinedButton.icon(
-                key: const ValueKey('split-tunnel-add-app'),
-                onPressed: _appsBlocked || _picking ? null : _addApp,
-                icon: const Icon(Icons.add),
-                label: Text(context.tr('Ajouter une application')),
+              Icon(
+                Icons.warning_amber_outlined,
+                size: 18,
+                color: theme.colorScheme.error,
               ),
-              if (_appError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: AnnouncedText(
-                    context.tr(_appError!),
-                    answer: _appAnswer,
-                    style: muted?.copyWith(color: theme.colorScheme.error),
-                  ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${context.tr('Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.')} '
+                  '${context.tr('Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.')}',
+                  style: muted,
                 ),
+              ),
             ],
           ),
-        ),
-    ];
+          if (reason != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              context.tr(reason),
+              key: const ValueKey('split-tunnel-apps-unavailable'),
+              style: muted?.copyWith(color: theme.colorScheme.error),
+            ),
+            for (final product in _apps.products)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('• $product', style: muted),
+              ),
+          ],
+        ],
+      ),
+    );
   }
+
+  Widget _addAppButton(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          key: const ValueKey('split-tunnel-add-app'),
+          onPressed: _appsBlocked || _picking ? null : _addApp,
+          icon: const Icon(Icons.add),
+          label: Text(context.tr('Ajouter une application')),
+        ),
+        if (_appError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: AnnouncedText(
+              context.tr(_appError!),
+              answer: _appAnswer,
+              style: _muted(context)
+                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+      ],
+    ),
+  );
 
   /// A change made while another is being written starts from the settings
   /// before it and would undo it: that press is ignored.
@@ -1288,12 +1314,7 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
   @override
   Widget build(BuildContext context) {
     final settings = _controller.splitTunnel;
-    final editable = _controller.canChangeNetworkProtection;
     final exclude = settings.mode == SplitTunnelMode.exclude;
-    final muted = Theme.of(context).textTheme.bodyMedium?.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-      height: 1.4,
-    );
     return _SettingsPanel(
       icon: Icons.call_split_outlined,
       title: 'Tunnel fractionné',
@@ -1310,208 +1331,23 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
               ? null
               : Text(context.tr('Désactivé, tout le trafic passe par le VPN.')),
           value: settings.enabled,
-          onChanged: editable
+          onChanged: _editable
               ? (value) => _save(settings.copyWith(enabled: value))
               : null,
         ),
         if (settings.enabled) ...[
           const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _SettingsSegmentedControl<SplitTunnelMode>(
-                  segments: [
-                    ButtonSegment(
-                      value: SplitTunnelMode.exclude,
-                      label: Text(context.tr('Exclure du VPN')),
-                    ),
-                    ButtonSegment(
-                      value: SplitTunnelMode.include,
-                      label: Text(context.tr('Seulement via le VPN')),
-                    ),
-                  ],
-                  selected: {settings.mode},
-                  onSelectionChanged: editable
-                      ? (value) => _save(settings.copyWith(mode: value.first))
-                      : null,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  context.tr(
-                    exclude
-                        ? 'Tout passe par le VPN, sauf les adresses de la liste.'
-                        : 'Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.',
-                  ),
-                  style: muted,
-                ),
-              ],
-            ),
-          ),
+          _modeChoice(context, settings),
           if (exclude) ...[
             const Divider(height: 1),
-            SwitchListTile(
-              key: const ValueKey('split-tunnel-lan'),
-              secondary: const Icon(Icons.lan_outlined),
-              title: FocusOutline(
-                child: Text(context.tr('Accès au réseau local')),
-              ),
-              subtitle: Text(
-                context.tr(
-                  'Imprimantes, NAS et appareils de la maison restent joignables hors du VPN.',
-                ),
-              ),
-              value: settings.allowLocalNetwork,
-              onChanged: editable
-                  ? (value) =>
-                        _save(settings.copyWith(allowLocalNetwork: value))
-                  : null,
-            ),
+            _localNetworkSwitch(context, settings),
             const Divider(height: 1),
-            ..._appsSection(context, settings, editable, muted),
+            ..._appsSection(context, settings),
           ],
           const Divider(height: 1),
-          if (settings.ranges.isEmpty && settings.domains.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
-              child: FocusLanding(
-                node: _emptyLanding(1),
-                child: Text(
-                  context.tr(
-                    exclude ? 'Aucune adresse exclue pour l’instant.' : 'Ajoutez au moins une adresse : sinon, tout le trafic passe par le VPN.',
-                  ),
-                  style: muted,
-                ),
-              ),
-            )
-          else ...[
-            for (final range in settings.ranges)
-              FocusLanding(
-                key: ValueKey(_rangeEntry(range)),
-                node: _landing(_rangeEntry(range)),
-                child: ListTile(
-                  leading: const Icon(Icons.router_outlined),
-                  title: Text(
-                    range.toString(),
-                    textDirection: TextDirection.ltr,
-                  ),
-                  // While locked, the list is shown without any edit control.
-                  trailing: editable
-                      ? _RowAction(
-                          action: 'Retirer',
-                          target: range.toString(),
-                          icon: Icons.close,
-                          onPressed: () => _save(settings.withoutRange(range)),
-                        )
-                      : null,
-                ),
-              ),
-            for (final domain in settings.domains)
-              FocusLanding(
-                key: ValueKey(_domainEntry(domain)),
-                node: _landing(_domainEntry(domain)),
-                child: ListTile(
-                  leading: const Icon(Icons.language_outlined),
-                  title: Text(
-                    domain.displayName,
-                    textDirection: TextDirection.ltr,
-                  ),
-                  subtitle: Text(context.tr('Ce domaine et ses sous-domaines')),
-                  trailing: editable
-                      ? _RowAction(
-                          action: 'Retirer',
-                          target: domain.displayName,
-                          icon: Icons.close,
-                          onPressed: () =>
-                              _save(settings.withoutDomain(domain)),
-                        )
-                      : null,
-                ),
-              ),
-          ],
-          if (editable)
-            Padding(
-              // Keeps the field, and its focus, when the list above changes.
-              key: const ValueKey('split-tunnel-add-entry'),
-              padding: const EdgeInsets.fromLTRB(22, 12, 22, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('split-tunnel-range-field'),
-                      controller: _rangeController,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: context.tr(
-                          'Adresse IP, plage CIDR ou domaine',
-                        ),
-                        hintText: '192.168.1.0/24, example.com',
-                        error: _rangeError == null
-                            ? null
-                            : AnnouncedText(
-                                context.tr(_rangeError!),
-                                answer: _rangeAnswer,
-                              ),
-                      ),
-                      // Enter adds the entry and keeps the focus here.
-                      onEditingComplete: _rangeController.clearComposing,
-                      onSubmitted: (_) => _addEntry(),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: FilledButton.tonal(
-                      key: const ValueKey('split-tunnel-add'),
-                      onPressed: _addEntry,
-                      child: Text(context.tr('Ajouter')),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          // Only routes send an included domain to the VPN: its addresses are
-          // blocked outside the tunnel by the kill switch alone.
-          if (!exclude &&
-              settings.domains.isNotEmpty &&
-              !_controller.killSwitchEnabled)
-            Padding(
-              key: const ValueKey('split-tunnel-open-domain-note'),
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
-              child: Text(
-                context.tr(
-                  'Sans kill switch, certains programmes peuvent joindre les domaines de la liste hors du VPN, même quand il est connecté. Activez le kill switch pour l’empêcher.',
-                ),
-                style: muted,
-              ),
-            ),
-          if (settings.domains.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
-              child: Text(
-                context.tr(
-                  'Les sites hébergés sur les mêmes adresses IP qu’un domaine de la liste suivent la même règle.',
-                ),
-                style: muted,
-              ),
-            ),
-          // A domain never opens the local network by itself: its address
-          // comes from the VPN's DNS.
-          if (exclude &&
-              settings.domains.isNotEmpty &&
-              !settings.allowLocalNetwork)
-            Padding(
-              key: const ValueKey('split-tunnel-local-domain-note'),
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
-              child: Text(
-                context.tr(
-                  'Si un domaine de la liste mène à un appareil de votre réseau local, activez « Accès au réseau local » pour le joindre.',
-                ),
-                style: muted,
-              ),
-            ),
+          ..._addressList(context, settings),
+          if (_editable) _addEntryField(context),
+          ..._domainNotes(context, settings),
           Padding(
             padding: const EdgeInsets.fromLTRB(22, 8, 22, 16),
             child: Text(
@@ -1520,11 +1356,11 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                     ? 'Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.'
                     : 'Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.',
               ),
-              style: muted,
+              style: _muted(context),
             ),
           ),
         ],
-        if (!editable)
+        if (!_editable)
           Padding(
             padding: const EdgeInsets.all(20),
             child: Text(
@@ -1544,4 +1380,197 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
       ],
     );
   }
+
+  Widget _modeChoice(BuildContext context, SplitTunnelSettings settings) =>
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SettingsSegmentedControl<SplitTunnelMode>(
+              segments: [
+                ButtonSegment(
+                  value: SplitTunnelMode.exclude,
+                  label: Text(context.tr('Exclure du VPN')),
+                ),
+                ButtonSegment(
+                  value: SplitTunnelMode.include,
+                  label: Text(context.tr('Seulement via le VPN')),
+                ),
+              ],
+              selected: {settings.mode},
+              onSelectionChanged: _editable
+                  ? (value) => _save(settings.copyWith(mode: value.first))
+                  : null,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              context.tr(
+                settings.mode == SplitTunnelMode.exclude
+                    ? 'Tout passe par le VPN, sauf les adresses de la liste.'
+                    : 'Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.',
+              ),
+              style: _muted(context),
+            ),
+          ],
+        ),
+      );
+
+  Widget _localNetworkSwitch(
+    BuildContext context,
+    SplitTunnelSettings settings,
+  ) => SwitchListTile(
+    key: const ValueKey('split-tunnel-lan'),
+    secondary: const Icon(Icons.lan_outlined),
+    title: FocusOutline(child: Text(context.tr('Accès au réseau local'))),
+    subtitle: Text(
+      context.tr(
+        'Imprimantes, NAS et appareils de la maison restent joignables hors du VPN.',
+      ),
+    ),
+    value: settings.allowLocalNetwork,
+    onChanged: _editable
+        ? (value) => _save(settings.copyWith(allowLocalNetwork: value))
+        : null,
+  );
+
+  List<Widget> _addressList(
+    BuildContext context,
+    SplitTunnelSettings settings,
+  ) => [
+    if (settings.ranges.isEmpty && settings.domains.isEmpty)
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
+        child: FocusLanding(
+          node: _emptyLanding(1),
+          child: Text(
+            context.tr(
+              settings.mode == SplitTunnelMode.exclude
+                  ? 'Aucune adresse exclue pour l’instant.'
+                  : 'Ajoutez au moins une adresse : sinon, tout le trafic passe par le VPN.',
+            ),
+            style: _muted(context),
+          ),
+        ),
+      )
+    else ...[
+      for (final range in settings.ranges)
+        _entryTile(
+          entry: _rangeEntry(range),
+          icon: Icons.router_outlined,
+          title: range.toString(),
+          onRemove: _editable
+              ? () => _save(settings.withoutRange(range))
+              : null,
+        ),
+      for (final domain in settings.domains)
+        _entryTile(
+          entry: _domainEntry(domain),
+          icon: Icons.language_outlined,
+          title: domain.displayName,
+          subtitle: Text(context.tr('Ce domaine et ses sous-domaines')),
+          onRemove: _editable
+              ? () => _save(settings.withoutDomain(domain))
+              : null,
+        ),
+    ],
+  ];
+
+  Widget _addEntryField(BuildContext context) => Padding(
+    // Keeps the field, and its focus, when the list above changes.
+    key: const ValueKey('split-tunnel-add-entry'),
+    padding: const EdgeInsets.fromLTRB(22, 12, 22, 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: TextField(
+            key: const ValueKey('split-tunnel-range-field'),
+            controller: _rangeController,
+            textDirection: TextDirection.ltr,
+            decoration: InputDecoration(
+              labelText: context.tr('Adresse IP, plage CIDR ou domaine'),
+              hintText: '192.168.1.0/24, example.com',
+              error: _rangeError == null
+                  ? null
+                  : AnnouncedText(
+                      context.tr(_rangeError!),
+                      answer: _rangeAnswer,
+                    ),
+            ),
+            // Enter adds the entry and keeps the focus here.
+            onEditingComplete: _rangeController.clearComposing,
+            onSubmitted: (_) => _addEntry(),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: FilledButton.tonal(
+            key: const ValueKey('split-tunnel-add'),
+            onPressed: _addEntry,
+            child: Text(context.tr('Ajouter')),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  List<Widget> _domainNotes(
+    BuildContext context,
+    SplitTunnelSettings settings,
+  ) {
+    if (settings.domains.isEmpty) return const [];
+    final exclude = settings.mode == SplitTunnelMode.exclude;
+    final muted = _muted(context);
+    return [
+      // Only routes send an included domain to the VPN: its addresses are
+      // blocked outside the tunnel by the kill switch alone.
+      if (!exclude && !_controller.killSwitchEnabled)
+        Padding(
+          key: const ValueKey('split-tunnel-open-domain-note'),
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+          child: Text(
+            context.tr(
+              'Sans kill switch, certains programmes peuvent joindre les domaines de la liste hors du VPN, même quand il est connecté. Activez le kill switch pour l’empêcher.',
+            ),
+            style: muted,
+          ),
+        ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+        child: Text(
+          context.tr(
+            'Les sites hébergés sur les mêmes adresses IP qu’un domaine de la liste suivent la même règle.',
+          ),
+          style: muted,
+        ),
+      ),
+      // A domain never opens the local network by itself: its address
+      // comes from the VPN's DNS.
+      if (exclude && !settings.allowLocalNetwork)
+        Padding(
+          key: const ValueKey('split-tunnel-local-domain-note'),
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+          child: Text(
+            context.tr(
+              'Si un domaine de la liste mène à un appareil de votre réseau local, activez « Accès au réseau local » pour le joindre.',
+            ),
+            style: muted,
+          ),
+        ),
+    ];
+  }
 }
+
+String? _appsUnavailableReason(
+  SplitTunnelAppsStatus status,
+) => switch (status) {
+  SplitTunnelAppsStatus.portable => 'Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.',
+  SplitTunnelAppsStatus.conflict => 'Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.',
+  SplitTunnelAppsStatus.restartRequired =>
+    'Redémarrez Windows pour exclure à nouveau des applications.',
+  SplitTunnelAppsStatus.notBundled =>
+    'Composant manquant : réinstallez FuzeVPN pour exclure des applications.',
+  SplitTunnelAppsStatus.available || SplitTunnelAppsStatus.unknown => null,
+};
