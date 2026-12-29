@@ -464,22 +464,16 @@ extension AccountSessionFlow on AppController {
       return false;
     }
     if (runtimeOwnedByAnotherUser) {
-      errorMessage = AppController._otherSessionMessage;
-      _notify();
-      return false;
+      return _refuseSignIn(AppController._otherSessionMessage);
     }
     if (_runtimeVerificationPending) {
-      errorMessage = _runtimeVerificationFailureMessage;
-      _notify();
-      return false;
+      return _refuseSignIn(_runtimeVerificationFailureMessage);
     }
     // Preparing another account's identity stops its tunnel and releases its
     // protection natively: a sign-in never starts while a tunnel, a retained
     // protection or any VPN command exists.
     if (_signInBlockedByVpn) {
-      errorMessage = AppController._disconnectBeforeSignInMessage;
-      _notify();
-      return false;
+      return _refuseSignIn(AppController._disconnectBeforeSignInMessage);
     }
     _session.signInInProgress = true;
     final awaiting = _session.awaitingIdentity;
@@ -513,64 +507,15 @@ extension AccountSessionFlow on AppController {
       if (!current()) return false;
       attempt.profileLoaded = true;
       attempt.stage = 'local_identity';
-      if (replaceIdentity) {
-        // The state may be older than this window's last command: only a new
-        // passive read confirms that nothing uses the identity any more.
-        await _observeNativeStateAfterIdentityChange();
-        if (!current()) return false;
-        if (_runtimeVerificationPending) {
-          errorMessage = _runtimeVerificationFailureMessage;
-          _notify();
-          return false;
-        }
-      }
-
-      // A local WireGuard identity belongs to one VPN account only. The
-      // native runner compares its protected account binding, removes any
-      // older identity, then creates a fresh pair when another account signs
-      // in. No key material enters Dart here. Authentication may have taken
-      // minutes: nothing may have started a tunnel or a command meanwhile,
-      // and no await separates this check from the native request.
-      if (_signInBlockedByVpn) {
-        errorMessage = AppController._disconnectBeforeSignInMessage;
-        _notify();
+      if (!await _prepareSignInIdentity(
+            session.accessToken,
+            nextProfile.userId,
+            replaceIdentity: replaceIdentity,
+            current: current,
+          ) ||
+          !current()) {
         return false;
       }
-      final identityClock = Stopwatch()..start();
-      _traceControllerPhase('account', 'local_identity', 'begin');
-      if (replaceIdentity) {
-        // Refused natively while a tunnel or a protection remains.
-        await _wireguard.resetIdentity();
-        unawaited(
-          DiagnosticLog.record(
-            area: 'wireguard',
-            event: 'identity_reset_completed',
-          ),
-        );
-        // The device enrolled with the lost key can never connect again.
-        await _retireUnreadableDevice(session.accessToken);
-        await _forgetCurrentDeviceBinding();
-        if (!current()) return false;
-      }
-      await _wireguard.prepareIdentityForAccount(nextProfile.userId);
-      _traceControllerPhase(
-        'account',
-        'local_identity',
-        'completed',
-        durationMs: identityClock.elapsedMilliseconds,
-      );
-      // Another account's device lost its key with that request: its server
-      // change can no longer be followed on this PC.
-      final leftover = await _safe(_store.locationMigration());
-      if (leftover != null && leftover.userId != nextProfile.userId) {
-        await _safe<void>(_store.clearLocationMigration());
-      }
-      if (!current()) return false;
-      // The identity request may have stopped a tunnel or released a
-      // protection this window never recorded: the displayed state is the
-      // native one, read again, never the one assumed before the request.
-      await _observeNativeStateAfterIdentityChange();
-      if (!current()) return false;
       if (_signInBlockedByVpn) {
         errorMessage ??= AppController._disconnectBeforeSignInMessage;
         _notify();
@@ -647,6 +592,76 @@ extension AccountSessionFlow on AppController {
       if (!current()) _notify();
       _scheduleSavedSessionVerificationRetry();
     }
+  }
+
+  /// Gives this PC the VPN identity of the account that signs in. False when a
+  /// tunnel or a command forbids it, or when the sign-in was replaced.
+  Future<bool> _prepareSignInIdentity(
+    String token,
+    String userId, {
+    required bool replaceIdentity,
+    required bool Function() current,
+  }) async {
+    if (replaceIdentity) {
+      // The state may be older than this window's last command: only a new
+      // passive read confirms that nothing uses the identity any more.
+      await _observeNativeStateAfterIdentityChange();
+      if (!current()) return false;
+      if (_runtimeVerificationPending) {
+        return _refuseSignIn(_runtimeVerificationFailureMessage);
+      }
+    }
+
+    // A local WireGuard identity belongs to one VPN account only. The
+    // native runner compares its protected account binding, removes any
+    // older identity, then creates a fresh pair when another account signs
+    // in. No key material enters Dart here. Authentication may have taken
+    // minutes: nothing may have started a tunnel or a command meanwhile,
+    // and no await separates this check from the native request.
+    if (_signInBlockedByVpn) {
+      return _refuseSignIn(AppController._disconnectBeforeSignInMessage);
+    }
+    final identityClock = Stopwatch()..start();
+    _traceControllerPhase('account', 'local_identity', 'begin');
+    if (replaceIdentity) {
+      // Refused natively while a tunnel or a protection remains.
+      await _wireguard.resetIdentity();
+      unawaited(
+        DiagnosticLog.record(
+          area: 'wireguard',
+          event: 'identity_reset_completed',
+        ),
+      );
+      // The device enrolled with the lost key can never connect again.
+      await _retireUnreadableDevice(token);
+      await _forgetCurrentDeviceBinding();
+      if (!current()) return false;
+    }
+    await _wireguard.prepareIdentityForAccount(userId);
+    _traceControllerPhase(
+      'account',
+      'local_identity',
+      'completed',
+      durationMs: identityClock.elapsedMilliseconds,
+    );
+    // Another account's device lost its key with that request: its server
+    // change can no longer be followed on this PC.
+    final leftover = await _safe(_store.locationMigration());
+    if (leftover != null && leftover.userId != userId) {
+      await _safe<void>(_store.clearLocationMigration());
+    }
+    if (!current()) return false;
+    // The identity request may have stopped a tunnel or released a
+    // protection this window never recorded: the displayed state is the
+    // native one, read again, never the one assumed before the request.
+    await _observeNativeStateAfterIdentityChange();
+    return current();
+  }
+
+  bool _refuseSignIn(String message) {
+    errorMessage = message;
+    _notify();
+    return false;
   }
 
   /// The service also refuses to replace an identity while its state is
