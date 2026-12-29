@@ -793,6 +793,78 @@ extension StealthFlow on AppController {
         status >= HttpStatus.internalServerError;
   }
 
+  /// The entries to try once all those of [replay] failed: some stored
+  /// meanwhile, or others that the service gives now.
+  Future<StealthCache?> _otherEntriesThan(
+    StealthCache replay,
+    int? operationId,
+  ) async {
+    bool current() => _acceptConnectionOperation(operationId);
+    if (_stealth.availability?.available != true) {
+      // Stealth may be offered again since it was last read.
+      await _readStealthFor(operationId);
+      if (!current()) return null;
+    }
+    final stored = _renewedMeanwhile(replay);
+    if (stored != null ||
+        !_currentActivation(replay) ||
+        !_canRequestStealth ||
+        !_mayAskForOtherEntries(replay)) {
+      return stored;
+    }
+    final token = await _readWhile(current, _accessToken());
+    if (!current() || token == null) return null;
+    return await _readWhile<StealthCache?>(
+          current,
+          _issueStealth(replay, token, afterFailure: true),
+        ) ??
+        _renewedMeanwhile(replay);
+  }
+
+  /// No entry carried the tunnel. [answers]: how many had been received about
+  /// Stealth when the connection began.
+  void _settleFailedEntries(
+    Location location,
+    int? operationId, {
+    required int answers,
+  }) {
+    _traceStealthFailure(
+      _stealth.entryFailure ??
+          PlatformException(code: 'stealth_transport_failed'),
+    );
+    if (!_transitionConnection(operationId, VpnStatus.error)) return;
+    // The saved entries failed because Stealth is closed: this command
+    // has just learnt it.
+    final closed =
+        _stealthRefusedAt(location) ||
+        _stealth.answers != answers &&
+            _stealth.availability?.available == false;
+    errorMessage = closed || !stealthAvailable
+        ? _stealthUnavailableMessage
+        : _stealthFailureMessage;
+  }
+
+  Future<void> _settleStealthEngineFailure(
+    PlatformException error,
+    int? operationId,
+  ) async {
+    if (error.code == 'key_unavailable') {
+      _forgetStealthActivation();
+      deviceEnrollmentIssue = AppController._localIdentityUnavailableIssue;
+    }
+    if (error.code == 'broker_response_timeout' &&
+        await _recoverNativeConnection(
+          VpnProtocol.stealth,
+          operationId: operationId,
+        )) {
+      return;
+    }
+    if (!_transitionConnection(operationId, VpnStatus.error)) return;
+    _recordNativeConnectionFailure(operationId, error.code);
+    _traceStealthFailure(error);
+    errorMessage = _wireGuardPlatformErrorMessage(error.code, error.details);
+  }
+
   /// False only with [deferFailure], when no entry is available, none
   /// carried the tunnel or the API could not issue any for now: the state is
   /// then left untouched and the caller owns the next step and the final
@@ -839,28 +911,8 @@ extension StealthFlow on AppController {
         // Only a verified account can be given other entries.
         if (await _verifyAccountAfterFailure(operationId)) return true;
         if (!current()) return true;
-        if (_stealth.availability?.available != true) {
-          // Stealth may be offered again since it was last read.
-          await _readStealthFor(operationId);
-          if (!current()) return true;
-        }
-        var next = _renewedMeanwhile(replay);
-        if (next == null &&
-            _currentActivation(replay) &&
-            _canRequestStealth &&
-            _mayAskForOtherEntries(replay)) {
-          final freshToken = await _readWhile(current, _accessToken());
-          if (!current()) return true;
-          if (freshToken != null) {
-            next =
-                await _readWhile<StealthCache?>(
-                  current,
-                  _issueStealth(replay, freshToken, afterFailure: true),
-                ) ??
-                _renewedMeanwhile(replay);
-            if (!current()) return true;
-          }
-        }
+        final next = await _otherEntriesThan(replay, operationId);
+        if (!current()) return true;
         if (next != null && await _tryStealth(next, operationId)) return true;
       }
       if (!current()) return true;
@@ -868,21 +920,7 @@ extension StealthFlow on AppController {
       if (await _renewUnansweredActivation(activation, operationId)) {
         return true;
       }
-      _traceStealthFailure(
-        _stealth.entryFailure ??
-            PlatformException(code: 'stealth_transport_failed'),
-      );
-      if (_transitionConnection(operationId, VpnStatus.error)) {
-        // The saved entries failed because Stealth is closed: this command
-        // has just learnt it.
-        final closed =
-            _stealthRefusedAt(activation.location) ||
-            _stealth.answers != answers &&
-                _stealth.availability?.available == false;
-        errorMessage = closed || !stealthAvailable
-            ? _stealthUnavailableMessage
-            : _stealthFailureMessage;
-      }
+      _settleFailedEntries(activation.location, operationId, answers: answers);
     } on ApiException catch (error) {
       if (!current()) return true;
       if (deferFailure && _temporaryApiFailure(error)) return false;
@@ -905,21 +943,7 @@ extension StealthFlow on AppController {
           AutomaticFlow._unavailableEngineCodes.contains(error.code)) {
         rethrow;
       }
-      if (error.code == 'key_unavailable') {
-        _forgetStealthActivation();
-        deviceEnrollmentIssue = AppController._localIdentityUnavailableIssue;
-      }
-      if (error.code == 'broker_response_timeout' &&
-          await _recoverNativeConnection(
-            VpnProtocol.stealth,
-            operationId: operationId,
-          )) {
-        return true;
-      }
-      if (!_transitionConnection(operationId, VpnStatus.error)) return true;
-      _recordNativeConnectionFailure(operationId, error.code);
-      _traceStealthFailure(error);
-      errorMessage = _wireGuardPlatformErrorMessage(error.code, error.details);
+      await _settleStealthEngineFailure(error, operationId);
     } catch (error) {
       // Native failures are handled above: this one is an unreachable API.
       if (deferFailure && current()) return false;

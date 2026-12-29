@@ -35,7 +35,7 @@ List<String> _uncheckedWrites(
     r'\bawait (_refuseConnection|_settleFailedPreparation|'
     r'_settleFailedIdentityReset|_settleFailedReconnect|'
     r'_followReconnectPlan|_refusePausedAmneziaWg|'
-    r'_waitForServerChange)\(|'
+    r'_waitForServerChange|_settleStealthEngineFailure)\(|'
     r'^ +(_showReconnectError|_refuseChosenLocation|_applyNativeState|'
     r'_announceStoredChange|_followRunningChange)\(',
   );
