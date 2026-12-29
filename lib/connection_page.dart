@@ -323,219 +323,26 @@ class _ConnectionHeroState extends State<_ConnectionHero> {
       final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
       final wide = constraints.maxWidth >= 700 * math.max(1, textScale);
       final subscriptionRequired = _showsSubscriptionRequiredHero(controller);
-      final hasNotice =
-          controller.isLocationMigrationActive ||
-          controller.removedDeviceNotice != null ||
-          controller.killSwitchNotice != null ||
-          controller.splitTunnelNotice != null ||
-          controller.locationMigrationError != null ||
-          (controller.deviceEnrollmentIssue != null && !subscriptionRequired) ||
-          (controller.errorMessage != null && !subscriptionRequired);
+      final hasNotice = _heroHasNotice(
+        controller,
+        subscriptionRequired: subscriptionRequired,
+      );
       final panelPadding = wide && !hasNotice ? 28.0 : 20.0;
-      // This panel has a fixed dark surface in both themes. Its status colors
-      // therefore follow the dark palette independently of the app theme.
-      final statusColor = !_showsLiveConnectionState(controller)
-          ? const Color(0xFFB8C4CC)
-          : subscriptionRequired
-          ? const Color(0xFFFFBE70)
-          : switch (controller.vpnStatus) {
-              VpnStatus.connected => const Color(0xFF66D9AA),
-              VpnStatus.blocked => const Color(0xFFFFBE70),
-              VpnStatus.error => const Color(0xFFFF8C85),
-              _ => AppTheme.ivory,
-            };
-      final status = Semantics(
-        liveRegion: true,
-        excludeSemantics: true,
-        label: state.spoken(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(state.icon, color: statusColor, size: 18),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    context.tr('État du tunnel'),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: AppTheme.ivory.withValues(alpha: 0.76),
-                      letterSpacing: AppTheme.tracking(context, 0.5),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: hasNotice ? 10 : 16),
-            Text(
-              state.label,
-              style: theme.textTheme.headlineLarge?.copyWith(
-                color: statusColor,
-                fontSize: hasNotice ? 30 : (wide ? 38 : 32),
-                fontWeight: FontWeight.w800,
-                height: AppTheme.headingHeight(context, 1.08),
-                letterSpacing: AppTheme.tracking(context, -1.1),
-              ),
-            ),
-            SizedBox(height: hasNotice ? 8 : 12),
-            Text(
-              state.description,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: AppTheme.ivory.withValues(alpha: 0.8),
-                height: 1.5,
-              ),
-            ),
-          ],
-        ),
+      final statusColor = _heroStatusColor(
+        controller,
+        subscriptionRequired: subscriptionRequired,
       );
-      // The button stops the running command. While it is still preparing
-      // or connecting with nothing armed, that only cancels it; in any other
-      // case (a location change that begins by disconnecting, a renewal of a
-      // tunnel that is up, a retained protection) it disconnects.
-      final stopsOperation = controller.canCancelConnection;
-      final retrySession =
-          controller.savedSessionVerificationPending &&
-          !controller.savedSessionOffersSignIn &&
-          !controller.canResumeOffline;
-      // Nothing runs, but a server change will connect once it ends.
-      final cancelsPlanned = controller.canCancelPlannedConnection;
-      final cancelsBeforeProtection =
-          cancelsPlanned ||
-          (stopsOperation &&
-              !controller.requiresExplicitDisconnect &&
-              (controller.vpnStatus == VpnStatus.preparing ||
-                  controller.vpnStatus == VpnStatus.connecting ||
-                  controller.vpnStatus == VpnStatus.disconnected));
-      final action = FilledButton.icon(
-        key: const ValueKey('connection-primary-action'),
-        focusNode: _primaryFocus,
-        style: FilledButton.styleFrom(
-          backgroundColor: AppTheme.signal,
-          foregroundColor: AppTheme.brand,
-          disabledBackgroundColor: AppTheme.signal.withValues(alpha: 0.22),
-          disabledForegroundColor: AppTheme.ivory.withValues(alpha: 0.58),
-          minimumSize: const Size(0, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
-          textStyle: theme.textTheme.labelLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        // A running connection, reconnection or renewal can always be
-        // stopped, also before the controller is initialized. Any other busy
-        // cause (a disconnect in progress included) keeps the button off.
-        onPressed: stopsOperation || cancelsPlanned
-            ? controller.disconnectVpn
-            : !enabled ||
-                  controller.isConnectionBusy ||
-                  // The controller ignores Connect while an account sign-in
-                  // runs; a Disconnect stays available.
-                  (controller.isSigningIn &&
-                      !controller.requiresExplicitDisconnect)
-            ? null
-            : subscriptionRequired
-            ? () => _openAccountDestination(context, controller)
-            : () => _requestConnection(context, controller),
-        icon: Icon(
-          controller.runtimeVerificationPending
-              ? Icons.refresh
-              : cancelsBeforeProtection
-              ? Icons.close
-              : subscriptionRequired
-              ? Icons.account_circle_outlined
-              : stopsOperation || controller.requiresExplicitDisconnect
-              ? Icons.lock_open_outlined
-              : retrySession
-              ? Icons.refresh
-              : Icons.power_settings_new,
-        ),
-        label: Text(
-          context.tr(
-            controller.runtimeVerificationPending
-                ? 'Réessayer'
-                : cancelsBeforeProtection
-                ? 'Annuler'
-                : subscriptionRequired
-                ? 'Mon compte'
-                : stopsOperation || controller.requiresExplicitDisconnect
-                ? 'Déconnecter'
-                : retrySession
-                ? 'Réessayer'
-                : 'Connexion rapide',
-          ),
-          textAlign: TextAlign.center,
-        ),
+      final status = _status(
+        context,
+        color: statusColor,
+        hasNotice: hasNotice,
+        wide: wide,
       );
-      // The runtime state is unknown: retrying stays passive, and this is
-      // the explicit stop of whatever may still be running or blocking.
-      final secondActionStyle =
-          OutlinedButton.styleFrom(
-            foregroundColor: AppTheme.ivory,
-            minimumSize: const Size(0, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
-            textStyle: theme.textTheme.labelLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ).copyWith(
-            side: WidgetStateProperty.fromMap({
-              WidgetState.focused: const BorderSide(
-                color: AppTheme.ivory,
-                width: 3,
-              ),
-              WidgetState.any: BorderSide(
-                color: AppTheme.ivory.withValues(alpha: 0.6),
-              ),
-            }),
-          );
-      final forceDisconnect =
-          controller.runtimeVerificationPending && controller.canDisconnectVpn
-          ? SteadyFocus(
-              key: const ValueKey('connection-force-disconnect-focus'),
-              builder: (node) => OutlinedButton.icon(
-                key: const ValueKey('connection-force-disconnect'),
-                focusNode: node,
-                style: secondActionStyle,
-                onPressed: () => _stopFromBeside(node),
-                icon: const Icon(Icons.lock_open_outlined),
-                label: Text(
-                  context.tr('Déconnecter'),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            )
-          : null;
-      // The primary button lifts the block: this one connects again under it.
-      final retryWhileBlocked =
-          enabled &&
-              controller.offersRetryWhileBlocked &&
-              !_enrollmentIssueOffersRetry(controller)
-          ? OutlinedButton.icon(
-              key: const ValueKey('connection-retry'),
-              style: secondActionStyle,
-              onPressed: controller.retryConnection,
-              icon: const Icon(Icons.refresh),
-              label: Text(context.tr('Réessayer'), textAlign: TextAlign.center),
-            )
-          : null;
-      // Nothing is up, but the VPN will connect by itself: the primary button
-      // connects now, this one gives it up.
-      final cancelAutomatic = controller.canCancelAutomaticConnection
-          ? SteadyFocus(
-              key: const ValueKey('connection-cancel-automatic-focus'),
-              builder: (node) => OutlinedButton.icon(
-                key: const ValueKey('connection-cancel-automatic'),
-                focusNode: node,
-                style: secondActionStyle,
-                onPressed: () => _stopFromBeside(node),
-                icon: const Icon(Icons.close),
-                label: Text(context.tr('Annuler'), textAlign: TextAlign.center),
-              ),
-            )
-          : null;
-      // Never two of them: the retry needs a known state and a block, the
-      // last one a known state without any. Their keys keep the focus of one
-      // from passing to the next.
-      final secondAction =
-          forceDisconnect ?? retryWhileBlocked ?? cancelAutomatic;
+      final action = _primaryButton(
+        context,
+        subscriptionRequired: subscriptionRequired,
+      );
+      final secondAction = _secondAction(context);
       return Container(
         key: const ValueKey('connection-control-panel'),
         decoration: BoxDecoration(
@@ -606,6 +413,246 @@ class _ConnectionHeroState extends State<_ConnectionHero> {
       );
     },
   );
+
+  Widget _status(
+    BuildContext context, {
+    required Color color,
+    required bool hasNotice,
+    required bool wide,
+  }) {
+    final theme = Theme.of(context);
+    return Semantics(
+      liveRegion: true,
+      excludeSemantics: true,
+      label: state.spoken(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(state.icon, color: color, size: 18),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  context.tr('État du tunnel'),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: AppTheme.ivory.withValues(alpha: 0.76),
+                    letterSpacing: AppTheme.tracking(context, 0.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: hasNotice ? 10 : 16),
+          Text(
+            state.label,
+            style: theme.textTheme.headlineLarge?.copyWith(
+              color: color,
+              fontSize: hasNotice ? 30 : (wide ? 38 : 32),
+              fontWeight: FontWeight.w800,
+              height: AppTheme.headingHeight(context, 1.08),
+              letterSpacing: AppTheme.tracking(context, -1.1),
+            ),
+          ),
+          SizedBox(height: hasNotice ? 8 : 12),
+          Text(
+            state.description,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: AppTheme.ivory.withValues(alpha: 0.8),
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _primaryButton(
+    BuildContext context, {
+    required bool subscriptionRequired,
+  }) {
+    final face = _primaryFace(
+      controller,
+      subscriptionRequired: subscriptionRequired,
+    );
+    return FilledButton.icon(
+      key: const ValueKey('connection-primary-action'),
+      focusNode: _primaryFocus,
+      style: FilledButton.styleFrom(
+        backgroundColor: AppTheme.signal,
+        foregroundColor: AppTheme.brand,
+        disabledBackgroundColor: AppTheme.signal.withValues(alpha: 0.22),
+        disabledForegroundColor: AppTheme.ivory.withValues(alpha: 0.58),
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
+        textStyle: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ),
+      // A running connection, reconnection or renewal can always be
+      // stopped, also before the controller is initialized. Any other busy
+      // cause (a disconnect in progress included) keeps the button off.
+      onPressed:
+          controller.canCancelConnection ||
+              controller.canCancelPlannedConnection
+          ? controller.disconnectVpn
+          : !enabled ||
+                controller.isConnectionBusy ||
+                // The controller ignores Connect while an account sign-in
+                // runs; a Disconnect stays available.
+                (controller.isSigningIn &&
+                    !controller.requiresExplicitDisconnect)
+          ? null
+          : subscriptionRequired
+          ? () => _openAccountDestination(context, controller)
+          : () => _requestConnection(context, controller),
+      icon: Icon(face.icon),
+      label: Text(context.tr(face.label), textAlign: TextAlign.center),
+    );
+  }
+
+  /// What stands beside the main button. Never two of them: the retry needs a
+  /// known state and a block, the last one a known state without any. Their
+  /// keys keep the focus of one from passing to the next.
+  Widget? _secondAction(BuildContext context) {
+    // The runtime state is unknown: retrying stays passive, and this is
+    // the explicit stop of whatever may still be running or blocking.
+    if (controller.runtimeVerificationPending && controller.canDisconnectVpn) {
+      return _stopButton(
+        context,
+        name: 'connection-force-disconnect',
+        icon: Icons.lock_open_outlined,
+        label: 'Déconnecter',
+      );
+    }
+    // The primary button lifts the block: this one connects again under it.
+    if (enabled &&
+        controller.offersRetryWhileBlocked &&
+        !_enrollmentIssueOffersRetry(controller)) {
+      return OutlinedButton.icon(
+        key: const ValueKey('connection-retry'),
+        style: _secondActionStyle(context),
+        onPressed: controller.retryConnection,
+        icon: const Icon(Icons.refresh),
+        label: Text(context.tr('Réessayer'), textAlign: TextAlign.center),
+      );
+    }
+    // Nothing is up, but the VPN will connect by itself: the primary button
+    // connects now, this one gives it up.
+    if (controller.canCancelAutomaticConnection) {
+      return _stopButton(
+        context,
+        name: 'connection-cancel-automatic',
+        icon: Icons.close,
+        label: 'Annuler',
+      );
+    }
+    return null;
+  }
+
+  Widget _stopButton(
+    BuildContext context, {
+    required String name,
+    required IconData icon,
+    required String label,
+  }) {
+    final style = _secondActionStyle(context);
+    return SteadyFocus(
+      key: ValueKey('$name-focus'),
+      builder: (node) => OutlinedButton.icon(
+        key: ValueKey(name),
+        focusNode: node,
+        style: style,
+        onPressed: () => _stopFromBeside(node),
+        icon: Icon(icon),
+        label: Text(context.tr(label), textAlign: TextAlign.center),
+      ),
+    );
+  }
+
+  ButtonStyle _secondActionStyle(BuildContext context) =>
+      OutlinedButton.styleFrom(
+        foregroundColor: AppTheme.ivory,
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
+        textStyle: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ).copyWith(
+        side: WidgetStateProperty.fromMap({
+          WidgetState.focused: const BorderSide(
+            color: AppTheme.ivory,
+            width: 3,
+          ),
+          WidgetState.any: BorderSide(
+            color: AppTheme.ivory.withValues(alpha: 0.6),
+          ),
+        }),
+      );
+}
+
+bool _heroHasNotice(
+  AppController controller, {
+  required bool subscriptionRequired,
+}) =>
+    controller.isLocationMigrationActive ||
+    controller.removedDeviceNotice != null ||
+    controller.killSwitchNotice != null ||
+    controller.splitTunnelNotice != null ||
+    controller.locationMigrationError != null ||
+    (controller.deviceEnrollmentIssue != null && !subscriptionRequired) ||
+    (controller.errorMessage != null && !subscriptionRequired);
+
+// This panel has a fixed dark surface in both themes. Its status colors
+// therefore follow the dark palette independently of the app theme.
+Color _heroStatusColor(
+  AppController controller, {
+  required bool subscriptionRequired,
+}) => !_showsLiveConnectionState(controller)
+    ? const Color(0xFFB8C4CC)
+    : subscriptionRequired
+    ? const Color(0xFFFFBE70)
+    : switch (controller.vpnStatus) {
+        VpnStatus.connected => const Color(0xFF66D9AA),
+        VpnStatus.blocked => const Color(0xFFFFBE70),
+        VpnStatus.error => const Color(0xFFFF8C85),
+        _ => AppTheme.ivory,
+      };
+
+/// What the main button shows; [_ConnectionHeroState._primaryButton] decides
+/// what it does.
+({IconData icon, String label}) _primaryFace(
+  AppController controller, {
+  required bool subscriptionRequired,
+}) {
+  // The button stops the running command. While it is still preparing
+  // or connecting with nothing armed, that only cancels it; in any other
+  // case (a location change that begins by disconnecting, a renewal of a
+  // tunnel that is up, a retained protection) it disconnects.
+  final stopsOperation = controller.canCancelConnection;
+  // Nothing runs, but a server change will connect once it ends.
+  final cancelsBeforeProtection =
+      controller.canCancelPlannedConnection ||
+      (stopsOperation &&
+          !controller.requiresExplicitDisconnect &&
+          (controller.vpnStatus == VpnStatus.preparing ||
+              controller.vpnStatus == VpnStatus.connecting ||
+              controller.vpnStatus == VpnStatus.disconnected));
+  if (controller.runtimeVerificationPending) {
+    return (icon: Icons.refresh, label: 'Réessayer');
+  }
+  if (cancelsBeforeProtection) return (icon: Icons.close, label: 'Annuler');
+  if (subscriptionRequired) {
+    return (icon: Icons.account_circle_outlined, label: 'Mon compte');
+  }
+  if (stopsOperation || controller.requiresExplicitDisconnect) {
+    return (icon: Icons.lock_open_outlined, label: 'Déconnecter');
+  }
+  final retrySession =
+      controller.savedSessionVerificationPending &&
+      !controller.savedSessionOffersSignIn &&
+      !controller.canResumeOffline;
+  return retrySession
+      ? (icon: Icons.refresh, label: 'Réessayer')
+      : (icon: Icons.power_settings_new, label: 'Connexion rapide');
 }
 
 // Abstract network geometry, never a map or a claim about a live endpoint.
