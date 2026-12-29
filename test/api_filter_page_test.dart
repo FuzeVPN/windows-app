@@ -14,10 +14,7 @@ import 'support/foreign_answers.dart' show answeredWithoutBody, apiRequests;
 void main() {
   test('every request of the client is tried below', () {
     final source = File('lib/core/api_client.dart').readAsStringSync();
-    final client = source.substring(
-      source.indexOf('\nclass ApiClient'),
-      source.indexOf('\nclass _ResolvedApiConnection'),
-    );
+    final client = source.substring(source.indexOf('\nclass ApiClient'));
     expect(
       RegExp(r'^  Future<.*> ([a-z]\w*)\(', multiLine: true)
           .allMatches(client)
