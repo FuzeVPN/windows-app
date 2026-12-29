@@ -665,6 +665,65 @@ bool CanReplaceTarget(const std::filesystem::path& target, bool elevated, Failur
     return Fail(failure, "update_portable_manual", "environment", ERROR_FILENAME_EXCED_RANGE);
   return IsPortableTarget(target, failure);
 }
+namespace {
+bool CheckExecutable(const PinnedFile& file, const std::string& name, const fuzevpn_update::Version& target,
+                     const std::vector<BYTE>& publisher, Failure* failure) {
+  if (!fuzevpn_update::MatchesBuildArchitecture(file.get()))
+    return Fail(failure, "update_package_architecture_mismatch", "portable_bundle");
+  std::vector<BYTE> subject;
+  LONG status = ERROR_SUCCESS;
+  const bool product = name == "fuzevpn_windows.exe" || name == "fuzevpn-service.exe" ||
+      name == "fuzevpn-runtime.exe" || name == "fuzevpn-update.exe" ||
+      name == "fuzevpn-tunnel.exe";
+  // The FuzeVPN executables (whose embedded resources bind every other
+  // byte of the bundle) need a definitive revocation answer: offline, the
+  // update is refused with CERT_E_REVOCATION_FAILURE and retried later.
+  if (!fuzevpn_update::TrustedPublisher(file, &subject, &status, true, product))
+    return Fail(failure, "update_signature_invalid", "portable_bundle", 0, status);
+  if (product) {
+    fuzevpn_update::Version version;
+    if (!fuzevpn_update::SamePublisher(subject, publisher))
+      return Fail(failure, "update_publisher_mismatch", "portable_bundle");
+    if (!fuzevpn_update::ReadVersion(file.path(), &version, true) || !(version == target))
+      return Fail(failure, "update_package_version_mismatch", "portable_bundle");
+  }
+  return true;
+}
+bool SnapshotMatchesBuild(HANDLE file) {
+  // Flutter AOT snapshots use ELF64 on Windows. Resource 301 binds their
+  // exact bytes to the FuzeVPN signer; inspect the target without loading it.
+  std::array<BYTE, 64> elf{};
+  const unsigned machine = fuzevpn_architecture::kBuildMachine ==
+      fuzevpn_architecture::kX64Machine ? 62 : 183;
+  return Read(file, 0, elf.data(), static_cast<DWORD>(elf.size())) &&
+      elf[0] == 0x7f && elf[1] == 'E' && elf[2] == 'L' && elf[3] == 'F' &&
+      elf[4] == 2 && elf[5] == 1 && elf[6] == 1 && U16(elf.data() + 18) == machine;
+}
+// The resources of the authenticated runtime must describe the pinned files.
+bool CheckManifests(const std::filesystem::path& root, const fuzevpn_update::Version& target,
+                    Failure* failure) {
+  fuzevpn_portable::Manifest manifest;
+  DWORD error = ERROR_SUCCESS;
+  if (!fuzevpn_portable::ReadEmbeddedManifest(root / L"fuzevpn-runtime.exe", &manifest, &error) ||
+      !(manifest.version == target) || !fuzevpn_portable::VerifyManifestFiles(root, manifest, &error))
+    return Fail(failure, "update_portable_manifest_invalid", "portable_manifest", error);
+  PinnedFile manifest_file;
+  if (!manifest_file.Open(root / L"portable-runtime.manifest", true) ||
+      !fuzevpn_update::MatchesHash(manifest_file.get(), manifest.sha256))
+    return Fail(failure, "update_portable_manifest_invalid", "portable_manifest");
+  // Resource 301 binds every frontend byte to the already authenticated FuzeVPN
+  // runtime signer. The API-supplied ZIP hash alone cannot authorize AOT/assets
+  // or a replacement DLL signed by another trusted publisher.
+  PinnedFile inventory_carrier;
+  Inventory inventory;
+  if (!inventory_carrier.Open(root / L"fuzevpn-runtime.exe", true) ||
+      !ReadEmbeddedInventory(inventory_carrier, &inventory) || !(inventory.version == target) ||
+      !VerifyInventoryFiles(root, inventory, failure))
+    return Fail(failure, "update_portable_manifest_invalid", "portable_manifest");
+  return true;
+}
+}  // namespace
+
 bool ValidateBundle(const std::filesystem::path& root, const fuzevpn_update::Version& target,
                     const std::vector<BYTE>& publisher, Failure* failure,
                     const std::atomic<bool>* cancelled) {
@@ -690,62 +749,17 @@ bool ValidateBundle(const std::filesystem::path& root, const fuzevpn_update::Ver
     std::array<BYTE, 2> magic{};
     const bool pe = Read(file->get(), 0, magic.data(), 2) && magic[0] == 'M' && magic[1] == 'Z';
     if (pe || extension == ".exe" || extension == ".dll" || extension == ".sys") {
-      if (!fuzevpn_update::MatchesBuildArchitecture(file->get()))
-        return Fail(failure, "update_package_architecture_mismatch", "portable_bundle");
-      std::vector<BYTE> subject;
-      LONG status = ERROR_SUCCESS;
-      const bool product = name == "fuzevpn_windows.exe" || name == "fuzevpn-service.exe" ||
-          name == "fuzevpn-runtime.exe" || name == "fuzevpn-update.exe" ||
-          name == "fuzevpn-tunnel.exe";
-      // The FuzeVPN executables (whose embedded resources bind every other
-      // byte of the bundle) need a definitive revocation answer: offline, the
-      // update is refused with CERT_E_REVOCATION_FAILURE and retried later.
-      if (!fuzevpn_update::TrustedPublisher(*file, &subject, &status, true, product))
-        return Fail(failure, "update_signature_invalid", "portable_bundle", 0, status);
-      if (product) {
-        fuzevpn_update::Version version;
-        if (!fuzevpn_update::SamePublisher(subject, publisher))
-          return Fail(failure, "update_publisher_mismatch", "portable_bundle");
-        if (!fuzevpn_update::ReadVersion(path, &version, true) || !(version == target))
-          return Fail(failure, "update_package_version_mismatch", "portable_bundle");
-      }
+      if (!CheckExecutable(*file, name, target, publisher, failure)) return false;
     }
-    if (name == "data/app.so") {
-      // Flutter AOT snapshots use ELF64 on Windows. Resource 301 binds their
-      // exact bytes to the FuzeVPN signer; inspect the target without loading it.
-      std::array<BYTE, 64> elf{};
-      const unsigned machine = fuzevpn_architecture::kBuildMachine ==
-          fuzevpn_architecture::kX64Machine ? 62 : 183;
-      if (!Read(file->get(), 0, elf.data(), static_cast<DWORD>(elf.size())) ||
-          elf[0] != 0x7f || elf[1] != 'E' || elf[2] != 'L' || elf[3] != 'F' ||
-          elf[4] != 2 || elf[5] != 1 || elf[6] != 1 || U16(elf.data() + 18) != machine)
-        return Fail(failure, "update_package_architecture_mismatch", "portable_bundle");
-    }
+    if (name == "data/app.so" && !SnapshotMatchesBuild(file->get()))
+      return Fail(failure, "update_package_architecture_mismatch", "portable_bundle");
     pins.push_back(std::move(file));
   }
   for (const char* required : {"fuzevpn_windows.exe", "fuzevpn-service.exe", "fuzevpn-runtime.exe",
       "fuzevpn-update.exe", "fuzevpn-tunnel.exe", "flutter_windows.dll", "data/app.so", "data/icudtl.dat",
       "data/flutter_assets/assetmanifest.bin", "portable-runtime.manifest", "fuzevpn_tray.ico"})
     if (!names.count(required)) return Fail(failure, "update_portable_manifest_invalid", "portable_manifest");
-  fuzevpn_portable::Manifest manifest;
-  DWORD error = ERROR_SUCCESS;
-  if (!fuzevpn_portable::ReadEmbeddedManifest(root / L"fuzevpn-runtime.exe", &manifest, &error) ||
-      !(manifest.version == target) || !fuzevpn_portable::VerifyManifestFiles(root, manifest, &error))
-    return Fail(failure, "update_portable_manifest_invalid", "portable_manifest", error);
-  PinnedFile manifest_file;
-  if (!manifest_file.Open(root / L"portable-runtime.manifest", true) ||
-      !fuzevpn_update::MatchesHash(manifest_file.get(), manifest.sha256))
-    return Fail(failure, "update_portable_manifest_invalid", "portable_manifest");
-  // Resource 301 binds every frontend byte to the already authenticated FuzeVPN
-  // runtime signer. The API-supplied ZIP hash alone cannot authorize AOT/assets
-  // or a replacement DLL signed by another trusted publisher.
-  PinnedFile inventory_carrier;
-  Inventory inventory;
-  if (!inventory_carrier.Open(root / L"fuzevpn-runtime.exe", true) ||
-      !ReadEmbeddedInventory(inventory_carrier, &inventory) || !(inventory.version == target) ||
-      !VerifyInventoryFiles(root, inventory, failure))
-    return Fail(failure, "update_portable_manifest_invalid", "portable_manifest");
-  return true;
+  return CheckManifests(root, target, failure);
 }
 bool RemoveStaging(const std::filesystem::path& root) {
   if (!root.is_absolute() || root == root.root_path()) return false;
