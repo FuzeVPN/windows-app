@@ -586,10 +586,7 @@ extension DeviceFlow on AppController {
     _clearSubscriptionState();
     _clearDnsFilterState();
     final unverified = profile == null && savedSessionVerificationPending;
-    _session.validationPending = false;
-    _session.storageUnavailable = false;
-    _session.verificationErrorMessage = null;
-    _cancelSavedSessionVerificationRetry();
+    _session.settleVerification();
     _cancelAutomaticReconnect();
     _migration.clear();
     final stopped = Completer<void>();

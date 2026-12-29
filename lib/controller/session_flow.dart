@@ -49,10 +49,7 @@ extension AccountSessionFlow on AppController {
         return;
       }
       profile = loaded;
-      _session.validationPending = false;
-      _session.storageUnavailable = false;
-      _session.verificationErrorMessage = null;
-      _cancelSavedSessionVerificationRetry();
+      _session.settleVerification();
       _traceSavedSessionVerification(
         'saved_session_verification_succeeded',
         durationMs: clock.elapsedMilliseconds,
@@ -63,10 +60,7 @@ extension AccountSessionFlow on AppController {
       if (superseded()) return;
       if (_sessionRefused(error)) {
         _session.endedSessions++;
-        _session.validationPending = false;
-        _session.storageUnavailable = false;
-        _session.verificationErrorMessage = null;
-        _cancelSavedSessionVerificationRetry();
+        _session.settleVerification();
         _traceSavedSessionVerification(
           'saved_session_verification_rejected',
           error: error,
@@ -586,10 +580,7 @@ extension AccountSessionFlow on AppController {
       if (!current()) return false;
       profile = nextProfile;
       _pendingSignIn = null;
-      _session.validationPending = false;
-      _session.storageUnavailable = false;
-      _session.verificationErrorMessage = null;
-      _cancelSavedSessionVerificationRetry();
+      _session.settleVerification();
       _bindDiagnosticSession();
       signInStage = 'device_catalogue';
       // A list the server returned forgets a binding it no longer contains
@@ -779,10 +770,7 @@ extension AccountSessionFlow on AppController {
       }
       _clearSubscriptionState();
       _clearDnsFilterState();
-      _session.validationPending = false;
-      _session.storageUnavailable = false;
-      _session.verificationErrorMessage = null;
-      _cancelSavedSessionVerificationRetry();
+      _session.settleVerification();
       _cancelAutomaticReconnect();
       if (_migrationReconnects && runningConnection == null) {
         _noteLocationChangeLostTunnel();
