@@ -820,7 +820,7 @@ extension AutomaticFlow on AppController {
           return false;
         }
       } catch (_) {
-        // The failure of the previous step is reported below.
+        // The failure of the previous step is reported once no step is left.
       }
       if (!run.proceed()) return false;
       run.cache = _boundActivation(run.location)!;
