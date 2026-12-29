@@ -183,14 +183,7 @@ class _ExitDialogState extends State<_ExitDialog> {
   void _confirmQuit() {
     // Another dialog can open during the portable stop. Finish only our
     // own route, and ignore an answer after Cancel, even during its fade.
-    final route = ModalRoute.of<_ExitDecision>(context);
-    if (route == null || !route.isActive) return;
-    final navigator = Navigator.of(context);
-    if (route.isCurrent) {
-      navigator.pop(_ExitDecision.quit);
-    } else {
-      navigator.removeRoute(route, _ExitDecision.quit);
-    }
+    finishOwnRoute<_ExitDecision>(context, _ExitDecision.quit);
   }
 
   @override

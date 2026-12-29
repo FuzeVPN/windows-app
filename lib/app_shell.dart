@@ -2448,14 +2448,7 @@ class _SignInDialogState extends State<_SignInDialog> {
   void _completeSignIn() {
     // Tray actions can cover this dialog while authentication is pending.
     // A successful login must never answer a different confirmation.
-    final route = ModalRoute.of<bool>(context);
-    if (route == null || !route.isActive) return;
-    final navigator = Navigator.of(context);
-    if (route.isCurrent) {
-      navigator.pop(true);
-    } else {
-      navigator.removeRoute(route, true);
-    }
+    finishOwnRoute<bool>(context, true);
   }
 
   Future<void> _submit() => _runSignIn(
