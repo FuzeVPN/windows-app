@@ -107,9 +107,9 @@ extension AccountSessionFlow on AppController {
             : isCertificateDateFailure(error)
             ? windowsDateMessage
             : error is SocketException ||
-                error is HttpException ||
-                error is HandshakeException ||
-                error is TimeoutException
+                  error is HttpException ||
+                  error is HandshakeException ||
+                  error is TimeoutException
             ? 'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.'
             : 'Le service de connexion est momentanément indisponible. Réessayez plus tard.';
         _traceSavedSessionVerification(
@@ -688,9 +688,7 @@ extension AccountSessionFlow on AppController {
             _stopRequest == null &&
             _transitionConnection(null, VpnStatus.error)) {
           _disconnectUnconfirmed = true;
-          activeProtocol = null;
-          tunnelLocationId = null;
-          connectedAt = null;
+          _forgetActiveTunnel();
         }
       }
       // The stored identity can never be read again, so another attempt would

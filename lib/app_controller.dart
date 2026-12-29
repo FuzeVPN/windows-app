@@ -2712,6 +2712,12 @@ class AppController extends ChangeNotifier {
     return partialProtectionMessage;
   }
 
+  void _forgetActiveTunnel() {
+    activeProtocol = null;
+    tunnelLocationId = null;
+    connectedAt = null;
+  }
+
   /// [another] is the state just read of a VPN that another account has: the
   /// reads made here may stay without an answer.
   Future<bool> _restoreRetainedNetworkProtection({
@@ -2755,9 +2761,7 @@ class AppController extends ChangeNotifier {
       // traffic, so the state keeps its explicit Disconnect.
       if (!_transitionConnection(operationId, VpnStatus.error)) return false;
       _disconnectUnconfirmed = true;
-      activeProtocol = null;
-      tunnelLocationId = null;
-      connectedAt = null;
+      _forgetActiveTunnel();
       errorMessage = runtimeOwnedByAnotherUser
           ? _otherSessionMessage
           : _unknownProtectionMessage;
@@ -2771,9 +2775,7 @@ class AppController extends ChangeNotifier {
       return false;
     }
     _noteLostTunnel(owner);
-    activeProtocol = null;
-    tunnelLocationId = null;
-    connectedAt = null;
+    _forgetActiveTunnel();
     errorMessage = runtimeOwnedByAnotherUser
         ? _otherSessionMessage
         : fullyBlocked
@@ -5593,9 +5595,7 @@ class AppController extends ChangeNotifier {
                   ? VpnStatus.blocked
                   : VpnStatus.error,
             );
-            activeProtocol = null;
-            tunnelLocationId = null;
-            connectedAt = null;
+            _forgetActiveTunnel();
             if (profile == null || !confirmed) {
               // Advise no Disconnect, which would let traffic out in clear:
               // [retryConnection] connects under the same protection.
@@ -9267,9 +9267,7 @@ class AppController extends ChangeNotifier {
     if (!_transitionConnection(operationId, VpnStatus.disconnected)) {
       return false;
     }
-    activeProtocol = null;
-    tunnelLocationId = null;
-    connectedAt = null;
+    _forgetActiveTunnel();
     return _transitionConnection(operationId, VpnStatus.preparing);
   }
 

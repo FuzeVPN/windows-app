@@ -177,9 +177,7 @@ extension LocationMigrationFlow on AppController {
     if (!_transitionConnection(operationId, VpnStatus.disconnected)) {
       return false;
     }
-    activeProtocol = null;
-    tunnelLocationId = null;
-    connectedAt = null;
+    _forgetActiveTunnel();
     return true;
   }
 
