@@ -4789,20 +4789,10 @@ class AppController extends ChangeNotifier {
           error: error,
         ),
       );
-      // Set first: a tunnel still up keeps this notice over its connected
-      // state; a retained partial protection replaces it with its own.
       final failure = protocol.nativeOwner == VpnProtocol.wireGuard
           ? _wireGuardPlatformErrorMessage(error.code, error.details)
           : _openVpnPlatformErrorMessage(error.code, error.details);
-      errorMessage = failure;
-      final retained = await _restoreRetainedNetworkProtection(
-        operationId: operationId,
-        message: failure,
-      );
-      if (!retained && _transitionConnection(operationId, VpnStatus.error)) {
-        errorMessage = failure;
-      }
-      notifyListeners();
+      await _settleFailedPreparation(operationId, failure);
       return false;
     } catch (error) {
       if (!_acceptConnectionOperation(operationId)) return false;
@@ -4819,17 +4809,26 @@ class AppController extends ChangeNotifier {
           : protocol.nativeOwner == VpnProtocol.wireGuard
           ? 'Windows n’a pas pu préparer ou finaliser la protection réseau WireGuard.'
           : 'Windows n’a pas pu préparer ou finaliser la protection réseau OpenVPN.';
-      errorMessage = failure;
-      final retained = await _restoreRetainedNetworkProtection(
-        operationId: operationId,
-        message: failure,
-      );
-      if (!retained && _transitionConnection(operationId, VpnStatus.error)) {
-        errorMessage = failure;
-      }
-      notifyListeners();
+      await _settleFailedPreparation(operationId, failure);
       return false;
     }
+  }
+
+  Future<void> _settleFailedPreparation(
+    int? operationId,
+    String failure,
+  ) async {
+    // Set first: a tunnel still up keeps this notice over its connected
+    // state; a retained partial protection replaces it with its own.
+    errorMessage = failure;
+    final retained = await _restoreRetainedNetworkProtection(
+      operationId: operationId,
+      message: failure,
+    );
+    if (!retained && _transitionConnection(operationId, VpnStatus.error)) {
+      errorMessage = failure;
+    }
+    notifyListeners();
   }
 
   /// Lets this window reach the API again before a connection that needs it.

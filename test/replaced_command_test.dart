@@ -31,7 +31,9 @@ List<String> _uncheckedWrites(
     r'_migration\.error) (\?\?)?=( |$)',
   );
   // These write the message they are given before they wait.
-  final refusals = RegExp(r'\bawait _refuseConnection\(');
+  final refusals = RegExp(
+    r'\bawait (_refuseConnection|_settleFailedPreparation)\(',
+  );
   final leaves = RegExp(r'^(return|throw|rethrow|continue|break)\b');
   final found = <String>[];
   var (command, checked) = (false, true);
