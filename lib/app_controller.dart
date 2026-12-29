@@ -499,78 +499,80 @@ class AppController extends ChangeNotifier {
     var launched = false;
     try {
       launched = await updates.installPreparedUpdate(
-        beforeInstall: () async {
-          var confirmed = false;
-          // With an unknown state, the command only reads it again.
-          final stateUnknown = _runtimeVerificationPending;
-          await _runConnectionCommand(
-            (operationId) async {
-              try {
-                await _disconnectActiveTunnel();
-                final states = await Future.wait([
-                  _safe<bool>(_wireguard.isConnected()),
-                  _safe<bool>(_openVpn.isConnected()),
-                  _nativeProtectionActive(VpnProtocol.wireGuard),
-                  _nativeProtectionActive(VpnProtocol.openVpn),
-                ]);
-                if (_disposed ||
-                    !states.every((value) => value == false) ||
-                    !_markNativeDisconnected(operationId: operationId)) {
-                  throw PlatformException(code: 'update_vpn_cleanup_failed');
-                }
-                confirmed = true;
-              } catch (_) {
-                await _restoreNetworkStateAfterFailedDisconnect(
-                  activeProtocol ?? _retainedProtectionProtocol,
-                  operationId: operationId,
-                );
-                throw PlatformException(code: 'update_vpn_cleanup_failed');
-              }
-            },
-            initialState: VpnStatus.disconnecting,
-            allowDuringUpdate: true,
-            // This cleanup is itself the stop: nothing may interrupt it.
-            cancellable: false,
-          );
-          if (!confirmed) {
-            throw PlatformException(
-              code: stateUnknown ? 'runtime_status_unavailable' : 'update_busy',
-            );
-          }
-        },
+        beforeInstall: _releaseVpnForUpdate,
       );
-      if (launched && !_disposed) {
-        // Release the executable before either MSI or the portable helper
-        // replaces it. Keep reconnect disabled while either updater is waiting.
-        if (updates.isPortable) {
-          var cancel = false;
-          try {
-            // The window channel acknowledges the queued close request
-            // without waiting for process termination.
-            await _window.quit().timeout(const Duration(seconds: 5));
-          } catch (_) {
-            cancel = true;
-          }
-          unawaited(
-            updates.watchPortableExit(
-              cancel: cancel,
-              onAbandoned: resumeAfterFailure,
-            ),
-          );
-        } else {
-          try {
-            await _window.quit();
-          } catch (_) {
-            updateInstallationError =
-                'L’installateur est ouvert. Fermez FuzeVPN pour continuer.';
-          }
-        }
-      }
+      if (launched && !_disposed) await _quitForUpdate(resumeAfterFailure);
     } finally {
       if (!launched) resumeAfterFailure();
       // An administrator may just have been refused in a dialog of Windows.
       if (!launched && !_disposed) pressesOutside.value++;
       if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Stops the tunnel, and throws unless nothing of it is left.
+  Future<void> _releaseVpnForUpdate() async {
+    var confirmed = false;
+    // With an unknown state, the command only reads it again.
+    final stateUnknown = _runtimeVerificationPending;
+    await _runConnectionCommand(
+      (operationId) async {
+        try {
+          await _disconnectActiveTunnel();
+          final states = await Future.wait([
+            _safe<bool>(_wireguard.isConnected()),
+            _safe<bool>(_openVpn.isConnected()),
+            _nativeProtectionActive(VpnProtocol.wireGuard),
+            _nativeProtectionActive(VpnProtocol.openVpn),
+          ]);
+          if (_disposed ||
+              !states.every((value) => value == false) ||
+              !_markNativeDisconnected(operationId: operationId)) {
+            throw PlatformException(code: 'update_vpn_cleanup_failed');
+          }
+          confirmed = true;
+        } catch (_) {
+          await _restoreNetworkStateAfterFailedDisconnect(
+            activeProtocol ?? _retainedProtectionProtocol,
+            operationId: operationId,
+          );
+          throw PlatformException(code: 'update_vpn_cleanup_failed');
+        }
+      },
+      initialState: VpnStatus.disconnecting,
+      allowDuringUpdate: true,
+      // This cleanup is itself the stop: nothing may interrupt it.
+      cancellable: false,
+    );
+    if (!confirmed) {
+      throw PlatformException(
+        code: stateUnknown ? 'runtime_status_unavailable' : 'update_busy',
+      );
+    }
+  }
+
+  Future<void> _quitForUpdate(VoidCallback onAbandoned) async {
+    // Release the executable before either MSI or the portable helper
+    // replaces it. Keep reconnect disabled while either updater is waiting.
+    if (updates.isPortable) {
+      var cancel = false;
+      try {
+        // The window channel acknowledges the queued close request
+        // without waiting for process termination.
+        await _window.quit().timeout(const Duration(seconds: 5));
+      } catch (_) {
+        cancel = true;
+      }
+      unawaited(
+        updates.watchPortableExit(cancel: cancel, onAbandoned: onAbandoned),
+      );
+    } else {
+      try {
+        await _window.quit();
+      } catch (_) {
+        updateInstallationError =
+            'L’installateur est ouvert. Fermez FuzeVPN pour continuer.';
+      }
     }
   }
 
