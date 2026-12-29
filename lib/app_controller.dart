@@ -6937,15 +6937,15 @@ class AppController extends ChangeNotifier {
     );
     if (!_acceptConnectionOperation(operationId)) return;
     if (activeProfile == null || token == null || _requestedLocation == null) {
-      _transitionConnection(operationId, VpnStatus.error);
-      errorMessage = unreadable
-          ? _sessionUnreadableMessage
-          : activeProfile != null && token != null
-          ? _chooseLocationMessage
-          : savedSessionVerificationErrorMessage ??
-                'Connectez-vous à votre compte avant de vous connecter.';
-      await _showBlockedTrafficAfterRefusal(operationId);
-      notifyListeners();
+      await _refuseConnection(
+        operationId,
+        unreadable
+            ? _sessionUnreadableMessage
+            : activeProfile != null && token != null
+            ? _chooseLocationMessage
+            : savedSessionVerificationErrorMessage ??
+                  'Connectez-vous à votre compte avant de vous connecter.',
+      );
       return;
     }
     if (vpnProtocol == VpnProtocol.amneziaWg) {
@@ -7094,6 +7094,15 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  /// Ends a connection refused before it prepared its own protection, for the
+  /// reason [message].
+  Future<void> _refuseConnection(int? operationId, String message) async {
+    _transitionConnection(operationId, VpnStatus.error);
+    errorMessage = message;
+    await _showBlockedTrafficAfterRefusal(operationId);
+    notifyListeners();
+  }
+
   /// Refuses a connection whose [protocol] has no usable engine on this PC.
   Future<bool> _refuseMissingEngine(
     int? operationId,
@@ -7166,12 +7175,12 @@ class AppController extends ChangeNotifier {
     // enrollment/recovery result belongs to the new connection attempt.
     if (_diagnosticOperation != 'renew') _diagnosticOperation = 'connect';
     if ((profile == null && replay == null) || token == null) {
-      _transitionConnection(operationId, VpnStatus.error);
-      errorMessage = unreadable
-          ? _sessionUnreadableMessage
-          : 'Connectez-vous à votre compte avant de vous connecter.';
-      await _showBlockedTrafficAfterRefusal(operationId);
-      notifyListeners();
+      await _refuseConnection(
+        operationId,
+        unreadable
+            ? _sessionUnreadableMessage
+            : 'Connectez-vous à votre compte avant de vous connecter.',
+      );
       return;
     }
     if (replay == null && _enrollmentNeedsUser) {
@@ -7189,22 +7198,17 @@ class AppController extends ChangeNotifier {
       _connectionTargetLocation = selectedLocation;
     }
     if (_requestedLocation == null) {
-      _transitionConnection(operationId, VpnStatus.error);
-      errorMessage = locations.isEmpty
-          ? noCompatibleLocationReason
-          : _chooseLocationMessage;
-      await _showBlockedTrafficAfterRefusal(operationId);
-      notifyListeners();
+      await _refuseConnection(
+        operationId,
+        locations.isEmpty ? noCompatibleLocationReason : _chooseLocationMessage,
+      );
       return;
     }
     final resolvedProtocol = _protocolForConnection(
       forcedProtocol: forcedProtocol,
     );
     if (resolvedProtocol == null) {
-      _transitionConnection(operationId, VpnStatus.error);
-      errorMessage = _noProtocolHereMessage;
-      await _showBlockedTrafficAfterRefusal(operationId);
-      notifyListeners();
+      await _refuseConnection(operationId, _noProtocolHereMessage);
       return;
     }
     vpnProtocol = resolvedProtocol;
@@ -7266,21 +7270,18 @@ class AppController extends ChangeNotifier {
     if (await _refuseMissingEngine(operationId, vpnProtocol)) return;
     if (!stealth &&
         !_requestedLocation!.supportedProtocols.contains(vpnProtocol)) {
-      _transitionConnection(operationId, VpnStatus.error);
-      errorMessage = vpnProtocol == VpnProtocol.openVpn
-          ? _openVpnNotHereMessage
-          : _protocolNotHereMessage;
-      await _showBlockedTrafficAfterRefusal(operationId);
-      notifyListeners();
+      await _refuseConnection(
+        operationId,
+        vpnProtocol == VpnProtocol.openVpn
+            ? _openVpnNotHereMessage
+            : _protocolNotHereMessage,
+      );
       return;
     }
     // AmneziaWG has no split tunnel. The setting itself is refused, even
     // with an empty list, so that the refusal does not depend on its content.
     if (vpnProtocol == VpnProtocol.amneziaWg && splitTunnel.enabled) {
-      _transitionConnection(operationId, VpnStatus.error);
-      errorMessage = _amneziaWgSplitTunnelMessage;
-      await _showBlockedTrafficAfterRefusal(operationId);
-      notifyListeners();
+      await _refuseConnection(operationId, _amneziaWgSplitTunnelMessage);
       return;
     }
     // Preparing the connection now opens the API to this window while the
