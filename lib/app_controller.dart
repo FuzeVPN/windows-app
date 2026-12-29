@@ -10158,6 +10158,11 @@ class AppController extends ChangeNotifier {
     int? expectedSessionEpoch,
     bool restoringStartupState = false,
   }) async {
+    bool superseded() =>
+        _disposed ||
+        !_acceptConnectionOperation(operationId) ||
+        (expectedSessionEpoch != null &&
+            expectedSessionEpoch != _session.epoch);
     final states = await Future.wait([
       _readNativeState<bool>(
         _wireguard.isConnected(),
@@ -10182,21 +10187,11 @@ class AppController extends ChangeNotifier {
         states[index] = await _readNativeState(_isRuntimeConnected(owner));
       }
     }
-    if (_disposed ||
-        !_acceptConnectionOperation(operationId) ||
-        (expectedSessionEpoch != null &&
-            expectedSessionEpoch != _session.epoch)) {
-      return;
-    }
+    if (superseded()) return;
     final wireGuardBackend = states[0] == true || states[2] == true
         ? await _wireGuardBackend()
         : null;
-    if (_disposed ||
-        !_acceptConnectionOperation(operationId) ||
-        (expectedSessionEpoch != null &&
-            expectedSessionEpoch != _session.epoch)) {
-      return;
-    }
+    if (superseded()) return;
     final connected = states[0] == true
         ? wireGuardBackend
         : states[1] == true
@@ -10214,6 +10209,25 @@ class AppController extends ChangeNotifier {
       _markNativeDisconnected(operationId: operationId);
       return;
     }
+    _applyNativeState(
+      states,
+      connected: connected,
+      protectionOwner: protectionOwner,
+      assumedProtocol: assumedProtocol,
+      restoringStartupState: restoringStartupState,
+    );
+  }
+
+  /// Shows the state just read: the tunnel [connected], or the protection that
+  /// [protectionOwner] holds without one. [states] are the answers it was read
+  /// from: the tunnels, then the protections, in the order of [_nativeOwners].
+  void _applyNativeState(
+    List<bool?> states, {
+    required VpnProtocol? connected,
+    required VpnProtocol? protectionOwner,
+    required VpnProtocol? assumedProtocol,
+    required bool restoringStartupState,
+  }) {
     // An unanswered read does not prove that a known protection is gone: it
     // stays known for the next read, as in [_networkProtectionOwner].
     final known = _retainedProtectionProtocol;
@@ -10249,30 +10263,38 @@ class AppController extends ChangeNotifier {
       tunnelLocationId = null;
       connectedAt = null;
     }
-    if (restoringStartupState) {
-      _noteFoundInterruption();
-      errorMessage = _runtimeVerificationPending
-          ? _runtimeVerificationFailureMessage
-          : connected != null
-          ? null
-          : protectionOwner != null
-          ? _retainedProtectionBlocksTraffic
-                ? _interruptedWhileBlockedMessage
-                : _partialProtectionMessage
-          : _unknownProtectionMessage;
-    } else {
-      errorMessage = connected != null
-          ? 'Le tunnel VPN est toujours actif. Réessayez la déconnexion.'
-          : protectionOwner != null
-          ? _retainedProtectionBlocksTraffic
-                ? 'Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.'
-                : _partialProtectionMessage
-          : 'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.';
-    }
-    if (runtimeOwnedByAnotherUser) {
-      errorMessage = _otherSessionMessage;
-    }
+    if (restoringStartupState) _noteFoundInterruption();
+    errorMessage = runtimeOwnedByAnotherUser
+        ? _otherSessionMessage
+        : restoringStartupState
+        ? _foundStateMessage(connected, protectionOwner)
+        : _failedDisconnectMessage(connected, protectionOwner);
   }
+
+  /// What the window says of the state it finds when it starts.
+  String? _foundStateMessage(
+    VpnProtocol? connected,
+    VpnProtocol? protectionOwner,
+  ) => _runtimeVerificationPending
+      ? _runtimeVerificationFailureMessage
+      : connected != null
+      ? null
+      : protectionOwner != null
+      ? _retainedProtectionBlocksTraffic
+            ? _interruptedWhileBlockedMessage
+            : _partialProtectionMessage
+      : _unknownProtectionMessage;
+
+  String _failedDisconnectMessage(
+    VpnProtocol? connected,
+    VpnProtocol? protectionOwner,
+  ) => connected != null
+      ? 'Le tunnel VPN est toujours actif. Réessayez la déconnexion.'
+      : protectionOwner != null
+      ? _retainedProtectionBlocksTraffic
+            ? 'Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.'
+            : _partialProtectionMessage
+      : 'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.';
 
   @override
   void dispose() {
