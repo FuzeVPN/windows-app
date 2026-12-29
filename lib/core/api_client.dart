@@ -504,14 +504,10 @@ class ApiClient {
         allowNotModified: true,
       );
       final body = await _readResponseBody(response);
-      final etag = response.headers.value(HttpHeaders.etagHeader);
-      if (etag != null &&
-          (etag.length > 512 ||
-              !RegExp(r'^(W/)?"[\x21\x23-\x7e]*"$').hasMatch(etag))) {
-        throw const FormatException('Invalid update ETag.');
-      }
-      late final WindowsUpdateRelease release;
-      if (response.statusCode == HttpStatus.notModified) {
+      final etag = _updateEtag(response);
+      final revalidated = response.statusCode == HttpStatus.notModified;
+      final WindowsUpdateRelease release;
+      if (revalidated) {
         if (previous == null ||
             previousEtag == null ||
             body.isNotEmpty ||
@@ -533,45 +529,12 @@ class ApiClient {
         }
         release = WindowsUpdateRelease.fromJson(decoded, package: package);
       }
-      final cacheDirectives =
-          _cacheControl(response)
-              ?.toLowerCase()
-              .split(',')
-              .map((value) => value.trim())
-              .toList() ??
-          (response.statusCode == HttpStatus.notModified
-              ? cache.directives
-              : const <String>[]);
-      if (cacheDirectives.contains('no-store')) {
-        _clearWindowsUpdateCache(cache);
-      } else {
-        cache.directives = cacheDirectives;
-        cache.release = release;
-        cache.etag =
-            etag ??
-            (response.statusCode == HttpStatus.notModified
-                ? previousEtag
-                : null);
-        cache.cachedAt = _windowsUpdateNow;
-        // A response may already have spent part of its lifetime in a CDN.
-        // Do not add another full minute after receiving an aged response.
-        var seconds = cacheDirectives.contains('no-cache') ? 0 : 60;
-        for (final directive in cacheDirectives) {
-          if (!directive.startsWith('max-age=')) continue;
-          final maximum = int.tryParse(directive.substring(8));
-          if (maximum == null || maximum < 0) {
-            seconds = 0;
-          } else if (maximum < seconds) {
-            seconds = maximum;
-          }
-        }
-        final ageHeader = response.headers.value(HttpHeaders.ageHeader);
-        final responseAge = ageHeader == null ? 0 : int.tryParse(ageHeader);
-        seconds = responseAge == null || responseAge < 0
-            ? 0
-            : (seconds - responseAge).clamp(0, 60);
-        cache.freshness = Duration(seconds: seconds);
-      }
+      _cacheWindowsUpdate(
+        cache,
+        response,
+        release,
+        etag: etag ?? (revalidated ? previousEtag : null),
+      );
       return release;
     } on ApiException catch (error) {
       _clearWindowsUpdateCache(cache);
@@ -585,6 +548,68 @@ class ApiClient {
       _clearWindowsUpdateCache(cache);
       rethrow;
     }
+  }
+
+  static String? _updateEtag(HttpClientResponse response) {
+    final etag = response.headers.value(HttpHeaders.etagHeader);
+    if (etag != null &&
+        (etag.length > 512 ||
+            !RegExp(r'^(W/)?"[\x21\x23-\x7e]*"$').hasMatch(etag))) {
+      throw const FormatException('Invalid update ETag.');
+    }
+    return etag;
+  }
+
+  /// Keeps [release] as long as [response] allows.
+  void _cacheWindowsUpdate(
+    _WindowsUpdateCache cache,
+    HttpClientResponse response,
+    WindowsUpdateRelease release, {
+    required String? etag,
+  }) {
+    final directives =
+        _cacheControl(response)
+            ?.toLowerCase()
+            .split(',')
+            .map((value) => value.trim())
+            .toList() ??
+        (response.statusCode == HttpStatus.notModified
+            ? cache.directives
+            : const <String>[]);
+    if (directives.contains('no-store')) {
+      _clearWindowsUpdateCache(cache);
+      return;
+    }
+    cache.directives = directives;
+    cache.release = release;
+    cache.etag = etag;
+    cache.cachedAt = _windowsUpdateNow;
+    cache.freshness = _updateFreshness(response, directives);
+  }
+
+  static Duration _updateFreshness(
+    HttpClientResponse response,
+    List<String> directives,
+  ) {
+    // A response may already have spent part of its lifetime in a CDN.
+    // Do not add another full minute after receiving an aged response.
+    var seconds = directives.contains('no-cache') ? 0 : 60;
+    for (final directive in directives) {
+      if (!directive.startsWith('max-age=')) continue;
+      final maximum = int.tryParse(directive.substring(8));
+      if (maximum == null || maximum < 0) {
+        seconds = 0;
+      } else if (maximum < seconds) {
+        seconds = maximum;
+      }
+    }
+    final ageHeader = response.headers.value(HttpHeaders.ageHeader);
+    final responseAge = ageHeader == null ? 0 : int.tryParse(ageHeader);
+    return Duration(
+      seconds: responseAge == null || responseAge < 0
+          ? 0
+          : (seconds - responseAge).clamp(0, 60),
+    );
   }
 
   /// The network changed: neither its addresses nor its connections are used
