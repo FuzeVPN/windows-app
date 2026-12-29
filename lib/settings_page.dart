@@ -65,474 +65,10 @@ class _SettingsPageState extends State<_SettingsPage> {
   Widget build(BuildContext context) => SafeArea(
     child: LayoutBuilder(
       builder: (context, constraints) {
-        final general = <Widget>[
-          _SettingsPanel(
-            icon: Icons.palette_outlined,
-            title: 'Général',
-            subtitle: 'Apparence, langue et intégration à Windows.',
-            children: [
-              Text(
-                context.tr('Apparence'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 12),
-              _SettingsSegmentedControl<ThemeMode>(
-                segments: [
-                  ButtonSegment(
-                    value: ThemeMode.light,
-                    icon: const Icon(Icons.light_mode_outlined),
-                    label: Text(context.tr('Clair')),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.dark,
-                    icon: const Icon(Icons.dark_mode_outlined),
-                    label: Text(context.tr('Sombre')),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.system,
-                    icon: const Icon(Icons.settings_brightness_outlined),
-                    label: Text(context.tr('Système')),
-                  ),
-                ],
-                selected: {controller.themeMode},
-                onSelectionChanged: (value) => controller.setTheme(value.first),
-              ),
-              const SizedBox(height: 20),
-              DropdownButtonFormField<AppLanguage>(
-                key: _languageFieldKey,
-                initialValue: controller.language,
-                isExpanded: true,
-                itemHeight: null,
-                menuMaxHeight: 440,
-                decoration: InputDecoration(
-                  labelText: context.tr('Langue'),
-                  prefixIcon: const Icon(Icons.language_outlined),
-                ),
-                items: AppLanguage.sortedValues
-                    .map(
-                      (value) => DropdownMenuItem(
-                        value: value,
-                        child: Row(
-                          children: [
-                            FocusOutline(
-                              child: value == AppLanguage.system
-                                  ? const Icon(
-                                      Icons.language_outlined,
-                                      size: 24,
-                                    )
-                                  : _CountryFlag(
-                                      countryCode: value.flagCountryCode!,
-                                      width: 24,
-                                      height: 16,
-                                    ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                AppLocalizations.of(context).strings
-                                    .languageName(value),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textDirection: value == AppLanguage.system
-                                    ? Directionality.of(context)
-                                    : value.isRightToLeft
-                                    ? TextDirection.rtl
-                                    : TextDirection.ltr,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                    .toList(growable: false),
-                onChanged: _selectLanguage,
-              ),
-            ],
-          ),
-          _SettingsPanel(
-            icon: Icons.window_outlined,
-            title: 'Windows',
-            subtitle: 'Démarrage et notifications.',
-            edgeToEdge: true,
-            children: [
-              SwitchListTile(
-                secondary: const Icon(Icons.power_settings_new_outlined),
-                title: FocusOutline(
-                  child: Text(context.tr('Lancer avec Windows')),
-                ),
-                subtitle: Text(
-                  context.tr(
-                    'Démarre discrètement près de l’horloge, sans ouvrir la fenêtre.',
-                  ),
-                ),
-                value: controller.launchWithWindows,
-                onChanged: controller.setLaunchWithWindows,
-              ),
-              if (controller.otherCopyLaunchesWithWindows)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                  child: Text(
-                    context.tr(
-                      'Une autre copie de FuzeVPN se lance avec Windows. Activez cette option pour lancer celle-ci à la place.',
-                    ),
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              if (controller.launchBlockedByWindows)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      AnnouncedText(
-                        context.tr(
-                          'Windows bloque ce lancement. Pour l’autoriser, activez FuzeVPN dans les paramètres de Windows : Applications, puis Démarrage.',
-                        ),
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        key: const ValueKey('open-windows-startup-apps'),
-                        onPressed: controller.openWindowsStartupApps,
-                        icon: const Icon(Icons.open_in_new),
-                        label: Text(
-                          context.tr('Ouvrir les paramètres de Windows'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: const Icon(Icons.notifications_none_outlined),
-                title: FocusOutline(
-                  child: Text(context.tr('Notifications Windows')),
-                ),
-                subtitle: Text(
-                  context.tr(
-                    'Affiche uniquement les connexions, interruptions inattendues et erreurs importantes.',
-                  ),
-                ),
-                value: controller.windowsNotificationsEnabled,
-                onChanged: controller.setWindowsNotifications,
-              ),
-              if (controller.settingsPageError case final error?)
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: AnnouncedText(
-                    context.tr(error),
-                    answer: controller.answers[Asked.settings],
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ];
-
-        final privacy = <Widget>[
-          _SettingsPanel(
-            icon: Icons.shield_outlined,
-            title: 'Sécurité',
-            subtitle: 'Protections appliquées à votre ordinateur.',
-            edgeToEdge: true,
-            children: [
-              SwitchListTile(
-                secondary: const Icon(Icons.shield_outlined),
-                title: FocusOutline(child: Text(context.tr('Kill switch'))),
-                subtitle: Text(
-                  context.tr(
-                    controller.splitTunnel.isActive
-                        // AmneziaWG, which confines its attempts without the
-                        // kill switch too, has no split tunnel.
-                        ? 'Avec le tunnel fractionné, le kill switch bloque le trafic destiné au VPN pendant la connexion, la reconnexion et après une coupure. Le trafic laissé hors du VPN n’est pas bloqué, sauf après un plantage ou un redémarrage. Sans kill switch, rien n’est bloqué hors connexion.'
-                        : 'Connecté, votre trafic reste toujours dans le tunnel. Le kill switch bloque aussi Internet pendant la connexion, la reconnexion, après une coupure, un plantage ou un redémarrage. Sans lui, Internet reste accessible hors connexion, sauf le temps qu’une connexion AmneziaWG s’établisse.',
-                  ),
-                ),
-                value: controller.killSwitchEnabled,
-                onChanged: controller.canChangeNetworkProtection
-                    ? controller.setKillSwitch
-                    : null,
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: const Icon(Icons.dns_outlined),
-                title: FocusOutline(child: Text(context.tr('Protection DNS'))),
-                subtitle: Text(
-                  context.tr(
-                    'Connecté, le DNS hors du tunnel est toujours bloqué, que ce réglage soit activé ou non.',
-                  ),
-                ),
-                value: controller.dnsProtectionEnabled,
-                onChanged: controller.canChangeNetworkProtection
-                    ? controller.setDnsProtection
-                    : null,
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: const Icon(Icons.public_outlined),
-                title: FocusOutline(
-                  child: Text(context.tr('Protection WebRTC')),
-                ),
-                subtitle: Text(
-                  context.tr(
-                    'Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.',
-                  ),
-                ),
-                value: controller.webRtcProtectionEnabled,
-                onChanged: controller.canChangeNetworkProtection
-                    ? controller.setWebRtcProtection
-                    : null,
-              ),
-              const Divider(height: 1),
-              // The guarantees above stop where split tunneling sends
-              // traffic outside the VPN (exclusions, or everything not
-              // listed in inclusion mode), WebRTC included.
-              Padding(
-                key: const ValueKey('settings-split-tunnel-exception'),
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                child: Text(
-                  context.tr(
-                    'Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.',
-                  ),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              // Connected, everything outside the tunnel is blocked, the
-              // local network included, unless split tunneling exempts it.
-              Padding(
-                key: const ValueKey('settings-local-network-note'),
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-                child: Text(
-                  context.tr(
-                    'Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ». Si une machine virtuelle ou un partage de connexion démarré pendant le VPN n’obtient pas d’adresse, reconnectez le VPN ou utilisez ce même réglage.',
-                  ),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: const Icon(Icons.block_outlined),
-                title: FocusOutline(child: Text(context.tr('IPv4 uniquement'))),
-                subtitle: Text(context.tr('Bloque l’IPv6 pendant le VPN.')),
-                value: controller.ipv4OnlyEnabled,
-                onChanged: controller.canChangeNetworkProtection
-                    ? controller.setIpv4Only
-                    : null,
-              ),
-              if (!controller.canChangeNetworkProtection)
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Text(
-                    context.tr(
-                      // Only that account can disconnect its VPN.
-                      controller.runtimeOwnedByAnotherUser
-                          ? otherSessionMessage
-                          : controller.networkProtectionVerificationNotice ??
-                                controller.killSwitchNotice ??
-                                'Déconnectez le VPN pour modifier ces protections.',
-                    ),
-                  ),
-                ),
-              if (controller.securitySettingsError case final error?)
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: AnnouncedText(
-                    context.tr(error),
-                    answer: controller.answers[Asked.security],
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              const Divider(height: 1),
-              _AdBlockerSwitch(controller: controller),
-            ],
-          ),
-          _SplitTunnelPanel(controller: controller),
-        ];
-
-        final amneziaWgAvailable = controller.amneziaWgAvailable;
-        final stealthAvailable = controller.stealthAvailable;
-        final preference = controller.protocolPreference;
-        // Stealth is always offered. AmneziaWG is offered where a server
-        // and this build support it.
-        final choiceAvailable =
-            preference != VpnProtocolPreference.amneziaWg || amneziaWgAvailable;
-        // What each choice is for, never how it works.
-        final protocolDescription = switch (preference) {
-          VpnProtocolPreference.automatic => 'Recommandé. FuzeVPN utilise la connexion la plus rapide et ne change de protocole que si votre réseau la bloque. Vous n’avez rien à régler.',
-          VpnProtocolPreference.wireGuard => 'Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : le bon choix au quotidien, pour le streaming et les jeux.',
-          VpnProtocolPreference.openVpn => 'La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.',
-          VpnProtocolPreference.amneziaWg => 'Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.',
-          VpnProtocolPreference.stealth => 'En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.',
-        };
-        final protocolNotice = switch (preference) {
-          VpnProtocolPreference.amneziaWg
-              when !amneziaWgAvailable &&
-                  !(controller.isLoadingLocations &&
-                      controller.locations.isEmpty) =>
-            controller.noCompatibleLocationReason,
-          VpnProtocolPreference.stealth
-              when !stealthAvailable &&
-                  !controller.stealthUpdateRequired &&
-                  !controller.stealthUnverified =>
-            'Le mode furtif est indisponible.',
-          _ => null,
-        };
-        final connection = <Widget>[
-          _SettingsPanel(
-            icon: Icons.sync_outlined,
-            title: 'Connexion',
-            subtitle: 'Connexion et reconnexion automatiques.',
-            edgeToEdge: true,
-            children: [
-              SwitchListTile(
-                secondary: const Icon(Icons.login_outlined),
-                title: FocusOutline(
-                  child: Text(context.tr('Connexion au démarrage')),
-                ),
-                subtitle: Text(
-                  context.tr(
-                    'Se connecte automatiquement au dernier emplacement utilisé.',
-                  ),
-                ),
-                value: controller.autoConnectOnLaunch,
-                onChanged: controller.setAutoConnectOnLaunch,
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: const Icon(Icons.sync_outlined),
-                title: FocusOutline(
-                  child: Text(context.tr('Reconnexion automatique')),
-                ),
-                subtitle: Text(
-                  context.tr(
-                    'Rétablit le VPN après une sortie de veille ou un changement de réseau.',
-                  ),
-                ),
-                value: controller.automaticReconnectEnabled,
-                onChanged: controller.setAutomaticReconnect,
-              ),
-              if (controller.settingsPageError case final error?)
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: AnnouncedText(
-                    context.tr(error),
-                    answer: controller.answers[Asked.settings],
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              if (controller.securitySettingsError case final error?)
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: AnnouncedText(
-                    context.tr(error),
-                    answer: controller.answers[Asked.security],
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          _SettingsPanel(
-            icon: Icons.tune_outlined,
-            title: 'Protocole VPN',
-            subtitle: 'Choisissez le moteur VPN utilisé.',
-            children: [
-              _SettingsSegmentedControl<VpnProtocolPreference>(
-                segments: [
-                  ButtonSegment(
-                    value: VpnProtocolPreference.automatic,
-                    label: Text(context.tr('Automatique')),
-                  ),
-                  const ButtonSegment(
-                    value: VpnProtocolPreference.wireGuard,
-                    label: Text('WireGuard'),
-                  ),
-                  const ButtonSegment(
-                    value: VpnProtocolPreference.openVpn,
-                    label: Text('OpenVPN'),
-                  ),
-                  if (amneziaWgAvailable)
-                    const ButtonSegment(
-                      value: VpnProtocolPreference.amneziaWg,
-                      label: Text('AmneziaWG'),
-                    ),
-                  ButtonSegment(
-                    value: VpnProtocolPreference.stealth,
-                    label: Text(context.tr('Furtif')),
-                  ),
-                ],
-                selected: {if (choiceAvailable) preference},
-                onSelectionChanged: controller.canChangeNetworkProtection
-                    ? (value) => controller.setProtocolPreference(value.first)
-                    : null,
-              ),
-              if (!controller.canChangeNetworkProtection) ...[
-                const SizedBox(height: 16),
-                Text(
-                  context.tr(
-                    controller.runtimeOwnedByAnotherUser
-                        ? otherSessionMessage
-                        : controller.networkProtectionVerificationNotice ??
-                              'Déconnectez-vous avant de modifier le protocole VPN.',
-                  ),
-                ),
-              ],
-              if (choiceAvailable) ...[
-                const SizedBox(height: 16),
-                Text(
-                  context.tr(protocolDescription),
-                  key: const ValueKey('protocol-description'),
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              if (protocolNotice != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  context.tr(protocolNotice),
-                  key: const ValueKey('protocol-notice'),
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              if (controller.stealthUpdateRequired) ...[
-                const SizedBox(height: 16),
-                Text(context.tr(stealthUpdateRequiredMessage)),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
-                    key: const ValueKey('stealth-show-updates'),
-                    onPressed: () => _showUpdatesDialog(context, controller),
-                    icon: const Icon(Icons.system_update_alt),
-                    label: Text(context.tr('Mises à jour')),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ];
-
         final panels = switch (_category) {
-          _SettingsCategory.general => general,
-          _SettingsCategory.connection => connection,
-          _SettingsCategory.privacy => privacy,
+          _SettingsCategory.general => _generalPanels(context),
+          _SettingsCategory.connection => _connectionPanels(context),
+          _SettingsCategory.privacy => _privacyPanels(context),
           _SettingsCategory.updates => <Widget>[
             WindowsUpdatePanel(
               controller: controller.updates,
@@ -543,27 +79,9 @@ class _SettingsPageState extends State<_SettingsPage> {
             ),
           ],
         };
-        final wide =
-            constraints.maxWidth >= 960 &&
-            MediaQuery.textScalerOf(context).scale(14) <= 18;
-        // A chip keeps its label on one line, and fades what does not fit.
-        final categoryWidth = MediaQuery.textScalerOf(context).scale(126);
+        final wide = constraints.maxWidth >= 960 && !_largeText(context);
         final compactCategories =
-            constraints.maxWidth < 620 ||
-            MediaQuery.textScalerOf(context).scale(14) > 18;
-        String categoryLabel(_SettingsCategory category) =>
-            context.tr(switch (category) {
-              _SettingsCategory.general => 'Général',
-              _SettingsCategory.connection => 'Connexion',
-              _SettingsCategory.privacy => 'Sécurité',
-              _SettingsCategory.updates => 'Mises à jour',
-            });
-        IconData categoryIcon(_SettingsCategory category) => switch (category) {
-          _SettingsCategory.general => Icons.palette_outlined,
-          _SettingsCategory.connection => Icons.sync_outlined,
-          _SettingsCategory.privacy => Icons.shield_outlined,
-          _SettingsCategory.updates => Icons.system_update_alt,
-        };
+            constraints.maxWidth < 620 || _largeText(context);
         final panelList = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -602,73 +120,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          SizedBox(
-                            width: categoryWidth + 82,
-                            child: SingleChildScrollView(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  for (final category
-                                      in _SettingsCategory.values)
-                                    Padding(
-                                      padding: const EdgeInsets.only(bottom: 4),
-                                      child: ChoiceChip(
-                                        key: ValueKey(
-                                          'settings-category-${category.name}',
-                                        ),
-                                        avatar: Icon(
-                                          categoryIcon(category),
-                                          size: 18,
-                                          color: _category == category
-                                              ? Theme.of(context)
-                                                    .colorScheme
-                                                    .onSecondaryContainer
-                                              : Theme.of(context)
-                                                    .colorScheme
-                                                    .primary,
-                                        ),
-                                        label: SizedBox(
-                                          width: categoryWidth,
-                                          child: Text(categoryLabel(category)),
-                                        ),
-                                        showCheckmark: false,
-                                        // Focused, the theme's outline.
-                                        side: WidgetStateBorderSide.fromMap({
-                                          ~WidgetState.focused: BorderSide(
-                                            color: _category == category
-                                                ? Theme.of(context)
-                                                      .colorScheme
-                                                      .outlineVariant
-                                                : Colors.transparent,
-                                          ),
-                                        }),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 10,
-                                        ),
-                                        backgroundColor: Colors.transparent,
-                                        selectedColor: Theme.of(context)
-                                            .colorScheme
-                                            .surface,
-                                        selected: _category == category,
-                                        onSelected: (selected) {
-                                          if (selected) {
-                                            setState(
-                                              () => _category = category,
-                                            );
-                                          }
-                                        },
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
+                          _categoryRail(context),
                           const SizedBox(width: 32),
                           Expanded(child: scrollingPanels),
                         ],
@@ -676,65 +128,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                     )
                   else ...[
                     if (compactCategories)
-                      Semantics(
-                        label: context.tr('Réglages'),
-                        child: DropdownButtonFormField<_SettingsCategory>(
-                          key: const ValueKey('settings-category-selector'),
-                          initialValue: _category,
-                          isExpanded: true,
-                          itemHeight: null,
-                          decoration: const InputDecoration(
-                            prefixIcon: Icon(Icons.tune_outlined),
-                          ),
-                          items: [
-                            for (final category in _SettingsCategory.values)
-                              DropdownMenuItem(
-                                value: category,
-                                child: FocusOutline(
-                                  child: Text(categoryLabel(category)),
-                                ),
-                              ),
-                          ],
-                          onChanged: (category) {
-                            if (category != null) {
-                              setState(() => _category = category);
-                            }
-                          },
-                        ),
-                      )
+                      _categoryMenu(context)
                     else
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final category in _SettingsCategory.values)
-                            ChoiceChip(
-                              key: ValueKey(
-                                'settings-category-${category.name}',
-                              ),
-                              // A category keeps its emblem when selected.
-                              // Material 3 otherwise paints an animated check
-                              // and selection scrim over this avatar.
-                              showCheckmark: false,
-                              avatar: Icon(
-                                categoryIcon(category),
-                                size: 18,
-                                color: _category == category
-                                    ? Theme.of(context)
-                                          .colorScheme
-                                          .onSecondaryContainer
-                                    : Theme.of(context).colorScheme.primary,
-                              ),
-                              label: Text(categoryLabel(category)),
-                              selected: _category == category,
-                              onSelected: (selected) {
-                                if (selected) {
-                                  setState(() => _category = category);
-                                }
-                              },
-                            ),
-                        ],
-                      ),
+                      _categoryChips(context),
                     const SizedBox(height: 16),
                     Expanded(child: scrollingPanels),
                   ],
@@ -746,7 +142,562 @@ class _SettingsPageState extends State<_SettingsPage> {
       },
     ),
   );
+
+  List<Widget> _generalPanels(BuildContext context) => [
+    _SettingsPanel(
+      icon: Icons.palette_outlined,
+      title: 'Général',
+      subtitle: 'Apparence, langue et intégration à Windows.',
+      children: [
+        Text(
+          context.tr('Apparence'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 12),
+        _themeChoice(context),
+        const SizedBox(height: 20),
+        _languageField(context),
+      ],
+    ),
+    _windowsPanel(context),
+  ];
+
+  Widget _themeChoice(BuildContext context) =>
+      _SettingsSegmentedControl<ThemeMode>(
+        segments: [
+          ButtonSegment(
+            value: ThemeMode.light,
+            icon: const Icon(Icons.light_mode_outlined),
+            label: Text(context.tr('Clair')),
+          ),
+          ButtonSegment(
+            value: ThemeMode.dark,
+            icon: const Icon(Icons.dark_mode_outlined),
+            label: Text(context.tr('Sombre')),
+          ),
+          ButtonSegment(
+            value: ThemeMode.system,
+            icon: const Icon(Icons.settings_brightness_outlined),
+            label: Text(context.tr('Système')),
+          ),
+        ],
+        selected: {controller.themeMode},
+        onSelectionChanged: (value) => controller.setTheme(value.first),
+      );
+
+  Widget _languageField(BuildContext context) =>
+      DropdownButtonFormField<AppLanguage>(
+        key: _languageFieldKey,
+        initialValue: controller.language,
+        isExpanded: true,
+        itemHeight: null,
+        menuMaxHeight: 440,
+        decoration: InputDecoration(
+          labelText: context.tr('Langue'),
+          prefixIcon: const Icon(Icons.language_outlined),
+        ),
+        items: AppLanguage.sortedValues
+            .map(
+              (value) => DropdownMenuItem(
+                value: value,
+                child: Row(
+                  children: [
+                    FocusOutline(
+                      child: value == AppLanguage.system
+                          ? const Icon(Icons.language_outlined, size: 24)
+                          : _CountryFlag(
+                              countryCode: value.flagCountryCode!,
+                              width: 24,
+                              height: 16,
+                            ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        AppLocalizations.of(context).strings
+                            .languageName(value),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: value == AppLanguage.system
+                            ? Directionality.of(context)
+                            : value.isRightToLeft
+                            ? TextDirection.rtl
+                            : TextDirection.ltr,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+            .toList(growable: false),
+        onChanged: _selectLanguage,
+      );
+
+  Widget _windowsPanel(BuildContext context) => _SettingsPanel(
+    icon: Icons.window_outlined,
+    title: 'Windows',
+    subtitle: 'Démarrage et notifications.',
+    edgeToEdge: true,
+    children: [
+      _settingSwitch(
+        context,
+        icon: Icons.power_settings_new_outlined,
+        title: 'Lancer avec Windows',
+        subtitle:
+            'Démarre discrètement près de l’horloge, sans ouvrir la fenêtre.',
+        value: controller.launchWithWindows,
+        onChanged: controller.setLaunchWithWindows,
+      ),
+      if (controller.otherCopyLaunchesWithWindows)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+          child: Text(
+            context.tr(
+              'Une autre copie de FuzeVPN se lance avec Windows. Activez cette option pour lancer celle-ci à la place.',
+            ),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      if (controller.launchBlockedByWindows)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnnouncedText(
+                context.tr(
+                  'Windows bloque ce lancement. Pour l’autoriser, activez FuzeVPN dans les paramètres de Windows : Applications, puis Démarrage.',
+                ),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const ValueKey('open-windows-startup-apps'),
+                onPressed: controller.openWindowsStartupApps,
+                icon: const Icon(Icons.open_in_new),
+                label: Text(context.tr('Ouvrir les paramètres de Windows')),
+              ),
+            ],
+          ),
+        ),
+      const Divider(height: 1),
+      _settingSwitch(
+        context,
+        icon: Icons.notifications_none_outlined,
+        title: 'Notifications Windows',
+        subtitle: 'Affiche uniquement les connexions, interruptions inattendues et erreurs importantes.',
+        value: controller.windowsNotificationsEnabled,
+        onChanged: controller.setWindowsNotifications,
+      ),
+      if (controller.settingsPageError case final error?)
+        _settingsError(context, error, controller.answers[Asked.settings]),
+    ],
+  );
+
+  List<Widget> _privacyPanels(BuildContext context) => [
+    _securityPanel(context),
+    _SplitTunnelPanel(controller: controller),
+  ];
+
+  Widget _securityPanel(BuildContext context) {
+    final editable = controller.canChangeNetworkProtection;
+    return _SettingsPanel(
+      icon: Icons.shield_outlined,
+      title: 'Sécurité',
+      subtitle: 'Protections appliquées à votre ordinateur.',
+      edgeToEdge: true,
+      children: [
+        _settingSwitch(
+          context,
+          icon: Icons.shield_outlined,
+          title: 'Kill switch',
+          subtitle: controller.splitTunnel.isActive
+              // AmneziaWG, which confines its attempts without the
+              // kill switch too, has no split tunnel.
+              ? 'Avec le tunnel fractionné, le kill switch bloque le trafic destiné au VPN pendant la connexion, la reconnexion et après une coupure. Le trafic laissé hors du VPN n’est pas bloqué, sauf après un plantage ou un redémarrage. Sans kill switch, rien n’est bloqué hors connexion.'
+              : 'Connecté, votre trafic reste toujours dans le tunnel. Le kill switch bloque aussi Internet pendant la connexion, la reconnexion, après une coupure, un plantage ou un redémarrage. Sans lui, Internet reste accessible hors connexion, sauf le temps qu’une connexion AmneziaWG s’établisse.',
+          value: controller.killSwitchEnabled,
+          onChanged: editable ? controller.setKillSwitch : null,
+        ),
+        const Divider(height: 1),
+        _settingSwitch(
+          context,
+          icon: Icons.dns_outlined,
+          title: 'Protection DNS',
+          subtitle: 'Connecté, le DNS hors du tunnel est toujours bloqué, que ce réglage soit activé ou non.',
+          value: controller.dnsProtectionEnabled,
+          onChanged: editable ? controller.setDnsProtection : null,
+        ),
+        const Divider(height: 1),
+        _settingSwitch(
+          context,
+          icon: Icons.public_outlined,
+          title: 'Protection WebRTC',
+          subtitle: 'Connecté, tout le trafic UDP et TCP hors du tunnel est bloqué, WebRTC compris, que ce réglage soit activé ou non.',
+          value: controller.webRtcProtectionEnabled,
+          onChanged: editable ? controller.setWebRtcProtection : null,
+        ),
+        const Divider(height: 1),
+        // The guarantees above stop where split tunneling sends
+        // traffic outside the VPN (exclusions, or everything not
+        // listed in inclusion mode), WebRTC included.
+        Padding(
+          key: const ValueKey('settings-split-tunnel-exception'),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+          child: Text(
+            context.tr(
+              'Exception : le trafic que le tunnel fractionné fait passer hors du VPN utilise votre connexion habituelle, sans ces protections, WebRTC compris.',
+            ),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        // Connected, everything outside the tunnel is blocked, the
+        // local network included, unless split tunneling exempts it.
+        Padding(
+          key: const ValueKey('settings-local-network-note'),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: Text(
+            context.tr(
+              'Connecté, le réseau local (imprimantes, NAS, machines virtuelles) est injoignable. Pour y accéder, utilisez le tunnel fractionné en mode exclusion avec « Accès au réseau local ». Si une machine virtuelle ou un partage de connexion démarré pendant le VPN n’obtient pas d’adresse, reconnectez le VPN ou utilisez ce même réglage.',
+            ),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const Divider(height: 1),
+        _settingSwitch(
+          context,
+          icon: Icons.block_outlined,
+          title: 'IPv4 uniquement',
+          subtitle: 'Bloque l’IPv6 pendant le VPN.',
+          value: controller.ipv4OnlyEnabled,
+          onChanged: editable ? controller.setIpv4Only : null,
+        ),
+        if (!editable)
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text(
+              context.tr(
+                // Only that account can disconnect its VPN.
+                controller.runtimeOwnedByAnotherUser
+                    ? otherSessionMessage
+                    : controller.networkProtectionVerificationNotice ??
+                          controller.killSwitchNotice ??
+                          'Déconnectez le VPN pour modifier ces protections.',
+              ),
+            ),
+          ),
+        if (controller.securitySettingsError case final error?)
+          _settingsError(context, error, controller.answers[Asked.security]),
+        const Divider(height: 1),
+        _AdBlockerSwitch(controller: controller),
+      ],
+    );
+  }
+
+  List<Widget> _connectionPanels(BuildContext context) => [
+    _connectionPanel(context),
+    _protocolPanel(context),
+  ];
+
+  Widget _connectionPanel(BuildContext context) => _SettingsPanel(
+    icon: Icons.sync_outlined,
+    title: 'Connexion',
+    subtitle: 'Connexion et reconnexion automatiques.',
+    edgeToEdge: true,
+    children: [
+      _settingSwitch(
+        context,
+        icon: Icons.login_outlined,
+        title: 'Connexion au démarrage',
+        subtitle: 'Se connecte automatiquement au dernier emplacement utilisé.',
+        value: controller.autoConnectOnLaunch,
+        onChanged: controller.setAutoConnectOnLaunch,
+      ),
+      const Divider(height: 1),
+      _settingSwitch(
+        context,
+        icon: Icons.sync_outlined,
+        title: 'Reconnexion automatique',
+        subtitle: 'Rétablit le VPN après une sortie de veille ou un changement de réseau.',
+        value: controller.automaticReconnectEnabled,
+        onChanged: controller.setAutomaticReconnect,
+      ),
+      if (controller.settingsPageError case final error?)
+        _settingsError(context, error, controller.answers[Asked.settings]),
+      if (controller.securitySettingsError case final error?)
+        _settingsError(context, error, controller.answers[Asked.security]),
+    ],
+  );
+
+  Widget _protocolPanel(BuildContext context) {
+    final amneziaWgAvailable = controller.amneziaWgAvailable;
+    final preference = controller.protocolPreference;
+    // Stealth is always offered. AmneziaWG is offered where a server
+    // and this build support it.
+    final choiceAvailable =
+        preference != VpnProtocolPreference.amneziaWg || amneziaWgAvailable;
+    final protocolNotice = _protocolNotice(controller);
+    return _SettingsPanel(
+      icon: Icons.tune_outlined,
+      title: 'Protocole VPN',
+      subtitle: 'Choisissez le moteur VPN utilisé.',
+      children: [
+        _SettingsSegmentedControl<VpnProtocolPreference>(
+          segments: [
+            ButtonSegment(
+              value: VpnProtocolPreference.automatic,
+              label: Text(context.tr('Automatique')),
+            ),
+            const ButtonSegment(
+              value: VpnProtocolPreference.wireGuard,
+              label: Text('WireGuard'),
+            ),
+            const ButtonSegment(
+              value: VpnProtocolPreference.openVpn,
+              label: Text('OpenVPN'),
+            ),
+            if (amneziaWgAvailable)
+              const ButtonSegment(
+                value: VpnProtocolPreference.amneziaWg,
+                label: Text('AmneziaWG'),
+              ),
+            ButtonSegment(
+              value: VpnProtocolPreference.stealth,
+              label: Text(context.tr('Furtif')),
+            ),
+          ],
+          selected: {if (choiceAvailable) preference},
+          onSelectionChanged: controller.canChangeNetworkProtection
+              ? (value) => controller.setProtocolPreference(value.first)
+              : null,
+        ),
+        if (!controller.canChangeNetworkProtection) ...[
+          const SizedBox(height: 16),
+          Text(
+            context.tr(
+              controller.runtimeOwnedByAnotherUser
+                  ? otherSessionMessage
+                  : controller.networkProtectionVerificationNotice ??
+                        'Déconnectez-vous avant de modifier le protocole VPN.',
+            ),
+          ),
+        ],
+        if (choiceAvailable) ...[
+          const SizedBox(height: 16),
+          Text(
+            context.tr(_protocolDescription(preference)),
+            key: const ValueKey('protocol-description'),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+        if (protocolNotice != null) ...[
+          const SizedBox(height: 16),
+          Text(
+            context.tr(protocolNotice),
+            key: const ValueKey('protocol-notice'),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+        if (controller.stealthUpdateRequired) ...[
+          const SizedBox(height: 16),
+          Text(context.tr(stealthUpdateRequiredMessage)),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const ValueKey('stealth-show-updates'),
+              onPressed: () => _showUpdatesDialog(context, controller),
+              icon: const Icon(Icons.system_update_alt),
+              label: Text(context.tr('Mises à jour')),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _categoryRail(BuildContext context) {
+    // A chip keeps its label on one line, and fades what does not fit.
+    final categoryWidth = MediaQuery.textScalerOf(context).scale(126);
+    return SizedBox(
+      width: categoryWidth + 82,
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final category in _SettingsCategory.values)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: ChoiceChip(
+                  key: ValueKey('settings-category-${category.name}'),
+                  avatar: _categoryAvatar(context, category),
+                  label: SizedBox(
+                    width: categoryWidth,
+                    child: Text(context.tr(_categoryLabel(category))),
+                  ),
+                  showCheckmark: false,
+                  // Focused, the theme's outline.
+                  side: WidgetStateBorderSide.fromMap({
+                    ~WidgetState.focused: BorderSide(
+                      color: _category == category
+                          ? Theme.of(context).colorScheme.outlineVariant
+                          : Colors.transparent,
+                    ),
+                  }),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  backgroundColor: Colors.transparent,
+                  selectedColor: Theme.of(context).colorScheme.surface,
+                  selected: _category == category,
+                  onSelected: (selected) {
+                    if (selected) {
+                      setState(() => _category = category);
+                    }
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _categoryMenu(BuildContext context) => Semantics(
+    label: context.tr('Réglages'),
+    child: DropdownButtonFormField<_SettingsCategory>(
+      key: const ValueKey('settings-category-selector'),
+      initialValue: _category,
+      isExpanded: true,
+      itemHeight: null,
+      decoration: const InputDecoration(prefixIcon: Icon(Icons.tune_outlined)),
+      items: [
+        for (final category in _SettingsCategory.values)
+          DropdownMenuItem(
+            value: category,
+            child: FocusOutline(
+              child: Text(context.tr(_categoryLabel(category))),
+            ),
+          ),
+      ],
+      onChanged: (category) {
+        if (category != null) {
+          setState(() => _category = category);
+        }
+      },
+    ),
+  );
+
+  Widget _categoryChips(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final category in _SettingsCategory.values)
+        ChoiceChip(
+          key: ValueKey('settings-category-${category.name}'),
+          // A category keeps its emblem when selected.
+          // Material 3 otherwise paints an animated check
+          // and selection scrim over this avatar.
+          showCheckmark: false,
+          avatar: _categoryAvatar(context, category),
+          label: Text(context.tr(_categoryLabel(category))),
+          selected: _category == category,
+          onSelected: (selected) {
+            if (selected) {
+              setState(() => _category = category);
+            }
+          },
+        ),
+    ],
+  );
+
+  Widget _categoryAvatar(BuildContext context, _SettingsCategory category) =>
+      Icon(
+        _categoryIcon(category),
+        size: 18,
+        color: _category == category
+            ? Theme.of(context).colorScheme.onSecondaryContainer
+            : Theme.of(context).colorScheme.primary,
+      );
 }
+
+String _categoryLabel(_SettingsCategory category) => switch (category) {
+  _SettingsCategory.general => 'Général',
+  _SettingsCategory.connection => 'Connexion',
+  _SettingsCategory.privacy => 'Sécurité',
+  _SettingsCategory.updates => 'Mises à jour',
+};
+
+IconData _categoryIcon(_SettingsCategory category) => switch (category) {
+  _SettingsCategory.general => Icons.palette_outlined,
+  _SettingsCategory.connection => Icons.sync_outlined,
+  _SettingsCategory.privacy => Icons.shield_outlined,
+  _SettingsCategory.updates => Icons.system_update_alt,
+};
+
+// What each choice is for, never how it works.
+String _protocolDescription(VpnProtocolPreference preference) =>
+    switch (preference) {
+      VpnProtocolPreference.automatic => 'Recommandé. FuzeVPN utilise la connexion la plus rapide et ne change de protocole que si votre réseau la bloque. Vous n’avez rien à régler.',
+      VpnProtocolPreference.wireGuard => 'Le plus rapide. Connexion quasi instantanée et débits élevés, avec un chiffrement moderne : le bon choix au quotidien, pour le streaming et les jeux.',
+      VpnProtocolPreference.openVpn => 'La valeur sûre. Un protocole éprouvé depuis plus de vingt ans, audité à plusieurs reprises et reconnu pour sa fiabilité.',
+      VpnProtocolPreference.amneziaWg => 'Pour les réseaux qui bloquent WireGuard. À choisir seulement si la connexion échoue autrement : le tunnel fractionné n’y est pas disponible.',
+      VpnProtocolPreference.stealth => 'En dernier recours, pour les réseaux qui bloquent tous les VPN. Plus lent que les autres protocoles : à utiliser seulement si aucun autre ne se connecte.',
+    };
+
+String? _protocolNotice(AppController controller) =>
+    switch (controller.protocolPreference) {
+      VpnProtocolPreference.amneziaWg
+          when !controller.amneziaWgAvailable &&
+              !(controller.isLoadingLocations &&
+                  controller.locations.isEmpty) =>
+        controller.noCompatibleLocationReason,
+      VpnProtocolPreference.stealth
+          when !controller.stealthAvailable &&
+              !controller.stealthUpdateRequired &&
+              !controller.stealthUnverified =>
+        'Le mode furtif est indisponible.',
+      _ => null,
+    };
+
+Widget _settingSwitch(
+  BuildContext context, {
+  required IconData icon,
+  required String title,
+  required String subtitle,
+  required bool value,
+  required ValueChanged<bool>? onChanged,
+}) => SwitchListTile(
+  secondary: Icon(icon),
+  title: FocusOutline(child: Text(context.tr(title))),
+  subtitle: Text(context.tr(subtitle)),
+  value: value,
+  onChanged: onChanged,
+);
+
+/// [answer] is the moment of the press it answers: see [Announced.answer].
+Widget _settingsError(BuildContext context, String error, int? answer) =>
+    Padding(
+      padding: const EdgeInsets.all(20),
+      child: AnnouncedText(
+        context.tr(error),
+        answer: answer,
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      ),
+    );
 
 class _SettingsPanel extends StatelessWidget {
   const _SettingsPanel({
@@ -783,15 +734,7 @@ class _SettingsPanel extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppTheme.signal.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(icon, size: 20),
-                ),
+                panelIcon(icon),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -1191,124 +1134,147 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
     if (next != null) unawaited(_controller.setSplitTunnel(next));
   }
 
+  bool get _editable => _controller.canChangeNetworkProtection;
+
+  TextStyle? _muted(BuildContext context) => Theme.of(context)
+      .textTheme
+      .bodyMedium
+      ?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        height: 1.4,
+      );
+
+  /// An application or an address of the list, which keeps the focus when the
+  /// one before it is removed. [onRemove] is null while the list is locked.
+  Widget _entryTile({
+    required String entry,
+    required IconData icon,
+    required String title,
+    Widget? subtitle,
+    String? target,
+    required VoidCallback? onRemove,
+  }) => FocusLanding(
+    key: ValueKey(entry),
+    node: _landing(entry),
+    child: ListTile(
+      leading: Icon(icon),
+      title: Text(title, textDirection: TextDirection.ltr),
+      subtitle: subtitle,
+      trailing: onRemove == null
+          ? null
+          : _RowAction(
+              action: 'Retirer',
+              target: target ?? title,
+              icon: Icons.close,
+              onPressed: onRemove,
+            ),
+    ),
+  );
+
   List<Widget> _appsSection(
     BuildContext context,
     SplitTunnelSettings settings,
-    bool editable,
-    TextStyle? muted,
-  ) {
-    final theme = Theme.of(context);
-    final reason = switch (_apps.status) {
-      SplitTunnelAppsStatus.portable =>
-        'Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.',
-      SplitTunnelAppsStatus.conflict =>
-        'Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.',
-      SplitTunnelAppsStatus.restartRequired =>
-        'Redémarrez Windows pour exclure à nouveau des applications.',
-      SplitTunnelAppsStatus.notBundled =>
-        'Composant manquant : réinstallez FuzeVPN pour exclure des applications.',
-      SplitTunnelAppsStatus.available || SplitTunnelAppsStatus.unknown => null,
-    };
-    return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            FocusLanding(
-              node: _emptyLanding(0),
-              child: Text(
-                context.tr('Applications exclues'),
-                style: theme.textTheme.titleSmall,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.warning_amber_outlined,
-                  size: 18,
-                  color: theme.colorScheme.error,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${context.tr('Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.')} '
-                    '${context.tr('Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.')}',
-                    style: muted,
-                  ),
-                ),
-              ],
-            ),
-            if (reason != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                context.tr(reason),
-                key: const ValueKey('split-tunnel-apps-unavailable'),
-                style: muted?.copyWith(color: theme.colorScheme.error),
-              ),
-              for (final product in _apps.products)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text('• $product', style: muted),
-                ),
-            ],
-          ],
+  ) => [
+    _appsHeader(context),
+    for (final app in settings.excludedApps)
+      _entryTile(
+        entry: _appEntry(app),
+        icon: Icons.apps_outlined,
+        title: app.fileName,
+        subtitle: Text(
+          app.path,
+          textDirection: TextDirection.ltr,
+          overflow: TextOverflow.ellipsis,
         ),
+        // Two applications can have the same file name.
+        target: '${app.fileName}, ${app.path}',
+        onRemove: _editable
+            ? () {
+                setState(() => _appError = null);
+                _save(settings.withoutApp(app));
+              }
+            : null,
       ),
-      for (final app in settings.excludedApps)
-        FocusLanding(
-          key: ValueKey(_appEntry(app)),
-          node: _landing(_appEntry(app)),
-          child: ListTile(
-            leading: const Icon(Icons.apps_outlined),
-            title: Text(app.fileName, textDirection: TextDirection.ltr),
-            subtitle: Text(
-              app.path,
-              textDirection: TextDirection.ltr,
-              overflow: TextOverflow.ellipsis,
+    if (_editable) _addAppButton(context),
+  ];
+
+  Widget _appsHeader(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = _muted(context);
+    final reason = _appsUnavailableReason(_apps.status);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FocusLanding(
+            node: _emptyLanding(0),
+            child: Text(
+              context.tr('Applications exclues'),
+              style: theme.textTheme.titleSmall,
             ),
-            trailing: editable
-                ? _RowAction(
-                    action: 'Retirer',
-                    // Two applications can have the same file name.
-                    target: '${app.fileName}, ${app.path}',
-                    icon: Icons.close,
-                    onPressed: () {
-                      setState(() => _appError = null);
-                      _save(settings.withoutApp(app));
-                    },
-                  )
-                : null,
           ),
-        ),
-      if (editable)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
-          child: Column(
+          const SizedBox(height: 6),
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              OutlinedButton.icon(
-                key: const ValueKey('split-tunnel-add-app'),
-                onPressed: _appsBlocked || _picking ? null : _addApp,
-                icon: const Icon(Icons.add),
-                label: Text(context.tr('Ajouter une application')),
+              Icon(
+                Icons.warning_amber_outlined,
+                size: 18,
+                color: theme.colorScheme.error,
               ),
-              if (_appError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: AnnouncedText(
-                    context.tr(_appError!),
-                    answer: _appAnswer,
-                    style: muted?.copyWith(color: theme.colorScheme.error),
-                  ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${context.tr('Ces applications contournent le VPN et le kill switch : leur trafic n’est pas protégé.')} '
+                  '${context.tr('Les programmes qu’elles lancent, comme un navigateur ouvert depuis un lien, ne sont pas protégés non plus.')}',
+                  style: muted,
                 ),
+              ),
             ],
           ),
-        ),
-    ];
+          if (reason != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              context.tr(reason),
+              key: const ValueKey('split-tunnel-apps-unavailable'),
+              style: muted?.copyWith(color: theme.colorScheme.error),
+            ),
+            for (final product in _apps.products)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('• $product', style: muted),
+              ),
+          ],
+        ],
+      ),
+    );
   }
+
+  Widget _addAppButton(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          key: const ValueKey('split-tunnel-add-app'),
+          onPressed: _appsBlocked || _picking ? null : _addApp,
+          icon: const Icon(Icons.add),
+          label: Text(context.tr('Ajouter une application')),
+        ),
+        if (_appError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: AnnouncedText(
+              context.tr(_appError!),
+              answer: _appAnswer,
+              style: _muted(context)
+                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+      ],
+    ),
+  );
 
   /// A change made while another is being written starts from the settings
   /// before it and would undo it: that press is ignored.
@@ -1337,12 +1303,7 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
   @override
   Widget build(BuildContext context) {
     final settings = _controller.splitTunnel;
-    final editable = _controller.canChangeNetworkProtection;
     final exclude = settings.mode == SplitTunnelMode.exclude;
-    final muted = Theme.of(context).textTheme.bodyMedium?.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-      height: 1.4,
-    );
     return _SettingsPanel(
       icon: Icons.call_split_outlined,
       title: 'Tunnel fractionné',
@@ -1359,208 +1320,23 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
               ? null
               : Text(context.tr('Désactivé, tout le trafic passe par le VPN.')),
           value: settings.enabled,
-          onChanged: editable
+          onChanged: _editable
               ? (value) => _save(settings.copyWith(enabled: value))
               : null,
         ),
         if (settings.enabled) ...[
           const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _SettingsSegmentedControl<SplitTunnelMode>(
-                  segments: [
-                    ButtonSegment(
-                      value: SplitTunnelMode.exclude,
-                      label: Text(context.tr('Exclure du VPN')),
-                    ),
-                    ButtonSegment(
-                      value: SplitTunnelMode.include,
-                      label: Text(context.tr('Seulement via le VPN')),
-                    ),
-                  ],
-                  selected: {settings.mode},
-                  onSelectionChanged: editable
-                      ? (value) => _save(settings.copyWith(mode: value.first))
-                      : null,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  context.tr(
-                    exclude
-                        ? 'Tout passe par le VPN, sauf les adresses de la liste.'
-                        : 'Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.',
-                  ),
-                  style: muted,
-                ),
-              ],
-            ),
-          ),
+          _modeChoice(context, settings),
           if (exclude) ...[
             const Divider(height: 1),
-            SwitchListTile(
-              key: const ValueKey('split-tunnel-lan'),
-              secondary: const Icon(Icons.lan_outlined),
-              title: FocusOutline(
-                child: Text(context.tr('Accès au réseau local')),
-              ),
-              subtitle: Text(
-                context.tr(
-                  'Imprimantes, NAS et appareils de la maison restent joignables hors du VPN.',
-                ),
-              ),
-              value: settings.allowLocalNetwork,
-              onChanged: editable
-                  ? (value) =>
-                        _save(settings.copyWith(allowLocalNetwork: value))
-                  : null,
-            ),
+            _localNetworkSwitch(context, settings),
             const Divider(height: 1),
-            ..._appsSection(context, settings, editable, muted),
+            ..._appsSection(context, settings),
           ],
           const Divider(height: 1),
-          if (settings.ranges.isEmpty && settings.domains.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
-              child: FocusLanding(
-                node: _emptyLanding(1),
-                child: Text(
-                  context.tr(
-                    exclude ? 'Aucune adresse exclue pour l’instant.' : 'Ajoutez au moins une adresse : sinon, tout le trafic passe par le VPN.',
-                  ),
-                  style: muted,
-                ),
-              ),
-            )
-          else ...[
-            for (final range in settings.ranges)
-              FocusLanding(
-                key: ValueKey(_rangeEntry(range)),
-                node: _landing(_rangeEntry(range)),
-                child: ListTile(
-                  leading: const Icon(Icons.router_outlined),
-                  title: Text(
-                    range.toString(),
-                    textDirection: TextDirection.ltr,
-                  ),
-                  // While locked, the list is shown without any edit control.
-                  trailing: editable
-                      ? _RowAction(
-                          action: 'Retirer',
-                          target: range.toString(),
-                          icon: Icons.close,
-                          onPressed: () => _save(settings.withoutRange(range)),
-                        )
-                      : null,
-                ),
-              ),
-            for (final domain in settings.domains)
-              FocusLanding(
-                key: ValueKey(_domainEntry(domain)),
-                node: _landing(_domainEntry(domain)),
-                child: ListTile(
-                  leading: const Icon(Icons.language_outlined),
-                  title: Text(
-                    domain.displayName,
-                    textDirection: TextDirection.ltr,
-                  ),
-                  subtitle: Text(context.tr('Ce domaine et ses sous-domaines')),
-                  trailing: editable
-                      ? _RowAction(
-                          action: 'Retirer',
-                          target: domain.displayName,
-                          icon: Icons.close,
-                          onPressed: () =>
-                              _save(settings.withoutDomain(domain)),
-                        )
-                      : null,
-                ),
-              ),
-          ],
-          if (editable)
-            Padding(
-              // Keeps the field, and its focus, when the list above changes.
-              key: const ValueKey('split-tunnel-add-entry'),
-              padding: const EdgeInsets.fromLTRB(22, 12, 22, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('split-tunnel-range-field'),
-                      controller: _rangeController,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: context.tr(
-                          'Adresse IP, plage CIDR ou domaine',
-                        ),
-                        hintText: '192.168.1.0/24, example.com',
-                        error: _rangeError == null
-                            ? null
-                            : AnnouncedText(
-                                context.tr(_rangeError!),
-                                answer: _rangeAnswer,
-                              ),
-                      ),
-                      // Enter adds the entry and keeps the focus here.
-                      onEditingComplete: _rangeController.clearComposing,
-                      onSubmitted: (_) => _addEntry(),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: FilledButton.tonal(
-                      key: const ValueKey('split-tunnel-add'),
-                      onPressed: _addEntry,
-                      child: Text(context.tr('Ajouter')),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          // Only routes send an included domain to the VPN: its addresses are
-          // blocked outside the tunnel by the kill switch alone.
-          if (!exclude &&
-              settings.domains.isNotEmpty &&
-              !_controller.killSwitchEnabled)
-            Padding(
-              key: const ValueKey('split-tunnel-open-domain-note'),
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
-              child: Text(
-                context.tr(
-                  'Sans kill switch, certains programmes peuvent joindre les domaines de la liste hors du VPN, même quand il est connecté. Activez le kill switch pour l’empêcher.',
-                ),
-                style: muted,
-              ),
-            ),
-          if (settings.domains.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
-              child: Text(
-                context.tr(
-                  'Les sites hébergés sur les mêmes adresses IP qu’un domaine de la liste suivent la même règle.',
-                ),
-                style: muted,
-              ),
-            ),
-          // A domain never opens the local network by itself: its address
-          // comes from the VPN's DNS.
-          if (exclude &&
-              settings.domains.isNotEmpty &&
-              !settings.allowLocalNetwork)
-            Padding(
-              key: const ValueKey('split-tunnel-local-domain-note'),
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
-              child: Text(
-                context.tr(
-                  'Si un domaine de la liste mène à un appareil de votre réseau local, activez « Accès au réseau local » pour le joindre.',
-                ),
-                style: muted,
-              ),
-            ),
+          ..._addressList(context, settings),
+          if (_editable) _addEntryField(context),
+          ..._domainNotes(context, settings),
           Padding(
             padding: const EdgeInsets.fromLTRB(22, 8, 22, 16),
             child: Text(
@@ -1569,11 +1345,11 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
                     ? 'Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Les applications exclues peuvent utiliser leur propre DNS hors du VPN. Avec le kill switch, ces exceptions restent actives si le VPN se coupe.'
                     : 'Quand le VPN est connecté, les requêtes DNS de Windows passent par le tunnel. Avec le kill switch, les adresses de la liste restent bloquées si le VPN se coupe.',
               ),
-              style: muted,
+              style: _muted(context),
             ),
           ),
         ],
-        if (!editable)
+        if (!_editable)
           Padding(
             padding: const EdgeInsets.all(20),
             child: Text(
@@ -1585,15 +1361,205 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
             ),
           ),
         if (_controller.splitTunnelSettingsError case final error?)
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: AnnouncedText(
-              context.tr(error),
-              answer: _controller.answers[Asked.splitTunnel],
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
+          _settingsError(
+            context,
+            error,
+            _controller.answers[Asked.splitTunnel],
           ),
       ],
     );
   }
+
+  Widget _modeChoice(BuildContext context, SplitTunnelSettings settings) =>
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SettingsSegmentedControl<SplitTunnelMode>(
+              segments: [
+                ButtonSegment(
+                  value: SplitTunnelMode.exclude,
+                  label: Text(context.tr('Exclure du VPN')),
+                ),
+                ButtonSegment(
+                  value: SplitTunnelMode.include,
+                  label: Text(context.tr('Seulement via le VPN')),
+                ),
+              ],
+              selected: {settings.mode},
+              onSelectionChanged: _editable
+                  ? (value) => _save(settings.copyWith(mode: value.first))
+                  : null,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              context.tr(
+                settings.mode == SplitTunnelMode.exclude
+                    ? 'Tout passe par le VPN, sauf les adresses de la liste.'
+                    : 'Seules les adresses de la liste passent par le VPN. Le reste utilise votre connexion habituelle. Sans kill switch, les adresses de la liste peuvent sortir hors du VPN pendant une coupure ou une reconnexion. Si l’emplacement ne transporte pas l’IPv6, les plages IPv6 de la liste restent bloquées.',
+              ),
+              style: _muted(context),
+            ),
+          ],
+        ),
+      );
+
+  Widget _localNetworkSwitch(
+    BuildContext context,
+    SplitTunnelSettings settings,
+  ) => SwitchListTile(
+    key: const ValueKey('split-tunnel-lan'),
+    secondary: const Icon(Icons.lan_outlined),
+    title: FocusOutline(child: Text(context.tr('Accès au réseau local'))),
+    subtitle: Text(
+      context.tr(
+        'Imprimantes, NAS et appareils de la maison restent joignables hors du VPN.',
+      ),
+    ),
+    value: settings.allowLocalNetwork,
+    onChanged: _editable
+        ? (value) => _save(settings.copyWith(allowLocalNetwork: value))
+        : null,
+  );
+
+  List<Widget> _addressList(
+    BuildContext context,
+    SplitTunnelSettings settings,
+  ) => [
+    if (settings.ranges.isEmpty && settings.domains.isEmpty)
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 4),
+        child: FocusLanding(
+          node: _emptyLanding(1),
+          child: Text(
+            context.tr(
+              settings.mode == SplitTunnelMode.exclude
+                  ? 'Aucune adresse exclue pour l’instant.'
+                  : 'Ajoutez au moins une adresse : sinon, tout le trafic passe par le VPN.',
+            ),
+            style: _muted(context),
+          ),
+        ),
+      )
+    else ...[
+      for (final range in settings.ranges)
+        _entryTile(
+          entry: _rangeEntry(range),
+          icon: Icons.router_outlined,
+          title: range.toString(),
+          onRemove: _editable
+              ? () => _save(settings.withoutRange(range))
+              : null,
+        ),
+      for (final domain in settings.domains)
+        _entryTile(
+          entry: _domainEntry(domain),
+          icon: Icons.language_outlined,
+          title: domain.displayName,
+          subtitle: Text(context.tr('Ce domaine et ses sous-domaines')),
+          onRemove: _editable
+              ? () => _save(settings.withoutDomain(domain))
+              : null,
+        ),
+    ],
+  ];
+
+  Widget _addEntryField(BuildContext context) => Padding(
+    // Keeps the field, and its focus, when the list above changes.
+    key: const ValueKey('split-tunnel-add-entry'),
+    padding: const EdgeInsets.fromLTRB(22, 12, 22, 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: TextField(
+            key: const ValueKey('split-tunnel-range-field'),
+            controller: _rangeController,
+            textDirection: TextDirection.ltr,
+            decoration: InputDecoration(
+              labelText: context.tr('Adresse IP, plage CIDR ou domaine'),
+              hintText: '192.168.1.0/24, example.com',
+              error: _rangeError == null
+                  ? null
+                  : AnnouncedText(
+                      context.tr(_rangeError!),
+                      answer: _rangeAnswer,
+                    ),
+            ),
+            // Enter adds the entry and keeps the focus here.
+            onEditingComplete: _rangeController.clearComposing,
+            onSubmitted: (_) => _addEntry(),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: FilledButton.tonal(
+            key: const ValueKey('split-tunnel-add'),
+            onPressed: _addEntry,
+            child: Text(context.tr('Ajouter')),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  List<Widget> _domainNotes(
+    BuildContext context,
+    SplitTunnelSettings settings,
+  ) {
+    if (settings.domains.isEmpty) return const [];
+    final exclude = settings.mode == SplitTunnelMode.exclude;
+    final muted = _muted(context);
+    return [
+      // Only routes send an included domain to the VPN: its addresses are
+      // blocked outside the tunnel by the kill switch alone.
+      if (!exclude && !_controller.killSwitchEnabled)
+        Padding(
+          key: const ValueKey('split-tunnel-open-domain-note'),
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+          child: Text(
+            context.tr(
+              'Sans kill switch, certains programmes peuvent joindre les domaines de la liste hors du VPN, même quand il est connecté. Activez le kill switch pour l’empêcher.',
+            ),
+            style: muted,
+          ),
+        ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+        child: Text(
+          context.tr(
+            'Les sites hébergés sur les mêmes adresses IP qu’un domaine de la liste suivent la même règle.',
+          ),
+          style: muted,
+        ),
+      ),
+      // A domain never opens the local network by itself: its address
+      // comes from the VPN's DNS.
+      if (exclude && !settings.allowLocalNetwork)
+        Padding(
+          key: const ValueKey('split-tunnel-local-domain-note'),
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+          child: Text(
+            context.tr(
+              'Si un domaine de la liste mène à un appareil de votre réseau local, activez « Accès au réseau local » pour le joindre.',
+            ),
+            style: muted,
+          ),
+        ),
+    ];
+  }
 }
+
+String? _appsUnavailableReason(
+  SplitTunnelAppsStatus status,
+) => switch (status) {
+  SplitTunnelAppsStatus.portable => 'Indisponible dans la version portable : installez FuzeVPN pour exclure des applications.',
+  SplitTunnelAppsStatus.conflict => 'Un autre logiciel utilise déjà le pilote nécessaire. Désinstallez-le pour exclure des applications.',
+  SplitTunnelAppsStatus.restartRequired =>
+    'Redémarrez Windows pour exclure à nouveau des applications.',
+  SplitTunnelAppsStatus.notBundled =>
+    'Composant manquant : réinstallez FuzeVPN pour exclure des applications.',
+  SplitTunnelAppsStatus.available || SplitTunnelAppsStatus.unknown => null,
+};

@@ -872,8 +872,7 @@ class _PageHeading extends StatelessWidget {
       if (action == null) return heading;
       final inline =
           constraints.maxWidth >=
-          (action is IconButton ? 360 : 640) *
-              math.max(1, MediaQuery.textScalerOf(context).scale(14) / 14);
+          (action is IconButton ? 360 : 640) * _textGrowth(context);
       return inline
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.center,
@@ -923,27 +922,13 @@ class _LocationRow extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final showRecent =
-            recent &&
-            constraints.maxWidth >=
-                520 *
-                    math.max(
-                      1,
-                      MediaQuery.textScalerOf(context).scale(14) / 14,
-                    );
+            recent && constraints.maxWidth >= 520 * _textGrowth(context);
         return Material(
           color: selected
               ? Theme.of(context).colorScheme.primaryContainer
               : Colors.transparent,
-          // Same selection marking as the country and city rows.
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: BorderDirectional(
-                start: BorderSide(
-                  color: selected ? AppTheme.signal : Colors.transparent,
-                  width: 3,
-                ),
-              ),
-            ),
+            decoration: _selectionEdge(selected),
             child: InkWell(
               onTap: onTap,
               child: Padding(
@@ -1156,40 +1141,10 @@ Future<void> _requestLocationChange(
     case LocationChangePreparation.confirmationRequired:
       context = windowContext(context);
       final blocked = controller.vpnStatus == VpnStatus.blocked;
-      final mayBePartial = controller.blockMayBePartial;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          scrollable: true,
-          title: Text(
-            context.tr(
-              blocked && !mayBePartial
-                  ? 'Trafic bloqué par le kill switch'
-                  : 'Changer de serveur ?',
-            ),
-          ),
-          content: Text(
-            context.tr(
-              blocked && mayBePartial
-                  ? controller.trafficBlockMessage
-                  : blocked
-                  ? 'FuzeVPN va se connecter à ce serveur. Internet reste bloqué jusqu’à la connexion.'
-                  : 'Souhaitez-vous vraiment changer de serveur ? Votre connexion VPN sera interrompue pendant le changement, puis rétablie automatiquement.',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(context.tr('Annuler')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(
-                context.tr(blocked ? 'Connecter' : 'Changer de serveur'),
-              ),
-            ),
-          ],
-        ),
+      final confirmed = await _askLocationChange(
+        context,
+        controller,
+        blocked: blocked,
       );
       if (confirmed == true && context.mounted) {
         // As for a quick connection: its page shows the progress, and why
@@ -1199,6 +1154,47 @@ Future<void> _requestLocationChange(
       }
       return;
   }
+}
+
+/// Not async: the answer must reach the caller without another suspension.
+Future<bool?> _askLocationChange(
+  BuildContext context,
+  AppController controller, {
+  required bool blocked,
+}) {
+  final mayBePartial = controller.blockMayBePartial;
+  return showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      scrollable: true,
+      title: Text(
+        context.tr(
+          blocked && !mayBePartial
+              ? 'Trafic bloqué par le kill switch'
+              : 'Changer de serveur ?',
+        ),
+      ),
+      content: Text(
+        context.tr(
+          blocked && mayBePartial
+              ? controller.trafficBlockMessage
+              : blocked
+              ? 'FuzeVPN va se connecter à ce serveur. Internet reste bloqué jusqu’à la connexion.'
+              : 'Souhaitez-vous vraiment changer de serveur ? Votre connexion VPN sera interrompue pendant le changement, puis rétablie automatiquement.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text(context.tr('Annuler')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(context.tr(blocked ? 'Connecter' : 'Changer de serveur')),
+        ),
+      ],
+    ),
+  );
 }
 
 Future<void> _showUpdatesDialog(
@@ -1279,12 +1275,7 @@ class _NoticeCard extends StatelessWidget {
             // Two actions side by side would squeeze the text.
             final inlineAction =
                 onSecondaryAction == null &&
-                constraints.maxWidth >=
-                    660 *
-                        math.max(
-                          1,
-                          MediaQuery.textScalerOf(context).scale(14) / 14,
-                        );
+                constraints.maxWidth >= 660 * _textGrowth(context);
             final primary = onAction == null
                 ? null
                 : SteadyFocus(
@@ -1914,10 +1905,8 @@ Future<void> _forgetThisDevice(
   final result = await controller.signOutAndForgetDevice();
   if (!context.mounted) return;
   final message = switch (result) {
-    DeviceForgetResult.forgotten =>
-      'Cet appareil a été retiré de votre compte, son identité VPN locale est effacée et votre session est fermée.',
-    DeviceForgetResult.forgottenLocallyOnly =>
-      'L’identité VPN locale est effacée et votre session est fermée. Si ce PC figure encore dans la liste de vos appareils, retirez-le depuis un autre appareil.',
+    DeviceForgetResult.forgotten => 'Cet appareil a été retiré de votre compte, son identité VPN locale est effacée et votre session est fermée.',
+    DeviceForgetResult.forgottenLocallyOnly => 'L’identité VPN locale est effacée et votre session est fermée. Si ce PC figure encore dans la liste de vos appareils, retirez-le depuis un autre appareil.',
     DeviceForgetResult.forgottenWithLocalCleanupWarning =>
       controller.shownErrorMessage,
     DeviceForgetResult.failed =>
@@ -2071,9 +2060,9 @@ class _AccountDialogState extends State<_AccountDialog> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Theme.of(
-                        dialogContext,
-                      ).colorScheme.surfaceContainerHighest,
+                      color: Theme.of(dialogContext)
+                          .colorScheme
+                          .surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: SelectableText(
@@ -2100,12 +2089,12 @@ class _AccountDialogState extends State<_AccountDialog> {
                   const SizedBox(height: 8),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: Theme.of(
-                        dialogContext,
-                      ).colorScheme.error,
-                      foregroundColor: Theme.of(
-                        dialogContext,
-                      ).colorScheme.onError,
+                      backgroundColor: Theme.of(dialogContext)
+                          .colorScheme
+                          .error,
+                      foregroundColor: Theme.of(dialogContext)
+                          .colorScheme
+                          .onError,
                     ),
                     onPressed: () => Navigator.pop(dialogContext, 'signOut'),
                     icon: const Icon(Icons.logout),
@@ -2115,9 +2104,9 @@ class _AccountDialogState extends State<_AccountDialog> {
                   OutlinedButton.icon(
                     key: const ValueKey('account-forget-device'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Theme.of(
-                        dialogContext,
-                      ).colorScheme.error,
+                      foregroundColor: Theme.of(dialogContext)
+                          .colorScheme
+                          .error,
                     ),
                     onPressed: widget.controller.runtimeOwnedByAnotherUser
                         ? null
@@ -2459,14 +2448,7 @@ class _SignInDialogState extends State<_SignInDialog> {
   void _completeSignIn() {
     // Tray actions can cover this dialog while authentication is pending.
     // A successful login must never answer a different confirmation.
-    final route = ModalRoute.of<bool>(context);
-    if (route == null || !route.isActive) return;
-    final navigator = Navigator.of(context);
-    if (route.isCurrent) {
-      navigator.pop(true);
-    } else {
-      navigator.removeRoute(route, true);
-    }
+    finishOwnRoute<bool>(context, true);
   }
 
   Future<void> _submit() => _runSignIn(
@@ -2612,31 +2594,7 @@ class _SignInDialogState extends State<_SignInDialog> {
         actionsPadding: compact
             ? const EdgeInsets.fromLTRB(24, 0, 24, 16)
             : null,
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                Icons.login,
-                size: 22,
-                color: Theme.of(context).colorScheme.onPrimaryContainer,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: FocusTitle(
-                child: Text(
-                  context.tr('Se connecter'),
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-            ),
-          ],
-        ),
+        title: _dialogTitle(context),
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
@@ -2645,23 +2603,7 @@ class _SignInDialogState extends State<_SignInDialog> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_signInNotices[widget.controller] case final notice?) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.info_outline, size: 22),
-                          const SizedBox(width: 12),
-                          Expanded(child: AnnouncedText(context.tr(notice))),
-                        ],
-                      ),
-                    ),
+                    _signInNotice(context, notice),
                     SizedBox(height: sectionGap),
                   ],
                   Align(
@@ -2678,194 +2620,237 @@ class _SignInDialogState extends State<_SignInDialog> {
                   SizedBox(height: compact ? 12 : 20),
                   if (_browserActive)
                     _browserWaitingCard(context)
-                  else ...[
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        key: const ValueKey('sign-in-browser'),
-                        onPressed: busy ? null : _signInWithBrowser,
-                        icon: const Icon(Icons.open_in_browser_outlined),
-                        label: Text(context.tr('Continuer dans le navigateur')),
-                      ),
+                  else
+                    ..._emailForm(
+                      context,
+                      busy: busy,
+                      compact: compact,
+                      sectionGap: sectionGap,
                     ),
-                    SizedBox(height: sectionGap),
-                    Row(
-                      children: [
-                        const Expanded(child: Divider()),
-                        const SizedBox(width: 12),
-                        Flexible(
-                          flex: 2,
-                          fit: FlexFit.tight,
-                          child: Text(
-                            context.tr('ou par e-mail'),
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        const Expanded(child: Divider()),
-                      ],
-                    ),
-                    SizedBox(height: sectionGap),
-                    TextField(
-                      controller: _emailController,
-                      enabled: !busy,
-                      textDirection: TextDirection.ltr,
-                      keyboardType: TextInputType.emailAddress,
-                      autofillHints: const [AutofillHints.email],
-                      textInputAction: TextInputAction.next,
-                      autofocus: true,
-                      decoration: InputDecoration(
-                        labelText: context.tr('Adresse e-mail'),
-                        prefixIcon: const Icon(Icons.alternate_email),
-                      ),
-                    ),
-                    SizedBox(height: compact ? 12 : 14),
-                    TextField(
-                      controller: _passwordController,
-                      focusNode: _passwordFocus,
-                      enabled: !busy,
-                      obscureText: true,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      autofillHints: const [AutofillHints.password],
-                      onSubmitted: (_) => _submit(),
-                      decoration: InputDecoration(
-                        labelText: context.tr('Mot de passe'),
-                        prefixIcon: const Icon(Icons.lock_outline),
-                      ),
-                    ),
-                  ],
                   if (!_browserActive && _submissionErrorMessage != null) ...[
                     const SizedBox(height: 12),
-                    Column(
-                      key: _submissionErrorKey,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Semantics(
-                          key: const ValueKey('sign-in-submission-error'),
-                          liveRegion: true,
-                          child: AnnouncedText(
-                            context.tr(_submissionErrorMessage!),
-                            answer: _submissionAnswer,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        ),
-                        if (widget.controller.canSignInWithNewIdentity) ...[
-                          const SizedBox(height: 12),
-                          OutlinedButton(
-                            key: const ValueKey('sign-in-new-identity'),
-                            onPressed: () => _runSignIn(
-                              widget.controller.signInWithNewIdentity,
-                            ),
-                            child: Text(
-                              context.tr('Créer une nouvelle identité'),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+                    _submissionError(context),
                   ],
                   SizedBox(height: sectionGap),
                   const Divider(),
                   SizedBox(height: compact ? 2 : 6),
-                  Column(
-                    children: [
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => _openWebsite(
-                                context,
-                                BrandConfig.portalRegister,
-                              ),
-                        child: Text(context.tr('Créer un compte sur le Web')),
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => _showUpdatesDialog(
-                                      context,
-                                      widget.controller,
-                                    ),
-                              child: Text(
-                                context.tr('Mises à jour'),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => _showDiagnosticsDialog(
-                                      context,
-                                      widget.controller,
-                                    ),
-                              child: Text(
-                                context.tr('Diagnostic local'),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                  _footerLinks(context, busy: busy),
                 ],
               ),
             ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: busy
-                ? null
-                : () => requestAppExit(context, widget.controller),
-            child: Text(context.tr('Quitter FuzeVPN')),
-          ),
-          if (canDismiss && !_browserActive)
-            TextButton(
-              onPressed: _isSubmitting
-                  ? null
-                  : () => Navigator.of(context).pop(),
-              child: Text(context.tr('Annuler')),
-            ),
-          if (!_browserActive)
-            FilledButton(
-              onPressed: _isSubmitting ? null : _submit,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_isSubmitting) ...[
-                    const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Flexible(
-                    child: Text(
-                      context.tr(_isSubmitting ? 'Connexion…' : 'Se connecter'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
+        actions: _dialogActions(context, busy: busy, canDismiss: canDismiss),
       ),
     );
   }
+
+  Widget _dialogTitle(BuildContext context) => Row(
+    children: [
+      Container(
+        padding: const EdgeInsets.all(9),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.primaryContainer,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(
+          Icons.login,
+          size: 22,
+          color: Theme.of(context).colorScheme.onPrimaryContainer,
+        ),
+      ),
+      const SizedBox(width: 14),
+      Expanded(
+        child: FocusTitle(
+          child: Text(
+            context.tr('Se connecter'),
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _signInNotice(BuildContext context, String notice) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      border: Border.all(color: Theme.of(context).colorScheme.outline),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.info_outline, size: 22),
+        const SizedBox(width: 12),
+        Expanded(child: AnnouncedText(context.tr(notice))),
+      ],
+    ),
+  );
+
+  List<Widget> _emailForm(
+    BuildContext context, {
+    required bool busy,
+    required bool compact,
+    required double sectionGap,
+  }) => [
+    SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        key: const ValueKey('sign-in-browser'),
+        onPressed: busy ? null : _signInWithBrowser,
+        icon: const Icon(Icons.open_in_browser_outlined),
+        label: Text(context.tr('Continuer dans le navigateur')),
+      ),
+    ),
+    SizedBox(height: sectionGap),
+    Row(
+      children: [
+        const Expanded(child: Divider()),
+        const SizedBox(width: 12),
+        Flexible(
+          flex: 2,
+          fit: FlexFit.tight,
+          child: Text(
+            context.tr('ou par e-mail'),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        const Expanded(child: Divider()),
+      ],
+    ),
+    SizedBox(height: sectionGap),
+    TextField(
+      controller: _emailController,
+      enabled: !busy,
+      textDirection: TextDirection.ltr,
+      keyboardType: TextInputType.emailAddress,
+      autofillHints: const [AutofillHints.email],
+      textInputAction: TextInputAction.next,
+      autofocus: true,
+      decoration: InputDecoration(
+        labelText: context.tr('Adresse e-mail'),
+        prefixIcon: const Icon(Icons.alternate_email),
+      ),
+    ),
+    SizedBox(height: compact ? 12 : 14),
+    TextField(
+      controller: _passwordController,
+      focusNode: _passwordFocus,
+      enabled: !busy,
+      obscureText: true,
+      enableSuggestions: false,
+      autocorrect: false,
+      autofillHints: const [AutofillHints.password],
+      onSubmitted: (_) => _submit(),
+      decoration: InputDecoration(
+        labelText: context.tr('Mot de passe'),
+        prefixIcon: const Icon(Icons.lock_outline),
+      ),
+    ),
+  ];
+
+  Widget _submissionError(BuildContext context) => Column(
+    key: _submissionErrorKey,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Semantics(
+        key: const ValueKey('sign-in-submission-error'),
+        liveRegion: true,
+        child: AnnouncedText(
+          context.tr(_submissionErrorMessage!),
+          answer: _submissionAnswer,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      ),
+      if (widget.controller.canSignInWithNewIdentity) ...[
+        const SizedBox(height: 12),
+        OutlinedButton(
+          key: const ValueKey('sign-in-new-identity'),
+          onPressed: () => _runSignIn(widget.controller.signInWithNewIdentity),
+          child: Text(context.tr('Créer une nouvelle identité')),
+        ),
+      ],
+    ],
+  );
+
+  Widget _footerLinks(BuildContext context, {required bool busy}) => Column(
+    children: [
+      TextButton(
+        onPressed: busy
+            ? null
+            : () => _openWebsite(context, BrandConfig.portalRegister),
+        child: Text(context.tr('Créer un compte sur le Web')),
+      ),
+      Row(
+        children: [
+          Expanded(
+            child: TextButton(
+              onPressed: busy
+                  ? null
+                  : () => _showUpdatesDialog(context, widget.controller),
+              child: Text(
+                context.tr('Mises à jour'),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+          Expanded(
+            child: TextButton(
+              onPressed: busy
+                  ? null
+                  : () => _showDiagnosticsDialog(context, widget.controller),
+              child: Text(
+                context.tr('Diagnostic local'),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
+
+  List<Widget> _dialogActions(
+    BuildContext context, {
+    required bool busy,
+    required bool canDismiss,
+  }) => [
+    TextButton(
+      onPressed: busy ? null : () => requestAppExit(context, widget.controller),
+      child: Text(context.tr('Quitter FuzeVPN')),
+    ),
+    if (canDismiss && !_browserActive)
+      TextButton(
+        onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
+        child: Text(context.tr('Annuler')),
+      ),
+    if (!_browserActive)
+      FilledButton(
+        onPressed: _isSubmitting ? null : _submit,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_isSubmitting) ...[
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Flexible(
+              child: Text(
+                context.tr(_isSubmitting ? 'Connexion…' : 'Se connecter'),
+              ),
+            ),
+          ],
+        ),
+      ),
+  ];
 
   Widget _browserWaitingCard(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -2915,9 +2900,8 @@ class _SignInDialogState extends State<_SignInDialog> {
                   ? 'Votre compte est en cours de vérification.'
                   : 'Terminez la connexion dans votre navigateur. FuzeVPN vous connectera automatiquement.',
             ),
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: scheme.onSurfaceVariant),
           ),
           if (message != null) ...[
             const SizedBox(height: 12),
@@ -2971,3 +2955,21 @@ Future<void> _openWebsite(BuildContext context, Uri url) async {
     showFailureNotice(context, 'Le navigateur n’a pas pu être ouvert.');
   }
 }
+
+/// How much wider the chosen text size makes what stands side by side.
+double _textGrowth(BuildContext context) =>
+    math.max(1, MediaQuery.textScalerOf(context).scale(14) / 14);
+
+/// Whether the chosen text size asks for the layout of a narrow window.
+bool _largeText(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(14) > 18;
+
+/// The same selection marking for a server as for the country and city rows.
+BoxDecoration _selectionEdge(bool selected) => BoxDecoration(
+  border: BorderDirectional(
+    start: BorderSide(
+      color: selected ? AppTheme.signal : Colors.transparent,
+      width: 3,
+    ),
+  ),
+);

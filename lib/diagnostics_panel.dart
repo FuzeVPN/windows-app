@@ -231,217 +231,23 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
         controller.diagnosticExportRunning;
     final sending = controller.diagnosticSendRunning;
     final busy = collecting || sending;
-    final reportId = controller.preparedDiagnosticReport?.reportId;
-    final canCopy = reportId != null && !collecting;
-    final showSend = sending || controller.hasUnsentCompleteDiagnostic;
-    final copyFeedback = canCopy && _copiedReportId == reportId;
-    final checks = controller.diagnosticChecks;
-    final passedChecks = checks
-        .where((check) => check.result == 'passed')
-        .toList();
-    final skippedChecks = checks
-        .where((check) => check.result == 'skipped')
-        .toList();
     final deliveries = controller.diagnosticDeliveries;
     _countDown(deliveries.any((item) => item.waiting));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _DiagnosticSurface(
-          icon: Icons.fact_check_outlined,
-          title: 'Diagnostic',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                context.tr(
-                  'Le bouton Diagnostic collecte les vérifications, l’état du service, les compteurs de trafic et les journaux techniques sur cet appareil. Ils ne sont transmis à l’assistance FuzeVPN que lorsque vous appuyez sur « Envoyer ». Les secrets et l’historique de navigation sont exclus. Conservation sur le serveur : 30 jours.',
-                ),
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _DiagnosticsConsentControl(controller: controller),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  FilledButton.icon(
-                    focusNode: _runFocus,
-                    onPressed: !busy && controller.canRunCompleteDiagnostic
-                        ? _run
-                        : null,
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: Text(
-                      context.tr(
-                        collecting ? 'Diagnostic en cours…' : 'Diagnostic',
-                      ),
-                    ),
-                  ),
-                  if (canCopy)
-                    OutlinedButton.icon(
-                      key: const ValueKey('diagnostic-copy'),
-                      onPressed: _copy,
-                      icon: const Icon(Icons.copy_outlined),
-                      label: Text(context.tr('Copier')),
-                    ),
-                  if (showSend)
-                    FilledButton.tonalIcon(
-                      key: const ValueKey('diagnostic-send'),
-                      focusNode: _sendFocus,
-                      onPressed: controller.canSendCompleteDiagnostic
-                          ? _send
-                          : null,
-                      icon: const Icon(Icons.send_outlined),
-                      label: Text(
-                        context.tr(sending ? 'Envoi en cours…' : 'Envoyer'),
-                      ),
-                    ),
-                ],
-              ),
-              if (busy) ...[
-                const SizedBox(height: 20),
-                const LinearProgressIndicator(),
-              ],
-              if (controller.diagnosticMessage case final message?) ...[
-                const SizedBox(height: 16),
-                Semantics(
-                  liveRegion: true,
-                  child: _DiagnosticNotice(text: message, announced: true),
-                ),
-              ],
-              if (copyFeedback) ...[
-                const SizedBox(height: 12),
-                Semantics(
-                  // The same one when the message above it goes.
-                  key: const ValueKey('diagnostic-copy-feedback'),
-                  liveRegion: true,
-                  child: _DiagnosticNotice(
-                    text: _copyFailed
-                        ? 'Le diagnostic local n’a pas pu être copié. Réessayez.'
-                        : 'Diagnostic local copié.',
-                    isError: _copyFailed,
-                    announced: true,
-                    answer: _copyAnswer,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+        _collectionCard(context, collecting: collecting, sending: sending),
         if (controller.diagnosticMessage != null && !collecting) ...[
           const SizedBox(height: 20),
-          Card(
-            clipBehavior: Clip.antiAlias,
-            child: ExpansionTile(
-              key: const PageStorageKey('diagnostic-complete-document'),
-              title: FocusOutline(
-                child: Text(context.tr('Diagnostic complet')),
-              ),
-              leading: const Icon(Icons.description_outlined),
-              childrenPadding: const EdgeInsets.all(20),
-              children: [
-                SelectableText(
-                  key: const PageStorageKey('diagnostic-complete-content'),
-                  controller.diagnosticLocalExport,
-                  textDirection: TextDirection.ltr,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
+          _completeDocument(context),
         ],
-        if (checks.isNotEmpty) ...[
+        if (controller.diagnosticChecks.isNotEmpty) ...[
           const SizedBox(height: 20),
-          Text(
-            context.tr('Résultats du diagnostic'),
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          if (controller.diagnosticCheckedAt case final date?) ...[
-            const SizedBox(height: 4),
-            Text(
-              context
-                  .tr('Diagnostic effectué le {date}')
-                  .replaceAll(
-                    '{date}',
-                    formatAppDateTime(date, Localizations.localeOf(context)),
-                  ),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-          if (controller.diagnosticOutdated) ...[
-            const SizedBox(height: 12),
-            Semantics(
-              liveRegion: true,
-              child: const _DiagnosticNotice(
-                text:
-                    'L’état du VPN a changé depuis ce diagnostic. Relancez-le pour connaître l’état actuel.',
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-          for (final check in checks)
-            if (check.result != 'passed' && check.result != 'skipped')
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Card(child: _DiagnosticCheckTile(check: check)),
-              ),
-          if (controller.canRepairDiagnosticCleanup) ...[
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              focusNode: _repairFocus,
-              onPressed: busy ? null : _repair,
-              icon: const Icon(Icons.build_outlined),
-              label: Text(context.tr('Terminer la déconnexion')),
-            ),
-          ],
-          if (passedChecks.isNotEmpty)
-            _DiagnosticCheckGroup(
-              group: 'passed',
-              title: 'Vérifications réussies ({count})',
-              checks: passedChecks,
-            ),
-          if (skippedChecks.isNotEmpty)
-            _DiagnosticCheckGroup(
-              group: 'skipped',
-              title: 'Vérifications non exécutées ({count})',
-              checks: skippedChecks,
-            ),
-          const SizedBox(height: 8),
-          _DiagnosticNotice(
-            text:
-                'Un paramètre DNS correct ne prouve pas que la résolution fonctionne. L’accès à l’API ne prouve pas l’accès à tous les sites Internet.',
-          ),
+          ..._results(context, busy: busy),
         ],
         if (controller.diagnosticDeliveryError case final message?) ...[
           const SizedBox(height: 12),
-          Semantics(
-            liveRegion: true,
-            child: _DiagnosticNotice(
-              text: message,
-              isError: true,
-              announced: true,
-              answer: controller.diagnosticFailureAnswer,
-            ),
-          ),
-          if (controller.diagnosticDeliveryCode case final code?) ...[
-            const SizedBox(height: 8),
-            SelectableText(
-              '${context.tr('Code d’erreur')} : $code',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-          if (controller.diagnosticDeliveryHttpStatus case final status?) ...[
-            const SizedBox(height: 8),
-            Text(
-              'HTTP : $status',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
+          ..._deliveryFailure(context, message),
         ],
         if (deliveries.isNotEmpty) ...[
           const SizedBox(height: 20),
@@ -450,60 +256,275 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 12),
-          for (final item in deliveries)
-            Card(
-              key: ValueKey('diagnostic-delivery-${item.id}'),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.description_outlined, size: 20),
-                        const SizedBox(width: 12),
-                        Expanded(child: _deliveryStatus(item)),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    SelectableText(
-                      item.id,
-                      textDirection: TextDirection.ltr,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    if (item.pending)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Wrap(
-                          spacing: 12,
-                          children: [
-                            if (item.retryable)
-                              TextButton(
-                                onPressed: () => _follow(
-                                  item.id,
-                                  status: item.status,
-                                  () => controller.retryDiagnostic(item.id),
-                                ),
-                                child: Text(context.tr('Réessayer')),
-                              ),
-                            TextButton(
-                              onPressed: () => _cancel(item),
-                              child: Text(context.tr('Annuler l’envoi')),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+          for (final item in deliveries) _deliveryCard(context, item),
         ],
       ],
     );
   }
+
+  Widget _collectionCard(
+    BuildContext context, {
+    required bool collecting,
+    required bool sending,
+  }) {
+    final busy = collecting || sending;
+    final reportId = controller.preparedDiagnosticReport?.reportId;
+    final canCopy = reportId != null && !collecting;
+    final copyFeedback = canCopy && _copiedReportId == reportId;
+    return _DiagnosticSurface(
+      icon: Icons.fact_check_outlined,
+      title: 'Diagnostic',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            context.tr(
+              'Le bouton Diagnostic collecte les vérifications, l’état du service, les compteurs de trafic et les journaux techniques sur cet appareil. Ils ne sont transmis à l’assistance FuzeVPN que lorsque vous appuyez sur « Envoyer ». Les secrets et l’historique de navigation sont exclus. Conservation sur le serveur : 30 jours.',
+            ),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          _DiagnosticsConsentControl(controller: controller),
+          const SizedBox(height: 16),
+          _collectionActions(
+            context,
+            collecting: collecting,
+            sending: sending,
+            canCopy: canCopy,
+          ),
+          if (busy) ...[
+            const SizedBox(height: 20),
+            const LinearProgressIndicator(),
+          ],
+          if (controller.diagnosticMessage case final message?) ...[
+            const SizedBox(height: 16),
+            Semantics(
+              liveRegion: true,
+              child: _DiagnosticNotice(text: message, announced: true),
+            ),
+          ],
+          if (copyFeedback) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              // The same one when the message above it goes.
+              key: const ValueKey('diagnostic-copy-feedback'),
+              liveRegion: true,
+              child: _DiagnosticNotice(
+                text: _copyFailed
+                    ? 'Le diagnostic local n’a pas pu être copié. Réessayez.'
+                    : 'Diagnostic local copié.',
+                isError: _copyFailed,
+                announced: true,
+                answer: _copyAnswer,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _collectionActions(
+    BuildContext context, {
+    required bool collecting,
+    required bool sending,
+    required bool canCopy,
+  }) => Wrap(
+    spacing: 12,
+    runSpacing: 12,
+    children: [
+      FilledButton.icon(
+        focusNode: _runFocus,
+        onPressed:
+            !collecting && !sending && controller.canRunCompleteDiagnostic
+            ? _run
+            : null,
+        icon: const Icon(Icons.fact_check_outlined),
+        label: Text(
+          context.tr(collecting ? 'Diagnostic en cours…' : 'Diagnostic'),
+        ),
+      ),
+      if (canCopy)
+        OutlinedButton.icon(
+          key: const ValueKey('diagnostic-copy'),
+          onPressed: _copy,
+          icon: const Icon(Icons.copy_outlined),
+          label: Text(context.tr('Copier')),
+        ),
+      if (sending || controller.hasUnsentCompleteDiagnostic)
+        FilledButton.tonalIcon(
+          key: const ValueKey('diagnostic-send'),
+          focusNode: _sendFocus,
+          onPressed: controller.canSendCompleteDiagnostic ? _send : null,
+          icon: const Icon(Icons.send_outlined),
+          label: Text(context.tr(sending ? 'Envoi en cours…' : 'Envoyer')),
+        ),
+    ],
+  );
+
+  Widget _completeDocument(BuildContext context) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: ExpansionTile(
+      key: const PageStorageKey('diagnostic-complete-document'),
+      title: FocusOutline(child: Text(context.tr('Diagnostic complet'))),
+      leading: const Icon(Icons.description_outlined),
+      childrenPadding: const EdgeInsets.all(20),
+      children: [
+        SelectableText(
+          key: const PageStorageKey('diagnostic-complete-content'),
+          controller.diagnosticLocalExport,
+          textDirection: TextDirection.ltr,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    ),
+  );
+
+  List<Widget> _results(BuildContext context, {required bool busy}) {
+    final checks = controller.diagnosticChecks;
+    final passedChecks = checks
+        .where((check) => check.result == 'passed')
+        .toList();
+    final skippedChecks = checks
+        .where((check) => check.result == 'skipped')
+        .toList();
+    return [
+      Text(
+        context.tr('Résultats du diagnostic'),
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      if (controller.diagnosticCheckedAt case final date?) ...[
+        const SizedBox(height: 4),
+        Text(
+          context
+              .tr('Diagnostic effectué le {date}')
+              .replaceAll(
+                '{date}',
+                formatAppDateTime(date, Localizations.localeOf(context)),
+              ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      ],
+      if (controller.diagnosticOutdated) ...[
+        const SizedBox(height: 12),
+        Semantics(
+          liveRegion: true,
+          child: const _DiagnosticNotice(
+            text: 'L’état du VPN a changé depuis ce diagnostic. Relancez-le pour connaître l’état actuel.',
+          ),
+        ),
+      ],
+      const SizedBox(height: 12),
+      for (final check in checks)
+        if (check.result != 'passed' && check.result != 'skipped')
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Card(child: _DiagnosticCheckTile(check: check)),
+          ),
+      if (controller.canRepairDiagnosticCleanup) ...[
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          focusNode: _repairFocus,
+          onPressed: busy ? null : _repair,
+          icon: const Icon(Icons.build_outlined),
+          label: Text(context.tr('Terminer la déconnexion')),
+        ),
+      ],
+      if (passedChecks.isNotEmpty)
+        _DiagnosticCheckGroup(
+          group: 'passed',
+          title: 'Vérifications réussies ({count})',
+          checks: passedChecks,
+        ),
+      if (skippedChecks.isNotEmpty)
+        _DiagnosticCheckGroup(
+          group: 'skipped',
+          title: 'Vérifications non exécutées ({count})',
+          checks: skippedChecks,
+        ),
+      const SizedBox(height: 8),
+      _DiagnosticNotice(
+        text: 'Un paramètre DNS correct ne prouve pas que la résolution fonctionne. L’accès à l’API ne prouve pas l’accès à tous les sites Internet.',
+      ),
+    ];
+  }
+
+  List<Widget> _deliveryFailure(BuildContext context, String message) => [
+    Semantics(
+      liveRegion: true,
+      child: _DiagnosticNotice(
+        text: message,
+        isError: true,
+        announced: true,
+        answer: controller.diagnosticFailureAnswer,
+      ),
+    ),
+    if (controller.diagnosticDeliveryCode case final code?) ...[
+      const SizedBox(height: 8),
+      SelectableText(
+        '${context.tr('Code d’erreur')} : $code',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    ],
+    if (controller.diagnosticDeliveryHttpStatus case final status?) ...[
+      const SizedBox(height: 8),
+      Text('HTTP : $status', style: Theme.of(context).textTheme.bodySmall),
+    ],
+  ];
+
+  Widget _deliveryCard(BuildContext context, DiagnosticDeliveryView item) =>
+      Card(
+        key: ValueKey('diagnostic-delivery-${item.id}'),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.description_outlined, size: 20),
+                  const SizedBox(width: 12),
+                  Expanded(child: _deliveryStatus(item)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SelectableText(
+                item.id,
+                textDirection: TextDirection.ltr,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              if (item.pending)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Wrap(
+                    spacing: 12,
+                    children: [
+                      if (item.retryable)
+                        TextButton(
+                          onPressed: () => _follow(
+                            item.id,
+                            status: item.status,
+                            () => controller.retryDiagnostic(item.id),
+                          ),
+                          child: Text(context.tr('Réessayer')),
+                        ),
+                      TextButton(
+                        onPressed: () => _cancel(item),
+                        child: Text(context.tr('Annuler l’envoi')),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
 }
 
 class _DiagnosticsConsentControl extends StatefulWidget {
@@ -635,15 +656,7 @@ class _DiagnosticSurface extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppTheme.signal.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, size: 20),
-              ),
+              panelIcon(icon),
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
@@ -816,18 +829,16 @@ class _DiagnosticCheckTile extends StatelessWidget {
                       'skipped' => 'Non exécuté',
                       _ => 'Indéterminé',
                     }),
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelMedium?.copyWith(color: color),
+                    style: Theme.of(context).textTheme.labelMedium
+                        ?.copyWith(color: color),
                   ),
                 ),
                 if (_diagnosticGuidance(check) case final guidance?) ...[
                   const SizedBox(height: 12),
                   Text(
                     context.tr(guidance),
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ],
                 if (check.result == 'failed' || check.result == 'unknown') ...[
@@ -885,10 +896,8 @@ String? _diagnosticGuidance(DiagnosticCheckView check) {
         portableFolderUnsupportedMessage,
       'runtime_detection_failed' || 'service_configuration_mismatch' =>
         'Windows n’a pas permis de vérifier l’installation de FuzeVPN.',
-      'runtime_status_unavailable' =>
-        'FuzeVPN ne peut pas vérifier l’état du VPN. Réessayez la vérification.',
-      'runtime_owned_by_another_user' =>
-        'Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.',
+      'runtime_status_unavailable' => 'FuzeVPN ne peut pas vérifier l’état du VPN. Réessayez la vérification.',
+      'runtime_owned_by_another_user' => 'Le VPN est utilisé par une autre session Windows. Fermez-le depuis cette session pour continuer.',
       'broker_unavailable' ||
       'broker_busy' ||
       'service_unavailable' ||
@@ -898,12 +907,10 @@ String? _diagnosticGuidance(DiagnosticCheckView check) {
       'broker_response_timeout' ||
       'broker_protocol_error' => localServiceUnavailableMessage,
       'runtime_unavailable' => installedFileMissingMessage,
-      'permission_denied' =>
-        'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
+      'permission_denied' => 'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
       'maintenance_in_progress' =>
         'Une installation est déjà en cours. Réessayez une fois terminée.',
-      'api_transport_unsupported' =>
-        'FuzeVPN ne peut pas utiliser la configuration réseau de cet ordinateur pour joindre le service.',
+      'api_transport_unsupported' => 'FuzeVPN ne peut pas utiliser la configuration réseau de cet ordinateur pour joindre le service.',
       'tls_handshake_failed' =>
         isCertificateDateReason(check.tlsReason)
             ? windowsDateMessage
@@ -919,18 +926,15 @@ String? _diagnosticGuidance(DiagnosticCheckView check) {
       'storage_unavailable' ||
       'secure_storage_corrupt' ||
       'secure_storage_read_failed' ||
-      'secure_storage_write_failed' =>
-        'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+      'secure_storage_write_failed' => 'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
       'network_unreachable' ||
       'network_error' ||
       'network_unavailable' ||
       'request_timeout' ||
-      'network_timeout' =>
-        'La tentative de connexion réseau a échoué. Cela ne permet pas de déterminer si le service est indisponible.',
+      'network_timeout' => 'La tentative de connexion réseau a échoué. Cela ne permet pas de déterminer si le service est indisponible.',
       'api_resolver_invalid_response' ||
       'invalid_api_response' ||
-      'invalid_response' =>
-        'La réponse reçue n’a pas pu être interprétée. Consultez le code d’erreur.',
+      'invalid_response' => 'La réponse reçue n’a pas pu être interprétée. Consultez le code d’erreur.',
       _ =>
         'La vérification n’a pas abouti. La cause n’est pas encore identifiée.',
     };
@@ -942,29 +946,20 @@ String? _diagnosticGuidance(DiagnosticCheckView check) {
     return 'Cette mesure est indisponible. Relancez le diagnostic. Si elle reste indéterminée, contactez l’assistance.';
   }
   return switch (check.label) {
-    'Accès Internet' =>
-      'Vérifiez votre connexion Internet, puis relancez le diagnostic. Le tunnel peut fonctionner même si l’API ne répond pas.',
+    'Accès Internet' => 'Vérifiez votre connexion Internet, puis relancez le diagnostic. Le tunnel peut fonctionner même si l’API ne répond pas.',
     'Configuration du tunnel' ||
     'État du tunnel' ||
     'Échange avec le serveur VPN' ||
     'Routes du tunnel' ||
     'Configuration DNS' ||
     'Configuration IPv4' ||
-    'Configuration IPv6' =>
-      'Déconnectez puis reconnectez manuellement le VPN, puis relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
-    'Pilote VPN' =>
-      'Le pilote VPN doit être vérifié. Contactez l’assistance avant de le modifier.',
-    'Moteur VPN' =>
-      'Le moteur VPN n’est pas disponible. Relancez l’application. Si le problème persiste, contactez l’assistance.',
-    'Stockage protégé' =>
-      'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
-    'Certificat VPN' =>
-      'Le certificat VPN n’est pas confirmé. Réessayez la connexion VPN, puis contactez l’assistance si le problème persiste.',
-    'Autorisations' =>
-      'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
-    'Nettoyage du tunnel' =>
-      'La déconnexion n’est pas confirmée. Utilisez « Terminer la déconnexion » si cette action est proposée. Sinon, contactez l’assistance.',
-    _ =>
-      'Cette vérification a échoué. Relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
+    'Configuration IPv6' => 'Déconnectez puis reconnectez manuellement le VPN, puis relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
+    'Pilote VPN' => 'Le pilote VPN doit être vérifié. Contactez l’assistance avant de le modifier.',
+    'Moteur VPN' => 'Le moteur VPN n’est pas disponible. Relancez l’application. Si le problème persiste, contactez l’assistance.',
+    'Stockage protégé' => 'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+    'Certificat VPN' => 'Le certificat VPN n’est pas confirmé. Réessayez la connexion VPN, puis contactez l’assistance si le problème persiste.',
+    'Autorisations' => 'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
+    'Nettoyage du tunnel' => 'La déconnexion n’est pas confirmée. Utilisez « Terminer la déconnexion » si cette action est proposée. Sinon, contactez l’assistance.',
+    _ => 'Cette vérification a échoué. Relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
   };
 }

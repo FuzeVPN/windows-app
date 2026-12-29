@@ -14,6 +14,19 @@ import 'l10n/app_localizations.dart';
 BuildContext windowContext(BuildContext context) =>
     Navigator.of(context, rootNavigator: true).context;
 
+/// Closes the dialog of [context] with [answer], even under another one, and
+/// never the one above it. Does nothing once the dialog was dismissed.
+void finishOwnRoute<T>(BuildContext context, T answer) {
+  final route = ModalRoute.of<T>(context);
+  if (route == null || !route.isActive) return;
+  final navigator = Navigator.of(context);
+  if (route.isCurrent) {
+    navigator.pop(answer);
+  } else {
+    navigator.removeRoute(route, answer);
+  }
+}
+
 /// Shows the outcome of an action at the bottom of the page, for a few
 /// seconds.
 ///
