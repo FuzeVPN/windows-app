@@ -6810,14 +6810,17 @@ class AppController extends ChangeNotifier {
     // that nothing schedules, so the plain kill-switch notice replaces it. A
     // failure that ended in error has already restored the retained state, or
     // shown it through [_showBlockedTrafficAfterRefusal].
-    if (_acceptConnectionOperation(operationId) &&
-        activeProtocol == null &&
-        (vpnStatus == VpnStatus.disconnected ||
-            vpnStatus == VpnStatus.preparing) &&
-        _retainedProtectionProtocol != null) {
+    if (_idleOverRetainedProtection(operationId)) {
       await _restoreRetainedNetworkProtection(operationId: operationId);
     }
   }
+
+  bool _idleOverRetainedProtection(int operationId) =>
+      _acceptConnectionOperation(operationId) &&
+      activeProtocol == null &&
+      (vpnStatus == VpnStatus.disconnected ||
+          vpnStatus == VpnStatus.preparing) &&
+      _retainedProtectionProtocol != null;
 
   /// The prepared policy lets this interface reach the API and nothing else:
   /// the saved session is verified there without releasing the kill switch.
@@ -9325,11 +9328,7 @@ class AppController extends ChangeNotifier {
       operationId: operationId,
     );
     // As after a retry: never leave an idle state over blocked traffic.
-    if (_acceptConnectionOperation(operationId) &&
-        activeProtocol == null &&
-        (vpnStatus == VpnStatus.disconnected ||
-            vpnStatus == VpnStatus.preparing) &&
-        _retainedProtectionProtocol != null) {
+    if (_idleOverRetainedProtection(operationId)) {
       await _restoreRetainedNetworkProtection(operationId: operationId);
     }
   }
