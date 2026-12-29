@@ -30,6 +30,15 @@ List<String> _uncheckedWrites(
     r'^(\} else )?(errorMessage|deviceEnrollmentIssue|_refusalReason|'
     r'_migration\.error) (\?\?)?=( |$)',
   );
+  // These write a message before they wait, or without waiting.
+  final refusals = RegExp(
+    r'\bawait (_refuseConnection|_settleFailedPreparation|'
+    r'_settleFailedIdentityReset|_settleFailedReconnect|'
+    r'_followReconnectPlan|_refusePausedAmneziaWg|'
+    r'_waitForServerChange)\(|'
+    r'^ +(_showReconnectError|_refuseChosenLocation|_applyNativeState|'
+    r'_announceStoredChange|_followRunningChange)\(',
+  );
   final leaves = RegExp(r'^(return|throw|rethrow|continue|break)\b');
   final found = <String>[];
   var (command, checked) = (false, true);
@@ -80,6 +89,9 @@ List<String> _uncheckedWrites(
     if (text.startsWith(RegExp('(case .*|default|_).*:\$')) &&
         blocks.isNotEmpty) {
       checked = blocks.last.before;
+    }
+    if (command && !checked && refusals.hasMatch(line)) {
+      found.add('${source.path}:${index + 1} $text');
     }
     if (waits.hasMatch(line)) checked = false;
     if (checks.hasMatch(text)) checked = true;

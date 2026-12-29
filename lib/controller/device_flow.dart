@@ -73,9 +73,8 @@ extension DeviceFlow on AppController {
             if (device.location case final server?
                 when (device.name == name) == sameName &&
                     server.id != target.id)
-              server.id: locations
-                      .where((item) => item.id == server.id)
-                      .firstOrNull ??
+              server.id:
+                  locations.where((item) => item.id == server.id).firstOrNull ??
                   server,
       };
       for (final server in servers.values) {
@@ -291,9 +290,7 @@ extension DeviceFlow on AppController {
         durationMs: clock.elapsedMilliseconds,
       );
       if (!current()) return;
-      if (error is ApiException &&
-          error.isUnauthorized &&
-          !_hasLocalApiCause(error)) {
+      if (error is ApiException && _sessionRefused(error)) {
         await _expireLocalSession();
         return;
       }
@@ -369,9 +366,7 @@ extension DeviceFlow on AppController {
       await _removeFromAccount(token, deviceId);
     } catch (error) {
       if (_isCurrentSession(sessionEpoch, userId)) {
-        if (error is ApiException &&
-            error.isUnauthorized &&
-            !_hasLocalApiCause(error)) {
+        if (error is ApiException && _sessionRefused(error)) {
           await _expireLocalSession();
         } else {
           deviceErrorMessage = 'Cet appareil n’a pas pu être retiré. Vérifiez votre connexion puis réessayez.';

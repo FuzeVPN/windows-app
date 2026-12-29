@@ -202,7 +202,7 @@ extension AmneziaWgFlow on AppController {
     } on ApiException catch (error) {
       _recordAmneziaWgApiFailure('profile_read_failed', error);
       if (!current()) return;
-      if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (_sessionRefused(error)) {
         await _expireLocalSession();
         return;
       }
@@ -642,7 +642,7 @@ extension AmneziaWgFlow on AppController {
           // held another server: what locks the device now is a server
           // change that has not finished yet.
           _transitionConnection(operationId, VpnStatus.error);
-          errorMessage = 'Le changement de serveur est en cours. Réessayez dans quelques instants.';
+          errorMessage = AppController._serverChangePendingMessage;
           return;
         // The catalogue that offered this location is stale.
         case 'amneziawg_version_unsupported'
@@ -697,7 +697,7 @@ extension AmneziaWgFlow on AppController {
     } catch (error) {
       if (error is ApiException) {
         _recordAmneziaWgApiFailure('profile_revocation_failed', error);
-        if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+        if (current() && _sessionRefused(error)) {
           await _expireLocalSession();
         }
       }
@@ -739,12 +739,7 @@ extension AmneziaWgFlow on AppController {
       );
     } on PlatformException {
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
-      errorMessage =
-          'L’identité VPN de cet appareil n’a pas pu être réinitialisée.';
-      await _restoreRetainedNetworkProtection(
-        operationId: operationId,
-        message: errorMessage,
-      );
+      await _settleFailedIdentityReset(operationId);
       _notify();
     }
   }
@@ -864,7 +859,7 @@ extension AmneziaWgFlow on AppController {
       if (!current()) return false;
       if (error is ApiException) {
         _recordAmneziaWgApiFailure('profile_revocation_failed', error);
-        if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+        if (_sessionRefused(error)) {
           await _expireLocalSession();
         }
       }

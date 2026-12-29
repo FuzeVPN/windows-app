@@ -263,8 +263,7 @@ extension AutomaticFlow on AppController {
       final token = await _accessToken();
       if (!current() || token == null || currentDeviceId != device) return;
       var cache = _boundActivation(location);
-      final unanswered =
-          device != null && _profiles.unansweredDevice == device;
+      final unanswered = device != null && _profiles.unansweredDevice == device;
       if (cache == null ||
           unanswered ||
           (device != null && _stealth.missingWireGuard == device)) {
@@ -317,7 +316,7 @@ extension AutomaticFlow on AppController {
       if (reading != null) await reading;
       await _prepareAlternatives(cache, token, location, current);
     } on ApiException catch (error) {
-      if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (current() && _sessionRefused(error)) {
         await _expireLocalSession();
       }
     } catch (_) {
@@ -464,9 +463,8 @@ extension AutomaticFlow on AppController {
       return false;
     }
     await _safe(
-      _loadAccountForConnection(
-        operationId,
-      ).timeout(const Duration(seconds: 10)),
+      _loadAccountForConnection(operationId)
+          .timeout(const Duration(seconds: 10)),
     );
     if (!_acceptConnectionOperation(operationId) ||
         (profile == null
@@ -556,7 +554,7 @@ extension AutomaticFlow on AppController {
       );
     } on ApiException catch (error) {
       if (!current()) return false;
-      if (error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (_sessionRefused(error)) {
         await _expireLocalSession(resumeConnection: _connectionRequestedByUser);
         return false;
       }
@@ -714,7 +712,7 @@ extension AutomaticFlow on AppController {
         try {
           await _prepareAlternatives(cache, token, location, current);
         } on ApiException catch (error) {
-          if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+          if (current() && _sessionRefused(error)) {
             await _expireLocalSession();
             return;
           }
@@ -800,12 +798,7 @@ extension AutomaticFlow on AppController {
           if (!_acceptConnectionOperation(operationId)) return;
           _markNativeConnected(step, operationId: operationId);
           if (current()) realDeviceLocation = location;
-          if (direct) {
-            _noteUnroutedSplitTunnelRanges(
-              _wireguard.unroutedSplitTunnelRanges,
-              appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
-            );
-          }
+          if (direct) _noteUnroutedSplitTunnelRanges(step);
         } on PlatformException catch (error) {
           if (!_acceptConnectionOperation(operationId)) return;
           final unanswered = _unansweredCodes.contains(error.code);
@@ -850,10 +843,7 @@ extension AutomaticFlow on AppController {
       if (await _renewUnansweredActivation(cache, operationId)) return;
       if (!_acceptConnectionOperation(operationId)) return;
     }
-    final tried = {
-      ...failures.keys,
-      if (stealthExhausted) VpnProtocol.stealth,
-    };
+    final tried = {...failures.keys, if (stealthExhausted) VpnProtocol.stealth};
     if (tried.length > 1) {
       await _settleExhaustedAutomatic(failures, operationId);
       return;

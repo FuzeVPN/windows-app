@@ -467,7 +467,7 @@ extension StealthFlow on AppController {
         target: cache.location,
       );
     } on ApiException catch (error) {
-      if (current() && error.isUnauthorized && !_hasLocalApiCause(error)) {
+      if (current() && _sessionRefused(error)) {
         await _expireLocalSession(resumeConnection: _connectionRequestedByUser);
       } else if (current()) {
         _stealth.profileRefusal = error;
@@ -693,9 +693,7 @@ extension StealthFlow on AppController {
           await _issueStealth(cache, token);
         }
       } on ApiException catch (error) {
-        if (_currentActivation(cache) &&
-            error.isUnauthorized &&
-            !_hasLocalApiCause(error)) {
+        if (_currentActivation(cache) && _sessionRefused(error)) {
           await _expireLocalSession();
         }
       } catch (_) {
@@ -757,10 +755,7 @@ extension StealthFlow on AppController {
       if (!_acceptConnectionOperation(operationId)) return false;
       if (_markNativeConnected(VpnProtocol.stealth, operationId: operationId)) {
         realDeviceLocation = cache.location;
-        _noteUnroutedSplitTunnelRanges(
-          _wireguard.unroutedSplitTunnelRanges,
-          appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
-        );
+        _noteUnroutedSplitTunnelRanges(VpnProtocol.stealth);
       }
       return true;
     }
