@@ -502,37 +502,27 @@ class SessionRenewal {
   /// otherwise the request to send again.
   Future<PendingRevocation?> _revoke(PendingRevocation entry) async {
     var refreshToken = entry.token;
-    if (entry.convertsFirst) {
+    if (entry.convertsFirst || entry.renewsFirst) {
       try {
         refreshToken = (await _api.rotateSession(
-          upgrade: true,
+          upgrade: entry.convertsFirst,
           token: entry.token,
           requestId: entry.requestId!,
         )).refreshToken;
       } on ApiException catch (error) {
         if (!_isRefusal(error)) return entry;
-        if (error.observedHttpStatus == HttpStatus.notFound) {
-          // The server has no conversion route: no request of its contract
-          // can end the classic token, and its logout route expects a
-          // refresh token, never a classic one. Nothing is left to send.
-          _upgradeClosed = true;
+        if (entry.convertsFirst) {
+          if (error.observedHttpStatus == HttpStatus.notFound) {
+            // The server has no conversion route: no request of its contract
+            // can end the classic token, and its logout route expects a
+            // refresh token, never a classic one. Nothing is left to send.
+            _upgradeClosed = true;
+          }
+          // 401: the token no longer opens a session. 409
+          // session_upgrade_conflict: it was converted elsewhere and is
+          // retired. Other refusals do not change on a new attempt.
+          return null;
         }
-        // 401: the token no longer opens a session. 409
-        // session_upgrade_conflict: it was converted elsewhere and is
-        // retired. Other refusals do not change on a new attempt.
-        return null;
-      } catch (_) {
-        return entry;
-      }
-    } else if (entry.renewsFirst) {
-      try {
-        refreshToken = (await _api.rotateSession(
-          upgrade: false,
-          token: entry.token,
-          requestId: entry.requestId!,
-        )).refreshToken;
-      } on ApiException catch (error) {
-        if (!_isRefusal(error)) return entry;
         // 401: the presented token no longer opens a session, so a rotation
         // it committed would have been answered; nothing is left to end.
         if (error.observedHttpStatus == HttpStatus.unauthorized) return null;
