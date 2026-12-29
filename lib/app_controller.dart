@@ -3868,48 +3868,13 @@ class AppController extends ChangeNotifier {
         return;
       }
       stage = 'startup_state_commit';
-      _noteFoundTunnel(activeProtocol);
-      if (_runtimeVerificationPending) errorMessage = null;
-      _clearRuntimeVerification();
-      // Passive verification cannot resolve duplicate tunnels by stopping one.
-      // Preserve the explicit stop-both path until the user requests it.
-      _disconnectUnconfirmed =
-          observationOnly && wireGuardConnected && openVpnConnected;
-      _retainedProtectionProtocol = activeProtocol == null
-          ? protectionOwner
-          : null;
-      _noteFoundInterruption();
-      connectedAt = null;
-      vpnStatus = activeProtocol != null
-          ? VpnStatus.connected
-          : _retainedProtectionProtocol != null
-          ? _retainedProtectionBlocksTraffic
-                ? VpnStatus.blocked
-                : VpnStatus.error
-          : VpnStatus.disconnected;
-      if (vpnStatus == VpnStatus.disconnected) {
-        _runtimeInteractionStarted = false;
-      }
-      if (activeProtocol != null) {
-        _ignoreConnectivityEvents(const Duration(seconds: 10));
-      }
-      tunnelLocationId = runtimeOwnedByAnotherUser
-          ? null
-          : _knownTunnelLocationIds[activeProtocol];
-      if (vpnStatus == VpnStatus.blocked) {
-        errorMessage = _interruptedWhileBlockedMessage;
-      } else if (_retainedProtectionProtocol != null) {
-        errorMessage = _partialProtectionMessage;
-      }
-      if (runtimeOwnedByAnotherUser) {
-        errorMessage = _otherSessionMessage;
-        _leaveVpnToAnotherUser();
-      } else if (errorMessage == _otherSessionMessage ||
-          errorMessage == _unknownProtectionMessage) {
-        // That account released its VPN, or the state is known again: the
-        // notice ends with it.
-        errorMessage = null;
-      }
+      _commitTunnelState(
+        protectionOwner,
+        // Passive verification cannot resolve duplicate tunnels by stopping one.
+        // Preserve the explicit stop-both path until the user requests it.
+        duplicateTunnels:
+            observationOnly && wireGuardConnected && openVpnConnected,
+      );
       if (notify) notifyListeners();
     } catch (error) {
       if (superseded()) return;
@@ -3933,6 +3898,53 @@ class AppController extends ChangeNotifier {
       if (wasOwnedByAnotherUser && !superseded()) {
         _scheduleSavedSessionVerificationRetry();
       }
+    }
+  }
+
+  /// Shows what was just read: [activeProtocol] is the running tunnel, and
+  /// [protectionOwner] the engine whose protection is in place.
+  void _commitTunnelState(
+    VpnProtocol? protectionOwner, {
+    required bool duplicateTunnels,
+  }) {
+    _noteFoundTunnel(activeProtocol);
+    if (_runtimeVerificationPending) errorMessage = null;
+    _clearRuntimeVerification();
+    _disconnectUnconfirmed = duplicateTunnels;
+    _retainedProtectionProtocol = activeProtocol == null
+        ? protectionOwner
+        : null;
+    _noteFoundInterruption();
+    connectedAt = null;
+    vpnStatus = activeProtocol != null
+        ? VpnStatus.connected
+        : _retainedProtectionProtocol != null
+        ? _retainedProtectionBlocksTraffic
+              ? VpnStatus.blocked
+              : VpnStatus.error
+        : VpnStatus.disconnected;
+    if (vpnStatus == VpnStatus.disconnected) {
+      _runtimeInteractionStarted = false;
+    }
+    if (activeProtocol != null) {
+      _ignoreConnectivityEvents(const Duration(seconds: 10));
+    }
+    tunnelLocationId = runtimeOwnedByAnotherUser
+        ? null
+        : _knownTunnelLocationIds[activeProtocol];
+    if (vpnStatus == VpnStatus.blocked) {
+      errorMessage = _interruptedWhileBlockedMessage;
+    } else if (_retainedProtectionProtocol != null) {
+      errorMessage = _partialProtectionMessage;
+    }
+    if (runtimeOwnedByAnotherUser) {
+      errorMessage = _otherSessionMessage;
+      _leaveVpnToAnotherUser();
+    } else if (errorMessage == _otherSessionMessage ||
+        errorMessage == _unknownProtectionMessage) {
+      // That account released its VPN, or the state is known again: the
+      // notice ends with it.
+      errorMessage = null;
     }
   }
 
