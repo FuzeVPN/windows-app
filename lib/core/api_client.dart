@@ -679,21 +679,12 @@ class ApiClient {
         if (anchor.isEmpty || anchor.length > 65536) {
           throw const FormatException('Invalid Windows trust anchor.');
         }
-        final encoded = base64Encode(anchor);
-        final pem = StringBuffer('-----BEGIN CERTIFICATE-----\n');
-        for (var offset = 0; offset < encoded.length; offset += 64) {
-          final end = offset + 64 < encoded.length
-              ? offset + 64
-              : encoded.length;
-          pem.writeln(encoded.substring(offset, end));
-        }
-        pem.writeln('-----END CERTIFICATE-----');
         // Only an anchor returned after strict Windows chain/SSL policy
         // verification is added. The rejected server certificate is never
         // trusted directly, and the next TLS handshake still checks its chain
         // and original hostname with Dart's ordinary certificate verifier.
         final refreshed = SecurityContext(withTrustedRoots: true)
-          ..setTrustedCertificatesBytes(utf8.encode(pem.toString()));
+          ..setTrustedCertificatesBytes(utf8.encode(_pemCertificate(anchor)));
         _securityContext = refreshed;
         _traceTransport(
           'windows_trust_completed',
@@ -720,6 +711,17 @@ class ApiClient {
       }),
     );
     return recovery;
+  }
+
+  static String _pemCertificate(Uint8List der) {
+    final encoded = base64Encode(der);
+    final pem = StringBuffer('-----BEGIN CERTIFICATE-----\n');
+    for (var offset = 0; offset < encoded.length; offset += 64) {
+      final end = offset + 64 < encoded.length ? offset + 64 : encoded.length;
+      pem.writeln(encoded.substring(offset, end));
+    }
+    pem.writeln('-----END CERTIFICATE-----');
+    return pem.toString();
   }
 
   Future<List<InternetAddress>> _resolvedAddresses() {
