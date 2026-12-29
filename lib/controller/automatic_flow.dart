@@ -872,10 +872,12 @@ extension AutomaticFlow on AppController {
   ) async {
     if (!_transitionConnection(operationId, VpnStatus.error)) return;
     final last = failures.entries.last;
-    await DiagnosticLog.recordFailure(
-      area: last.key.diagnosticArea,
-      event: 'native_connect_failed',
-      error: last.value,
+    unawaited(
+      DiagnosticLog.recordFailure(
+        area: last.key.diagnosticArea,
+        event: 'native_connect_failed',
+        error: last.value,
+      ),
     );
     if (!_acceptConnectionOperation(operationId)) return;
     _profiles.exhaustedBy = operationId;
