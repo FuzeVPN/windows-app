@@ -265,6 +265,72 @@ bool StopConfirmed(const std::wstring& directory, bool previously_clean, DWORD* 
   if (needs_network_proof && !ConfirmStoppedNetworkState(directory, error)) return false;
   return true;
 }
+bool ClearGate(DWORD* error) {
+  const LSTATUS deleted = RegDeleteKeyExW(HKEY_LOCAL_MACHINE, kKey, KEY_WOW64_64KEY, 0);
+  return deleted == ERROR_SUCCESS || Fail(static_cast<DWORD>(deleted), error);
+}
+// Ends a maintenance that keeps the service: it is configured, let through
+// again, then started.
+bool ReopenService(const std::wstring& transaction, const std::wstring& directory,
+                   DWORD* error, bool* restart_attempted) {
+  Service manager{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
+  if (!manager.value) return Fail(GetLastError(), error);
+  Service service{OpenServiceW(manager.value, kServiceName,
+      SERVICE_START | SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG)};
+  if (!service.value) {
+    if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) return Fail(GetLastError(), error);
+    return ClearGate(error);
+  }
+  if (!ExpectedService(service.value, directory)) return Fail(ERROR_BAD_CONFIGURATION, error);
+  if (!ConfigureServiceRuntime(service.value, ChangeServiceConfig2W)) return Fail(GetLastError(), error);
+  // Best effort, through its own handle so the commit never depends on
+  // WRITE_DAC: without this ACL the UI falls back to the elevated start.
+  {
+    Service secured{OpenServiceW(manager.value, kServiceName, WRITE_DAC)};
+    if (secured.value) ApplyServiceSecurity(secured.value, SetServiceObjectSecurity);
+  }
+  if (!SetStartType(service.value, SERVICE_AUTO_START)) return Fail(GetLastError(), error);
+  if (!ClearGate(error)) {
+    const DWORD clear_error = error ? *error : ERROR_WRITE_FAULT;
+    return Fail(SetStartType(service.value, SERVICE_DISABLED) ? clear_error : GetLastError(), error);
+  }
+  // A commit caller must not roll files back after this point: a timeout
+  // does not prove SCM never created the service process. Report the
+  // failure while preserving the installed files for an explicit repair.
+  if (restart_attempted) *restart_attempted = true;
+  if (!StartServiceW(service.value, 0, nullptr)) {
+    const DWORD start_error = GetLastError();
+    if (start_error != ERROR_SERVICE_ALREADY_RUNNING) {
+      DWORD gate_error = ERROR_SUCCESS;
+      const bool restored = RestoreGate(transaction, directory, &gate_error);
+      const bool disabled = SetStartType(service.value, SERVICE_DISABLED);
+      const DWORD disable_error = disabled ? ERROR_SUCCESS : GetLastError();
+      return Fail(!restored ? gate_error : !disabled ? disable_error : start_error, error);
+    }
+  }
+  return true;
+}
+// Only explicit full uninstall reaches this path. Keep the persistent
+// guard throughout Begin/rollback/upgrade; erase it only at uninstall commit.
+bool FinishUninstall(const std::wstring& transaction, const std::wstring& directory, DWORD* error) {
+  fuzevpn_ipc::ExclusiveRuntimeLock lock;
+  if (!lock.AcquireMachineRuntime()) return Fail(GetLastError(), error);
+  if (!ClearGate(error)) return false;
+  // A split tunnel driver the stopped service left loaded still holds
+  // filters in FuzeVPN's sublayer. One that cannot be reset keeps them, and
+  // the sublayer, until Windows restarts (its service is deleted by the
+  // installer, custom_actions.cpp).
+  // One still held elsewhere may keep them as well.
+  const auto unloaded = fuzevpn::split_tunnel_package::ResetAndUnloadOwnDriver();
+  const DWORD removed = fuzevpn_network_persistence::RemoveForMaintenance(
+      fuzevpn::split_tunnel_package::RestartPending() ||
+      unloaded == fuzevpn::split_tunnel_package::UnloadResult::failed);
+  if (removed != ERROR_SUCCESS) {
+    DWORD restored_error = ERROR_SUCCESS;
+    return Fail(RestoreGate(transaction, directory, &restored_error) ? removed : restored_error, error);
+  }
+  return true;
+}
 }  // namespace
 
 bool IsBlocked() {
@@ -387,73 +453,8 @@ bool EndInstallerMaintenance(const std::wstring& transaction,
       !ReadString(key.value, L"Directory", &directory) || !ValidDirectory(directory))
     return Fail(ERROR_ACCESS_DENIED, error);
   RegCloseKey(key.value); key.value = nullptr;
-  const auto clear_gate = [&]() {
-    const LSTATUS deleted = RegDeleteKeyExW(HKEY_LOCAL_MACHINE, kKey, KEY_WOW64_64KEY, 0);
-    return deleted == ERROR_SUCCESS || Fail(static_cast<DWORD>(deleted), error);
-  };
-  if (restart_service) {
-    Service manager{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
-    if (!manager.value) return Fail(GetLastError(), error);
-    Service service{OpenServiceW(manager.value, kServiceName,
-        SERVICE_START | SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG)};
-    if (!service.value) {
-      if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) return Fail(GetLastError(), error);
-      if (!clear_gate()) return false;
-    } else {
-      if (!ExpectedService(service.value, directory)) return Fail(ERROR_BAD_CONFIGURATION, error);
-      if (!ConfigureServiceRuntime(service.value, ChangeServiceConfig2W)) return Fail(GetLastError(), error);
-      // Best effort, through its own handle so the commit never depends on
-      // WRITE_DAC: without this ACL the UI falls back to the elevated start.
-      {
-        Service secured{OpenServiceW(manager.value, kServiceName, WRITE_DAC)};
-        if (secured.value) ApplyServiceSecurity(secured.value, SetServiceObjectSecurity);
-      }
-      if (!ChangeServiceConfigW(service.value, SERVICE_NO_CHANGE, SERVICE_AUTO_START,
-          SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-          nullptr)) return Fail(GetLastError(), error);
-      const auto disable_service = [&]() {
-        return ChangeServiceConfigW(service.value, SERVICE_NO_CHANGE, SERVICE_DISABLED,
-            SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-      };
-      if (!clear_gate()) {
-        const DWORD clear_error = error ? *error : ERROR_WRITE_FAULT;
-        return Fail(disable_service() ? clear_error : GetLastError(), error);
-      }
-      // A commit caller must not roll files back after this point: a timeout
-      // does not prove SCM never created the service process. Report the
-      // failure while preserving the installed files for an explicit repair.
-      if (restart_attempted) *restart_attempted = true;
-      if (!StartServiceW(service.value, 0, nullptr)) {
-        const DWORD start_error = GetLastError();
-        if (start_error != ERROR_SERVICE_ALREADY_RUNNING) {
-          DWORD gate_error = ERROR_SUCCESS;
-          const bool restored = RestoreGate(transaction, directory, &gate_error);
-          const bool disabled = disable_service() != FALSE;
-          const DWORD disable_error = disabled ? ERROR_SUCCESS : GetLastError();
-          return Fail(!restored ? gate_error : !disabled ? disable_error : start_error, error);
-        }
-      }
-    }
-  } else {
-    // Only explicit full uninstall reaches this path. Keep the persistent
-    // guard throughout Begin/rollback/upgrade; erase it only at uninstall commit.
-    fuzevpn_ipc::ExclusiveRuntimeLock lock;
-    if (!lock.AcquireMachineRuntime()) return Fail(GetLastError(), error);
-    if (!clear_gate()) return false;
-    // A split tunnel driver the stopped service left loaded still holds
-    // filters in FuzeVPN's sublayer. One that cannot be reset keeps them, and
-    // the sublayer, until Windows restarts (its service is deleted by the
-    // installer, custom_actions.cpp).
-    // One still held elsewhere may keep them as well.
-    const auto unloaded = fuzevpn::split_tunnel_package::ResetAndUnloadOwnDriver();
-    const DWORD removed = fuzevpn_network_persistence::RemoveForMaintenance(
-        fuzevpn::split_tunnel_package::RestartPending() ||
-        unloaded == fuzevpn::split_tunnel_package::UnloadResult::failed);
-    if (removed != ERROR_SUCCESS) {
-      DWORD restored_error = ERROR_SUCCESS;
-      return Fail(RestoreGate(transaction, directory, &restored_error) ? removed : restored_error, error);
-    }
-  }
+  if (!(restart_service ? ReopenService(transaction, directory, error, restart_attempted)
+                        : FinishUninstall(transaction, directory, error))) return false;
   if (error) *error = ERROR_SUCCESS;
   return true;
 }
