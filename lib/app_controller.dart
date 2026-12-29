@@ -7132,35 +7132,13 @@ class AppController extends ChangeNotifier {
           !await _suspendForOpenVpnRenewal(operationId)) {
         return;
       }
-      // Stop, erase and recreate inside one privileged native request. The UI
-      // never observes or attempts to use a half-reset identity.
-      await _wireguard.recreateIdentityForAccount(activeProfile.userId);
-      // The new key belongs to no device yet, even when the user has
-      // cancelled meanwhile.
-      if (_isCurrentSession(epoch, activeProfile.userId)) {
-        await _forgetCurrentDeviceBinding();
-      }
-      if (!_acceptConnectionOperation(operationId)) return;
-      if (openVpn) {
-        // The old certificate goes with the old device, as after the
-        // automatic recovery.
-        await _safe<void>(_openVpn.deleteProfile());
-        await _forgetOpenVpnRenewalRequest();
-        _forgetOpenVpnCertificate();
-        if (!_acceptConnectionOperation(operationId)) return;
-        await _startDeviceConnection(
-          identityWasReset: true,
-          forcedProtocol: VpnProtocol.openVpn,
-          operationId: operationId,
-        );
-      } else {
-        await _enrollAndConnect(
-          token,
-          identityWasReset: true,
-          operationId: operationId,
-        );
-        await _startOverIfAsked(operationId, identityWasReset: true);
-      }
+      await _enrollWithNewIdentity(
+        operationId,
+        token,
+        userId: activeProfile.userId,
+        sessionEpoch: epoch,
+        openVpn: openVpn,
+      );
       // A state already settled as blocked keeps its message.
       if (_acceptConnectionOperation(operationId) &&
           vpnStatus != VpnStatus.connected &&
@@ -7193,6 +7171,46 @@ class AppController extends ChangeNotifier {
       await _settleFailedIdentityReset(operationId);
     } finally {
       notifyListeners();
+    }
+  }
+
+  /// Replaces the local VPN identity, then connects with a device enrolled for
+  /// the new one.
+  Future<void> _enrollWithNewIdentity(
+    int operationId,
+    String token, {
+    required String userId,
+    required int sessionEpoch,
+    required bool openVpn,
+  }) async {
+    // Stop, erase and recreate inside one privileged native request. The UI
+    // never observes or attempts to use a half-reset identity.
+    await _wireguard.recreateIdentityForAccount(userId);
+    // The new key belongs to no device yet, even when the user has
+    // cancelled meanwhile.
+    if (_isCurrentSession(sessionEpoch, userId)) {
+      await _forgetCurrentDeviceBinding();
+    }
+    if (!_acceptConnectionOperation(operationId)) return;
+    if (openVpn) {
+      // The old certificate goes with the old device, as after the
+      // automatic recovery.
+      await _safe<void>(_openVpn.deleteProfile());
+      await _forgetOpenVpnRenewalRequest();
+      _forgetOpenVpnCertificate();
+      if (!_acceptConnectionOperation(operationId)) return;
+      await _startDeviceConnection(
+        identityWasReset: true,
+        forcedProtocol: VpnProtocol.openVpn,
+        operationId: operationId,
+      );
+    } else {
+      await _enrollAndConnect(
+        token,
+        identityWasReset: true,
+        operationId: operationId,
+      );
+      await _startOverIfAsked(operationId, identityWasReset: true);
     }
   }
 
