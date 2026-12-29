@@ -36,6 +36,7 @@ const _writers = <String, List<String>>{
   '_traceSavedSessionVerification': ['event'],
   '_recordAmneziaWgApiFailure': ['event'],
   '_trace': ['event'],
+  '_traceFailure': ['event'],
   '_traceRequest': ['event'],
   '_traceRequestFailure': ['event'],
   '_traceTransport': ['event'],

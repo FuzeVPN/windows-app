@@ -1983,6 +1983,13 @@ class _ResolvedApiConnection {
   RawSocket? _transport;
   Socket? _socket;
 
+  // Where the connection stands, for its trace.
+  final int? _traceId = Zone.current[_apiTraceZoneKey] as int?;
+  final _timer = Stopwatch();
+  String _stage = 'resolution';
+  int _attempt = 0;
+  String? _family;
+
   void cancel() {
     _cancelled = true;
     if (!_cancellation.isCompleted) _cancellation.complete();
@@ -2019,34 +2026,17 @@ class _ResolvedApiConnection {
   }
 
   Future<Socket> connect() async {
-    final traceId = Zone.current[_apiTraceZoneKey] as int?;
-    final timer = Stopwatch()..start();
+    _timer.start();
     final opening = Stopwatch()..start();
-    var stage = 'resolution';
-    var attempt = 0;
     var recoveryAttempted = false;
     var activeContext = context;
-    String? family;
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_transport',
-        event: 'connection_started',
-        stage: stage,
-        requestId: traceId,
-        connectionId: traceId,
-      ),
-    );
+    _trace('connection_started', connectionId: _traceId);
     try {
       final addresses = await resolve();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_transport',
-          event: 'resolution_completed',
-          stage: stage,
-          requestId: traceId,
-          count: addresses.length,
-          durationMs: timer.elapsedMilliseconds,
-        ),
+      _trace(
+        'resolution_completed',
+        count: addresses.length,
+        durationMs: _timer.elapsedMilliseconds,
       );
       _checkCancelled();
       Object? lastError;
@@ -2056,123 +2046,46 @@ class _ResolvedApiConnection {
         var retryAddress = false;
         do {
           retryAddress = false;
-          attempt++;
+          _attempt++;
           Uint8List? rejectedCertificate;
-          family = address is InternetAddress
+          _family = address is InternetAddress
               ? (address.type == InternetAddressType.IPv6 ? 'ipv6' : 'ipv4')
               : 'system';
-          stage = address is InternetAddress
+          _stage = address is InternetAddress
               ? 'tcp_connect'
               : 'system_dns_and_tcp';
           final started = opening.elapsed;
           final limit = _attemptTimeout(started, others);
-          timer.reset();
+          _timer.reset();
           _checkCancelled();
           try {
-            unawaited(
-              DiagnosticLog.record(
-                area: 'api_transport',
-                event: 'tcp_started',
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-              ),
-            );
+            _trace('tcp_started');
             _task = await RawSocket.startConnect(address, uri.port);
             // Cancelled before it is awaited, its error belongs to no one.
             _task!.socket.ignore();
             _checkCancelled();
             _transport = await _task!.socket.timeout(limit);
-            unawaited(
-              DiagnosticLog.record(
-                area: 'api_transport',
-                event: 'tcp_completed',
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-                durationMs: timer.elapsedMilliseconds,
-              ),
-            );
+            _trace('tcp_completed', durationMs: _timer.elapsedMilliseconds);
             _checkCancelled();
-            final transport = _transport!;
-            stage = 'tls_handshake';
-            timer.reset();
-            unawaited(
-              DiagnosticLog.record(
-                area: 'api_transport',
-                event: 'tls_started',
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-              ),
-            );
-            final handshake = RawSecureSocket.secure(
-              transport,
-              host: uri.host,
-              context: activeContext,
-              onBadCertificate: recoverTlsTrust == null
-                  ? null
-                  : (certificate) {
-                      final der = certificate.der;
-                      if (der.isNotEmpty && der.length <= 65536) {
-                        rejectedCertificate ??= Uint8List.fromList(der);
-                      }
-                      // Inspection never accepts the rejected certificate.
-                      return false;
-                    },
-            );
-            // Keep the raw transport while TLS negotiates: Socket.secure would
-            // detach its public TCP wrapper, making destroy() a no-op until the
-            // handshake finishes. A late success must also be closed explicitly.
-            unawaited(
-              handshake.then<void>((secure) {
-                if (_cancelled || !identical(_transport, transport)) {
-                  unawaited(() async {
-                    try {
-                      await secure.close();
-                    } catch (_) {}
-                  }());
-                }
-              }, onError: (Object _, StackTrace _) {}),
+            _stage = 'tls_handshake';
+            _timer.reset();
+            _trace('tls_started');
+            final handshake = _startHandshake(
+              _transport!,
+              activeContext,
+              onRejected: (certificate) => rejectedCertificate ??= certificate,
             );
             final secure = await handshake.timeout(
               others == 0 ? limit : limit - (opening.elapsed - started),
             );
-            unawaited(
-              DiagnosticLog.record(
-                area: 'api_transport',
-                event: 'tls_completed',
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-                durationMs: timer.elapsedMilliseconds,
-              ),
-            );
+            _trace('tls_completed', durationMs: _timer.elapsedMilliseconds);
             _socket = _ApiSecureSocket(secure);
             _checkCancelled();
             return _socket!;
           } catch (error) {
-            unawaited(
-              DiagnosticLog.recordFailure(
-                area: 'api_transport',
-                event: 'attempt_failed',
-                error: error,
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-                durationMs: timer.elapsedMilliseconds,
-              ),
-            );
+            _traceFailure('attempt_failed', error);
             lastError = error;
-            _task?.cancel();
-            _socket?.destroy();
-            _socket = null;
-            _closeTransport();
+            _abandonAttempt();
             if (!recoveryAttempted &&
                 error is TlsException &&
                 DiagnosticLog.tlsFailureReason(error) ==
@@ -2181,27 +2094,12 @@ class _ResolvedApiConnection {
                 recoverTlsTrust != null) {
               recoveryAttempted = true;
               _checkCancelled();
-              final refreshed = await Future.any<SecurityContext?>([
-                recoverTlsTrust!(rejectedCertificate!).timeout(timeout),
-                _cancellation.future.then<SecurityContext?>(
-                  (_) =>
-                      throw const SocketException('API connection cancelled.'),
-                ),
-              ]);
+              final refreshed = await _recoveredContext(rejectedCertificate!);
               _checkCancelled();
               if (refreshed != null) {
                 activeContext = refreshed;
                 retryAddress = true;
-                unawaited(
-                  DiagnosticLog.record(
-                    area: 'api_transport',
-                    event: 'tls_retry_started',
-                    stage: 'tls_handshake',
-                    requestId: traceId,
-                    attempt: attempt,
-                    family: family,
-                  ),
-                );
+                _trace('tls_retry_started');
               }
             }
           }
@@ -2209,22 +2107,95 @@ class _ResolvedApiConnection {
       }
       throw lastError ?? const SocketException('API connection unavailable.');
     } catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'api_transport',
-          event: 'connection_failed',
-          error: error,
-          stage: stage,
-          requestId: traceId,
-          attempt: attempt == 0 ? null : attempt,
-          family: family,
-          durationMs: timer.elapsedMilliseconds,
-        ),
-      );
+      _traceFailure('connection_failed', error);
       onFailure();
       rethrow;
     }
   }
+
+  /// Negotiates TLS on [transport] for the original host name. [onRejected]
+  /// receives the certificate that was refused, if it can be examined.
+  Future<RawSecureSocket> _startHandshake(
+    RawSocket transport,
+    SecurityContext? activeContext, {
+    required void Function(Uint8List certificate) onRejected,
+  }) {
+    final handshake = RawSecureSocket.secure(
+      transport,
+      host: uri.host,
+      context: activeContext,
+      onBadCertificate: recoverTlsTrust == null
+          ? null
+          : (certificate) {
+              final der = certificate.der;
+              if (der.isNotEmpty && der.length <= 65536) {
+                onRejected(Uint8List.fromList(der));
+              }
+              // Inspection never accepts the rejected certificate.
+              return false;
+            },
+    );
+    // Keep the raw transport while TLS negotiates: Socket.secure would
+    // detach its public TCP wrapper, making destroy() a no-op until the
+    // handshake finishes. A late success must also be closed explicitly.
+    unawaited(
+      handshake.then<void>((secure) {
+        if (_cancelled || !identical(_transport, transport)) {
+          unawaited(() async {
+            try {
+              await secure.close();
+            } catch (_) {}
+          }());
+        }
+      }, onError: (Object _, StackTrace _) {}),
+    );
+    return handshake;
+  }
+
+  void _abandonAttempt() {
+    _task?.cancel();
+    _socket?.destroy();
+    _socket = null;
+    _closeTransport();
+  }
+
+  /// A context that trusts what Windows trusts for [rejectedCertificate], null
+  /// when Windows refuses it too. A cancellation ends the wait.
+  Future<SecurityContext?> _recoveredContext(Uint8List rejectedCertificate) =>
+      Future.any<SecurityContext?>([
+        recoverTlsTrust!(rejectedCertificate).timeout(timeout),
+        _cancellation.future.then<SecurityContext?>(
+          (_) => throw const SocketException('API connection cancelled.'),
+        ),
+      ]);
+
+  void _trace(String event, {int? connectionId, int? count, int? durationMs}) =>
+      unawaited(
+        DiagnosticLog.record(
+          area: 'api_transport',
+          event: event,
+          stage: _stage,
+          requestId: _traceId,
+          connectionId: connectionId,
+          attempt: _attempt == 0 ? null : _attempt,
+          family: _family,
+          count: count,
+          durationMs: durationMs,
+        ),
+      );
+
+  void _traceFailure(String event, Object error) => unawaited(
+    DiagnosticLog.recordFailure(
+      area: 'api_transport',
+      event: event,
+      error: error,
+      stage: _stage,
+      requestId: _traceId,
+      attempt: _attempt == 0 ? null : _attempt,
+      family: _family,
+      durationMs: _timer.elapsedMilliseconds,
+    ),
+  );
 }
 
 /// Public Socket/IOSink adapter for RawSecureSocket. Retaining the raw TCP
