@@ -3043,6 +3043,164 @@ std::optional<int> RunWireGuardServiceCommandIfRequested() {
 }
 
 #ifndef FUZEVPN_SERVICE_PROCESS
+namespace {
+
+using PendingResult = std::unique_ptr<MethodResult>;
+
+// Whether no privileged runtime exists, so that the window answers the call
+// itself. Otherwise the call was handed to the runtime, or failed because the
+// presence of one could not be established.
+bool RuntimeConfirmedAbsent(const MethodCall& call, PendingResult* result) {
+  bool detection_failed = false;
+  const auto presence = PrivilegedRuntimePresence(&detection_failed);
+  if (!presence) {
+    CompleteRuntimeStatusFailure(std::move(*result), detection_failed);
+    return false;
+  }
+  if (*presence) {
+    ForwardPrivilegedCall("wireguard", call, std::move(*result), false);
+    return false;
+  }
+  return true;
+}
+
+void RouteActiveProtocol(const MethodCall& call, PendingResult result) {
+  if (!RuntimeConfirmedAbsent(call, &result)) return;
+  NetworkProtectionOwner owner = kWireGuardOwner;
+  bool amneziawg = false;
+  const auto persisted = ReadPersistedNetworkProtection(&owner, nullptr, nullptr, &amneziawg);
+  if (persisted == PersistedNetworkProtection::unknown) {
+    CompleteRuntimeStatusFailure(std::move(result));
+  } else if (persisted == PersistedNetworkProtection::present && owner == kWireGuardOwner) {
+    result->Success(flutter::EncodableValue(amneziawg ? "amneziawg" : "wireguard"));
+  } else {
+    result->Success();
+  }
+}
+
+void RouteResetAmneziaWgIdentity(const MethodCall& call, PendingResult result) {
+  if (!RuntimeConfirmedAbsent(call, &result)) return;
+  const auto* arguments = std::get_if<flutter::EncodableMap>(call.arguments());
+  const auto* account = AccountArgument(call);
+  if (arguments && !arguments->empty() && !account) {
+    result->Error("invalid_argument", "Invalid account identifier.");
+    return;
+  }
+  std::lock_guard<std::mutex> lock(tunnel_mutex);
+  if (ResetAmneziaWgIdentity(account)) result->Success();
+  else result->Error("storage_failure", "The AmneziaWG identity could not be removed.");
+}
+
+void RouteResolveApiAddresses(const MethodCall& call, PendingResult result) {
+  if (!RuntimeConfirmedAbsent(call, &result)) return;
+  // No service-owned WFP exists. Ordinary UI DNS is allowed before VPN
+  // use, without prompting for elevation merely to sign in.
+  result->Success(flutter::EncodableValue(flutter::EncodableList{}));
+}
+
+void RouteGetOrCreatePublicKey(const MethodCall& call, PendingResult result) {
+  const auto* account_id = AccountArgument(call);
+  if (account_id == nullptr) {
+    ReportFailure(result.get(), TunnelFailure::kKeyUnavailable);
+    return;
+  }
+  {
+    // Reading an existing identity remains local, user-scoped DPAPI work.
+    // Missing or unreadable material is left to the privileged runtime:
+    // creating an identity there also stops any old tunnel.
+    std::lock_guard<std::mutex> lock(tunnel_mutex);
+    std::string public_key;
+    if (ReadStoredPublicKeyForAccount(*account_id, &public_key)) {
+      result->Success(flutter::EncodableValue(public_key));
+      SecureErase(&public_key);
+      return;
+    }
+    SecureErase(&public_key);
+  }
+  ForwardPrivilegedCall("wireguard", call, std::move(result), true);
+}
+
+// Answers an identity change that the window may do itself, or hands it over.
+void CompleteLocalIdentityChange(const MethodCall& call, LocalIdentityPreparation outcome,
+                                 TunnelFailure failure, PendingResult result) {
+  switch (outcome) {
+    case LocalIdentityPreparation::runtime_required:
+      ForwardPrivilegedCall("wireguard", call, std::move(result), true);
+      return;
+    case LocalIdentityPreparation::runtime_unknown:
+      CompleteRuntimeStatusFailure(std::move(result));
+      return;
+    case LocalIdentityPreparation::ready:
+      result->Success();
+      return;
+    case LocalIdentityPreparation::failed:
+      ReportFailure(result.get(), failure);
+      return;
+  }
+}
+
+void RoutePrepareIdentity(const MethodCall& call, PendingResult result) {
+  const auto* account_id = AccountArgument(call);
+  if (account_id == nullptr) {
+    ReportFailure(result.get(), TunnelFailure::kKeyUnavailable);
+    return;
+  }
+  TunnelFailure failure = TunnelFailure::kNone;
+  LocalIdentityPreparation prepared;
+  {
+    std::lock_guard<std::mutex> lock(tunnel_mutex);
+    prepared = PrepareLocalIdentityForAccount(*account_id, &failure);
+  }
+  CompleteLocalIdentityChange(call, prepared, failure, std::move(result));
+}
+
+void RouteResetIdentity(const MethodCall& call, PendingResult result) {
+  TunnelFailure failure = TunnelFailure::kNone;
+  LocalIdentityPreparation reset;
+  {
+    std::lock_guard<std::mutex> lock(tunnel_mutex);
+    reset = ResetLocalIdentity(&failure);
+  }
+  CompleteLocalIdentityChange(call, reset, failure, std::move(result));
+}
+
+void RouteStop(const MethodCall& call, PendingResult result) {
+  bool detection_failed = false;
+  const auto presence = PrivilegedRuntimePresence(&detection_failed);
+  if (!presence) {
+    CompleteRuntimeStatusFailure(std::move(result), detection_failed);
+    return;
+  }
+  const auto tunnel = QueryServiceRunning();
+  if (!tunnel) {
+    CompleteRuntimeStatusFailure(std::move(result));
+    return;
+  }
+  if (!*tunnel && !*presence) {
+    // Neither a runtime nor a tunnel service exists. A kill switch that an
+    // earlier runtime persisted may still block the network: an explicit
+    // Disconnect then falls through and starts the runtime that restores
+    // and removes it. With no durable policy there is nothing to stop.
+    if (fuzevpn_runtime_absent::AnswerWithoutRuntime(
+            NetworkProtectionOwner::wire_guard, call.method_name(), &result)) {
+      return;
+    }
+  }
+  ForwardPrivilegedCall("wireguard", call, std::move(result), true);
+}
+
+void RouteIsConnected(const MethodCall& call, PendingResult result) {
+  if (!RuntimeConfirmedAbsent(call, &result)) return;
+  const auto tunnel = QueryServiceRunning();
+  if (!tunnel || *tunnel) {
+    CompleteRuntimeStatusFailure(std::move(result));
+    return;
+  }
+  result->Success(flutter::EncodableValue(false));
+}
+
+}  // namespace
+
 void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
   auto channel =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -3060,24 +3218,7 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
       return;
     }
     if (call.method_name() == "activeProtocol") {
-      bool detection_failed = false;
-      const auto presence = PrivilegedRuntimePresence(&detection_failed);
-      if (!presence) {
-        CompleteRuntimeStatusFailure(std::move(result), detection_failed);
-      } else if (*presence) {
-        ForwardPrivilegedCall("wireguard", call, std::move(result), false);
-      } else {
-        NetworkProtectionOwner owner = kWireGuardOwner;
-        bool amneziawg = false;
-        const auto persisted = ReadPersistedNetworkProtection(&owner, nullptr, nullptr, &amneziawg);
-        if (persisted == PersistedNetworkProtection::unknown) {
-          CompleteRuntimeStatusFailure(std::move(result));
-        } else if (persisted == PersistedNetworkProtection::present && owner == kWireGuardOwner) {
-          result->Success(flutter::EncodableValue(amneziawg ? "amneziawg" : "wireguard"));
-        } else {
-          result->Success();
-        }
-      }
+      RouteActiveProtocol(call, std::move(result));
       return;
     }
     if (call.method_name() == "getOrCreateAmneziaWgPublicKey" ||
@@ -3086,24 +3227,7 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
       return;
     }
     if (call.method_name() == "resetAmneziaWgIdentity") {
-      bool detection_failed = false;
-      const auto presence = PrivilegedRuntimePresence(&detection_failed);
-      if (!presence) {
-        CompleteRuntimeStatusFailure(std::move(result), detection_failed);
-      } else if (*presence) {
-        ForwardPrivilegedCall("wireguard", call, std::move(result), false);
-      } else {
-        const auto* arguments = call.arguments() ?
-            std::get_if<flutter::EncodableMap>(call.arguments()) : nullptr;
-        const auto* account = arguments ? StringArgument(*arguments, "accountId") : nullptr;
-        if (arguments && !arguments->empty() && (!account || !IsAccountID(*account))) {
-          result->Error("invalid_argument", "Invalid account identifier.");
-          return;
-        }
-        std::lock_guard<std::mutex> lock(tunnel_mutex);
-        if (ResetAmneziaWgIdentity(account)) result->Success();
-        else result->Error("storage_failure", "The AmneziaWG identity could not be removed.");
-      }
+      RouteResetAmneziaWgIdentity(call, std::move(result));
       return;
     }
     if (call.method_name() == "trafficStatistics") {
@@ -3121,71 +3245,19 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
       return;
     }
     if (call.method_name() == "resolveApiAddresses") {
-      bool detection_failed = false;
-      const auto presence = PrivilegedRuntimePresence(&detection_failed);
-      if (!presence) {
-        CompleteRuntimeStatusFailure(std::move(result), detection_failed);
-        return;
-      }
-      if (!*presence) {
-        // No service-owned WFP exists. Ordinary UI DNS is allowed before VPN
-        // use, without prompting for elevation merely to sign in.
-        result->Success(flutter::EncodableValue(flutter::EncodableList{}));
-        return;
-      }
-      ForwardPrivilegedCall("wireguard", call, std::move(result), false);
+      RouteResolveApiAddresses(call, std::move(result));
       return;
     }
     if (call.method_name() == "getOrCreatePublicKey") {
-      const auto* account_id = AccountArgument(call);
-      if (account_id == nullptr) {
-        ReportFailure(result.get(), TunnelFailure::kKeyUnavailable);
-        return;
-      }
-      {
-        // Reading an existing identity remains local, user-scoped DPAPI work.
-        // Missing or unreadable material is left to the privileged runtime:
-        // creating an identity there also stops any old tunnel.
-        std::lock_guard<std::mutex> lock(tunnel_mutex);
-        std::string public_key;
-        if (ReadStoredPublicKeyForAccount(*account_id, &public_key)) {
-          result->Success(flutter::EncodableValue(public_key));
-          SecureErase(&public_key);
-          return;
-        }
-        SecureErase(&public_key);
-      }
-      ForwardPrivilegedCall("wireguard", call, std::move(result), true);
+      RouteGetOrCreatePublicKey(call, std::move(result));
       return;
     }
     if (call.method_name() == "prepareIdentityForAccount") {
-      const auto* account_id = AccountArgument(call);
-      if (account_id == nullptr) {
-        ReportFailure(result.get(), TunnelFailure::kKeyUnavailable);
-        return;
-      }
-      TunnelFailure failure = TunnelFailure::kNone;
-      LocalIdentityPreparation prepared;
-      {
-        std::lock_guard<std::mutex> lock(tunnel_mutex);
-        prepared = PrepareLocalIdentityForAccount(*account_id, &failure);
-      }
-      if (prepared == LocalIdentityPreparation::runtime_required) {
-        ForwardPrivilegedCall("wireguard", call, std::move(result), true);
-      } else if (prepared == LocalIdentityPreparation::runtime_unknown) {
-        CompleteRuntimeStatusFailure(std::move(result));
-      } else if (prepared == LocalIdentityPreparation::ready) {
-        result->Success();
-      } else {
-        ReportFailure(result.get(), failure);
-      }
+      RoutePrepareIdentity(call, std::move(result));
       return;
     }
-    if (call.method_name() == "prepareConnection") {
-      ForwardPrivilegedCall("wireguard", call, std::move(result), true);
-      return;
-    }
-    if (call.method_name() == "connect" || call.method_name() == "connectStealth") {
+    if (call.method_name() == "prepareConnection" || call.method_name() == "connect" ||
+        call.method_name() == "connectStealth") {
       ForwardPrivilegedCall("wireguard", call, std::move(result), true);
       return;
     }
@@ -3199,46 +3271,11 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
     }
     if (call.method_name() == "disconnect" ||
         call.method_name() == "suspendForMigration") {
-      bool detection_failed = false;
-      const auto presence = PrivilegedRuntimePresence(&detection_failed);
-      if (!presence) {
-        CompleteRuntimeStatusFailure(std::move(result), detection_failed);
-        return;
-      }
-      const auto tunnel = QueryServiceRunning();
-      if (!tunnel) {
-        CompleteRuntimeStatusFailure(std::move(result));
-        return;
-      }
-      if (!*tunnel && !*presence) {
-        // Neither a runtime nor a tunnel service exists. A kill switch that an
-        // earlier runtime persisted may still block the network: an explicit
-        // Disconnect then falls through and starts the runtime that restores
-        // and removes it. With no durable policy there is nothing to stop.
-        if (fuzevpn_runtime_absent::AnswerWithoutRuntime(
-                NetworkProtectionOwner::wire_guard, call.method_name(), &result)) {
-          return;
-        }
-      }
-      ForwardPrivilegedCall("wireguard", call, std::move(result), true);
+      RouteStop(call, std::move(result));
       return;
     }
     if (call.method_name() == "resetIdentity") {
-      TunnelFailure failure = TunnelFailure::kNone;
-      LocalIdentityPreparation reset;
-      {
-        std::lock_guard<std::mutex> lock(tunnel_mutex);
-        reset = ResetLocalIdentity(&failure);
-      }
-      if (reset == LocalIdentityPreparation::runtime_required) {
-        ForwardPrivilegedCall("wireguard", call, std::move(result), true);
-      } else if (reset == LocalIdentityPreparation::runtime_unknown) {
-        CompleteRuntimeStatusFailure(std::move(result));
-      } else if (reset == LocalIdentityPreparation::failed) {
-        ReportFailure(result.get(), failure);
-      } else {
-        result->Success();
-      }
+      RouteResetIdentity(call, std::move(result));
       return;
     }
     if (call.method_name() == "recreateIdentityForAccount") {
@@ -3246,22 +3283,7 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
       return;
     }
     if (call.method_name() == "isConnected") {
-      bool detection_failed = false;
-      const auto presence = PrivilegedRuntimePresence(&detection_failed);
-      if (!presence) {
-        CompleteRuntimeStatusFailure(std::move(result), detection_failed);
-        return;
-      }
-      if (!*presence) {
-        const auto tunnel = QueryServiceRunning();
-        if (!tunnel || *tunnel) {
-          CompleteRuntimeStatusFailure(std::move(result));
-          return;
-        }
-        result->Success(flutter::EncodableValue(false));
-        return;
-      }
-      ForwardPrivilegedCall("wireguard", call, std::move(result), false);
+      RouteIsConnected(call, std::move(result));
       return;
     }
     if (call.method_name() == "isNetworkProtectionActive" ||

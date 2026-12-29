@@ -150,7 +150,7 @@ void main() {
     final openVpn = source('windows/runner/openvpn_tunnel.cpp');
 
     final wireGuardChannel = wireGuard.indexOf('void RegisterWireGuardChannel');
-    final wireGuardIdentity = wireGuard.substring(
+    final wireGuardRoute = wireGuard.substring(
       wireGuard.indexOf(
         'if (call.method_name() == "getOrCreatePublicKey")',
         wireGuardChannel,
@@ -159,6 +159,18 @@ void main() {
         'if (call.method_name() == "prepareIdentityForAccount")',
         wireGuardChannel,
       ),
+    );
+    expect(
+      wireGuardRoute,
+      contains('RouteGetOrCreatePublicKey(call, std::move(result));'),
+    );
+    expect(wireGuardRoute, isNot(contains('ForwardPrivilegedCall')));
+    final wireGuardIdentityStart = wireGuard.indexOf(
+      'void RouteGetOrCreatePublicKey(',
+    );
+    final wireGuardIdentity = wireGuard.substring(
+      wireGuardIdentityStart,
+      wireGuard.indexOf('\n}', wireGuardIdentityStart),
     );
     expect(wireGuardIdentity, contains('ReadStoredPublicKeyForAccount'));
     expect(wireGuardIdentity, contains('ForwardPrivilegedCall'));
