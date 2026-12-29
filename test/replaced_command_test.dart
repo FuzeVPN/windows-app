@@ -33,7 +33,8 @@ List<String> _uncheckedWrites(
   // These write a message before they wait, or without waiting.
   final refusals = RegExp(
     r'\bawait (_refuseConnection|_settleFailedPreparation|'
-    r'_settleFailedIdentityReset|_settleFailedReconnect)\(|'
+    r'_settleFailedIdentityReset|_settleFailedReconnect|'
+    r'_followReconnectPlan)\(|'
     r'^ +_showReconnectError\(',
   );
   final leaves = RegExp(r'^(return|throw|rethrow|continue|break)\b');
