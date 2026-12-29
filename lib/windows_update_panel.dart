@@ -40,27 +40,8 @@ class WindowsUpdatePanel extends StatelessWidget {
       final state = controller.status;
       final release = controller.release;
       final manualInstallation = controller.requiresManualInstallation;
-      final serviceFileMissing =
-          controller.environment?.serviceFileMissing ?? false;
       final failure = installationError == null ? controller.error : null;
-      final error =
-          installationError ??
-          (failure == null || manualInstallation
-              ? null
-              : failure.code == 'update_signature_invalid' &&
-                    failure.trustStatus == _certificateRevocationFailure
-              // The signature may be valid: Windows could not reach the
-              // revocation service (offline, captive portal).
-              ? 'L’état de révocation du certificat de la mise à jour n’a pas pu être vérifié (hors ligne ?). Réessayez une fois connecté.'
-              : failure.code == 'update_environment_unavailable' &&
-                    serviceFileMissing
-              ? installedFileMissingMessage
-              : isCertificateDateReason(failure.tlsReason)
-              ? windowsDateMessage
-              : networkBlocker != null &&
-                    _connectivityFailures.contains(failure.code)
-              ? networkBlocker
-              : _updateError(failure.code, stage: failure.stage));
+      final error = _shownError(failure);
       final statusText = context.tr(
         manualInstallation
             ? 'Une nouvelle version est disponible.'
@@ -78,98 +59,17 @@ class WindowsUpdatePanel extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: AppTheme.signal.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.system_update_alt, size: 20),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FocusTitle(
-                          child: Text(
-                            context.tr('Mises à jour'),
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                        ),
-                        if (controller.environment case final environment?) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            context
-                                .tr('Version actuelle : {version}')
-                                .replaceAll(
-                                  '{version}',
-                                  environment.version.toString(),
-                                ),
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+              _header(context),
               const SizedBox(height: 22),
               const Divider(height: 1),
               const SizedBox(height: 22),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    manualInstallation
-                        ? Icons.info_outline
-                        : _statusIcon(state),
-                    size: 22,
-                    color: manualInstallation
-                        ? Theme.of(context).colorScheme.onSurfaceVariant
-                        : switch (state) {
-                            WindowsUpdateStatus.noUpdate ||
-                            WindowsUpdateStatus.ready => AppTheme.successFor(
-                              context,
-                            ),
-                            WindowsUpdateStatus.error ||
-                            WindowsUpdateStatus.unsupported => Theme.of(
-                              context,
-                            ).colorScheme.error,
-                            _ => Theme.of(context).colorScheme.onSurfaceVariant,
-                          },
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Semantics(
-                      liveRegion: true,
-                      child: Announced(
-                        message: statusText,
-                        onAppear: false,
-                        child: Text(
-                          statusText,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              _statusLine(context, statusText),
               if (controller.environment?.installationMode ==
                   WindowsInstallationMode.unavailable) ...[
                 const SizedBox(height: 8),
                 Text(
                   context.tr(
-                    serviceFileMissing
+                    _serviceFileMissing
                         ? installedFileMissingMessage
                         : _distributionUnavailableMessage,
                   ),
@@ -188,124 +88,17 @@ class WindowsUpdatePanel extends StatelessWidget {
               ],
               if (release != null && state != WindowsUpdateStatus.noUpdate) ...[
                 const SizedBox(height: 20),
-                Text(
-                  context
-                      .tr('Version disponible : {version}')
-                      .replaceAll('{version}', release.version.toString()),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                if (release.releaseNotes.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest
-                          .withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: Theme.of(context).colorScheme.outlineVariant,
-                      ),
-                    ),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 160),
-                      child: SingleChildScrollView(
-                        child: SelectableText(
-                          release.releaseNotes,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                ..._releaseNotes(context, release),
               ],
               if (error != null) ...[
                 const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.error.withValues(alpha: 0.07),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.error.withValues(alpha: 0.25),
-                    ),
-                  ),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        AnnouncedText(
-                          context.tr(error),
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                        if (failure != null) ...[
-                          const SizedBox(height: 10),
-                          SelectableText(
-                            _updateDiagnostics(context, failure),
-                            textDirection: TextDirection.ltr,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
+                _errorBox(context, error, failure),
               ],
               if (state != WindowsUpdateStatus.disabledForTesting) ...[
                 const SizedBox(height: 22),
                 const Divider(height: 1),
                 const SizedBox(height: 20),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 10,
-                  children: [
-                    SteadyFocus(
-                      builder: (node) => OutlinedButton.icon(
-                        focusNode: node,
-                        onPressed:
-                            controller.isBusy ||
-                                state == WindowsUpdateStatus.launched
-                            ? null
-                            : controller.checkForUpdates,
-                        icon: const Icon(Icons.refresh),
-                        label: Text(context.tr('Rechercher une mise à jour')),
-                      ),
-                    ),
-                    if (controller.automaticUpdateRefused || serviceFileMissing)
-                      OutlinedButton.icon(
-                        onPressed: controller.isBusy
-                            ? null
-                            : () => _openOfficialWebsite(context),
-                        icon: const Icon(Icons.open_in_new),
-                        label: Text(context.tr('Ouvrir le site FuzeVPN')),
-                      ),
-                    if (downloadOffered)
-                      FilledButton.icon(
-                        onPressed: networkBlocker == null
-                            ? controller.prepareUpdate
-                            : null,
-                        icon: const Icon(Icons.download_outlined),
-                        label: Text(context.tr('Télécharger la mise à jour')),
-                      ),
-                    if (controller.canAutomaticallyUpdate &&
-                        state == WindowsUpdateStatus.ready)
-                      FilledButton.icon(
-                        onPressed: installationBlocker == null
-                            ? () => _confirmInstall(context)
-                            : null,
-                        icon: const Icon(Icons.system_update_alt),
-                        label: Text(context.tr('Installer maintenant')),
-                      ),
-                  ],
-                ),
+                _actions(context, downloadOffered: downloadOffered),
               ],
               if (networkBlocker case final blocker?
                   when downloadOffered && blocker != error) ...[
@@ -324,6 +117,221 @@ class WindowsUpdatePanel extends StatelessWidget {
       );
     },
   );
+
+  bool get _serviceFileMissing =>
+      controller.environment?.serviceFileMissing ?? false;
+
+  String? _shownError(WindowsUpdateFailure? failure) {
+    if (installationError != null) return installationError;
+    if (failure == null || controller.requiresManualInstallation) return null;
+    if (failure.code == 'update_signature_invalid' &&
+        failure.trustStatus == _certificateRevocationFailure) {
+      // The signature may be valid: Windows could not reach the
+      // revocation service (offline, captive portal).
+      return 'L’état de révocation du certificat de la mise à jour n’a pas pu être vérifié (hors ligne ?). Réessayez une fois connecté.';
+    }
+    if (failure.code == 'update_environment_unavailable' &&
+        _serviceFileMissing) {
+      return installedFileMissingMessage;
+    }
+    if (isCertificateDateReason(failure.tlsReason)) return windowsDateMessage;
+    if (networkBlocker != null &&
+        _connectivityFailures.contains(failure.code)) {
+      return networkBlocker;
+    }
+    return _updateError(failure.code, stage: failure.stage);
+  }
+
+  Widget _header(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: AppTheme.signal.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Icon(Icons.system_update_alt, size: 20),
+      ),
+      const SizedBox(width: 14),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            FocusTitle(
+              child: Text(
+                context.tr('Mises à jour'),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            if (controller.environment case final environment?) ...[
+              const SizedBox(height: 6),
+              Text(
+                context
+                    .tr('Version actuelle : {version}')
+                    .replaceAll('{version}', environment.version.toString()),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Widget _statusLine(BuildContext context, String text) {
+    final manualInstallation = controller.requiresManualInstallation;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          manualInstallation
+              ? Icons.info_outline
+              : _statusIcon(controller.status),
+          size: 22,
+          color: manualInstallation
+              ? Theme.of(context).colorScheme.onSurfaceVariant
+              : switch (controller.status) {
+                  WindowsUpdateStatus.noUpdate ||
+                  WindowsUpdateStatus.ready => AppTheme.successFor(context),
+                  WindowsUpdateStatus.error ||
+                  WindowsUpdateStatus.unsupported => Theme.of(
+                    context,
+                  ).colorScheme.error,
+                  _ => Theme.of(context).colorScheme.onSurfaceVariant,
+                },
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Announced(
+              message: text,
+              onAppear: false,
+              child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _releaseNotes(
+    BuildContext context,
+    WindowsUpdateRelease release,
+  ) => [
+    Text(
+      context
+          .tr('Version disponible : {version}')
+          .replaceAll('{version}', release.version.toString()),
+      style: Theme.of(context).textTheme.titleMedium,
+    ),
+    if (release.releaseNotes.isNotEmpty) ...[
+      const SizedBox(height: 8),
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest
+              .withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 160),
+          child: SingleChildScrollView(
+            child: SelectableText(
+              release.releaseNotes,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+        ),
+      ),
+    ],
+  ];
+
+  Widget _errorBox(
+    BuildContext context,
+    String error,
+    WindowsUpdateFailure? failure,
+  ) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.error.withValues(alpha: 0.07),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(
+        color: Theme.of(context).colorScheme.error.withValues(alpha: 0.25),
+      ),
+    ),
+    child: Semantics(
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AnnouncedText(
+            context.tr(error),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+          if (failure != null) ...[
+            const SizedBox(height: 10),
+            SelectableText(
+              _updateDiagnostics(context, failure),
+              textDirection: TextDirection.ltr,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+
+  Widget _actions(BuildContext context, {required bool downloadOffered}) {
+    final state = controller.status;
+    return Wrap(
+      spacing: 12,
+      runSpacing: 10,
+      children: [
+        SteadyFocus(
+          builder: (node) => OutlinedButton.icon(
+            focusNode: node,
+            onPressed:
+                controller.isBusy || state == WindowsUpdateStatus.launched
+                ? null
+                : controller.checkForUpdates,
+            icon: const Icon(Icons.refresh),
+            label: Text(context.tr('Rechercher une mise à jour')),
+          ),
+        ),
+        if (controller.automaticUpdateRefused || _serviceFileMissing)
+          OutlinedButton.icon(
+            onPressed: controller.isBusy
+                ? null
+                : () => _openOfficialWebsite(context),
+            icon: const Icon(Icons.open_in_new),
+            label: Text(context.tr('Ouvrir le site FuzeVPN')),
+          ),
+        if (downloadOffered)
+          FilledButton.icon(
+            onPressed: networkBlocker == null ? controller.prepareUpdate : null,
+            icon: const Icon(Icons.download_outlined),
+            label: Text(context.tr('Télécharger la mise à jour')),
+          ),
+        if (controller.canAutomaticallyUpdate &&
+            state == WindowsUpdateStatus.ready)
+          FilledButton.icon(
+            onPressed: installationBlocker == null
+                ? () => _confirmInstall(context)
+                : null,
+            icon: const Icon(Icons.system_update_alt),
+            label: Text(context.tr('Installer maintenant')),
+          ),
+      ],
+    );
+  }
 
   Future<void> _confirmInstall(BuildContext context) async {
     if (!controller.canAutomaticallyUpdate) return;
@@ -444,22 +452,19 @@ const _connectivityFailures = {
 String _updateError(String code, {String? stage}) => switch (code) {
   'update_unsupported' =>
     'Cette mise à jour n’est pas compatible avec cet ordinateur.',
-  'update_portable_manual' when stage == 'portable_target' =>
-    'Ce disque ne prend pas en charge la mise à jour automatique. Fermez FuzeVPN et extrayez la nouvelle archive portable dans un autre dossier.',
+  'update_portable_manual' when stage == 'portable_target' => 'Ce disque ne prend pas en charge la mise à jour automatique. Fermez FuzeVPN et extrayez la nouvelle archive portable dans un autre dossier.',
   'update_portable_manual' => _portableUpdateMessage,
   'update_installer_manual' => _installerManualMessage,
   'update_environment_unavailable' => _distributionUnavailableMessage,
   'maintenance_in_progress' =>
     'Une installation est déjà en cours. Réessayez une fois terminée.',
-  'update_installation_unprotected' =>
-    'Installez FuzeVPN avec l’installateur officiel signé pour activer les mises à jour.',
+  'update_installation_unprotected' => 'Installez FuzeVPN avec l’installateur officiel signé pour activer les mises à jour.',
   // The previous portable helper is still running, or its file still held.
   'update_busy' when stage == 'portable_helper_copy' =>
     'Une installation est déjà en cours. Réessayez une fois terminée.',
   'update_busy' => 'Terminez l’opération VPN en cours avant de mettre à jour.',
   // The other stages only failed to reach the update service.
-  'runtime_status_unavailable' when stage == 'install_update' =>
-    'L’état du VPN ne peut pas être confirmé pour le moment. Réessayez dans quelques instants.',
+  'runtime_status_unavailable' when stage == 'install_update' => 'L’état du VPN ne peut pas être confirmé pour le moment. Réessayez dans quelques instants.',
   'update_vpn_cleanup_failed' =>
     'L’arrêt du VPN n’a pas pu être confirmé. La mise à jour est interrompue.',
   'update_changed' =>
@@ -468,24 +473,19 @@ String _updateError(String code, {String? stage}) => switch (code) {
     'La publication a changé. Recherchez de nouveau une mise à jour.',
   'update_cancelled' ||
   'update_uac_cancelled' => 'L’installation a été annulée.',
-  'update_unsigned_application' =>
-    'Cette version de FuzeVPN n’est pas signée. Installez manuellement la version officielle signée pour activer les mises à jour.',
-  'update_application_signature_invalid' =>
-    'La signature de la version installée de FuzeVPN n’est pas valide. Installez manuellement la version officielle signée.',
+  'update_unsigned_application' => 'Cette version de FuzeVPN n’est pas signée. Installez manuellement la version officielle signée pour activer les mises à jour.',
+  'update_application_signature_invalid' => 'La signature de la version installée de FuzeVPN n’est pas valide. Installez manuellement la version officielle signée.',
   'update_application_open_failed' =>
     'Windows n’a pas pu ouvrir la version installée de FuzeVPN.',
-  'update_application_architecture_mismatch' =>
-    'La version installée de FuzeVPN n’est pas compatible avec l’architecture de cet ordinateur.',
+  'update_application_architecture_mismatch' => 'La version installée de FuzeVPN n’est pas compatible avec l’architecture de cet ordinateur.',
   'update_download_http_error' =>
     'Le serveur de téléchargement a refusé la demande.',
   'update_download_network_error' =>
     'Le téléchargement a été interrompu par une erreur réseau.',
-  'update_network_failed' =>
-    'Le service de mises à jour est inaccessible. Vérifiez votre connexion Internet.',
+  'update_network_failed' => 'Le service de mises à jour est inaccessible. Vérifiez votre connexion Internet.',
   'tls_handshake_failed' =>
     'La connexion sécurisée au service n’a pas pu être vérifiée.',
-  'api_bootstrap_unavailable' || 'api_resolution_unavailable' =>
-    'FuzeVPN ne peut pas utiliser la configuration réseau de cet ordinateur pour joindre le service.',
+  'api_bootstrap_unavailable' || 'api_resolution_unavailable' => 'FuzeVPN ne peut pas utiliser la configuration réseau de cet ordinateur pour joindre le service.',
   'update_download_timeout' =>
     'Le délai de téléchargement a été dépassé. Réessayez.',
   'update_network_timeout' =>
@@ -499,21 +499,18 @@ String _updateError(String code, {String? stage}) => switch (code) {
     'Le fichier de mise à jour dépasse la taille autorisée.',
   'update_storage_failed' ||
   'update_archive_extract_failed' ||
-  'update_portable_replace_failed' =>
-    'Windows n’a pas pu enregistrer la mise à jour. Vérifiez l’espace disque et les autorisations.',
+  'update_portable_replace_failed' => 'Windows n’a pas pu enregistrer la mise à jour. Vérifiez l’espace disque et les autorisations.',
   'update_hash_mismatch' =>
     'Le SHA-256 du fichier reçu diffère de celui annoncé.',
   'update_publisher_mismatch' || 'update_untrusted_publisher' =>
     'L’éditeur du fichier reçu ne correspond pas à FuzeVPN.',
-  'update_package_architecture_mismatch' =>
-    'Le fichier reçu n’est pas compatible avec l’architecture de cet ordinateur.',
+  'update_package_architecture_mismatch' => 'Le fichier reçu n’est pas compatible avec l’architecture de cet ordinateur.',
   'update_package_version_mismatch' || 'update_version_mismatch' =>
     'La version du fichier reçu diffère de celle annoncée.',
   'invalid_argument' || 'update_manifest_invalid' =>
     'La réponse du service de mises à jour est invalide.',
   'update_environment_invalid' => _distributionUnavailableMessage,
-  'update_portable_target_invalid' =>
-    'Le dossier portable ne peut pas être mis à jour. Déplacez FuzeVPN dans un dossier accessible en écriture et réessayez.',
+  'update_portable_target_invalid' => 'Le dossier portable ne peut pas être mis à jour. Déplacez FuzeVPN dans un dossier accessible en écriture et réessayez.',
   'update_request_failed' ||
   'api_resolver_invalid_response' ||
   'api_transport_unsupported' ||
