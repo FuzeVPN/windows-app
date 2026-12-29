@@ -6615,7 +6615,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _disconnectProtocol(VpnProtocol protocol) async {
     final area = protocol.diagnosticArea;
-    unawaited(DiagnosticLog.record(area: area, event: 'disconnect_started'));
+    await DiagnosticLog.record(area: area, event: 'disconnect_started');
     try {
       switch (protocol) {
         case VpnProtocol.openVpn:
@@ -6633,40 +6633,36 @@ class AppController extends ChangeNotifier {
         _retainedProtectionProtocol = null;
       }
       if (_interruptedOwner == protocol.nativeOwner) _interruptedOwner = null;
-      unawaited(
-        DiagnosticLog.record(area: area, event: 'disconnect_acknowledged'),
-      );
+      await DiagnosticLog.record(area: area, event: 'disconnect_acknowledged');
     } on PlatformException catch (error) {
       // The broker publishes its status before writing the IPC response. A
       // lost response must not turn a completed disconnection into a GUI
       // error.
       if (await _recoverNativeDisconnection(protocol)) {
-        unawaited(
-          DiagnosticLog.record(area: area, event: 'disconnect_state_recovered'),
+        await DiagnosticLog.record(
+          area: area,
+          event: 'disconnect_state_recovered',
         );
         return;
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: area,
-          event: 'disconnect_failed',
-          code: DiagnosticLog.nativeFailureCode(error.code),
-        ),
+      await DiagnosticLog.record(
+        area: area,
+        event: 'disconnect_failed',
+        code: DiagnosticLog.nativeFailureCode(error.code),
       );
       rethrow;
     } catch (_) {
       if (await _recoverNativeDisconnection(protocol)) {
-        unawaited(
-          DiagnosticLog.record(area: area, event: 'disconnect_state_recovered'),
+        await DiagnosticLog.record(
+          area: area,
+          event: 'disconnect_state_recovered',
         );
         return;
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: area,
-          event: 'disconnect_failed',
-          code: 'unexpected_error',
-        ),
+      await DiagnosticLog.record(
+        area: area,
+        event: 'disconnect_failed',
+        code: 'unexpected_error',
       );
       rethrow;
     }
