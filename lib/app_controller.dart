@@ -8752,86 +8752,16 @@ class AppController extends ChangeNotifier {
       if (prepared == null || !_acceptConnectionOperation(operationId)) {
         return;
       }
-      final activation = prepared.activation;
       await DiagnosticLog.record(
         area: 'openvpn',
         event: 'api_activation_received',
       );
       nativeConnectAttempted = true;
-      if (!_transitionConnection(operationId, VpnStatus.connecting)) return;
-      notifyListeners();
-      await DiagnosticLog.record(
-        area: 'openvpn',
-        event: 'native_connect_started',
-      );
-      if (!_acceptConnectionOperation(operationId)) return;
-      _forgetTunnelLocation(VpnProtocol.openVpn);
-      _rememberTunnelIpv6(VpnProtocol.openVpn, activation.supportsIpv6);
-      await _replacingAmneziaWgEngine(
-        () => _openVpn.importAndConnect(activation),
-        operationId: operationId,
-      );
-      if (!_acceptConnectionOperation(operationId)) return;
-      // importAndConnect succeeds only after OpenVPN Core emitted CONNECTED,
-      // installed network protection and imported the identity atomically.
-      // Do not turn that confirmation into a false GUI error with an immediate
-      // second IPC query while the broker is rotating its pipe instance.
-      if (_markNativeConnected(VpnProtocol.openVpn, operationId: operationId)) {
-        _noteUnroutedSplitTunnelRanges(VpnProtocol.openVpn);
-      }
-      // A renewed certificate connected: its pending key is the active one.
-      // A tunnel started with the current certificate after a failed renewal
-      // keeps the pending CSR for the next attempt.
-      if (prepared.renewed) await _forgetOpenVpnRenewalRequest();
-      await DiagnosticLog.record(
-        area: 'openvpn',
-        event: 'native_connect_acknowledged',
-      );
+      await _connectOpenVpnActivation(prepared, operationId: operationId);
     } on ApiException catch (error) {
-      if (!_acceptConnectionOperation(operationId)) return;
-      if (currentDeviceId == null && _isDeviceLocationLocked(error)) {
-        if (await _findLockedDevice(
-          token,
-          protocol: VpnProtocol.openVpn,
-          operationId: operationId,
-        )) {
-          _profiles.startOverFor = operationId;
-          return;
-        }
-        if (!_acceptConnectionOperation(operationId)) return;
-      }
-      await DiagnosticLog.recordFailure(
-        area: 'openvpn',
-        event: 'api_enrollment_failed',
-        error: error,
-        stage: 'enrollment',
-      );
-      if (error.statusCode == HttpStatus.conflict &&
-          error.errorCode == 'device_identity_revoked' &&
-          !identityWasReset) {
-        if (!_connectionRequestedByUser) {
-          await _settleRevokedDevice(operationId);
-          return;
-        }
-        if (await _recreateWireGuardIdentityForRecovery(
-          operationId: operationId,
-        )) {
-          // A remote device removal invalidates the shared logical-device
-          // identity. Remove the old OpenVPN material before creating the new
-          // device and CSR, then retry the same protocol once.
-          await _safe<void>(_openVpn.deleteProfile());
-          await _forgetOpenVpnRenewalRequest();
-          await _enrollAndConnectOpenVpn(
-            token,
-            identityWasReset: true,
-            operationId: operationId,
-          );
-          return;
-        }
-        if (operationId != null && _connectCancelled(operationId)) return;
-      }
-      await _handleOpenVpnError(
+      await _settleOpenVpnRefusal(
         error,
+        token,
         identityWasReset: identityWasReset,
         operationId: operationId,
       );
@@ -8850,6 +8780,98 @@ class AppController extends ChangeNotifier {
         operationId: operationId,
       );
     }
+  }
+
+  Future<void> _connectOpenVpnActivation(
+    ({OpenVpnActivation activation, bool renewed}) prepared, {
+    int? operationId,
+  }) async {
+    final activation = prepared.activation;
+    if (!_transitionConnection(operationId, VpnStatus.connecting)) return;
+    notifyListeners();
+    await DiagnosticLog.record(
+      area: 'openvpn',
+      event: 'native_connect_started',
+    );
+    if (!_acceptConnectionOperation(operationId)) return;
+    _forgetTunnelLocation(VpnProtocol.openVpn);
+    _rememberTunnelIpv6(VpnProtocol.openVpn, activation.supportsIpv6);
+    await _replacingAmneziaWgEngine(
+      () => _openVpn.importAndConnect(activation),
+      operationId: operationId,
+    );
+    if (!_acceptConnectionOperation(operationId)) return;
+    // importAndConnect succeeds only after OpenVPN Core emitted CONNECTED,
+    // installed network protection and imported the identity atomically.
+    // Do not turn that confirmation into a false GUI error with an immediate
+    // second IPC query while the broker is rotating its pipe instance.
+    if (_markNativeConnected(VpnProtocol.openVpn, operationId: operationId)) {
+      _noteUnroutedSplitTunnelRanges(VpnProtocol.openVpn);
+    }
+    // A renewed certificate connected: its pending key is the active one.
+    // A tunnel started with the current certificate after a failed renewal
+    // keeps the pending CSR for the next attempt.
+    if (prepared.renewed) await _forgetOpenVpnRenewalRequest();
+    await DiagnosticLog.record(
+      area: 'openvpn',
+      event: 'native_connect_acknowledged',
+    );
+  }
+
+  /// [_settleWireGuardRefusal] for OpenVPN.
+  Future<void> _settleOpenVpnRefusal(
+    ApiException error,
+    String token, {
+    required bool identityWasReset,
+    int? operationId,
+  }) async {
+    if (!_acceptConnectionOperation(operationId)) return;
+    if (currentDeviceId == null && _isDeviceLocationLocked(error)) {
+      if (await _findLockedDevice(
+        token,
+        protocol: VpnProtocol.openVpn,
+        operationId: operationId,
+      )) {
+        _profiles.startOverFor = operationId;
+        return;
+      }
+      if (!_acceptConnectionOperation(operationId)) return;
+    }
+    await DiagnosticLog.recordFailure(
+      area: 'openvpn',
+      event: 'api_enrollment_failed',
+      error: error,
+      stage: 'enrollment',
+    );
+    if (error.statusCode == HttpStatus.conflict &&
+        error.errorCode == 'device_identity_revoked' &&
+        !identityWasReset) {
+      if (!_connectionRequestedByUser) {
+        await _settleRevokedDevice(operationId);
+        return;
+      }
+      if (await _recreateWireGuardIdentityForRecovery(
+        operationId: operationId,
+      )) {
+        // A remote device removal invalidates the shared logical-device
+        // identity. Remove the old OpenVPN material before creating the new
+        // device and CSR, then retry the same protocol once.
+        await _safe<void>(_openVpn.deleteProfile());
+        await _forgetOpenVpnRenewalRequest();
+        await _enrollAndConnectOpenVpn(
+          token,
+          identityWasReset: true,
+          operationId: operationId,
+        );
+        return;
+      }
+      if (operationId != null && _connectCancelled(operationId)) return;
+    }
+    await _handleOpenVpnError(
+      error,
+      identityWasReset: identityWasReset,
+      operationId: operationId,
+    );
   }
 
   /// Returns the activation this connection imports, and whether it is a
