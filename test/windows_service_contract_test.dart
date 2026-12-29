@@ -375,7 +375,7 @@ void main() {
     // The control thread never serves a client; runtime decisions share the
     // requests' gate.
     expect(serviceLoop, isNot(contains('ReadFrameOverlapped')));
-    expect(serviceLoop, contains('ProcessOwnerLogoffs(wireguard_status'));
+    expect(serviceLoop, contains('ProcessOwnerLogoffs(gate.wireguard_status'));
     final client = broker.substring(
       broker.indexOf('void ServeServiceClient('),
       broker.indexOf('int RunVpnServiceLoop()'),

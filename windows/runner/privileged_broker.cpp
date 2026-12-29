@@ -2184,6 +2184,36 @@ std::unique_lock<std::timed_mutex> LockGateForControl(ServiceRequestGate* gate) 
   return lock;
 }
 
+// Attributes and the descriptor they point to.
+struct ObjectSecurity {
+  SECURITY_ATTRIBUTES attributes{};
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  ~ObjectSecurity() { LocalFree(descriptor); }
+};
+
+// The events that tell the clients of a runtime whether it is usable and which
+// tunnel is connected.
+struct RuntimeEvents {
+  HANDLE ready = nullptr;
+  HANDLE wireguard_status = nullptr;
+  HANDLE openvpn_status = nullptr;
+
+  bool Create(SECURITY_ATTRIBUTES* security) {
+    ready = CreateEventW(security, TRUE, TRUE, nullptr);
+    wireguard_status = CreateEventW(security, TRUE, FALSE, nullptr);
+    openvpn_status = CreateEventW(security, TRUE, FALSE, nullptr);
+    return ready != nullptr && wireguard_status != nullptr && openvpn_status != nullptr;
+  }
+  void ClearStatus() {
+    ResetEvent(wireguard_status);
+    ResetEvent(openvpn_status);
+  }
+  ~RuntimeEvents() {
+    for (HANDLE event : {openvpn_status, wireguard_status, ready})
+      if (event != nullptr) CloseHandle(event);
+  }
+};
+
 // Cleans what the previous process of the runtime left behind, before anything
 // is published. `recovered_user` receives the owner of the restored policy.
 DWORD RecoverPreviousRuntime(std::string* recovered_user) {
@@ -2205,49 +2235,22 @@ DWORD RecoverPreviousRuntime(std::string* recovered_user) {
 }
 
 int RunVpnServiceLoop() {
-  SECURITY_ATTRIBUTES security{};
-  PSECURITY_DESCRIPTOR descriptor = nullptr;
-  if (!CreateServiceObjectSecurity(&security, &descriptor)) {
+  ObjectSecurity security, event_security;
+  if (!CreateServiceObjectSecurity(&security.attributes, &security.descriptor) ||
+      !CreateServiceObjectSecurity(&event_security.attributes, &event_security.descriptor, true))
     return ERROR_ACCESS_DENIED;
-  }
-
-  SECURITY_ATTRIBUTES event_security{};
-  PSECURITY_DESCRIPTOR event_descriptor = nullptr;
-  if (!CreateServiceObjectSecurity(&event_security, &event_descriptor, true)) {
-    LocalFree(descriptor);
-    return ERROR_ACCESS_DENIED;
-  }
-  HANDLE ready_event = CreateEventW(&event_security, TRUE, TRUE,
-                                    nullptr);
-  HANDLE wireguard_status = CreateEventW(
-      &event_security, TRUE, FALSE, nullptr);
-  HANDLE openvpn_status = CreateEventW(
-      &event_security, TRUE, FALSE, nullptr);
-  LocalFree(event_descriptor);
-  if (ready_event == nullptr || wireguard_status == nullptr ||
-      openvpn_status == nullptr) {
-    if (ready_event != nullptr) CloseHandle(ready_event);
-    if (wireguard_status != nullptr) CloseHandle(wireguard_status);
-    if (openvpn_status != nullptr) CloseHandle(openvpn_status);
-    LocalFree(descriptor);
-    return ERROR_NOT_ENOUGH_MEMORY;
-  }
+  RuntimeEvents events;
+  if (!events.Create(&event_security.attributes)) return ERROR_NOT_ENOUGH_MEMORY;
 
   std::string recovered_user;
   const DWORD recovery_error = RecoverPreviousRuntime(&recovered_user);
-  if (recovery_error != ERROR_SUCCESS) {
-    CloseHandle(openvpn_status);
-    CloseHandle(wireguard_status);
-    CloseHandle(ready_event);
-    LocalFree(descriptor);
-    return static_cast<int>(recovery_error);
-  }
-  PublishTunnelStatus(wireguard_status, openvpn_status);
+  if (recovery_error != ERROR_SUCCESS) return static_cast<int>(recovery_error);
+  PublishTunnelStatus(events.wireguard_status, events.openvpn_status);
   restored_block_untouched = IsNetworkProtectionActive(NetworkProtectionOwner::wire_guard) ||
       IsNetworkProtectionActive(NetworkProtectionOwner::open_vpn);
   ServiceRequestGate gate;
-  gate.wireguard_status = wireguard_status;
-  gate.openvpn_status = openvpn_status;
+  gate.wireguard_status = events.wireguard_status;
+  gate.openvpn_status = events.openvpn_status;
   gate.yielded = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   fuzevpn_ipc::ServicePipeEndpoint endpoint;
   fuzevpn_ipc::PipeInstanceWorkers<> request_workers;
@@ -2257,11 +2260,11 @@ int RunVpnServiceLoop() {
   // Every request instance and the cancellation listen are armed before the
   // name is published and before SCM is told the service is running.
   const bool pipe_created = gate.yielded != nullptr &&
-      endpoint.Create(kMaximumPayloadBytes, &security,
+      endpoint.Create(kMaximumPayloadBytes, &security.attributes,
           fuzevpn_ipc::kServiceRequestPipeInstances,
           [&](HANDLE created, const std::wstring& name) {
             if (!request_workers.Arm(created)) return false;
-            cancellation.Create(name + kCancellationPipeSuffix, &security);
+            cancellation.Create(name + kCancellationPipeSuffix, &security.attributes);
             return true;
           },
           [&](HANDLE) {
@@ -2298,7 +2301,7 @@ int RunVpnServiceLoop() {
         yielded_idle = true;
         break;
       }
-      ProcessOwnerLogoffs(wireguard_status, openvpn_status);
+      ProcessOwnerLogoffs(gate.wireguard_status, gate.openvpn_status);
     }
     const HANDLE wakes[] = {service_stop_event, service_yield_event, gate.yielded};
     const DWORD waited = WaitForMultipleObjects(3, wakes, FALSE,
@@ -2326,16 +2329,11 @@ int RunVpnServiceLoop() {
   // at any stop, and Windows keeps its persistent filters.
   if (!yielded_idle || IsNetworkProtectionActive(NetworkProtectionOwner::wire_guard) ||
       IsNetworkProtectionActive(NetworkProtectionOwner::open_vpn))
-    DrainBrokerTunnels(ready_event, true);
+    DrainBrokerTunnels(events.ready, true);
   SetVpnServiceStatus(SERVICE_STOP_PENDING, NO_ERROR, 30000);
   dco_upgrade.Finish();
   fuzevpn_diagnostics::ShutdownRuntimeSnapshots();
-  ResetEvent(wireguard_status);
-  ResetEvent(openvpn_status);
-  CloseHandle(openvpn_status);
-  CloseHandle(wireguard_status);
-  CloseHandle(ready_event);
-  LocalFree(descriptor);
+  events.ClearStatus();
   return static_cast<int>(pipe_error);
 }
 
@@ -2655,6 +2653,14 @@ bool ServeParentRequests(const ParentClient& parent, SECURITY_ATTRIBUTES* securi
   return serving;
 }
 
+// Holds the parent open for the life of the broker.
+struct ScopedParentClient final : ParentClient {
+  ~ScopedParentClient() {
+    if (user_token != nullptr) CloseHandle(user_token);
+    if (process != nullptr) CloseHandle(process);
+  }
+};
+
 int RunBroker(DWORD parent_process_id, bool portable) {
   // Production policy: only the authenticated portable engine runs a broker.
   if (!portable && !fuzevpn_broker::kDevelopmentBrokerCompiled) return EXIT_FAILURE;
@@ -2666,8 +2672,6 @@ int RunBroker(DWORD parent_process_id, bool portable) {
   fuzevpn_ipc::ExclusiveRuntimeLock runtime_lock;
   if (!runtime_lock.AcquireMachineRuntime()) return EXIT_FAILURE;
   if (fuzevpn_maintenance::IsBlocked()) return ERROR_BUSY;
-  HANDLE parent = nullptr;
-  HANDLE user_token = nullptr;
   // Pin the mutable UI and its ancestors for the entire WFP exception lifetime,
   // including all cleanup retries after the UI process has exited.
   fuzevpn_update::PinnedFile portable_ui, portable_helper, portable_engine;
@@ -2675,10 +2679,12 @@ int RunBroker(DWORD parent_process_id, bool portable) {
   struct UiPathScope {
     ~UiPathScope() { ClearAuthenticatedBrokerUiPath(); }
   } ui_path_scope;
+  ScopedParentClient client;
+  client.process_id = parent_process_id;
   {
     ScopedProcessInspectionPrivilege inspection_privilege;
-    parent = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
-                         FALSE, parent_process_id);
+    const HANDLE parent = client.process = OpenProcess(
+        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent_process_id);
     bool trusted_parent = false;
     if (parent != nullptr && portable) {
       std::wstring actual_ui;
@@ -2700,86 +2706,39 @@ int RunBroker(DWORD parent_process_id, bool portable) {
     } else if (parent != nullptr) {
       trusted_parent = IsDevelopmentBrokerImage(parent, kUiExecutableName);
     }
-    if (!trusted_parent) {
-      if (parent != nullptr) CloseHandle(parent);
-      return EXIT_FAILURE;
-    }
+    if (!trusted_parent) return EXIT_FAILURE;
     HANDLE parent_token = nullptr;
     if (OpenProcessToken(parent, TOKEN_QUERY | TOKEN_DUPLICATE, &parent_token)) {
       DuplicateTokenEx(parent_token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
-                       SecurityImpersonation, TokenImpersonation, &user_token);
+                       SecurityImpersonation, TokenImpersonation, &client.user_token);
       CloseHandle(parent_token);
     }
   }
-  if (user_token == nullptr || !AllowServerIdentityInspection()) {
-    if (user_token != nullptr) CloseHandle(user_token);
-    CloseHandle(parent);
-    return EXIT_FAILURE;
-  }
+  if (client.user_token == nullptr || !AllowServerIdentityInspection()) return EXIT_FAILURE;
   // Early lifecycle diagnostics use the same account as request diagnostics,
   // including an over-the-shoulder UAC elevation by a different administrator.
-  ScopedProtectedStoreUser broker_user_scope(user_token);
+  ScopedProtectedStoreUser broker_user_scope(client.user_token);
 
   // Holding the machine lock proves that no supported broker/service owns an
   // active tunnel. Recover resources orphaned by a previous hard process exit.
   std::string recovered_user;
-  if (RecoverPreviousRuntime(&recovered_user) != ERROR_SUCCESS) {
-    CloseHandle(user_token);
-    CloseHandle(parent);
-    return EXIT_FAILURE;
-  }
+  if (RecoverPreviousRuntime(&recovered_user) != ERROR_SUCCESS) return EXIT_FAILURE;
 
-  SECURITY_ATTRIBUTES security{};
-  PSECURITY_DESCRIPTOR descriptor = nullptr;
-  if (!CreatePipeSecurity(&security, &descriptor, parent, false)) {
-    CloseHandle(user_token);
-    CloseHandle(parent);
+  ObjectSecurity security, event_security;
+  RuntimeEvents events;
+  if (!CreatePipeSecurity(&security.attributes, &security.descriptor, client.process, false) ||
+      !CreatePipeSecurity(&event_security.attributes, &event_security.descriptor,
+                          client.process, true) ||
+      !events.Create(&event_security.attributes))
     return EXIT_FAILURE;
-  }
-
-  SECURITY_ATTRIBUTES event_security{};
-  PSECURITY_DESCRIPTOR event_descriptor = nullptr;
-  if (user_token == nullptr ||
-      !CreatePipeSecurity(&event_security, &event_descriptor, parent, true)) {
-    if (user_token != nullptr) CloseHandle(user_token);
-    LocalFree(descriptor);
-    CloseHandle(parent);
-    return EXIT_FAILURE;
-  }
-  HANDLE ready_event = CreateEventW(&event_security, TRUE, TRUE,
-                                    nullptr);
-  HANDLE wireguard_status =
-      CreateEventW(&event_security, TRUE, FALSE,
-                   nullptr);
-  HANDLE openvpn_status =
-      CreateEventW(&event_security, TRUE, FALSE,
-                   nullptr);
-  LocalFree(event_descriptor);
-  if (ready_event == nullptr || wireguard_status == nullptr ||
-      openvpn_status == nullptr) {
-    if (ready_event != nullptr) CloseHandle(ready_event);
-    if (wireguard_status != nullptr) CloseHandle(wireguard_status);
-    if (openvpn_status != nullptr) CloseHandle(openvpn_status);
-    LocalFree(descriptor);
-    CloseHandle(user_token);
-    CloseHandle(parent);
-    return EXIT_FAILURE;
-  }
-  PublishTunnelStatus(wireguard_status, openvpn_status);
+  PublishTunnelStatus(events.wireguard_status, events.openvpn_status);
   WriteSafeStage("broker_ready");
-  const bool pipe_created = ServeParentRequests({parent, parent_process_id, user_token},
-                                                &security, wireguard_status, openvpn_status);
+  const bool pipe_created = ServeParentRequests(client, &security.attributes,
+                                                events.wireguard_status, events.openvpn_status);
 
-  DrainBrokerTunnels(ready_event, false);
+  DrainBrokerTunnels(events.ready, false);
   fuzevpn_diagnostics::ShutdownRuntimeSnapshots();
-  ResetEvent(wireguard_status);
-  ResetEvent(openvpn_status);
-  CloseHandle(wireguard_status);
-  CloseHandle(openvpn_status);
-  CloseHandle(ready_event);
-  LocalFree(descriptor);
-  CloseHandle(user_token);
-  CloseHandle(parent);
+  events.ClearStatus();
   return pipe_created ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
