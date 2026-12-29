@@ -125,6 +125,34 @@ String _diagnosticApiCheckLabel(String? code, int? httpStatus) {
   };
 }
 
+String _diagnosticCheckLabel(
+  DiagnosticCheck check,
+  String? code,
+  int? httpStatus,
+) => switch (check.id) {
+  'api_reachability' =>
+    check.result == 'passed'
+        ? 'Accès aux services FuzeVPN'
+        : _diagnosticApiCheckLabel(code, httpStatus),
+  'service_availability' => 'Moteur VPN',
+  'driver_availability' => 'Pilote VPN',
+  'secure_storage' => 'Stockage protégé',
+  'tunnel_configuration' => 'Configuration du tunnel',
+  'tunnel_connection' => 'État du tunnel',
+  'handshake' => 'Échange avec le serveur VPN',
+  'routing' => 'Routes du tunnel',
+  'dns' => 'Configuration DNS',
+  'ipv4' => 'Configuration IPv4',
+  'ipv6' => 'Configuration IPv6',
+  'kill_switch' => 'Kill switch',
+  'webrtc' => 'Protection WebRTC',
+  'certificate' => 'Certificat VPN',
+  'cleanup' => 'Nettoyage du tunnel',
+  'connectivity' => 'Accès Internet',
+  'permissions' => 'Autorisations',
+  _ => 'Vérification technique',
+};
+
 // Native detail is for the local view only. The versioned report retains its
 // existing code schema and never includes raw exception text or details.
 class _LocalDiagnosticApiFailure {
@@ -679,29 +707,7 @@ extension AppDiagnostics on AppController {
               : null;
           final code = _localDiagnosticCode(failure?.code ?? check.code);
           return DiagnosticCheckView(
-            switch (check.id) {
-              'api_reachability' =>
-                check.result == 'passed'
-                    ? 'Accès aux services FuzeVPN'
-                    : _diagnosticApiCheckLabel(code, failure?.httpStatus),
-              'service_availability' => 'Moteur VPN',
-              'driver_availability' => 'Pilote VPN',
-              'secure_storage' => 'Stockage protégé',
-              'tunnel_configuration' => 'Configuration du tunnel',
-              'tunnel_connection' => 'État du tunnel',
-              'handshake' => 'Échange avec le serveur VPN',
-              'routing' => 'Routes du tunnel',
-              'dns' => 'Configuration DNS',
-              'ipv4' => 'Configuration IPv4',
-              'ipv6' => 'Configuration IPv6',
-              'kill_switch' => 'Kill switch',
-              'webrtc' => 'Protection WebRTC',
-              'certificate' => 'Certificat VPN',
-              'cleanup' => 'Nettoyage du tunnel',
-              'connectivity' => 'Accès Internet',
-              'permissions' => 'Autorisations',
-              _ => 'Vérification technique',
-            },
+            _diagnosticCheckLabel(check, code, failure?.httpStatus),
             check.result,
             id: check.id,
             code: code,
