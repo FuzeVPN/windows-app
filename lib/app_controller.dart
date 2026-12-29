@@ -1161,8 +1161,7 @@ class AppController extends ChangeNotifier {
 
   bool locationLockedByAmneziaWg(Location target) =>
       currentDeviceHasAmneziaWgProfile &&
-      (_currentStealthLocation?.id ?? tunnelLocationId) !=
-          target.id;
+      (_currentStealthLocation?.id ?? tunnelLocationId) != target.id;
 
   static const _amneziaWgConnectionFailedMessage =
       'La connexion AmneziaWG a échoué. Vérifiez le réseau ou choisissez un autre protocole.';
@@ -2056,8 +2055,7 @@ class AppController extends ChangeNotifier {
         // No tunnel was ever confirmed: the saved choice may be newer than
         // the activation the service has.
         if (recentLocationIds.isEmpty && !_preferences.lastServerInDoubt) {
-          _cachedLocationId =
-              _stealth.cache?.location.id ?? _cachedLocationId;
+          _cachedLocationId = _stealth.cache?.location.id ?? _cachedLocationId;
         }
       } else if (!_session.storageUnavailable) {
         // Nobody is signed in, or this PC holds no device: nothing may be
@@ -2243,7 +2241,8 @@ class AppController extends ChangeNotifier {
 
   /// An ended session has no profile left, so no sign-out to try again: the
   /// next launch finds it, is refused and erases it.
-  static const _staleSessionKeptMessage = 'La session enregistrée n’a pas pu être effacée. Relancez FuzeVPN pour réessayer.';
+  static const _staleSessionKeptMessage =
+      'La session enregistrée n’a pas pu être effacée. Relancez FuzeVPN pour réessayer.';
   static const _identityNotPreparedMessage =
       'Impossible de préparer l’identité VPN sécurisée de cet appareil.';
 
@@ -5438,8 +5437,7 @@ class AppController extends ChangeNotifier {
           // Nothing is retained any more: the attempt must still end in a
           // state the next command can begin from.
           if (_transitionConnection(operationId, VpnStatus.error)) {
-            errorMessage ??=
-                'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
+            errorMessage ??= 'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
           }
         }
         return;
@@ -5714,8 +5712,7 @@ class AppController extends ChangeNotifier {
           }
           if (deviceEnrollmentIssue?.kind !=
               DeviceEnrollmentIssueKind.deviceRemoved) {
-            errorMessage ??=
-                'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
+            errorMessage ??= 'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
           }
         }
         // Every request would get the same answer: only the card's action

@@ -263,8 +263,7 @@ extension AutomaticFlow on AppController {
       final token = await _accessToken();
       if (!current() || token == null || currentDeviceId != device) return;
       var cache = _boundActivation(location);
-      final unanswered =
-          device != null && _profiles.unansweredDevice == device;
+      final unanswered = device != null && _profiles.unansweredDevice == device;
       if (cache == null ||
           unanswered ||
           (device != null && _stealth.missingWireGuard == device)) {
@@ -464,9 +463,8 @@ extension AutomaticFlow on AppController {
       return false;
     }
     await _safe(
-      _loadAccountForConnection(
-        operationId,
-      ).timeout(const Duration(seconds: 10)),
+      _loadAccountForConnection(operationId)
+          .timeout(const Duration(seconds: 10)),
     );
     if (!_acceptConnectionOperation(operationId) ||
         (profile == null
@@ -850,10 +848,7 @@ extension AutomaticFlow on AppController {
       if (await _renewUnansweredActivation(cache, operationId)) return;
       if (!_acceptConnectionOperation(operationId)) return;
     }
-    final tried = {
-      ...failures.keys,
-      if (stealthExhausted) VpnProtocol.stealth,
-    };
+    final tried = {...failures.keys, if (stealthExhausted) VpnProtocol.stealth};
     if (tried.length > 1) {
       await _settleExhaustedAutomatic(failures, operationId);
       return;

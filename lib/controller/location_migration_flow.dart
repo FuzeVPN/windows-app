@@ -319,7 +319,9 @@ extension LocationMigrationFlow on AppController {
     if (_acceptConnectionOperation(operationId) && activeProtocol == null) {
       String? failure;
       // Nothing is in progress any more, whatever stopped the request.
-      if (refused && !isLocationMigrationActive) locationMigrationMessage = null;
+      if (refused && !isLocationMigrationActive) {
+        locationMigrationMessage = null;
+      }
       if (refused && interrupted && !isLocationMigrationActive) {
         if (resumeSource &&
             await _resumeInterruptedConnection(
@@ -349,10 +351,7 @@ extension LocationMigrationFlow on AppController {
       }
       final retained = await _restoreRetainedNetworkProtection(
         operationId: operationId,
-        message:
-            failure ??
-            locationMigrationError ??
-            'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
+        message: failure ?? locationMigrationError ?? 'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
       );
       if (!retained &&
           (vpnStatus == VpnStatus.preparing ||
@@ -567,7 +566,8 @@ extension LocationMigrationFlow on AppController {
         .where((item) => item.id == marker.targetLocationId)
         .firstOrNull;
     _migration.restoredProtocols = marker.targetProtocols;
-    pendingTargetLocation = target ??
+    pendingTargetLocation =
+        target ??
         (pendingTargetLocation?.id == marker.targetLocationId
             ? pendingTargetLocation
             : null);
@@ -679,7 +679,8 @@ extension LocationMigrationFlow on AppController {
       locations
           .where((item) => item.id == locationId)
           .firstOrNull
-          ?.displayName.trim() ??
+          ?.displayName
+          .trim() ??
       '';
 
   /// Polls the server's migration until it ends (see
@@ -911,9 +912,11 @@ extension LocationMigrationFlow on AppController {
     // Provision the confirmed node once its command has released the lock.
     final epoch = _session.epoch;
     final userId = profile?.userId;
-    unawaited(_safe<void>(command).then((_) {
-      if (_isCurrentSession(epoch, userId)) _scheduleProfilePreparation();
-    }));
+    unawaited(
+      _safe<void>(command).then((_) {
+        if (_isCurrentSession(epoch, userId)) _scheduleProfilePreparation();
+      }),
+    );
   }
 
   Future<void> _handleLocationMigrationError(
