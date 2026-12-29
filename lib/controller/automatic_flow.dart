@@ -798,12 +798,7 @@ extension AutomaticFlow on AppController {
           if (!_acceptConnectionOperation(operationId)) return;
           _markNativeConnected(step, operationId: operationId);
           if (current()) realDeviceLocation = location;
-          if (direct) {
-            _noteUnroutedSplitTunnelRanges(
-              _wireguard.unroutedSplitTunnelRanges,
-              appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
-            );
-          }
+          if (direct) _noteUnroutedSplitTunnelRanges(step);
         } on PlatformException catch (error) {
           if (!_acceptConnectionOperation(operationId)) return;
           final unanswered = _unansweredCodes.contains(error.code);

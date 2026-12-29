@@ -5554,16 +5554,8 @@ class AppController extends ChangeNotifier {
             return;
           }
           _resumedKillSwitch = killSwitchEnabled;
-          if (protocol == VpnProtocol.openVpn) {
-            _noteUnroutedSplitTunnelRanges(
-              _openVpn.unroutedSplitTunnelRanges,
-              appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
-            );
-          } else if (protocol.usesWireGuardActivation) {
-            _noteUnroutedSplitTunnelRanges(
-              _wireguard.unroutedSplitTunnelRanges,
-              appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
-            );
+          if (protocol != VpnProtocol.amneziaWg) {
+            _noteUnroutedSplitTunnelRanges(protocol);
           }
         } else if (!await _resumeSavedActivation(protocol, operationId)) {
           final protectionNow = await _networkProtectionOwner();
@@ -7746,10 +7738,7 @@ class AppController extends ChangeNotifier {
         VpnProtocol.wireGuard,
         operationId: operationId,
       )) {
-        _noteUnroutedSplitTunnelRanges(
-          _wireguard.unroutedSplitTunnelRanges,
-          appsUnavailable: _wireguard.splitTunnelAppsUnavailable,
-        );
+        _noteUnroutedSplitTunnelRanges(VpnProtocol.wireGuard);
       }
       unawaited(
         DiagnosticLog.record(
@@ -8391,10 +8380,7 @@ class AppController extends ChangeNotifier {
       // Do not turn that confirmation into a false GUI error with an immediate
       // second IPC query while the broker is rotating its pipe instance.
       if (_markNativeConnected(VpnProtocol.openVpn, operationId: operationId)) {
-        _noteUnroutedSplitTunnelRanges(
-          _openVpn.unroutedSplitTunnelRanges,
-          appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
-        );
+        _noteUnroutedSplitTunnelRanges(VpnProtocol.openVpn);
       }
       // A renewed certificate connected: its pending key is the active one.
       // A tunnel started with the current certificate after a failed renewal
@@ -9151,10 +9137,7 @@ class AppController extends ChangeNotifier {
       await _openVpn.importAndConnect(activation);
       if (!_acceptConnectionOperation(operationId)) return;
       if (_markNativeConnected(VpnProtocol.openVpn, operationId: operationId)) {
-        _noteUnroutedSplitTunnelRanges(
-          _openVpn.unroutedSplitTunnelRanges,
-          appsUnavailable: _openVpn.splitTunnelAppsUnavailable,
-        );
+        _noteUnroutedSplitTunnelRanges(VpnProtocol.openVpn);
       }
       await _forgetOpenVpnRenewalRequest();
     } on ApiException catch (error) {
@@ -9486,11 +9469,18 @@ class AppController extends ChangeNotifier {
   /// A connect succeeded but some included ranges have no route: they
   /// stay blocked outside the tunnel; or the excluded applications could not
   /// be excluded, which matters more. Shown as a notice on the connection.
-  void _noteUnroutedSplitTunnelRanges(
-    List<String> ranges, {
-    bool appsUnavailable = false,
-  }) {
+  /// AmneziaWG has no split tunnel.
+  void _noteUnroutedSplitTunnelRanges(VpnProtocol connected) {
     if (vpnStatus != VpnStatus.connected) return;
+    final (ranges, appsUnavailable) = connected == VpnProtocol.openVpn
+        ? (
+            _openVpn.unroutedSplitTunnelRanges,
+            _openVpn.splitTunnelAppsUnavailable,
+          )
+        : (
+            _wireguard.unroutedSplitTunnelRanges,
+            _wireguard.splitTunnelAppsUnavailable,
+          );
     if (activeProtocol case final protocol? when _includesIpv6Ranges) {
       _rememberTunnelIpv6(protocol, ranges.isEmpty);
     }
