@@ -266,84 +266,14 @@ class DiagnosticLog {
       // diagnostic observer so cancellation cannot create a false incident.
       code = nativeFailureCode(error.code);
       kind = 'native_bridge';
-      final details = error.details;
-      final value = details is Map ? details['win32_error'] : null;
+      final value = _nativeDetails(error)['win32_error'];
       if (value is int) windowsError = value;
-      final reportedStage = details is Map ? details['stage'] : null;
-      final nativeStage = switch (reportedStage) {
-        // A pending adapter is the adapter creation stage, still under way.
-        'adapter_pending' => 'adapter_create',
-        'service_deleting' || 'service_name_in_use' => 'service_start',
-        'other_vpn_active' => 'handshake',
-        _ => reportedStage,
-      };
-      if (area == 'amneziawg' &&
-          const {
-            'tunnel_failure',
-            'invalid_configuration',
-            'tunnel_handshake_timeout',
-          }.contains(error.code) &&
-          const {
-            'profile_create',
-            'adapter_create',
-            'addresses_apply',
-            'routes_apply',
-            'tunnel_start',
-            'handshake',
-            'network_check',
-            'postconditions',
-          }.contains(nativeStage)) {
-        stage = nativeStage as String;
-      }
-      if (error.code == 'tunnel_failure' &&
-          const {'adapter_create', 'service_start'}.contains(nativeStage)) {
-        stage = nativeStage as String;
-      }
-      if (error.code == 'openvpn_connection_failed' &&
-          nativeStage == 'openvpn_native_exception') {
-        stage = 'openvpn_native_exception';
-      }
-      if (error.code == 'network_protection_failed' &&
-          networkProtectionStages.contains(nativeStage)) {
-        stage = nativeStage as String;
-      }
-      if (error.code == 'invalid_configuration' &&
-          nativeStage == 'server_authorization') {
-        stage = 'server_authorization';
-        final refusal = details is Map ? details['reason'] : null;
-        if (serverAuthorizationReasons.contains(refusal)) {
-          reason = refusal as String;
-        }
-      }
-      if (error.code == 'storage_failure' &&
-          runtimeStorageStages.contains(nativeStage)) {
-        stage = nativeStage as String;
-      }
-      if (error.code == 'storage_error') {
-        // Only the binding write delegates its step to the native store; any
-        // other caller's stage (e.g. a sign-in step) is the precise one.
-        if ((stage == null || stage == 'device_binding_storage') &&
-            secureStoreStages.contains(nativeStage)) {
-          stage = nativeStage as String;
-        }
-        final attempts = details is Map ? details['attempts'] : null;
-        if (attempts is int) attempt ??= attempts;
-      }
-      if (const {
-            ...portableRefusalCodes,
-            'broker_busy',
-            'broker_unavailable',
-            'broker_write_failed',
-            'broker_response_timeout',
-            'installation_required',
-          }.contains(error.code) &&
-          const {
-            'broker_connection',
-            'broker_write',
-            'broker_response',
-          }.contains(nativeStage)) {
-        stage = nativeStage as String;
-      }
+      (:stage, :reason, :attempt) = _nativeFailureStep(
+        error,
+        area: area,
+        stage: stage,
+        attempt: attempt,
+      );
     } else if (error is FormatException || error is TypeError) {
       code = 'invalid_response';
       kind = 'format';
@@ -371,6 +301,100 @@ class DiagnosticLog {
       reason: reason,
       count: count,
     );
+  }
+
+  static Map<Object?, Object?> _nativeDetails(PlatformException error) =>
+      switch (error.details) {
+        final Map<Object?, Object?> details => details,
+        _ => const {},
+      };
+
+  /// The step that [error] names itself, when it is more precise than the
+  /// caller's [stage], with the refusal and the attempts it reports.
+  static ({String? stage, String? reason, int? attempt}) _nativeFailureStep(
+    PlatformException error, {
+    required String area,
+    required String? stage,
+    required int? attempt,
+  }) {
+    final details = _nativeDetails(error);
+    String? reason;
+    final reportedStage = details['stage'];
+    final nativeStage = switch (reportedStage) {
+      // A pending adapter is the adapter creation stage, still under way.
+      'adapter_pending' => 'adapter_create',
+      'service_deleting' || 'service_name_in_use' => 'service_start',
+      'other_vpn_active' => 'handshake',
+      _ => reportedStage,
+    };
+    if (area == 'amneziawg' &&
+        const {
+          'tunnel_failure',
+          'invalid_configuration',
+          'tunnel_handshake_timeout',
+        }.contains(error.code) &&
+        const {
+          'profile_create',
+          'adapter_create',
+          'addresses_apply',
+          'routes_apply',
+          'tunnel_start',
+          'handshake',
+          'network_check',
+          'postconditions',
+        }.contains(nativeStage)) {
+      stage = nativeStage as String;
+    }
+    if (error.code == 'tunnel_failure' &&
+        const {'adapter_create', 'service_start'}.contains(nativeStage)) {
+      stage = nativeStage as String;
+    }
+    if (error.code == 'openvpn_connection_failed' &&
+        nativeStage == 'openvpn_native_exception') {
+      stage = 'openvpn_native_exception';
+    }
+    if (error.code == 'network_protection_failed' &&
+        networkProtectionStages.contains(nativeStage)) {
+      stage = nativeStage as String;
+    }
+    if (error.code == 'invalid_configuration' &&
+        nativeStage == 'server_authorization') {
+      stage = 'server_authorization';
+      final refusal = details['reason'];
+      if (serverAuthorizationReasons.contains(refusal)) {
+        reason = refusal as String;
+      }
+    }
+    if (error.code == 'storage_failure' &&
+        runtimeStorageStages.contains(nativeStage)) {
+      stage = nativeStage as String;
+    }
+    if (error.code == 'storage_error') {
+      // Only the binding write delegates its step to the native store; any
+      // other caller's stage (e.g. a sign-in step) is the precise one.
+      if ((stage == null || stage == 'device_binding_storage') &&
+          secureStoreStages.contains(nativeStage)) {
+        stage = nativeStage as String;
+      }
+      final attempts = details['attempts'];
+      if (attempts is int) attempt ??= attempts;
+    }
+    if (const {
+          ...portableRefusalCodes,
+          'broker_busy',
+          'broker_unavailable',
+          'broker_write_failed',
+          'broker_response_timeout',
+          'installation_required',
+        }.contains(error.code) &&
+        const {
+          'broker_connection',
+          'broker_write',
+          'broker_response',
+        }.contains(nativeStage)) {
+      stage = nativeStage as String;
+    }
+    return (stage: stage, reason: reason, attempt: attempt);
   }
 
   static bool _inRange(int? value, int minimum, int maximum) =>

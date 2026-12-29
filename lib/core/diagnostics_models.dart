@@ -722,195 +722,208 @@ void validateDiagnosticReport(Map<String, Object?> value) {
 
 void _validateFragments(Map<String, Object?> value) {
   if (value['environment'] != null) {
-    final env = _object(value['environment']);
-    _keys(env, {
-      'architecture',
-      'os_family',
-      'os_major',
-      'network_type',
-      'windows_build',
-      'installation_mode',
-      'engine_version',
-      'driver_version',
-    });
-    _enum(env, 'architecture', {'x64', 'x86', 'arm64', 'armv7', 'unknown'});
-    _enum(env, 'os_family', {
-      'windows',
-      'android',
-      'macos',
-      'linux',
-      'chromeos',
-      'unknown',
-    });
-    _int(env, 'os_major', 1, 100);
-    _enum(env, 'network_type', {
-      'wifi',
-      'cellular',
-      'ethernet',
-      'none',
-      'unknown',
-    });
-    _int(env, 'windows_build', 1, 10000000);
-    _enum(env, 'installation_mode', {'installed', 'portable', 'unavailable'});
-    for (final key in ['engine_version', 'driver_version']) {
-      final version = env[key];
-      if (version != null &&
-          (version is! String ||
-              !RegExp(r'^[0-9]{1,5}(\.[0-9]{1,5}){0,3}$').hasMatch(version))) {
-        _invalid();
-      }
-    }
+    _validateEnvironment(_object(value['environment']));
   }
   if (value['snapshot'] != null) {
-    final s = _object(value['snapshot']);
-    _keys(s, {
-      'phase',
-      'ip_families',
-      'kill_switch_requested',
-      'kill_switch_verified',
-      'traffic_blocked',
-      'owned_by_another_user',
-      'handshake_age_ms',
-      'connection_duration_ms',
-      'freshness_ms',
-      'bytes_sent',
-      'bytes_received',
-      'reconnect_count',
-      'recovery_state',
-      'certificate_state',
-      'cleanup_state',
-    });
-    _enum(s, 'phase', diagnosticStages);
-    final families = s['ip_families'];
-    if (families != null &&
-        (families is! List ||
-            families.length > 2 ||
-            families.toSet().length != families.length ||
-            families.any((v) => v != 'ipv4' && v != 'ipv6'))) {
+    _validateSnapshot(_object(value['snapshot']));
+  }
+  _list(value, 'checks', 64, _validateCheck);
+  _list(value, 'repairs', 32, _validateRepair);
+  if (value['windows'] != null) {
+    _validateWindows(_object(value['windows']));
+  }
+}
+
+void _validateEnvironment(Map<String, Object?> env) {
+  _keys(env, {
+    'architecture',
+    'os_family',
+    'os_major',
+    'network_type',
+    'windows_build',
+    'installation_mode',
+    'engine_version',
+    'driver_version',
+  });
+  _enum(env, 'architecture', {'x64', 'x86', 'arm64', 'armv7', 'unknown'});
+  _enum(env, 'os_family', {
+    'windows',
+    'android',
+    'macos',
+    'linux',
+    'chromeos',
+    'unknown',
+  });
+  _int(env, 'os_major', 1, 100);
+  _enum(env, 'network_type', {
+    'wifi',
+    'cellular',
+    'ethernet',
+    'none',
+    'unknown',
+  });
+  _int(env, 'windows_build', 1, 10000000);
+  _enum(env, 'installation_mode', {'installed', 'portable', 'unavailable'});
+  for (final key in ['engine_version', 'driver_version']) {
+    final version = env[key];
+    if (version != null &&
+        (version is! String ||
+            !RegExp(r'^[0-9]{1,5}(\.[0-9]{1,5}){0,3}$').hasMatch(version))) {
       _invalid();
     }
-    for (final key in [
-      'kill_switch_requested',
-      'kill_switch_verified',
-      'traffic_blocked',
-      'owned_by_another_user',
-    ]) {
-      _bool(s, key);
-    }
-    for (final key in [
-      'handshake_age_ms',
-      'connection_duration_ms',
-      'freshness_ms',
-    ]) {
-      _int(s, key, 0, _maxDuration);
-    }
-    for (final key in ['bytes_sent', 'bytes_received']) {
-      _int(s, key, 0, 9007199254740991);
-    }
-    _int(s, 'reconnect_count', 0, 1000000);
-    _enum(s, 'recovery_state', {
-      'none',
-      'pending',
-      'retrying',
-      'succeeded',
-      'failed',
-      'unknown',
-    });
-    _enum(s, 'certificate_state', {
-      'missing',
-      'valid',
-      'expiring',
-      'renewing',
-      'expired',
-      'revoked',
-      'unknown',
-    });
-    _enum(s, 'cleanup_state', {
-      'not_requested',
-      'pending',
-      'completed',
-      'failed',
-      'unknown',
-    });
   }
-  _list(value, 'checks', 64, (c) {
-    _keys(c, {'id', 'result', 'code', 'duration_ms', 'age_ms'});
-    _enum(c, 'id', {
-      'unknown',
-      'api_reachability',
-      'service_availability',
-      'driver_availability',
-      'secure_storage',
-      'tunnel_configuration',
-      'tunnel_connection',
-      'handshake',
-      'routing',
-      'dns',
-      'ipv4',
-      'ipv6',
-      'kill_switch',
-      'webrtc',
-      'proxy_settings',
-      'certificate',
-      'cleanup',
-      'connectivity',
-      'permissions',
-    }, required: true);
-    _enum(c, 'result', _results, required: true);
-    _enum(c, 'code', diagnosticCodes);
-    _int(c, 'duration_ms', 0, _maxDuration);
-    _int(c, 'age_ms', 0, _maxDuration);
+}
+
+void _validateSnapshot(Map<String, Object?> s) {
+  _keys(s, {
+    'phase',
+    'ip_families',
+    'kill_switch_requested',
+    'kill_switch_verified',
+    'traffic_blocked',
+    'owned_by_another_user',
+    'handshake_age_ms',
+    'connection_duration_ms',
+    'freshness_ms',
+    'bytes_sent',
+    'bytes_received',
+    'reconnect_count',
+    'recovery_state',
+    'certificate_state',
+    'cleanup_state',
   });
-  _list(value, 'repairs', 32, (r) {
-    _keys(r, {'id', 'before', 'after', 'result', 'code', 'duration_ms'});
-    _enum(r, 'id', {
-      'restart_service',
-      'reset_adapter',
-      'reapply_routes',
-      'reapply_dns',
-      'restore_protection',
-      'cleanup',
-      'refresh_profile',
-      'unknown',
-    }, required: true);
-    for (final key in ['before', 'after', 'result']) {
-      _enum(r, key, _results, required: true);
-    }
-    if (r['result'] == 'passed' && r['after'] != 'passed') _invalid();
-    _enum(r, 'code', diagnosticCodes);
-    _int(r, 'duration_ms', 0, _maxDuration);
-  });
-  if (value['windows'] != null) {
-    final w = _object(value['windows']);
-    _keys(w, {
-      'engine_connect_ms',
-      'configuration_ms',
-      'validation_ms',
-      'dco_enabled',
-      'dco_failures',
-      'postconditions_mask',
-      'configured_ipv4_count',
-      'configured_ipv6_count',
-      'first_error',
-      'last_error',
-      'support',
-    });
-    for (final key in [
-      'engine_connect_ms',
-      'configuration_ms',
-      'validation_ms',
-    ]) {
-      _int(w, key, 0, _maxDuration);
-    }
-    _bool(w, 'dco_enabled');
-    _int(w, 'dco_failures', 0, 1000000);
-    _int(w, 'postconditions_mask', 0, 0xffffffff);
-    _int(w, 'configured_ipv4_count', 0, 1000);
-    _int(w, 'configured_ipv6_count', 0, 1000);
-    _enum(w, 'first_error', diagnosticCodes);
-    _enum(w, 'last_error', diagnosticCodes);
-    if (w['support'] != null) DiagnosticSupport.validate(w['support']);
+  _enum(s, 'phase', diagnosticStages);
+  final families = s['ip_families'];
+  if (families != null &&
+      (families is! List ||
+          families.length > 2 ||
+          families.toSet().length != families.length ||
+          families.any((v) => v != 'ipv4' && v != 'ipv6'))) {
+    _invalid();
   }
+  for (final key in [
+    'kill_switch_requested',
+    'kill_switch_verified',
+    'traffic_blocked',
+    'owned_by_another_user',
+  ]) {
+    _bool(s, key);
+  }
+  for (final key in [
+    'handshake_age_ms',
+    'connection_duration_ms',
+    'freshness_ms',
+  ]) {
+    _int(s, key, 0, _maxDuration);
+  }
+  for (final key in ['bytes_sent', 'bytes_received']) {
+    _int(s, key, 0, 9007199254740991);
+  }
+  _int(s, 'reconnect_count', 0, 1000000);
+  _enum(s, 'recovery_state', {
+    'none',
+    'pending',
+    'retrying',
+    'succeeded',
+    'failed',
+    'unknown',
+  });
+  _enum(s, 'certificate_state', {
+    'missing',
+    'valid',
+    'expiring',
+    'renewing',
+    'expired',
+    'revoked',
+    'unknown',
+  });
+  _enum(s, 'cleanup_state', {
+    'not_requested',
+    'pending',
+    'completed',
+    'failed',
+    'unknown',
+  });
+}
+
+void _validateCheck(Map<String, Object?> c) {
+  _keys(c, {'id', 'result', 'code', 'duration_ms', 'age_ms'});
+  _enum(c, 'id', {
+    'unknown',
+    'api_reachability',
+    'service_availability',
+    'driver_availability',
+    'secure_storage',
+    'tunnel_configuration',
+    'tunnel_connection',
+    'handshake',
+    'routing',
+    'dns',
+    'ipv4',
+    'ipv6',
+    'kill_switch',
+    'webrtc',
+    'proxy_settings',
+    'certificate',
+    'cleanup',
+    'connectivity',
+    'permissions',
+  }, required: true);
+  _enum(c, 'result', _results, required: true);
+  _enum(c, 'code', diagnosticCodes);
+  _int(c, 'duration_ms', 0, _maxDuration);
+  _int(c, 'age_ms', 0, _maxDuration);
+}
+
+void _validateRepair(Map<String, Object?> r) {
+  _keys(r, {'id', 'before', 'after', 'result', 'code', 'duration_ms'});
+  _enum(r, 'id', {
+    'restart_service',
+    'reset_adapter',
+    'reapply_routes',
+    'reapply_dns',
+    'restore_protection',
+    'cleanup',
+    'refresh_profile',
+    'unknown',
+  }, required: true);
+  for (final key in ['before', 'after', 'result']) {
+    _enum(r, key, _results, required: true);
+  }
+  if (r['result'] == 'passed' && r['after'] != 'passed') _invalid();
+  _enum(r, 'code', diagnosticCodes);
+  _int(r, 'duration_ms', 0, _maxDuration);
+}
+
+void _validateWindows(Map<String, Object?> w) {
+  _keys(w, {
+    'engine_connect_ms',
+    'configuration_ms',
+    'validation_ms',
+    'dco_enabled',
+    'dco_failures',
+    'postconditions_mask',
+    'configured_ipv4_count',
+    'configured_ipv6_count',
+    'first_error',
+    'last_error',
+    'support',
+  });
+  for (final key in [
+    'engine_connect_ms',
+    'configuration_ms',
+    'validation_ms',
+  ]) {
+    _int(w, key, 0, _maxDuration);
+  }
+  _bool(w, 'dco_enabled');
+  _int(w, 'dco_failures', 0, 1000000);
+  _int(w, 'postconditions_mask', 0, 0xffffffff);
+  _int(w, 'configured_ipv4_count', 0, 1000);
+  _int(w, 'configured_ipv6_count', 0, 1000);
+  _enum(w, 'first_error', diagnosticCodes);
+  _enum(w, 'last_error', diagnosticCodes);
+  if (w['support'] != null) DiagnosticSupport.validate(w['support']);
 }
 
 void _validateError(Map<String, Object?> e) {

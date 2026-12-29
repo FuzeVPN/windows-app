@@ -502,37 +502,27 @@ class SessionRenewal {
   /// otherwise the request to send again.
   Future<PendingRevocation?> _revoke(PendingRevocation entry) async {
     var refreshToken = entry.token;
-    if (entry.convertsFirst) {
+    if (entry.convertsFirst || entry.renewsFirst) {
       try {
         refreshToken = (await _api.rotateSession(
-          upgrade: true,
+          upgrade: entry.convertsFirst,
           token: entry.token,
           requestId: entry.requestId!,
         )).refreshToken;
       } on ApiException catch (error) {
         if (!_isRefusal(error)) return entry;
-        if (error.observedHttpStatus == HttpStatus.notFound) {
-          // The server has no conversion route: no request of its contract
-          // can end the classic token, and its logout route expects a
-          // refresh token, never a classic one. Nothing is left to send.
-          _upgradeClosed = true;
+        if (entry.convertsFirst) {
+          if (error.observedHttpStatus == HttpStatus.notFound) {
+            // The server has no conversion route: no request of its contract
+            // can end the classic token, and its logout route expects a
+            // refresh token, never a classic one. Nothing is left to send.
+            _upgradeClosed = true;
+          }
+          // 401: the token no longer opens a session. 409
+          // session_upgrade_conflict: it was converted elsewhere and is
+          // retired. Other refusals do not change on a new attempt.
+          return null;
         }
-        // 401: the token no longer opens a session. 409
-        // session_upgrade_conflict: it was converted elsewhere and is
-        // retired. Other refusals do not change on a new attempt.
-        return null;
-      } catch (_) {
-        return entry;
-      }
-    } else if (entry.renewsFirst) {
-      try {
-        refreshToken = (await _api.rotateSession(
-          upgrade: false,
-          token: entry.token,
-          requestId: entry.requestId!,
-        )).refreshToken;
-      } on ApiException catch (error) {
-        if (!_isRefusal(error)) return entry;
         // 401: the presented token no longer opens a session, so a rotation
         // it committed would have been answered; nothing is left to end.
         if (error.observedHttpStatus == HttpStatus.unauthorized) return null;
@@ -644,32 +634,13 @@ class SessionRenewal {
       // One found in storage may bring back an access of long ago.
       final replayed = pending != null;
       if (pending == null) {
-        if (tokens != null) {
-          final refused = rotation == 0 && tokens.accessToken == expired;
-          final fresh = _fresh?.isActive ?? false;
-          final due = !fresh && _due(tokens.expiresAt);
-          if ((!due && !refused) || tokens.refreshToken == _refused) {
-            break;
-          }
-          pending = PendingSessionRequest(
-            upgrade: false,
-            token: tokens.refreshToken,
-            requestId: _requestId(),
-          );
-        } else {
-          if (!upgrade ||
-              classic == null ||
-              !isApiToken(classic) ||
-              _upgradeClosed ||
-              classic == _refused) {
-            break;
-          }
-          pending = PendingSessionRequest(
-            upgrade: true,
-            token: classic,
-            requestId: _requestId(),
-          );
-        }
+        pending = _requestDue(
+          tokens,
+          classic,
+          upgrade: upgrade,
+          expired: rotation == 0 ? expired : null,
+        );
+        if (pending == null) break;
         final next = RenewableSession(tokens: tokens, pending: pending);
         // Stored before it is sent: the server may commit it and its answer
         // be lost, and only this same request can then recover the result.
@@ -723,6 +694,39 @@ class SessionRenewal {
     return (token: session?.accessToken ?? classic, failure: failure);
   }
 
+  /// The request that renews [tokens], or converts [classic] when there are
+  /// none; null when nothing is due.
+  PendingSessionRequest? _requestDue(
+    SessionTokens? tokens,
+    String? classic, {
+    required bool upgrade,
+    required String? expired,
+  }) {
+    if (tokens != null) {
+      final refused = tokens.accessToken == expired;
+      final fresh = _fresh?.isActive ?? false;
+      final due = !fresh && _due(tokens.expiresAt);
+      if ((!due && !refused) || tokens.refreshToken == _refused) return null;
+      return PendingSessionRequest(
+        upgrade: false,
+        token: tokens.refreshToken,
+        requestId: _requestId(),
+      );
+    }
+    if (!upgrade ||
+        classic == null ||
+        !isApiToken(classic) ||
+        _upgradeClosed ||
+        classic == _refused) {
+      return null;
+    }
+    return PendingSessionRequest(
+      upgrade: true,
+      token: classic,
+      requestId: _requestId(),
+    );
+  }
+
   // Only network waits are interruptible, by a sign-out: a late answer cannot
   // restore the session it removes.
   Future<T?> _waitForRotation<T>(Future<T> operation) async {
@@ -766,20 +770,8 @@ class SessionRenewal {
         _failure = null;
         return (_Answer.renewed, tokens);
       } on ApiException catch (error) {
-        final status = error.observedHttpStatus;
-        if (error.isUnauthorized && status == HttpStatus.unauthorized) {
-          return (_Answer.refused, null);
-        }
-        if (pending.upgrade &&
-            status == HttpStatus.notFound &&
-            _isRefusal(error)) {
-          return (_Answer.upgradeUnknown, null);
-        }
-        if (pending.upgrade &&
-            status == HttpStatus.conflict &&
-            error.errorCode == 'session_upgrade_conflict') {
-          return (_Answer.upgradeConflict, null);
-        }
+        final answer = _finalAnswer(error, upgrade: pending.upgrade);
+        if (answer != null) return (answer, null);
         // 409 session_transition, 429, 5xx, an invalid answer or a local
         // failure: the request may or may not have been committed.
         _failure = error;
@@ -808,6 +800,24 @@ class SessionRenewal {
       if (generation == _generation) await _waitForRotation(_wait(delay));
     }
     return (_Answer.unavailable, null);
+  }
+
+  /// What the API answered for good, null when the same request may still
+  /// succeed.
+  static _Answer? _finalAnswer(ApiException error, {required bool upgrade}) {
+    final status = error.observedHttpStatus;
+    if (error.isUnauthorized && status == HttpStatus.unauthorized) {
+      return _Answer.refused;
+    }
+    if (upgrade && status == HttpStatus.notFound && _isRefusal(error)) {
+      return _Answer.upgradeUnknown;
+    }
+    if (upgrade &&
+        status == HttpStatus.conflict &&
+        error.errorCode == 'session_upgrade_conflict') {
+      return _Answer.upgradeConflict;
+    }
+    return null;
   }
 
   void _retire(String token) {

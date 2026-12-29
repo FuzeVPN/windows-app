@@ -36,7 +36,13 @@ const _writers = <String, List<String>>{
   '_traceSavedSessionVerification': ['event'],
   '_recordAmneziaWgApiFailure': ['event'],
   '_trace': ['event'],
+  '_traceFailure': ['event'],
+  '_traceRequest': ['event'],
+  '_traceRequestFailure': ['event'],
+  '_traceTransport': ['event'],
+  '_traceTransportFailure': ['event'],
   '_tracePhase': ['phase', 'stage'],
+  '_traceCheck': ['check', 'stage'],
   '_traceSuccessfulCheck': ['code'],
   'WindowsUpdateFailure': ['code'],
 };
@@ -111,8 +117,13 @@ Map<(String, String), String> _written() {
       final values = expression.replaceAll(RegExp(r"[!=]=\s*'[^']*'"), '');
       for (final literal in _identifier.allMatches(values)) {
         final value = literal[1]!;
-        if (field == 'phase') {
-          for (final suffix in ['started', 'completed', 'failed']) {
+        if (field == 'phase' || field == 'check') {
+          for (final suffix in [
+            'started',
+            'completed',
+            // A check has a result, and no failure.
+            if (field == 'phase') 'failed',
+          ]) {
             written[('event', '${value}_$suffix')] = file.path;
           }
           continue;
@@ -152,7 +163,7 @@ Map<(String, String), String> _written() {
         add('code', codes[1]!);
       }
     }
-    final category = text.indexOf('final category = switch');
+    final category = text.indexOf('String _routeCategory(String path) => switch');
     if (category >= 0) {
       for (final value in RegExp(
         r"=>\s*('[a-z_]+')",

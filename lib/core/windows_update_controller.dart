@@ -187,6 +187,25 @@ class WindowsUpdateController extends ChangeNotifier {
     }
   }
 
+  /// Traces the start and the result of a [check] that waits for nothing.
+  bool _traceCheck(
+    String check,
+    String stage,
+    bool Function() result, {
+    required String Function(bool) code,
+  }) {
+    final timer = Stopwatch()..start();
+    _trace('${check}_started', stage: stage);
+    final value = result();
+    _trace(
+      '${check}_completed',
+      code: code(value),
+      stage: stage,
+      durationMs: timer.elapsedMilliseconds,
+    );
+    return value;
+  }
+
   Future<T> _run<T>(
     _UpdateOperation kind,
     WindowsUpdateStatus status,
@@ -395,101 +414,63 @@ class WindowsUpdateController extends ChangeNotifier {
     return _isNewer(candidate) ? candidate : null;
   }
 
-  bool _preparedEnvironmentMatches(WindowsUpdateEnvironment environment) {
-    final timer = Stopwatch()..start();
-    _trace('prepared_environment_started', stage: 'environment');
-    final matches =
-        _prepared?.environment.arch == environment.arch &&
-        _prepared?.environment.version == environment.version &&
-        _prepared?.environment.installationMode == environment.installationMode;
-    _trace(
-      'prepared_environment_completed',
-      code: matches ? 'matched' : 'changed',
-      stage: 'environment',
-      durationMs: timer.elapsedMilliseconds,
-    );
-    return matches;
-  }
+  bool _preparedEnvironmentMatches(WindowsUpdateEnvironment environment) =>
+      _traceCheck(
+        'prepared_environment',
+        'environment',
+        () =>
+            _prepared?.environment.arch == environment.arch &&
+            _prepared?.environment.version == environment.version &&
+            _prepared?.environment.installationMode ==
+                environment.installationMode,
+        code: (matches) => matches ? 'matched' : 'changed',
+      );
 
   bool _sameArtifact(
     WindowsUpdateRelease candidate,
     WindowsUpdateRelease previous,
-  ) {
-    final timer = Stopwatch()..start();
-    _trace('artifact_comparison_started', stage: 'update_check');
-    final matches = candidate.sameArtifact(previous);
-    _trace(
-      'artifact_comparison_completed',
-      code: matches ? 'matched' : 'changed',
-      stage: 'update_check',
-      durationMs: timer.elapsedMilliseconds,
-    );
-    return matches;
-  }
+  ) => _traceCheck(
+    'artifact_comparison',
+    'update_check',
+    () => candidate.sameArtifact(previous),
+    code: (matches) => matches ? 'matched' : 'changed',
+  );
 
-  bool _supported(WindowsUpdateRelease? candidate) {
-    final timer = Stopwatch()..start();
-    _trace('compatibility_started', stage: 'update_check');
-    final environment = _environment!;
-    if (!const {'x64', 'arm64'}.contains(environment.arch) ||
-        (candidate?.minWindowsBuild != null &&
-            environment.windowsBuild < candidate!.minWindowsBuild!)) {
-      _status = WindowsUpdateStatus.unsupported;
-      _error = const WindowsUpdateFailure('update_unsupported');
-      _trace(
-        'compatibility_completed',
-        code: 'update_unsupported',
-        stage: 'update_check',
-        durationMs: timer.elapsedMilliseconds,
-      );
-      return false;
-    }
-    _trace(
-      'compatibility_completed',
-      code: 'supported',
-      stage: 'update_check',
-      durationMs: timer.elapsedMilliseconds,
-    );
-    return true;
-  }
+  bool _supported(WindowsUpdateRelease? candidate) =>
+      _traceCheck('compatibility', 'update_check', () {
+        final environment = _environment!;
+        if (!const {'x64', 'arm64'}.contains(environment.arch) ||
+            (candidate?.minWindowsBuild != null &&
+                environment.windowsBuild < candidate!.minWindowsBuild!)) {
+          _status = WindowsUpdateStatus.unsupported;
+          _error = const WindowsUpdateFailure('update_unsupported');
+          return false;
+        }
+        return true;
+      }, code: (supported) => supported ? 'supported' : 'update_unsupported');
 
-  bool _isNewer(WindowsUpdateRelease? candidate) {
-    final timer = Stopwatch()..start();
-    _trace('version_comparison_started', stage: 'update_check');
-    final newer =
+  bool _isNewer(WindowsUpdateRelease? candidate) => _traceCheck(
+    'version_comparison',
+    'update_check',
+    () =>
         candidate != null &&
-        candidate.version.compareTo(_environment!.version) > 0;
-    _trace(
-      'version_comparison_completed',
-      code: newer ? 'newer' : 'not_newer',
-      stage: 'update_check',
-      durationMs: timer.elapsedMilliseconds,
-    );
-    return newer;
-  }
+        candidate.version.compareTo(_environment!.version) > 0,
+    code: (newer) => newer ? 'newer' : 'not_newer',
+  );
 
-  bool _automaticPackageSupported(WindowsUpdateRelease candidate) {
-    final timer = Stopwatch()..start();
-    _trace('package_support_started', stage: 'update_check');
-    if (candidate.supportsAutomaticUpdate) {
-      _trace(
-        'package_support_completed',
-        code: 'automatic',
-        stage: 'update_check',
-        durationMs: timer.elapsedMilliseconds,
+  bool _automaticPackageSupported(WindowsUpdateRelease candidate) =>
+      _traceCheck(
+        'package_support',
+        'update_check',
+        () {
+          if (candidate.supportsAutomaticUpdate) return true;
+          _status = WindowsUpdateStatus.unsupported;
+          _error = const WindowsUpdateFailure('update_installer_manual');
+          return false;
+        },
+        code: (automatic) =>
+            automatic ? 'automatic' : 'update_installer_manual',
       );
-      return true;
-    }
-    _status = WindowsUpdateStatus.unsupported;
-    _error = const WindowsUpdateFailure('update_installer_manual');
-    _trace(
-      'package_support_completed',
-      code: 'update_installer_manual',
-      stage: 'update_check',
-      durationMs: timer.elapsedMilliseconds,
-    );
-    return false;
-  }
 
   void _traceSuccessfulCheck(String result) {
     unawaited(

@@ -33,8 +33,10 @@ const _dates = {
     '!grant.validUntil.isAfter(_now())) {',
   ],
   // A Retry-After given as a date.
-  'lib/core/api_client.dart': [
+  'lib/core/api_exception.dart': [
     'final clock = (now ?? DateTime.now()).toUtc();',
+  ],
+  'lib/core/api_client.dart': [
     '_retryAfterClock = retryAfterClock ?? DateTime.now,',
   ],
   // The day a network is remembered, stored.
