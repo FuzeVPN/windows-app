@@ -376,6 +376,42 @@ class PreparationLock {
   HANDLE handle_ = nullptr;
   bool owned_ = false;
 };
+// The pins on the staging folder end here: it is renamed once it is complete.
+bool FillStaging(const std::filesystem::path& stage, const Manifest& manifest,
+                 const std::vector<std::unique_ptr<fuzevpn_update::PinnedFile>>& sources,
+                 SECURITY_ATTRIBUTES* security, DWORD* error) {
+  DirectoryPins staged;
+  if (!staged.Pin(stage, false, error)) return false;
+  std::set<std::filesystem::path> created{stage};
+  for (std::size_t i = 0; i < manifest.files.size(); ++i) {
+    const auto relative = RelativePath(manifest.files[i].relative_path);
+    auto directory = stage;
+    for (const auto& component : relative.parent_path()) {
+      directory /= component;
+      if (created.insert(directory).second) {
+        if (!CreateDirectoryW(directory.c_str(), security) || !staged.Pin(directory, false, error))
+          return Fail(GetLastError(), error);
+      }
+    }
+    const auto output_path = stage / relative;
+    HANDLE output = CreateFileW(output_path.c_str(), GENERIC_WRITE, 0, security, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (output == INVALID_HANDLE_VALUE) return Fail(GetLastError(), error);
+    // One device flush for the whole staging copy, not one per file: each
+    // file's data is written out and its handle closed, then the last
+    // copy's full flush commits the file-system log and the device cache
+    // for all of them. The rename that publishes the cache comes after it.
+    const bool last = i + 1 == manifest.files.size();
+    const bool copied = fuzevpn_update::CopyFileContents(sources[i]->get(), output,
+        last ? fuzevpn_update::CopyCommit::durable : fuzevpn_update::CopyCommit::write_out);
+    const DWORD copy_error = copied ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(output);
+    if (!copied) return Fail(copy_error ? copy_error : ERROR_WRITE_FAULT, error);
+  }
+  DirectoryPins checked_directories;
+  std::vector<std::unique_ptr<fuzevpn_update::PinnedFile>> checked_files;
+  return CheckProtected(stage, manifest, &checked_directories, &checked_files, error);
+}
 } // namespace
 
 bool ParseManifest(std::string_view text, Manifest* manifest, DWORD* error) {
@@ -545,39 +581,7 @@ bool PrepareRuntime(const std::filesystem::path& source_root, const Manifest& ma
   StagingFolder staging(stage);
   // An interrupted copy leaves only a protected, unreferenced staging folder,
   // which the next preparation removes.
-  {
-    DirectoryPins staged;
-    if (!staged.Pin(stage, false, error)) return false;
-    std::set<std::filesystem::path> created{stage};
-    for (std::size_t i = 0; i < manifest.files.size(); ++i) {
-      const auto relative = RelativePath(manifest.files[i].relative_path);
-      auto directory = stage;
-      for (const auto& component : relative.parent_path()) {
-        directory /= component;
-        if (created.insert(directory).second) {
-          if (!CreateDirectoryW(directory.c_str(), descriptor.get()) || !staged.Pin(directory, false, error))
-            return Fail(GetLastError(), error);
-        }
-      }
-      const auto output_path = stage / relative;
-      HANDLE output = CreateFileW(output_path.c_str(), GENERIC_WRITE, 0, descriptor.get(), CREATE_NEW,
-          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-      if (output == INVALID_HANDLE_VALUE) return Fail(GetLastError(), error);
-      // One device flush for the whole staging copy, not one per file: each
-      // file's data is written out and its handle closed, then the last
-      // copy's full flush commits the file-system log and the device cache
-      // for all of them. The rename that publishes the cache comes after it.
-      const bool last = i + 1 == manifest.files.size();
-      const bool copied = fuzevpn_update::CopyFileContents(sources[i]->get(), output,
-          last ? fuzevpn_update::CopyCommit::durable : fuzevpn_update::CopyCommit::write_out);
-      const DWORD copy_error = copied ? ERROR_SUCCESS : GetLastError();
-      CloseHandle(output);
-      if (!copied) return Fail(copy_error ? copy_error : ERROR_WRITE_FAULT, error);
-    }
-    DirectoryPins checked_directories;
-    std::vector<std::unique_ptr<fuzevpn_update::PinnedFile>> checked_files;
-    if (!CheckProtected(stage, manifest, &checked_directories, &checked_files, error)) return false;
-  }
+  if (!FillStaging(stage, manifest, sources, descriptor.get(), error)) return false;
   if (!PublishCache(stage, target, error)) return false;
   staging.Published();
   if (!ValidateProtectedRuntime(target, manifest, error)) return false;
