@@ -249,10 +249,7 @@ class TunnelRuntime {
  public:
   static bool AdapterLuid(std::uint64_t* result, std::uint64_t connection_deadline = 0) {
     const auto deadline = fuzevpn::WireGuardWaitDeadline(GetTickCount64(), 5000, connection_deadline);
-    const auto directory = ExecutableDirectory();
-    if (!directory) return false;
-    HMODULE driver = LoadLibraryExW((*directory / L"wireguard.dll").c_str(), nullptr,
-        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE driver = LoadDriver();
     if (!driver) return false;
     using OpenAdapter = void*(WINAPI*)(LPCWSTR);
     using GetAdapterLuid = void(WINAPI*)(void*, NET_LUID*);
@@ -285,14 +282,8 @@ class TunnelRuntime {
   static bool PeerStats(const std::string& expected_key,
                         fuzevpn::WireGuardPeerStats* result) {
     std::array<BYTE, 32> public_key{};
-    DWORD key_size = static_cast<DWORD>(public_key.size());
-    if (!CryptStringToBinaryA(expected_key.data(), static_cast<DWORD>(expected_key.size()),
-        CRYPT_STRING_BASE64, public_key.data(), &key_size, nullptr, nullptr) ||
-        key_size != public_key.size()) return false;
-    const auto directory = ExecutableDirectory();
-    if (!directory) return false;
-    HMODULE driver = LoadLibraryExW((*directory / L"wireguard.dll").c_str(), nullptr,
-        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!DecodePublicKey(expected_key, &public_key)) return false;
+    HMODULE driver = LoadDriver();
     if (!driver) return false;
     using OpenAdapter = void*(WINAPI*)(LPCWSTR);
     using CloseAdapter = void(WINAPI*)(void*);
@@ -344,14 +335,8 @@ class TunnelRuntime {
     if (prefixes.empty()) return true;
     if (prefixes.size() > fuzevpn::kMaxSplitTunnelDomainAddresses) return false;
     std::array<BYTE, 32> public_key{};
-    DWORD key_size = static_cast<DWORD>(public_key.size());
-    if (!CryptStringToBinaryA(expected_key.data(), static_cast<DWORD>(expected_key.size()),
-        CRYPT_STRING_BASE64, public_key.data(), &key_size, nullptr, nullptr) ||
-        key_size != public_key.size()) return false;
-    const auto directory = ExecutableDirectory();
-    if (!directory) return false;
-    HMODULE driver = LoadLibraryExW((*directory / L"wireguard.dll").c_str(), nullptr,
-        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!DecodePublicKey(expected_key, &public_key)) return false;
+    HMODULE driver = LoadDriver();
     if (!driver) return false;
     using OpenAdapter = void*(WINAPI*)(LPCWSTR);
     using CloseAdapter = void(WINAPI*)(void*);
@@ -392,6 +377,20 @@ class TunnelRuntime {
   }
 
  private:
+  static bool DecodePublicKey(const std::string& text, std::array<BYTE, 32>* key) {
+    DWORD size = static_cast<DWORD>(key->size());
+    return CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()),
+               CRYPT_STRING_BASE64, key->data(), &size, nullptr, nullptr) &&
+        size == key->size();
+  }
+
+  static HMODULE LoadDriver() {
+    const auto directory = ExecutableDirectory();
+    if (!directory) return nullptr;
+    return LoadLibraryExW((*directory / L"wireguard.dll").c_str(), nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+  }
+
   static std::optional<std::filesystem::path> ExecutableDirectory() {
     std::wstring path(MAX_PATH, L'\0');
     DWORD length = 0;
