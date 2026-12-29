@@ -151,9 +151,8 @@ void main() {
   test(
     'native validation returns before protection, SCM or configuration writes',
     () {
-      final source = File(
-        'windows/runner/wireguard_tunnel.cpp',
-      ).readAsStringSync();
+      final source = File('windows/runner/wireguard_tunnel.cpp')
+          .readAsStringSync();
       final start = source.indexOf('bool ConnectTunnel(');
       final end = source.indexOf('bool DisconnectTunnel(', start);
       final connect = source.substring(start, end);
@@ -161,9 +160,26 @@ void main() {
       final rejection = connect.indexOf('return false;', validation);
       expect(validation, greaterThanOrEqualTo(0));
       expect(rejection, greaterThan(validation));
+      // Before the validation, only the identity is read.
+      final identityStart = source.indexOf('bool LoadTunnelIdentity(');
+      final beforeRejection =
+          source.substring(
+            identityStart,
+            source.indexOf('\n}', identityStart),
+          ) +
+          connect.substring(0, rejection);
       for (final mutation in [
         'PrepareNetworkProtection(',
         'StopServiceForReuse(',
+        'WriteWireGuardConfiguration(',
+        'StartServiceForConfig(',
+      ]) {
+        expect(beforeRejection, isNot(contains(mutation)), reason: mutation);
+      }
+      for (final mutation in [
+        'StopTunnelsLeftUnprotected(',
+        'PrepareStealthEndpoint(',
+        'PrepareDirectEndpoints(',
         'WriteWireGuardConfiguration(',
         'StartServiceForConfig(',
       ]) {

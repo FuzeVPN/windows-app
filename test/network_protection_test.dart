@@ -604,7 +604,8 @@ void main() {
     final openVpn = File('windows/runner/openvpn_core_module.cpp')
         .readAsStringSync();
 
-    final connectStart = wireGuard.indexOf('bool ConnectTunnel(');
+    // The connection and the steps it is made of.
+    final connectStart = wireGuard.indexOf('bool LoadTunnelIdentity(');
     final disconnectStart = wireGuard.indexOf(
       'bool DisconnectTunnel(',
       connectStart,
@@ -660,26 +661,52 @@ void main() {
     final openVpn = File('windows/runner/openvpn_core_module.cpp')
         .readAsStringSync();
 
-    final start = wireGuard.indexOf('bool ConnectTunnel(');
-    expect(start, greaterThanOrEqualTo(0));
+    final steps = wireGuard.indexOf('bool LoadTunnelIdentity(');
+    expect(steps, greaterThanOrEqualTo(0));
+    final start = wireGuard.indexOf('bool ConnectTunnel(', steps);
+    expect(start, greaterThan(steps));
     final end = wireGuard.indexOf('bool DisconnectTunnel(', start);
     expect(end, greaterThan(start));
-    final connect = wireGuard
-        .substring(start, end)
-        .replaceAll(RegExp(r'\s+'), ' ');
-    expect('PromoteNetworkProtection('.allMatches(connect), hasLength(1));
+    String flat(int from, int to) =>
+        wireGuard.substring(from, to).replaceAll(RegExp(r'\s+'), ' ');
+    String function(String signature) {
+      final from = wireGuard.indexOf(signature, steps);
+      expect(from, greaterThanOrEqualTo(0), reason: signature);
+      return flat(from, wireGuard.indexOf('\n}', from));
+    }
+
+    void expectOrder(String text, List<String> expected) {
+      var position = 0;
+      for (final step in expected) {
+        final next = text.indexOf(step, position);
+        expect(next, greaterThanOrEqualTo(position), reason: step);
+        position = next + step.length;
+      }
+    }
+
+    expect(
+      'PromoteNetworkProtection('.allMatches(flat(steps, end)),
+      hasLength(1),
+    );
     // Both branches arm the same WFP owner. Only the direct branch allows
     // the external UDP endpoints. Both join the authenticated adapter path.
-    var position = 0;
-    for (final step in [
-      'PrepareNetworkProtection(kWireGuardOwner, configuration.protection)',
+    final stealth = function('bool PrepareStealthEndpoint(');
+    expectOrder(stealth, [
       'DeclareStealthTransport(transport.address, transport.port)',
-      'if (!declaration.declared || !prepare())',
-      'if (!stop_previous())',
+      'if (!relay->declaration.declared || !PrepareNetworkProtection(kWireGuardOwner, configuration.protection))',
+      'if (!StopPreviousTunnels(connection_deadline, failure)) return false;',
       'StartStealthTransport(transport, configuration.endpoint',
-      'numeric_endpoints.push_back(std::move(loopback))',
-      'PrepareWireGuardEndpoints(configuration.endpoint, prepare, stop_previous',
-      'if (!stealth && !ApplyNetworkProtectionEngineEndpoints(kWireGuardOwner, numeric_endpoints))',
+      'numeric_endpoints->push_back(std::move(loopback))',
+    ]);
+    expect(stealth, isNot(contains('ApplyNetworkProtectionEngineEndpoints')));
+    expectOrder(function('bool PrepareDirectEndpoints('), [
+      'PrepareWireGuardEndpoints(configuration.endpoint, [&] { return PrepareNetworkProtection(kWireGuardOwner, configuration.protection); }, [&] { return StopPreviousTunnels(connection_deadline, &stop_failure); }',
+      'if (!ApplyNetworkProtectionEngineEndpoints(kWireGuardOwner, *numeric_endpoints))',
+    ]);
+    expectOrder(flat(start, end), [
+      'stealth ? PrepareStealthEndpoint(',
+      ': PrepareDirectEndpoints(',
+      'if (!prepared) return false;',
       'StartServiceForConfig(*path, failure, attempts_deadline)',
       'TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)',
       'authenticated = WaitForAuthenticatedPeer(resolved, interface_luid',
@@ -688,11 +715,7 @@ void main() {
       'const bool answers = promoted &&',
       'const bool attached = answers &&',
       'active_peer.Activate(',
-    ]) {
-      final next = connect.indexOf(step, position);
-      expect(next, greaterThanOrEqualTo(position), reason: step);
-      position = next + step.length;
-    }
+    ]);
     final openVpnPrepare = openVpn.indexOf(
       '!PrepareNetworkProtection(NetworkProtectionOwner::open_vpn',
     );
@@ -753,7 +776,7 @@ void main() {
     expect(wireGuard, contains('StopServiceForReuse(failure)'));
     expect(
       wireGuard,
-      contains('StopServiceForReuse(&stop_failure, connection_deadline)'),
+      contains('StopServiceForReuse(failure, connection_deadline)'),
     );
     expect(wireGuard, contains('ChangeServiceConfigW('));
     expect(wireGuard, contains('OpenServiceW('));

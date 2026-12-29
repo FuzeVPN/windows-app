@@ -1788,6 +1788,156 @@ bool StopOpenVpnTunnel(TunnelFailure* failure) {
   return true;
 }
 
+// The identity of this PC for its bound account. The caller owns the private
+// key and erases it.
+bool LoadTunnelIdentity(const std::optional<StealthAttempt>& stealth,
+                        fuzevpn::VpnReconnectBinding* identity, std::string* private_key) {
+  identity->user = ProtectedStoreUserId();
+  if (identity->user.empty() || !ReadProtectedValue(kAccountBindingStoreKey, &identity->account) ||
+      !IsAccountID(identity->account) ||
+      !ReadStoredPublicKeyForAccount(identity->account, &identity->credential) ||
+      (stealth && (stealth->account != identity->account ||
+                   stealth->client_public_key != identity->credential))) return false;
+  return ReadProtectedValue(kPrivateKeyStoreKey, private_key) && IsWireGuardKey(*private_key);
+}
+
+bool SelectTunnelDns(const TunnelConfiguration& configuration,
+                     const std::optional<StealthAttempt>& stealth,
+                     std::vector<std::string>* dns, TunnelFailure* failure) {
+  *dns = configuration.dns;
+  if (!configuration.protection.ipv4_only) return true;
+  std::erase_if(*dns, [](const std::string& address) {
+    return address.find(':') != std::string::npos;
+  });
+  if (dns->empty()) {
+    *failure = TunnelFailure::kIpv4Unavailable;
+    return false;
+  }
+  if (stealth && stealth->transport.address.find(':') != std::string::npos) {
+    *failure = TunnelFailure::kStealthTransportFailure;
+    return false;
+  }
+  return true;
+}
+
+// With both protections disabled, Prepare removes the previous dynamic
+// policy. Keep AWG's confinement until its adapter has stopped.
+bool StopTunnelsLeftUnprotected(const NetworkProtectionOptions& protection, TunnelFailure* failure) {
+  if (protection.kill_switch || protection.ipv4_only) return true;
+  if (!StopAmneziaWgTunnel()) {
+    *failure = AmneziaWgStopFailure();
+    // Once killed, the engine needs its confinement no more.
+    if (amneziawg_lingering && !PrepareNetworkProtection(kWireGuardOwner, protection))
+      *failure = TunnelFailure::kNetworkProtectionFailure;
+    return false;
+  }
+  return StopOpenVpnTunnel(failure);
+}
+
+bool StopPreviousTunnels(std::uint64_t connection_deadline, TunnelFailure* failure) {
+  if (!StopOpenVpnEngine()) {
+    *failure = TunnelFailure::kTunnelActive;
+    return false;
+  }
+  // Resolve or launch the transport only after stopping the old /0 tunnel.
+  if (!StopAmneziaWgTunnel()) {
+    *failure = AmneziaWgStopFailure();
+    return false;
+  }
+  if (!StopServiceForReuse(failure, connection_deadline)) return false;
+  active_peer.StopResult(true);
+  RemoveRestrictedConfiguration();
+  return true;
+}
+
+// The local relay of a Stealth connection. Its process ends before the permit
+// that names it is withdrawn.
+struct StealthRelay {
+  struct Declaration {
+    bool declared = false;
+    ~Declaration() { if (declared) WithdrawNetworkProtectionEngineEndpoints(); }
+  } declaration;
+  std::unique_ptr<fuzevpn_awg::Process> process;
+};
+
+// Prepares the protection, stops the previous tunnel, then starts the relay.
+// WireGuard only gets the loopback endpoint of that relay.
+bool PrepareStealthEndpoint(const TunnelConfiguration& configuration,
+                            const fuzevpn_stealth::Profile& transport,
+                            std::uint64_t connection_deadline, StealthRelay* relay,
+                            std::vector<std::string>* numeric_endpoints, TunnelFailure* failure) {
+  // No resolution, UDP permit or native reconnect to the original target.
+  // Only the child receives that address, as the destination inside VLESS.
+  reconnect_cache.reset();
+  relay->declaration.declared = DeclareStealthTransport(transport.address, transport.port);
+  if (!relay->declaration.declared ||
+      !PrepareNetworkProtection(kWireGuardOwner, configuration.protection)) {
+    *failure = TunnelFailure::kNetworkProtectionFailure;
+    return false;
+  }
+  if (!StopPreviousTunnels(connection_deadline, failure)) return false;
+  relay->process = std::make_unique<fuzevpn_awg::Process>();
+  std::string loopback;
+  if (!StartStealthTransport(transport, configuration.endpoint, connection_deadline,
+                             relay->process.get(), &loopback, failure)) {
+    if (*failure == TunnelFailure::kStealthTransportFailure && fuzevpn::OtherVpnCarries(transport.address))
+      *failure = TunnelFailure::kOtherVpnActive;
+    return false;
+  }
+  numeric_endpoints->push_back(std::move(loopback));
+  return true;
+}
+
+TunnelFailure EndpointFailure(fuzevpn::WireGuardEndpointResult result, TunnelFailure stop_failure) {
+  if (result != fuzevpn::WireGuardEndpointResult::protection_failed &&
+      result != fuzevpn::WireGuardEndpointResult::stop_failed &&
+      fuzevpn_cancel::ConnectCancellationRequested())
+    return TunnelFailure::kConnectionCancelled;
+  switch (result) {
+    case fuzevpn::WireGuardEndpointResult::invalid:
+      return TunnelFailure::kInvalidConfiguration;
+    case fuzevpn::WireGuardEndpointResult::protection_failed:
+      return TunnelFailure::kNetworkProtectionFailure;
+    case fuzevpn::WireGuardEndpointResult::stop_failed:
+      return stop_failure;
+    case fuzevpn::WireGuardEndpointResult::ipv4_unavailable:
+      return TunnelFailure::kIpv4Unavailable;
+    default:
+      return TunnelFailure::kEndpointResolutionFailure;
+  }
+}
+
+// Prepares the protection, stops the previous tunnel, then resolves the server
+// and narrows the protection to its addresses.
+bool PrepareDirectEndpoints(const TunnelConfiguration& configuration,
+                            std::uint64_t connection_deadline,
+                            std::vector<std::string>* numeric_endpoints, TunnelFailure* failure) {
+  TunnelFailure stop_failure = TunnelFailure::kNone;
+  const auto endpoint_result = fuzevpn::PrepareWireGuardEndpoints(configuration.endpoint,
+      [&] { return PrepareNetworkProtection(kWireGuardOwner, configuration.protection); },
+      [&] { return StopPreviousTunnels(connection_deadline, &stop_failure); },
+      [&](const std::string& host, std::vector<std::string>* addresses) {
+        // The bounded (6 s) lookup is not started for a cancelled connect.
+        if (fuzevpn_cancel::ConnectCancellationRequested()) return false;
+        return ResolveWireGuardEndpointAddresses(host, connection_deadline,
+                                                 configuration.protection.ipv4_only, addresses) &&
+               !fuzevpn_cancel::ConnectCancellationRequested();
+      }, numeric_endpoints, configuration.protection.ipv4_only);
+  if (endpoint_result != fuzevpn::WireGuardEndpointResult::ready) {
+    *failure = EndpointFailure(endpoint_result, stop_failure);
+    return false;
+  }
+  // The tunnel host's (and engine's) UDP permit admits only
+  // the candidates resolved above, not the host name's port at any address.
+  // A failure keeps the prepared policy and its previous endpoints
+  // (network_protection.h); no candidate is started without the narrowing.
+  if (!ApplyNetworkProtectionEngineEndpoints(kWireGuardOwner, *numeric_endpoints)) {
+    *failure = TunnelFailure::kNetworkProtectionFailure;
+    return false;
+  }
+  return true;
+}
+
 bool ConnectTunnel(const TunnelConfiguration& configuration,
                     TunnelFailure* failure,
                     fuzevpn_installation::RuntimeStorageFailure* storage_failure,
@@ -1801,19 +1951,10 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
   // Windows/driver calls cannot be forcibly interrupted, but all our waits,
   // including failure cleanup, consume this one monotonic budget.
   const auto connection_deadline = GetTickCount64() + 70000;
-  const std::string user = ProtectedStoreUserId();
-  std::string account;
-  std::string public_key;
-  if (user.empty() || !ReadProtectedValue(kAccountBindingStoreKey, &account) ||
-      !IsAccountID(account) || !ReadStoredPublicKeyForAccount(account, &public_key) ||
-      (stealth && (stealth->account != account || stealth->client_public_key != public_key))) {
-    *failure = TunnelFailure::kKeyUnavailable;
-    return false;
-  }
+  fuzevpn::VpnReconnectBinding identity;
   std::string private_key;
   ScopedStringErase erase_private_key{private_key};
-  if (!ReadProtectedValue(kPrivateKeyStoreKey, &private_key) ||
-      !IsWireGuardKey(private_key)) {
+  if (!LoadTunnelIdentity(stealth, &identity, &private_key)) {
     *failure = TunnelFailure::kKeyUnavailable;
     return false;
   }
@@ -1823,33 +1964,10 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
   }
   // Select runtime resolvers only after the broker has authorized the profile.
   // Reconnect keeps the original list, so turning the option off restores it.
-  auto effective_dns = configuration.dns;
-  if (configuration.protection.ipv4_only) {
-    std::erase_if(effective_dns, [](const std::string& address) {
-      return address.find(':') != std::string::npos;
-    });
-    if (effective_dns.empty()) {
-      *failure = TunnelFailure::kIpv4Unavailable;
-      return false;
-    }
-    if (stealth && stealth->transport.address.find(':') != std::string::npos) {
-      *failure = TunnelFailure::kStealthTransportFailure;
-      return false;
-    }
-  }
+  std::vector<std::string> effective_dns;
+  if (!SelectTunnelDns(configuration, stealth, &effective_dns, failure)) return false;
   if (!BrokerReadyForTunnel(failure)) return false;
-  // With both protections disabled, Prepare removes the previous dynamic
-  // policy. Keep AWG's confinement until its adapter has stopped.
-  if (!configuration.protection.kill_switch && !configuration.protection.ipv4_only) {
-    if (!StopAmneziaWgTunnel()) {
-      *failure = AmneziaWgStopFailure();
-      // Once killed, the engine needs its confinement no more.
-      if (amneziawg_lingering && !PrepareNetworkProtection(kWireGuardOwner, configuration.protection))
-        *failure = TunnelFailure::kNetworkProtectionFailure;
-      return false;
-    }
-    if (!StopOpenVpnTunnel(failure)) return false;
-  }
+  if (!StopTunnelsLeftUnprotected(configuration.protection, failure)) return false;
   amneziawg_cache.reset();
   // The previous tunnel, if any, is about to stop: names resolved for it
   // answer SERVFAIL until the new one is attached.
@@ -1860,92 +1978,13 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
   // before reporting `connecting`, but keeping this defensive call here also
   // protects reconnects and older callers. Every later failure deliberately
   // retains the prefilter until an explicit Disconnect.
-  TunnelFailure stop_failure = TunnelFailure::kNone;
+  StealthRelay relay;
   std::vector<std::string> numeric_endpoints;
-  const auto prepare = [&] { return PrepareNetworkProtection(kWireGuardOwner, configuration.protection); };
-  const auto stop_previous = [&] {
-    if (!StopOpenVpnEngine()) {
-      stop_failure = TunnelFailure::kTunnelActive;
-      return false;
-    }
-    // Resolve or launch the transport only after stopping the old /0 tunnel.
-    if (!StopAmneziaWgTunnel()) {
-      stop_failure = AmneziaWgStopFailure();
-      return false;
-    }
-    if (!StopServiceForReuse(&stop_failure, connection_deadline)) return false;
-    active_peer.StopResult(true);
-    RemoveRestrictedConfiguration();
-    return true;
-  };
-  struct RelayDeclaration {
-    bool declared = false;
-    ~RelayDeclaration() { if (declared) WithdrawNetworkProtectionEngineEndpoints(); }
-  } declaration;
-  std::unique_ptr<fuzevpn_awg::Process> relay;
-  auto endpoint_result = fuzevpn::WireGuardEndpointResult::ready;
-  if (stealth) {
-    // No resolution, UDP permit or native reconnect to the original target.
-    // Only the child receives that address, as the destination inside VLESS.
-    reconnect_cache.reset();
-    const auto& transport = stealth->transport;
-    declaration.declared = DeclareStealthTransport(transport.address, transport.port);
-    if (!declaration.declared || !prepare()) {
-      *failure = TunnelFailure::kNetworkProtectionFailure;
-      return false;
-    }
-    if (!stop_previous()) {
-      *failure = stop_failure;
-      return false;
-    }
-    relay = std::make_unique<fuzevpn_awg::Process>();
-    std::string loopback;
-    if (!StartStealthTransport(transport, configuration.endpoint, connection_deadline,
-                               relay.get(), &loopback, failure)) {
-      if (*failure == TunnelFailure::kStealthTransportFailure && fuzevpn::OtherVpnCarries(transport.address))
-        *failure = TunnelFailure::kOtherVpnActive;
-      return false;
-    }
-    numeric_endpoints.push_back(std::move(loopback));
-  } else {
-    endpoint_result = fuzevpn::PrepareWireGuardEndpoints(configuration.endpoint, prepare, stop_previous,
-        [&](const std::string& host, std::vector<std::string>* addresses) {
-          // The bounded (6 s) lookup is not started for a cancelled connect.
-          if (fuzevpn_cancel::ConnectCancellationRequested()) return false;
-          return ResolveWireGuardEndpointAddresses(host, connection_deadline,
-                                                   configuration.protection.ipv4_only, addresses) &&
-                 !fuzevpn_cancel::ConnectCancellationRequested();
-        }, &numeric_endpoints, configuration.protection.ipv4_only);
-  }
-  if (endpoint_result != fuzevpn::WireGuardEndpointResult::ready) {
-    if (endpoint_result != fuzevpn::WireGuardEndpointResult::protection_failed &&
-        endpoint_result != fuzevpn::WireGuardEndpointResult::stop_failed &&
-        fuzevpn_cancel::ConnectCancellationRequested()) {
-      *failure = TunnelFailure::kConnectionCancelled;
-      return false;
-    }
-    switch (endpoint_result) {
-      case fuzevpn::WireGuardEndpointResult::invalid:
-        *failure = TunnelFailure::kInvalidConfiguration; break;
-      case fuzevpn::WireGuardEndpointResult::protection_failed:
-        *failure = TunnelFailure::kNetworkProtectionFailure; break;
-      case fuzevpn::WireGuardEndpointResult::stop_failed:
-        *failure = stop_failure; break;
-      case fuzevpn::WireGuardEndpointResult::ipv4_unavailable:
-        *failure = TunnelFailure::kIpv4Unavailable; break;
-      default:
-        *failure = TunnelFailure::kEndpointResolutionFailure; break;
-    }
-    return false;
-  }
-  // The tunnel host's (and engine's) UDP permit admits only
-  // the candidates resolved above, not the host name's port at any address.
-  // A failure keeps the prepared policy and its previous endpoints
-  // (network_protection.h); no candidate is started without the narrowing.
-  if (!stealth && !ApplyNetworkProtectionEngineEndpoints(kWireGuardOwner, numeric_endpoints)) {
-    *failure = TunnelFailure::kNetworkProtectionFailure;
-    return false;
-  }
+  const bool prepared = stealth
+      ? PrepareStealthEndpoint(configuration, stealth->transport, connection_deadline, &relay,
+                               &numeric_endpoints, failure)
+      : PrepareDirectEndpoints(configuration, connection_deadline, &numeric_endpoints, failure);
+  if (!prepared) return false;
   // Only ephemeral copies become numeric. Retry under the same prepared policy
   // and retain the original hostname for the next reconnection's DNS lookup.
   // Candidates end kWireGuardCleanupReserveMs early: the failure cleanup of
@@ -2038,7 +2077,7 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
           snapshot.stage = Stage::peer_ready;
           const auto wait_started = GetTickCount64();
           authenticated = WaitForAuthenticatedPeer(resolved, interface_luid, &stats,
-              &snapshot.stats_reads, attempts_deadline, relay.get()) && StealthTransportAlive(relay.get());
+              &snapshot.stats_reads, attempts_deadline, relay.process.get()) && StealthTransportAlive(relay.process.get());
           snapshot.handshake_wait_ms = GetTickCount64() - wait_started;
         }
         if (!authenticated || fuzevpn_cancel::ConnectCancellationRequested()) {
@@ -2067,7 +2106,7 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
         const bool attached = answers &&
             fuzevpn::AttachSplitTunnelDomains(SplitDomainSession(resolved, interface_luid), &resolver);
         const bool cancelled = fuzevpn_cancel::ConnectCancellationRequested();
-        if (!attached || (stealth && (cancelled || !StealthTransportAlive(relay.get())))) {
+        if (!attached || (stealth && (cancelled || !StealthTransportAlive(relay.process.get())))) {
           if (attached) fuzevpn::DetachSplitTunnelDomains(kWireGuardOwner);
           TunnelFailure cleanup = TunnelFailure::kNone;
           const bool stopped = stop(&cleanup);
@@ -2076,7 +2115,8 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
           // keeps the relay permit of Stealth, records an established owner
           // and gives the interface no access to the API. Prepare consumes no
           // declaration here, keeping only the baseline.
-          const bool protected_again = !promoted || prepare();
+          const bool protected_again = !promoted ||
+              PrepareNetworkProtection(kWireGuardOwner, configuration.protection);
           *failure = !protected_again || !promoted ? TunnelFailure::kNetworkProtectionFailure
                      : !stopped ? cleanup
                      : cancelled ? TunnelFailure::kConnectionCancelled
@@ -2098,16 +2138,16 @@ bool ConnectTunnel(const TunnelConfiguration& configuration,
                 TunnelRoutes(resolved),
                 resolved.dns, {}};
           } else diagnostic_network.reset();
-          diagnostic_user = user;
+          diagnostic_user = identity.user;
           diagnostic_connected_at = GetTickCount64();
           diagnostic_observed_at = diagnostic_connected_at;
           diagnostic_stop_failed = false;
           diagnostic_attempt_failed = false;
         } catch (...) { diagnostic_network.reset(); }
         if (stealth)
-          stealth_process = std::move(relay);
+          stealth_process = std::move(relay.process);
         else
-          reconnect_cache = ReconnectCache{configuration, {user, account, public_key, {}}};
+          reconnect_cache = ReconnectCache{configuration, identity};
         SetSplitTunnelUnroutedRanges(kWireGuardOwner, UnroutedRanges(configuration));
         snapshot.stage = Stage::connected;
         return finish(Outcome::connected);
