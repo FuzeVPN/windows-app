@@ -248,10 +248,12 @@ Map<VpnProtocolPreference, String> _alternativeProtocols(
 }
 
 // The startup resume under a retained kill switch runs before the controller
-// is initialized: its real state is shown, with the stop it can be given,
-// rather than a verification notice nothing can act on.
+// is initialized, and a tunnel already up is read before the account: the real
+// state is shown, with the stop it can be given, rather than a verification
+// notice nothing can act on.
 bool _showsLiveConnectionState(AppController controller) =>
     controller.isInitialized ||
+    controller.canDisconnectDuringLaunch ||
     controller.isConnectionCommandRunning ||
     controller.isStoppingVpn;
 
@@ -497,7 +499,8 @@ class _ConnectionHeroState extends State<_ConnectionHero> {
       // cause (a disconnect in progress included) keeps the button off.
       onPressed:
           controller.canCancelConnection ||
-              controller.canCancelPlannedConnection
+              controller.canCancelPlannedConnection ||
+              controller.canDisconnectDuringLaunch
           ? controller.disconnectVpn
           : !enabled ||
                 controller.isConnectionBusy ||
