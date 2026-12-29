@@ -2215,6 +2215,13 @@ const std::string* StringArgument(const flutter::EncodableMap& arguments,
                                : std::get_if<std::string>(&it->second);
 }
 
+// The valid account a call names, or null.
+const std::string* AccountArgument(const flutter::MethodCall<flutter::EncodableValue>& call) {
+  const auto* arguments = std::get_if<flutter::EncodableMap>(call.arguments());
+  const auto* account = arguments ? StringArgument(*arguments, "accountId") : nullptr;
+  return account && IsAccountID(*account) ? account : nullptr;
+}
+
 bool StringListArgument(const flutter::EncodableMap& arguments,
                         const char* name, std::vector<std::string>* values) {
   const auto it = arguments.find(flutter::EncodableValue(name));
@@ -2766,14 +2773,8 @@ void HandleWireGuardPrivilegedCall(
   if (call.method_name() == "getOrCreatePublicKey" ||
       call.method_name() == "prepareIdentityForAccount" ||
       call.method_name() == "recreateIdentityForAccount") {
-    const auto* arguments = call.arguments() == nullptr
-                                ? nullptr
-                                : std::get_if<flutter::EncodableMap>(
-                                      call.arguments());
-    const auto* account_id = arguments == nullptr
-                                 ? nullptr
-                                 : StringArgument(*arguments, "accountId");
-    if (account_id == nullptr || !IsAccountID(*account_id)) {
+    const auto* account_id = AccountArgument(call);
+    if (account_id == nullptr) {
       ReportFailure(result, TunnelFailure::kKeyUnavailable);
       return;
     }
@@ -3111,14 +3112,8 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
       return;
     }
     if (call.method_name() == "getOrCreatePublicKey") {
-      const auto* argument = call.arguments();
-      const auto* arguments = argument == nullptr
-                                  ? nullptr
-                                  : std::get_if<flutter::EncodableMap>(argument);
-      const auto* account_id = arguments == nullptr
-                                   ? nullptr
-                                   : StringArgument(*arguments, "accountId");
-      if (account_id == nullptr || !IsAccountID(*account_id)) {
+      const auto* account_id = AccountArgument(call);
+      if (account_id == nullptr) {
         ReportFailure(result.get(), TunnelFailure::kKeyUnavailable);
         return;
       }
@@ -3139,14 +3134,8 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
       return;
     }
     if (call.method_name() == "prepareIdentityForAccount") {
-      const auto* argument = call.arguments();
-      const auto* arguments = argument == nullptr
-                                  ? nullptr
-                                  : std::get_if<flutter::EncodableMap>(argument);
-      const auto* account_id = arguments == nullptr
-                                   ? nullptr
-                                   : StringArgument(*arguments, "accountId");
-      if (account_id == nullptr || !IsAccountID(*account_id)) {
+      const auto* account_id = AccountArgument(call);
+      if (account_id == nullptr) {
         ReportFailure(result.get(), TunnelFailure::kKeyUnavailable);
         return;
       }
