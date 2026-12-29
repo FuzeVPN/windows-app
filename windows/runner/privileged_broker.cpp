@@ -2661,6 +2661,50 @@ struct ScopedParentClient final : ParentClient {
   }
 };
 
+// Pins the mutable UI and its ancestors for the entire WFP exception lifetime,
+// including all cleanup retries after the UI process has exited.
+struct PortableCopyPins {
+  fuzevpn_update::PinnedFile ui, helper, engine;
+  fuzevpn_installation::ProtectedInstallation protected_engine;
+};
+
+// Whether `parent` is the interface of the portable copy this engine belongs to.
+bool TrustPortableParent(HANDLE parent, PortableCopyPins* pins) {
+  std::wstring actual_ui;
+  fuzevpn_portable::Manifest manifest;
+  const auto self = CurrentExecutablePath();
+  return self && QueryProcessImage(parent, &actual_ui) &&
+      fuzevpn_installation::SamePath(std::filesystem::path(actual_ui).filename().wstring(),
+                                    kUiExecutableName) &&
+      pins->ui.Open(actual_ui, true) &&
+      pins->helper.Open(std::filesystem::path(actual_ui).parent_path() / L"fuzevpn-runtime.exe", true) &&
+      pins->engine.Open(*self) &&
+      fuzevpn_portable::ReadEmbeddedManifest(pins->helper.path(), &manifest) &&
+      fuzevpn_portable::ValidatePublisherPair(pins->ui, pins->helper, manifest.version) &&
+      fuzevpn_portable::ValidatePublisherPair(pins->ui, pins->engine, manifest.version) &&
+      fuzevpn_portable::ValidateProtectedRuntime(self->parent_path(), manifest) &&
+      pins->protected_engine.ValidateEngine(*self) &&
+      SetAuthenticatedBrokerUiPath(actual_ui);
+}
+
+// Opens the process that launched this broker, and its token, if it is the
+// interface of this FuzeVPN.
+bool OpenParentClient(bool portable, PortableCopyPins* pins, ParentClient* client) {
+  ScopedProcessInspectionPrivilege inspection_privilege;
+  const HANDLE parent = client->process = OpenProcess(
+      SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, client->process_id);
+  if (parent == nullptr) return false;
+  if (portable ? !TrustPortableParent(parent, pins)
+               : !IsDevelopmentBrokerImage(parent, kUiExecutableName)) return false;
+  HANDLE parent_token = nullptr;
+  if (OpenProcessToken(parent, TOKEN_QUERY | TOKEN_DUPLICATE, &parent_token)) {
+    DuplicateTokenEx(parent_token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                     SecurityImpersonation, TokenImpersonation, &client->user_token);
+    CloseHandle(parent_token);
+  }
+  return client->user_token != nullptr;
+}
+
 int RunBroker(DWORD parent_process_id, bool portable) {
   // Production policy: only the authenticated portable engine runs a broker.
   if (!portable && !fuzevpn_broker::kDevelopmentBrokerCompiled) return EXIT_FAILURE;
@@ -2672,49 +2716,14 @@ int RunBroker(DWORD parent_process_id, bool portable) {
   fuzevpn_ipc::ExclusiveRuntimeLock runtime_lock;
   if (!runtime_lock.AcquireMachineRuntime()) return EXIT_FAILURE;
   if (fuzevpn_maintenance::IsBlocked()) return ERROR_BUSY;
-  // Pin the mutable UI and its ancestors for the entire WFP exception lifetime,
-  // including all cleanup retries after the UI process has exited.
-  fuzevpn_update::PinnedFile portable_ui, portable_helper, portable_engine;
-  fuzevpn_installation::ProtectedInstallation protected_engine;
+  PortableCopyPins pins;
   struct UiPathScope {
     ~UiPathScope() { ClearAuthenticatedBrokerUiPath(); }
   } ui_path_scope;
   ScopedParentClient client;
   client.process_id = parent_process_id;
-  {
-    ScopedProcessInspectionPrivilege inspection_privilege;
-    const HANDLE parent = client.process = OpenProcess(
-        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent_process_id);
-    bool trusted_parent = false;
-    if (parent != nullptr && portable) {
-      std::wstring actual_ui;
-      fuzevpn_portable::Manifest manifest;
-      const auto self = CurrentExecutablePath();
-      if (self && QueryProcessImage(parent, &actual_ui) &&
-          fuzevpn_installation::SamePath(std::filesystem::path(actual_ui).filename().wstring(),
-                                        kUiExecutableName) &&
-          portable_ui.Open(actual_ui, true) &&
-          portable_helper.Open(std::filesystem::path(actual_ui).parent_path() / L"fuzevpn-runtime.exe", true) &&
-          portable_engine.Open(*self) &&
-          fuzevpn_portable::ReadEmbeddedManifest(portable_helper.path(), &manifest) &&
-          fuzevpn_portable::ValidatePublisherPair(portable_ui, portable_helper, manifest.version) &&
-          fuzevpn_portable::ValidatePublisherPair(portable_ui, portable_engine, manifest.version) &&
-          fuzevpn_portable::ValidateProtectedRuntime(self->parent_path(), manifest) &&
-          protected_engine.ValidateEngine(*self)) {
-        trusted_parent = SetAuthenticatedBrokerUiPath(actual_ui);
-      }
-    } else if (parent != nullptr) {
-      trusted_parent = IsDevelopmentBrokerImage(parent, kUiExecutableName);
-    }
-    if (!trusted_parent) return EXIT_FAILURE;
-    HANDLE parent_token = nullptr;
-    if (OpenProcessToken(parent, TOKEN_QUERY | TOKEN_DUPLICATE, &parent_token)) {
-      DuplicateTokenEx(parent_token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
-                       SecurityImpersonation, TokenImpersonation, &client.user_token);
-      CloseHandle(parent_token);
-    }
-  }
-  if (client.user_token == nullptr || !AllowServerIdentityInspection()) return EXIT_FAILURE;
+  if (!OpenParentClient(portable, &pins, &client) || !AllowServerIdentityInspection())
+    return EXIT_FAILURE;
   // Early lifecycle diagnostics use the same account as request diagnostics,
   // including an over-the-shoulder UAC elevation by a different administrator.
   ScopedProtectedStoreUser broker_user_scope(client.user_token);
