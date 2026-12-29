@@ -865,6 +865,14 @@ class AppController extends ChangeNotifier {
           !runtimeOwnedByAnotherUser &&
           (requiresExplicitDisconnect || _runtimeVerificationPending));
 
+  /// The launch still awaits the account and the servers, but the state of the
+  /// VPN has been read and [disconnectVpn] can already stop it.
+  bool get canDisconnectDuringLaunch =>
+      !isInitialized &&
+      !_vpnStateUnknown &&
+      requiresExplicitDisconnect &&
+      canDisconnectVpn;
+
   /// With no tunnel and no protection left, the VPN still connects by itself
   /// once the server change in progress ends. [disconnectVpn] cancels that
   /// connection; the change goes on without it.

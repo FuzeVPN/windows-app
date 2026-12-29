@@ -3655,6 +3655,54 @@ void main() {
       h.controller.dispose();
     });
 
+    testWidgets('T9 dans la fenêtre, un tunnel déjà actif se coupe alors que '
+        'l’API n’a pas encore répondu au lancement ($mode)', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1080, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final h = _Harness(killSwitch: killSwitch, autoConnect: true)
+        ..attachTunnel(VpnProtocol.wireGuard, killSwitch: killSwitch);
+      h.api.locationsGate.arm();
+      h.api.meGate.arm();
+      await tester.pumpWidget(FuzeVpnApp(controller: h.controller));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final primary = find.byKey(const ValueKey('connection-primary-action'));
+
+      // The tunnel has been read; only the account and the servers are awaited.
+      expect(h.controller.isInitialized, isFalse);
+      expect(h.api.meGate.holding, isTrue);
+      expect(h.controller.vpnStatus, VpnStatus.connected);
+      expect(find.text('Vérification de la protection…'), findsNothing);
+      expect(
+        find.descendant(of: primary, matching: find.text('Déconnecter')),
+        findsOneWidget,
+      );
+      expect(tester.widget<FilledButton>(primary).onPressed, isNotNull);
+
+      await tester.tap(primary);
+      await tester.pump();
+      await _settle(tester, h.controller);
+      expect(h.controller.isInitialized, isFalse);
+      h.expectReleased();
+
+      // The answers come at last: the launch ends without connecting again.
+      h.api.locationsGate.open();
+      h.api.meGate.open();
+      await tester.pump();
+      await _settle(tester, h.controller);
+      expect(h.controller.isInitialized, isTrue);
+      expect(h.controller.profile, isNotNull);
+      await tester.pump(const Duration(seconds: 120));
+      h.expectReleased();
+      expect(h.wireGuard.connectCalls, 0);
+      expect(h.wireGuard.reconnectCalls, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      h.controller.dispose();
+    });
+
     testWidgets('T12 un arrêt qui échoue garde le tunnel et sa protection, '
         'sans reconnexion, puis réussit au second essai ($mode)', (
       tester,
