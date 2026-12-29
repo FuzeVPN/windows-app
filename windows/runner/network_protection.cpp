@@ -627,29 +627,28 @@ bool PolicyFiltersPresentLocked() {
   return transient != installed_filter_ids.end() && !transient->second.empty();
 }
 
+// `accept_boot_time`: a boot-time filter counts even when reported disabled.
+bool FilterEnforced(HANDLE session, UINT64 id, bool accept_boot_time) {
+  FWPM_FILTER0* filter = nullptr;
+  const DWORD status = FwpmFilterGetById0(session, id, &filter);
+  const bool enforced = filter && (!(filter->flags & FWPM_FILTER_FLAG_DISABLED) ||
+                                  (accept_boot_time && (filter->flags & FWPM_FILTER_FLAG_BOOTTIME)));
+  if (filter) FwpmFreeMemory0(reinterpret_cast<void**>(&filter));
+  return status == ERROR_SUCCESS && enforced;
+}
+
 bool VerifyFiltersLocked() {
   if (engine_handle == nullptr) return true;
   if (!fuzevpn_network_persistence::ProviderEnforced(engine_handle)) return false;
   if (!PolicyFiltersPresentLocked()) return false;
   const auto found = installed_filter_ids.find(engine_handle);
-  for (const UINT64 id : found == installed_filter_ids.end() ? std::vector<UINT64>{} : found->second) {
-    FWPM_FILTER0* filter = nullptr;
-    const DWORD status = FwpmFilterGetById0(engine_handle, id, &filter);
-    const bool enforced = filter && (!(filter->flags & FWPM_FILTER_FLAG_DISABLED) ||
-                                    (filter->flags & FWPM_FILTER_FLAG_BOOTTIME));
-    if (filter != nullptr) FwpmFreeMemory0(reinterpret_cast<void**>(&filter));
-    if (status != ERROR_SUCCESS || !enforced) return false;
-  }
+  for (const UINT64 id : found == installed_filter_ids.end() ? std::vector<UINT64>{} : found->second)
+    if (!FilterEnforced(engine_handle, id, true)) return false;
   if (transient_engine_handle) {
     const auto transient = installed_filter_ids.find(transient_engine_handle);
     if (transient == installed_filter_ids.end() || transient->second.empty()) return false;
-    for (const auto id : transient->second) {
-      FWPM_FILTER0* filter = nullptr;
-      const DWORD status = FwpmFilterGetById0(transient_engine_handle, id, &filter);
-      const bool enforced = filter && !(filter->flags & FWPM_FILTER_FLAG_DISABLED);
-      if (filter) FwpmFreeMemory0(reinterpret_cast<void**>(&filter));
-      if (status != ERROR_SUCCESS || !enforced) return false;
-    }
+    for (const auto id : transient->second)
+      if (!FilterEnforced(transient_engine_handle, id, false)) return false;
   }
   return true;
 }
@@ -2557,13 +2556,8 @@ NetworkProtectionObservation ObserveNetworkProtection() {
     return observation;
   if (!fuzevpn_network_persistence::ProviderEnforced(query.handle)) return observation;
   for (const UINT64 id : identifiers) {
-    if (!IsNetworkProtectionObservationCurrent(observation)) return observation;
-    FWPM_FILTER0* filter = nullptr;
-    const DWORD status = FwpmFilterGetById0(query.handle, id, &filter);
-    const bool enforced = filter && (!(filter->flags & FWPM_FILTER_FLAG_DISABLED) ||
-                                    (filter->flags & FWPM_FILTER_FLAG_BOOTTIME));
-    if (filter) FwpmFreeMemory0(reinterpret_cast<void**>(&filter));
-    if (status != ERROR_SUCCESS || !enforced) return observation;
+    if (!IsNetworkProtectionObservationCurrent(observation) || !FilterEnforced(query.handle, id, true))
+      return observation;
   }
   observation.known = IsNetworkProtectionObservationCurrent(observation);
   return observation;
