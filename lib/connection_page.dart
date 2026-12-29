@@ -325,8 +325,7 @@ class _ConnectionHeroState extends State<_ConnectionHero> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final theme = Theme.of(context);
-      final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-      final wide = constraints.maxWidth >= 700 * math.max(1, textScale);
+      final wide = constraints.maxWidth >= 700 * _textGrowth(context);
       final subscriptionRequired = _showsSubscriptionRequiredHero(controller);
       final hasNotice = _heroHasNotice(
         controller,
@@ -929,8 +928,7 @@ class _ConnectionSummaryState extends State<_ConnectionSummary> {
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-              final wide = constraints.maxWidth >= 620 * math.max(1, textScale);
+              final wide = constraints.maxWidth >= 620 * _textGrowth(context);
               return wide
                   ? Row(
                       children: [

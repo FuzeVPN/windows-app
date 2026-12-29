@@ -872,8 +872,7 @@ class _PageHeading extends StatelessWidget {
       if (action == null) return heading;
       final inline =
           constraints.maxWidth >=
-          (action is IconButton ? 360 : 640) *
-              math.max(1, MediaQuery.textScalerOf(context).scale(14) / 14);
+          (action is IconButton ? 360 : 640) * _textGrowth(context);
       return inline
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.center,
@@ -923,13 +922,7 @@ class _LocationRow extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final showRecent =
-            recent &&
-            constraints.maxWidth >=
-                520 *
-                    math.max(
-                      1,
-                      MediaQuery.textScalerOf(context).scale(14) / 14,
-                    );
+            recent && constraints.maxWidth >= 520 * _textGrowth(context);
         return Material(
           color: selected
               ? Theme.of(context).colorScheme.primaryContainer
@@ -1290,12 +1283,7 @@ class _NoticeCard extends StatelessWidget {
             // Two actions side by side would squeeze the text.
             final inlineAction =
                 onSecondaryAction == null &&
-                constraints.maxWidth >=
-                    660 *
-                        math.max(
-                          1,
-                          MediaQuery.textScalerOf(context).scale(14) / 14,
-                        );
+                constraints.maxWidth >= 660 * _textGrowth(context);
             final primary = onAction == null
                 ? null
                 : SteadyFocus(
@@ -2982,3 +2970,11 @@ Future<void> _openWebsite(BuildContext context, Uri url) async {
     showFailureNotice(context, 'Le navigateur n’a pas pu être ouvert.');
   }
 }
+
+/// How much wider the chosen text size makes what stands side by side.
+double _textGrowth(BuildContext context) =>
+    math.max(1, MediaQuery.textScalerOf(context).scale(14) / 14);
+
+/// Whether the chosen text size asks for the layout of a narrow window.
+bool _largeText(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(14) > 18;

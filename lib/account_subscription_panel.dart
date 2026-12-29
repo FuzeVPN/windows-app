@@ -100,16 +100,14 @@ class _SubscriptionHeading extends StatelessWidget {
           Expanded(
             child: Text(
               context.tr('Abonnement'),
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
         ],
       );
       if (status == null) return heading;
-      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-      if (constraints.maxWidth < 360 * math.max(1, scale)) {
+      if (constraints.maxWidth < 360 * _textGrowth(context)) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -200,8 +198,7 @@ class _SubscriptionDetails extends StatelessWidget {
     ];
     return LayoutBuilder(
       builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        if (constraints.maxWidth < 360 * math.max(1, scale)) {
+        if (constraints.maxWidth < 360 * _textGrowth(context)) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

@@ -79,12 +79,9 @@ class _SettingsPageState extends State<_SettingsPage> {
             ),
           ],
         };
-        final wide =
-            constraints.maxWidth >= 960 &&
-            MediaQuery.textScalerOf(context).scale(14) <= 18;
+        final wide = constraints.maxWidth >= 960 && !_largeText(context);
         final compactCategories =
-            constraints.maxWidth < 620 ||
-            MediaQuery.textScalerOf(context).scale(14) > 18;
+            constraints.maxWidth < 620 || _largeText(context);
         final panelList = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

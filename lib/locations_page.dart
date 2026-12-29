@@ -705,9 +705,7 @@ class _LocationGroupRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact =
-            constraints.maxWidth < 600 ||
-            MediaQuery.textScalerOf(context).scale(14) > 18;
+        final compact = constraints.maxWidth < 600 || _largeText(context);
         final countLabel = Text(
           count,
           style: theme.textTheme.bodySmall?.copyWith(
