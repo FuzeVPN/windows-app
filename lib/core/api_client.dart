@@ -632,13 +632,10 @@ class ApiClient {
     final recovery = () async {
       final traceId = Zone.current[_apiTraceZoneKey] as int?;
       final timer = Stopwatch()..start();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_transport',
-          event: 'windows_trust_started',
-          stage: 'windows_certificate_verification',
-          requestId: traceId,
-        ),
+      _traceTransport(
+        'windows_trust_started',
+        stage: 'windows_certificate_verification',
+        requestId: traceId,
       );
       try {
         final anchor = await _verifyApiCertificate!(
@@ -646,14 +643,11 @@ class ApiClient {
           hostname,
         ).timeout(_requestTimeout);
         if (_closed || anchor == null) {
-          unawaited(
-            DiagnosticLog.record(
-              area: 'api_transport',
-              event: 'windows_trust_rejected',
-              stage: 'windows_certificate_verification',
-              requestId: traceId,
-              durationMs: timer.elapsedMilliseconds,
-            ),
+          _traceTransport(
+            'windows_trust_rejected',
+            stage: 'windows_certificate_verification',
+            requestId: traceId,
+            durationMs: timer.elapsedMilliseconds,
           );
           return null;
         }
@@ -676,26 +670,20 @@ class ApiClient {
         final refreshed = SecurityContext(withTrustedRoots: true)
           ..setTrustedCertificatesBytes(utf8.encode(pem.toString()));
         _securityContext = refreshed;
-        unawaited(
-          DiagnosticLog.record(
-            area: 'api_transport',
-            event: 'windows_trust_completed',
-            stage: 'windows_certificate_verification',
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-          ),
+        _traceTransport(
+          'windows_trust_completed',
+          stage: 'windows_certificate_verification',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
         );
         return refreshed;
       } catch (error) {
-        unawaited(
-          DiagnosticLog.recordFailure(
-            area: 'api_transport',
-            event: 'windows_trust_failed',
-            stage: 'windows_certificate_verification',
-            error: error,
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-          ),
+        _traceTransportFailure(
+          'windows_trust_failed',
+          error,
+          stage: 'windows_certificate_verification',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
         );
         return null;
       }
@@ -714,26 +702,20 @@ class ApiClient {
     if (_addressResolution != null &&
         _addressAge != null &&
         _addressAge!.elapsed < const Duration(seconds: 30)) {
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_transport',
-          event: 'resolver_cache_hit',
-          stage: 'native_resolution',
-          requestId: traceId,
-        ),
+      _traceTransport(
+        'resolver_cache_hit',
+        stage: 'native_resolution',
+        requestId: traceId,
       );
       return _addressResolution!;
     }
     final generation = _addressGeneration;
     final resolving = () async {
       final timer = Stopwatch()..start();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_transport',
-          event: 'native_resolution_started',
-          stage: 'native_resolution',
-          requestId: traceId,
-        ),
+      _traceTransport(
+        'native_resolution_started',
+        stage: 'native_resolution',
+        requestId: traceId,
       );
       try {
         final values = await _resolveApiAddresses!().timeout(_requestTimeout);
@@ -755,27 +737,21 @@ class ApiClient {
           }
           if (seen.add(address.address)) addresses.add(address);
         }
-        unawaited(
-          DiagnosticLog.record(
-            area: 'api_transport',
-            event: 'native_resolution_completed',
-            stage: 'native_resolution',
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-            count: addresses.length,
-          ),
+        _traceTransport(
+          'native_resolution_completed',
+          stage: 'native_resolution',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
+          count: addresses.length,
         );
         return addresses;
       } catch (error) {
-        unawaited(
-          DiagnosticLog.recordFailure(
-            area: 'api_transport',
-            event: 'native_resolution_failed',
-            error: error,
-            stage: 'native_resolution',
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-          ),
+        _traceTransportFailure(
+          'native_resolution_failed',
+          error,
+          stage: 'native_resolution',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
         );
         if (generation == _addressGeneration) _forgetAddresses();
         throw ApiException._resolverFailure(error);
@@ -1560,14 +1536,11 @@ class ApiClient {
       _ => 'other',
     };
     return runZoned(() async {
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_request',
-          event: 'started',
-          code: category,
-          stage: 'request',
-          requestId: traceId,
-        ),
+      _traceRequest(
+        'started',
+        stage: 'request',
+        code: category,
+        requestId: traceId,
       );
       Future<HttpClientResponse> attempt(String? bearer) => _requestImpl(
         method,
@@ -1592,15 +1565,12 @@ class ApiClient {
           cancellation?.check();
           // The other kept connections are as old: the repeat opens its own.
           renewConnections();
-          unawaited(
-            DiagnosticLog.recordFailure(
-              area: 'api_request',
-              event: 'attempt_failed',
-              error: error,
-              stage: 'request',
-              requestId: traceId,
-              durationMs: timer.elapsedMilliseconds,
-            ),
+          _traceRequestFailure(
+            'attempt_failed',
+            error,
+            stage: 'request',
+            requestId: traceId,
+            durationMs: timer.elapsedMilliseconds,
           );
           return attempt(bearer);
         }
@@ -1624,40 +1594,31 @@ class ApiClient {
           if (retry == null) rethrow;
           response = await send(retry);
         }
-        unawaited(
-          DiagnosticLog.record(
-            area: 'api_request',
-            event: 'headers_completed',
-            stage: 'response_headers',
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-            httpStatus: response.statusCode,
-          ),
+        _traceRequest(
+          'headers_completed',
+          stage: 'response_headers',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
+          httpStatus: response.statusCode,
         );
         return response;
       } catch (error) {
         if (error is DiagnosticsFailure &&
             error.code == 'diagnostic_cancelled') {
-          unawaited(
-            DiagnosticLog.record(
-              area: 'api_request',
-              event: 'cancelled',
-              code: 'diagnostic_cancelled',
-              stage: 'request',
-              requestId: traceId,
-              durationMs: timer.elapsedMilliseconds,
-            ),
+          _traceRequest(
+            'cancelled',
+            stage: 'request',
+            code: 'diagnostic_cancelled',
+            requestId: traceId,
+            durationMs: timer.elapsedMilliseconds,
           );
         } else {
-          unawaited(
-            DiagnosticLog.recordFailure(
-              area: 'api_request',
-              event: 'failed',
-              error: error,
-              stage: 'request',
-              requestId: traceId,
-              durationMs: timer.elapsedMilliseconds,
-            ),
+          _traceRequestFailure(
+            'failed',
+            error,
+            stage: 'request',
+            requestId: traceId,
+            durationMs: timer.elapsedMilliseconds,
           );
         }
         rethrow;
@@ -1689,14 +1650,7 @@ class ApiClient {
 
     var openingExpired = false;
     final traceId = Zone.current[_apiTraceZoneKey] as int?;
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'open_started',
-        stage: 'open_connection',
-        requestId: traceId,
-      ),
-    );
+    _traceRequest('open_started', stage: 'open_connection', requestId: traceId);
     try {
       final opening = _client.openUrl(method, _baseUri.resolve(path));
       // Future.timeout does not cancel openUrl. Abort a request that arrives
@@ -1712,14 +1666,11 @@ class ApiClient {
       final activeRequest = await (cancellation?.wait(pending) ?? pending);
       request = activeRequest;
       cancellation?.check();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_request',
-          event: 'open_completed',
-          stage: 'open_connection',
-          requestId: traceId,
-          durationMs: clock.elapsedMilliseconds,
-        ),
+      _traceRequest(
+        'open_completed',
+        stage: 'open_connection',
+        requestId: traceId,
+        durationMs: clock.elapsedMilliseconds,
       );
       // API responses must never redirect a request carrying a bearer token.
       // Handle redirects as errors instead of allowing dart:io to follow them
@@ -1755,14 +1706,7 @@ class ApiClient {
 
     late final HttpClientResponse response;
     final activeRequest = request;
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'send_started',
-        stage: 'send_request',
-        requestId: traceId,
-      ),
-    );
+    _traceRequest('send_started', stage: 'send_request', requestId: traceId);
     try {
       // Read first: once the time is up, nothing is sent and nobody would be
       // left to receive the failure of the request.
@@ -1782,15 +1726,12 @@ class ApiClient {
       final observe = Zone.current[_locationsStatusKey];
       if (observe is void Function(int)) observe(response.statusCode);
     }
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'response_received',
-        stage: 'response_headers',
-        requestId: traceId,
-        durationMs: clock.elapsedMilliseconds,
-        httpStatus: response.statusCode,
-      ),
+    _traceRequest(
+      'response_received',
+      stage: 'response_headers',
+      requestId: traceId,
+      durationMs: clock.elapsedMilliseconds,
+      httpStatus: response.statusCode,
     );
     if ((response.statusCode < 200 || response.statusCode >= 300) &&
         !(allowNotModified && response.statusCode == HttpStatus.notModified)) {
@@ -1831,36 +1772,23 @@ class ApiClient {
     final text = await _readResponseBody(response, cancellation: cancellation);
     final timer = Stopwatch()..start();
     final traceId = _responseRequestIds[response];
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'json_started',
-        stage: 'decode_response',
-        requestId: traceId,
-      ),
-    );
+    _traceRequest('json_started', stage: 'decode_response', requestId: traceId);
     try {
       final result = jsonDecode(text) as Map<String, dynamic>;
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_request',
-          event: 'json_completed',
-          stage: 'decode_response',
-          requestId: traceId,
-          durationMs: timer.elapsedMilliseconds,
-        ),
+      _traceRequest(
+        'json_completed',
+        stage: 'decode_response',
+        requestId: traceId,
+        durationMs: timer.elapsedMilliseconds,
       );
       return result;
     } catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'api_request',
-          event: 'json_failed',
-          error: error,
-          stage: 'decode_response',
-          requestId: traceId,
-          durationMs: timer.elapsedMilliseconds,
-        ),
+      _traceRequestFailure(
+        'json_failed',
+        error,
+        stage: 'decode_response',
+        requestId: traceId,
+        durationMs: timer.elapsedMilliseconds,
       );
       rethrow;
     }
@@ -1892,14 +1820,7 @@ class ApiClient {
     final clock = _responseClocks[response]!;
     final traceId = _responseRequestIds[response];
     final timer = Stopwatch()..start();
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'body_started',
-        stage: 'read_response',
-        requestId: traceId,
-      ),
-    );
+    _traceRequest('body_started', stage: 'read_response', requestId: traceId);
     try {
       if (response.contentLength > _maxResponseBytes) {
         throw _responseTooLargeException();
@@ -1931,27 +1852,21 @@ class ApiClient {
         // The page of a filter, in another encoding.
         throw _invalidAnswer(response);
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_request',
-          event: 'body_completed',
-          stage: 'read_response',
-          requestId: traceId,
-          durationMs: timer.elapsedMilliseconds,
-          bytes: length,
-        ),
+      _traceRequest(
+        'body_completed',
+        stage: 'read_response',
+        requestId: traceId,
+        durationMs: timer.elapsedMilliseconds,
+        bytes: length,
       );
       return text;
     } catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'api_request',
-          event: 'body_failed',
-          error: error,
-          stage: 'read_response',
-          requestId: traceId,
-          durationMs: timer.elapsedMilliseconds,
-        ),
+      _traceRequestFailure(
+        'body_failed',
+        error,
+        stage: 'read_response',
+        requestId: traceId,
+        durationMs: timer.elapsedMilliseconds,
       );
       rethrow;
     } finally {
@@ -1967,6 +1882,80 @@ class ApiClient {
   static ApiException _responseTooLargeException() => const ApiException(
     statusCode: HttpStatus.badGateway,
     errorCode: 'response_too_large',
+  );
+
+  /// One line of the local trace about a request. Nothing waits for it.
+  static void _traceRequest(
+    String event, {
+    required String stage,
+    required int? requestId,
+    String? code,
+    int? durationMs,
+    int? httpStatus,
+    int? bytes,
+  }) => unawaited(
+    DiagnosticLog.record(
+      area: 'api_request',
+      event: event,
+      code: code,
+      stage: stage,
+      requestId: requestId,
+      durationMs: durationMs,
+      httpStatus: httpStatus,
+      bytes: bytes,
+    ),
+  );
+
+  static void _traceRequestFailure(
+    String event,
+    Object error, {
+    required String stage,
+    required int? requestId,
+    required int durationMs,
+  }) => unawaited(
+    DiagnosticLog.recordFailure(
+      area: 'api_request',
+      event: event,
+      error: error,
+      stage: stage,
+      requestId: requestId,
+      durationMs: durationMs,
+    ),
+  );
+
+  /// The same about what a connection needs before it opens.
+  static void _traceTransport(
+    String event, {
+    required String stage,
+    required int? requestId,
+    int? durationMs,
+    int? count,
+  }) => unawaited(
+    DiagnosticLog.record(
+      area: 'api_transport',
+      event: event,
+      stage: stage,
+      requestId: requestId,
+      durationMs: durationMs,
+      count: count,
+    ),
+  );
+
+  static void _traceTransportFailure(
+    String event,
+    Object error, {
+    required String stage,
+    required int? requestId,
+    required int durationMs,
+  }) => unawaited(
+    DiagnosticLog.recordFailure(
+      area: 'api_transport',
+      event: event,
+      error: error,
+      stage: stage,
+      requestId: requestId,
+      durationMs: durationMs,
+    ),
   );
 }
 
