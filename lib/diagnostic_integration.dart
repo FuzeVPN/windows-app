@@ -140,6 +140,46 @@ class _LocalDiagnosticApiFailure {
   final String? tlsReason;
 }
 
+/// What [error] says of the service, whose answer had [answeredStatus].
+_LocalDiagnosticApiFailure _apiFailureOf(Object error, int? answeredStatus) {
+  final code = _localDiagnosticCode(switch (error) {
+    final ApiException error => error.diagnosticErrorCode,
+    final PlatformException error => error.code,
+    TlsException _ => 'tls_handshake_failed',
+    SocketException _ => 'network_unreachable',
+    TimeoutException _ => 'request_timeout',
+    // The peer closed an established exchange, also after the client's
+    // retry on another connection: the API did not answer.
+    HttpException _ => 'network_error',
+    FormatException _ || TypeError _ => 'invalid_api_response',
+    _ => 'unexpected_error',
+  })!;
+  final nativeCode = switch (error) {
+    final ApiException error => error.windowsError,
+    final SocketException error => error.osError?.errorCode,
+    _ => null,
+  };
+  final windowsError =
+      nativeCode != null &&
+          nativeCode >= -0x80000000 &&
+          nativeCode <= 0xffffffff
+      ? nativeCode
+      : null;
+  final observedStatus =
+      answeredStatus ??
+      (error is ApiException ? error.observedHttpStatus : null);
+  final httpStatus =
+      observedStatus != null && observedStatus >= 100 && observedStatus <= 599
+      ? observedStatus
+      : null;
+  // Dart's TLS osError code belongs to the TLS implementation, not Win32.
+  // Only a canonical reason from its bounded allowlist reaches the UI.
+  final tlsReason = error is TlsException
+      ? DiagnosticLog.tlsFailureReason(error)
+      : null;
+  return _LocalDiagnosticApiFailure(code, windowsError, httpStatus, tlsReason);
+}
+
 final _diagnosticApiFailures = Expando<_LocalDiagnosticApiFailure>();
 final _diagnosticNativeFailures = Expando<_LocalDiagnosticApiFailure>();
 
@@ -789,19 +829,27 @@ extension AppDiagnostics on AppController {
     try {
       final env = await const WindowsUpdateBridge().getEnvironment();
       if (_disposed) return;
-      diagnostics.updateEnvironment(
-        appVersion: env.version.toString(),
-        environment: {
-          'architecture': env.arch,
-          'os_family': 'windows',
-          'os_major': env.windowsBuild >= 22000 ? 11 : 10,
-          'windows_build': env.windowsBuild,
-          'installation_mode': env.installationMode.name,
-        },
-      );
+      _updateDiagnosticEnvironment(env);
     } catch (_) {
       /* The collection remains independent of startup. */
     }
+  }
+
+  Map<String, Object?> _updateDiagnosticEnvironment(
+    WindowsUpdateEnvironment environment,
+  ) {
+    final fields = <String, Object?>{
+      'architecture': environment.arch,
+      'os_family': 'windows',
+      'os_major': environment.windowsBuild >= 22000 ? 11 : 10,
+      'windows_build': environment.windowsBuild,
+      'installation_mode': environment.installationMode.name,
+    };
+    diagnostics.updateEnvironment(
+      appVersion: environment.version.toString(),
+      environment: fields,
+    );
+    return fields;
   }
 
   void _suspendDiagnostics({required bool purge}) {
@@ -847,18 +895,7 @@ extension AppDiagnostics on AppController {
       final environment = await const WindowsUpdateBridge()
           .getEnvironment()
           .timeout(const Duration(seconds: 3));
-      final fields = <String, Object?>{
-        'architecture': environment.arch,
-        'os_family': 'windows',
-        'os_major': environment.windowsBuild >= 22000 ? 11 : 10,
-        'windows_build': environment.windowsBuild,
-        'installation_mode': environment.installationMode.name,
-      };
-      diagnostics.updateEnvironment(
-        appVersion: environment.version.toString(),
-        environment: fields,
-      );
-      result['environment'] = fields;
+      result['environment'] = _updateDiagnosticEnvironment(environment);
     } catch (error) {
       await DiagnosticLog.recordFailure(
         area: 'runtime_state',
@@ -868,9 +905,54 @@ extension AppDiagnostics on AppController {
       );
       /* Environment remains unknown, never guessed from UI. */
     }
+    _requireCurrentDiagnostic(generation);
+    await _addNativeSnapshot(result);
+    _requireCurrentDiagnostic(generation);
+    final runtime = result['runtime'];
+    if (protocol != 'unknown' &&
+        runtime is Map &&
+        const {'openvpn', 'wireguard'}.contains(runtime['protocol'])) {
+      protocol = runtime['protocol'] as String;
+    }
+    final checks = <Object?>[...?result['checks'] as List?];
+    var (:check, :connectivity, :connectivityCode) =
+        await _measureApiReachability();
+    _requireCurrentDiagnostic(generation);
+    checks.add(check);
+    // While FuzeVPN's filters hold traffic, or may hold it, they decide this
+    // request, so it says nothing about the Internet connection itself.
+    if (requiresExplicitDisconnect && vpnStatus != VpnStatus.connected) {
+      connectivity = 'skipped';
+      connectivityCode = null;
+    }
+    checks.add(
+      DiagnosticCheck(
+        id: 'connectivity',
+        result: connectivity,
+        code: connectivityCode,
+      ).toJson(),
+    );
+    final snapshot = <String, Object?>{
+      ...?result['snapshot'] as Map<String, Object?>?,
+      'kill_switch_requested': killSwitchEnabled,
+    };
+    result.addAll({
+      'checks': checks,
+      'snapshot': snapshot,
+      'protocol': protocol,
+      'state': _diagnosticState,
+    });
+    return result;
+  }
+
+  void _requireCurrentDiagnostic(int generation) {
     if (_disposed || generation != _diagnosticGeneration || isConnectionBusy) {
       throw const DiagnosticsFailure('diagnostic_cancelled');
     }
+  }
+
+  /// Adds what the native runner measured, or why it could not be asked.
+  Future<void> _addNativeSnapshot(Map<String, Object?> result) async {
     _diagnosticNativeFailures[this] = null;
     try {
       final native = await _diagnosticsBridge.collectSnapshot().timeout(
@@ -893,11 +975,6 @@ extension AppDiagnostics on AppController {
                 ? {'code': 'request_timeout', ...check}
                 : check,
         ];
-      }
-      if (protocol != 'unknown' &&
-          runtime is Map &&
-          const {'openvpn', 'wireguard'}.contains(runtime['protocol'])) {
-        protocol = runtime['protocol'] as String;
       }
     } catch (error) {
       await DiagnosticLog.recordFailure(
@@ -936,73 +1013,32 @@ extension AppDiagnostics on AppController {
         {'id': 'kill_switch', 'result': 'unknown'},
       ];
     }
-    if (_disposed || generation != _diagnosticGeneration || isConnectionBusy) {
-      throw const DiagnosticsFailure('diagnostic_cancelled');
-    }
-    final checks = <Object?>[...?result['checks'] as List?];
+  }
+
+  Future<({Object? check, String connectivity, String? connectivityCode})>
+  _measureApiReachability() async {
     final clock = Stopwatch()..start();
     _diagnosticApiFailures[this] = null;
     // The same unauthenticated request measures Internet access: any HTTP
     // reply proves it, only a network-level failure disproves it, and a local
     // resolver, broker or storage failure leaves it unmeasured.
-    var connectivity = 'skipped';
-    String? connectivityCode;
     int? locationsStatus;
     try {
       await _api.diagnosticLocations((status) => locationsStatus = status);
-      connectivity = 'passed';
-      checks.add(
-        DiagnosticCheck(
+      return (
+        check: DiagnosticCheck(
           id: 'api_reachability',
           result: 'passed',
           durationMs: clock.elapsedMilliseconds,
           ageMs: 0,
         ).toJson(),
+        connectivity: 'passed',
+        connectivityCode: null,
       );
     } catch (error) {
-      final code = _localDiagnosticCode(switch (error) {
-        final ApiException error => error.diagnosticErrorCode,
-        final PlatformException error => error.code,
-        TlsException _ => 'tls_handshake_failed',
-        SocketException _ => 'network_unreachable',
-        TimeoutException _ => 'request_timeout',
-        // The peer closed an established exchange, also after the client's
-        // retry on another connection: the API did not answer.
-        HttpException _ => 'network_error',
-        FormatException _ || TypeError _ => 'invalid_api_response',
-        _ => 'unexpected_error',
-      })!;
-      final nativeCode = switch (error) {
-        final ApiException error => error.windowsError,
-        final SocketException error => error.osError?.errorCode,
-        _ => null,
-      };
-      final windowsError =
-          nativeCode != null &&
-              nativeCode >= -0x80000000 &&
-              nativeCode <= 0xffffffff
-          ? nativeCode
-          : null;
-      final observedStatus =
-          locationsStatus ??
-          (error is ApiException ? error.observedHttpStatus : null);
-      final httpStatus =
-          observedStatus != null &&
-              observedStatus >= 100 &&
-              observedStatus <= 599
-          ? observedStatus
-          : null;
-      // Dart's TLS osError code belongs to the TLS implementation, not Win32.
-      // Only a canonical reason from its bounded allowlist reaches the UI.
-      final tlsReason = error is TlsException
-          ? DiagnosticLog.tlsFailureReason(error)
-          : null;
-      _diagnosticApiFailures[this] = _LocalDiagnosticApiFailure(
-        code,
-        windowsError,
-        httpStatus,
-        tlsReason,
-      );
+      final failure = _apiFailureOf(error, locationsStatus);
+      _diagnosticApiFailures[this] = failure;
+      final _LocalDiagnosticApiFailure(:code, :httpStatus) = failure;
       final localUnavailable =
           httpStatus == null &&
           (error is PlatformException ||
@@ -1017,6 +1053,8 @@ extension AppDiagnostics on AppController {
               code == 'api_transport_unsupported' ||
               code == 'unknown_error' ||
               code == 'unexpected_error');
+      var connectivity = 'skipped';
+      String? connectivityCode;
       if (httpStatus != null) {
         connectivity = 'passed';
       } else if (!localUnavailable &&
@@ -1032,8 +1070,8 @@ extension AppDiagnostics on AppController {
         connectivity = 'failed';
         connectivityCode = code;
       }
-      checks.add(
-        DiagnosticCheck(
+      return (
+        check: DiagnosticCheck(
           id: 'api_reachability',
           result: localUnavailable ? 'unknown' : 'failed',
           code: code == 'runtime_detection_failed'
@@ -1042,35 +1080,10 @@ extension AppDiagnostics on AppController {
           durationMs: clock.elapsedMilliseconds,
           ageMs: 0,
         ).toJson(),
+        connectivity: connectivity,
+        connectivityCode: connectivityCode,
       );
     }
-    if (_disposed || generation != _diagnosticGeneration || isConnectionBusy) {
-      throw const DiagnosticsFailure('diagnostic_cancelled');
-    }
-    // While FuzeVPN's filters hold traffic, or may hold it, they decide this
-    // request, so it says nothing about the Internet connection itself.
-    if (requiresExplicitDisconnect && vpnStatus != VpnStatus.connected) {
-      connectivity = 'skipped';
-      connectivityCode = null;
-    }
-    checks.add(
-      DiagnosticCheck(
-        id: 'connectivity',
-        result: connectivity,
-        code: connectivityCode,
-      ).toJson(),
-    );
-    final snapshot = <String, Object?>{
-      ...?result['snapshot'] as Map<String, Object?>?,
-      'kill_switch_requested': killSwitchEnabled,
-    };
-    result.addAll({
-      'checks': checks,
-      'snapshot': snapshot,
-      'protocol': protocol,
-      'state': _diagnosticState,
-    });
-    return result;
   }
 
   Future<void> runUserDiagnostic({bool send = false}) async {
