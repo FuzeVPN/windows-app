@@ -7263,15 +7263,7 @@ class AppController extends ChangeNotifier {
       if (!_migration.hasScheduledPoll && !isPollingLocationMigration) {
         _scheduleLocationMigrationPoll(1);
       }
-      if (!await _restoreRetainedNetworkProtection(
-            operationId: operationId,
-            message: errorMessage,
-          ) &&
-          (vpnStatus == VpnStatus.preparing ||
-              vpnStatus == VpnStatus.disconnecting)) {
-        _transitionConnection(operationId, VpnStatus.disconnected);
-      }
-      notifyListeners();
+      await _leaveToServerChange(operationId, errorMessage);
       return;
     }
     // Under the block, the preparation comes before what may allow Stealth.
@@ -7367,28 +7359,34 @@ class AppController extends ChangeNotifier {
       await _settleRemovedDevice(operationId);
       return;
     }
-    // An AmneziaWG profile ties this device to its server. The user asked
-    // for another one: give the profile back here instead of asking them
-    // to remove it. An unknown device location is left to the checks below.
-    final profileServer = _currentStealthLocation;
-    if (replay == null &&
-        currentDeviceHasAmneziaWgProfile &&
-        activeProtocol != VpnProtocol.amneziaWg &&
-        profileServer != null &&
-        profileServer.id != _requestedLocation!.id &&
+    await _connectOnRequestedServer(
+      token,
+      (stealth: stealth, replay: replay, apiBlocked: apiBlocked),
+      identityWasReset: identityWasReset,
+      skipLocationMigrationCheck: skipLocationMigrationCheck,
+      forcedProtocol: forcedProtocol,
+      operationId: operationId,
+    );
+  }
+
+  /// Settles which server holds this PC, then hands the former tunnel and its
+  /// protection over to this connection and starts it.
+  Future<void> _connectOnRequestedServer(
+    String token,
+    _ConnectionStart start, {
+    required bool identityWasReset,
+    required bool skipLocationMigrationCheck,
+    VpnProtocol? forcedProtocol,
+    int? operationId,
+  }) async {
+    if (start.replay == null &&
+        _amneziaWgProfileOnAnotherServer &&
         !await _releaseAmneziaWgLock(
           token,
           current: () => _acceptConnectionOperation(operationId),
         )) {
       if (!_acceptConnectionOperation(operationId)) return;
-      _transitionConnection(operationId, VpnStatus.error);
-      await _restoreRetainedNetworkProtection(
-        operationId: operationId,
-        message: _locationChangeFailedMessage,
-      );
-      if (!_acceptConnectionOperation(operationId)) return;
-      errorMessage = _locationChangeFailedMessage;
-      notifyListeners();
+      await _refuseServer(operationId, _locationChangeFailedMessage);
       return;
     }
     if (!_acceptConnectionOperation(operationId)) return;
@@ -7397,7 +7395,7 @@ class AppController extends ChangeNotifier {
     if (_profiles.removedAt == _requestedLocation!.id) {
       _profiles.removedAt = null;
     }
-    if (replay == null &&
+    if (start.replay == null &&
         vpnProtocol == VpnProtocol.amneziaWg &&
         !await _checkAmneziaWgDeviceLocation(token, operationId)) {
       if (!_acceptConnectionOperation(operationId)) return;
@@ -7407,30 +7405,15 @@ class AppController extends ChangeNotifier {
       );
       return;
     }
-    final device = _deviceRegistry.current;
-    final wireGuardAttachmentDeviceId =
-        vpnProtocol.usesWireGuardActivation &&
-            (currentDeviceHasAmneziaWgProfile ||
-                (_supportsPreparedProfiles &&
-                    _currentStealthLocation?.id == _requestedLocation!.id))
-        ? currentDeviceId
-        : null;
-    if (wireGuardAttachmentDeviceId != null) {
-      final deviceLocation = device?.location ?? realDeviceLocation;
-      if (locationLockedByAmneziaWg(_requestedLocation!)) {
-        final message = deviceLocation == null
-            ? _locationUnverifiedMessage
-            : _currentLocationMessage;
-        _transitionConnection(operationId, VpnStatus.error);
-        await _restoreRetainedNetworkProtection(
-          operationId: operationId,
-          message: message,
-        );
-        if (!_acceptConnectionOperation(operationId)) return;
-        errorMessage = message;
-        notifyListeners();
-        return;
-      }
+    final attachmentDeviceId = _wireGuardAttachmentDeviceId;
+    if (attachmentDeviceId != null &&
+        locationLockedByAmneziaWg(_requestedLocation!)) {
+      final server = _deviceRegistry.current?.location ?? realDeviceLocation;
+      await _refuseServer(
+        operationId,
+        server == null ? _locationUnverifiedMessage : _currentLocationMessage,
+      );
+      return;
     }
     final previousProtocol = activeProtocol;
     if (previousProtocol != null &&
@@ -7449,7 +7432,7 @@ class AppController extends ChangeNotifier {
         !_transitionConnection(operationId, VpnStatus.preparing)) {
       return;
     }
-    if (!apiBlocked &&
+    if (!start.apiBlocked &&
         !await _prepareConnectionNetworkProtection(
           vpnProtocol,
           operationId: operationId,
@@ -7464,29 +7447,71 @@ class AppController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      if (!await _restoreRetainedNetworkProtection(
-            operationId: operationId,
-            message:
-                locationMigrationError ??
-                errorMessage ??
-                _openVpnPreparationProgressMessage,
-          ) &&
-          (vpnStatus == VpnStatus.preparing ||
-              vpnStatus == VpnStatus.disconnecting)) {
-        _transitionConnection(operationId, VpnStatus.disconnected);
-      }
-      notifyListeners();
+      await _leaveToServerChange(
+        operationId,
+        locationMigrationError ??
+            errorMessage ??
+            _openVpnPreparationProgressMessage,
+      );
       return;
     }
     if (!_acceptConnectionOperation(operationId)) return;
     await _connectAndSettle(
       token,
-      (stealth: stealth, replay: replay, apiBlocked: apiBlocked),
+      start,
       identityWasReset: identityWasReset,
-      attachmentDeviceId: wireGuardAttachmentDeviceId,
+      attachmentDeviceId: attachmentDeviceId,
       forcedProtocol: forcedProtocol,
       operationId: operationId,
     );
+  }
+
+  /// An AmneziaWG profile ties this device to its server. The user asked for
+  /// another one: the profile is given back instead of asking them to remove
+  /// it. An unknown device location is left to the checks that follow.
+  bool get _amneziaWgProfileOnAnotherServer {
+    final server = _currentStealthLocation;
+    return currentDeviceHasAmneziaWgProfile &&
+        activeProtocol != VpnProtocol.amneziaWg &&
+        server != null &&
+        server.id != _requestedLocation!.id;
+  }
+
+  /// The device that the connection adds its WireGuard profile to. Null when
+  /// it registers this PC on the requested server instead.
+  String? get _wireGuardAttachmentDeviceId =>
+      vpnProtocol.usesWireGuardActivation &&
+          (currentDeviceHasAmneziaWgProfile ||
+              (_supportsPreparedProfiles &&
+                  _currentStealthLocation?.id == _requestedLocation!.id))
+      ? currentDeviceId
+      : null;
+
+  /// Ends a connection that the server of this device rules out. The reason
+  /// is shown even when a protection stays in place.
+  Future<void> _refuseServer(int? operationId, String message) async {
+    _transitionConnection(operationId, VpnStatus.error);
+    await _restoreRetainedNetworkProtection(
+      operationId: operationId,
+      message: message,
+    );
+    if (!_acceptConnectionOperation(operationId)) return;
+    errorMessage = message;
+    notifyListeners();
+  }
+
+  /// A server change goes on without this command: the window shows what still
+  /// blocks the traffic, and no connection in progress otherwise.
+  Future<void> _leaveToServerChange(int? operationId, String? message) async {
+    if (!await _restoreRetainedNetworkProtection(
+          operationId: operationId,
+          message: message,
+        ) &&
+        (vpnStatus == VpnStatus.preparing ||
+            vpnStatus == VpnStatus.disconnecting)) {
+      _transitionConnection(operationId, VpnStatus.disconnected);
+    }
+    notifyListeners();
   }
 
   /// Starts the tunnel of an admitted connection, whose protection is in
