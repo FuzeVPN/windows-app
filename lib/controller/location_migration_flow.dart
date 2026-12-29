@@ -983,27 +983,7 @@ extension LocationMigrationFlow on AppController {
       locationMigrationError =
           'Votre session a expiré. Connectez-vous de nouveau.';
     } else {
-      switch (error.errorCode) {
-        case 'location_migration_pending':
-          locationMigrationError = AppController._serverChangePendingMessage;
-          break;
-        case 'location_migration_blocked':
-        case 'target_ca_mismatch':
-          locationMigrationError = 'Le serveur cible ne peut pas être préparé pour le moment. Réessayez plus tard ou contactez l’assistance.';
-          break;
-        case 'target_unavailable':
-        case 'openvpn_signer_unavailable':
-          locationMigrationError = 'Le serveur cible est momentanément indisponible. Votre appareil reste sur son emplacement actuel.';
-          break;
-        case 'invalid_location':
-        case 'not_found':
-        case 'location_migration_conflict':
-          locationMigrationError = _abandonedMessage;
-          break;
-        default:
-          locationMigrationError = 'Le changement de serveur est momentanément indisponible. Réessayez plus tard.';
-          break;
-      }
+      locationMigrationError = _migrationRefusalMessage(error.errorCode);
     }
     locationMigrationMessage = null;
     if (keepResumeMarker &&
@@ -1033,6 +1013,16 @@ extension LocationMigrationFlow on AppController {
     }
     _notify();
   }
+
+  static String _migrationRefusalMessage(String? code) => switch (code) {
+    'location_migration_pending' => AppController._serverChangePendingMessage,
+    'location_migration_blocked' || 'target_ca_mismatch' => 'Le serveur cible ne peut pas être préparé pour le moment. Réessayez plus tard ou contactez l’assistance.',
+    'target_unavailable' || 'openvpn_signer_unavailable' => 'Le serveur cible est momentanément indisponible. Votre appareil reste sur son emplacement actuel.',
+    'invalid_location' ||
+    'not_found' ||
+    'location_migration_conflict' => _abandonedMessage,
+    _ => 'Le changement de serveur est momentanément indisponible. Réessayez plus tard.',
+  };
 
   Future<void> _reconcileMissingLocationMigration({
     String message = _abandonedMessage,
