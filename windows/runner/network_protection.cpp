@@ -653,20 +653,28 @@ bool VerifyFiltersLocked() {
   return true;
 }
 
-bool AddPermitFilter(HANDLE engine, const GUID& layer, const GUID& sublayer,
-                     FWPM_FILTER_CONDITION0* conditions,
-                     UINT32 condition_count,
-                     const wchar_t* name) {
+bool AddWeightedFilter(HANDLE engine, const GUID& layer, const GUID& sublayer,
+                       FWP_ACTION_TYPE action, UINT8 weight,
+                       FWPM_FILTER_CONDITION0* conditions, UINT32 condition_count,
+                       const wchar_t* name) {
   FWPM_FILTER0 filter{};
   filter.layerKey = layer;
   filter.subLayerKey = sublayer;
   filter.displayData.name = const_cast<wchar_t*>(name);
-  filter.action.type = FWP_ACTION_PERMIT;
+  filter.action.type = action;
   filter.weight.type = FWP_UINT8;
-  filter.weight.uint8 = 0xF;
+  filter.weight.uint8 = weight;
   filter.numFilterConditions = condition_count;
   filter.filterCondition = conditions;
   return AddFilter(engine, filter);
+}
+
+bool AddPermitFilter(HANDLE engine, const GUID& layer, const GUID& sublayer,
+                     FWPM_FILTER_CONDITION0* conditions,
+                     UINT32 condition_count,
+                     const wchar_t* name) {
+  return AddWeightedFilter(engine, layer, sublayer, FWP_ACTION_PERMIT, 0xF, conditions,
+                           condition_count, name);
 }
 
 bool AddPermitFilter(HANDLE engine, const GUID& layer, const GUID& sublayer,
@@ -809,22 +817,6 @@ bool IsForwardLayer(const GUID& layer) {
 constexpr UINT8 kSplitTunnelBlockWeight = 0xE;
 constexpr UINT8 kSplitTunnelPermitWeight = 0xD;
 
-bool AddWeightedFilter(HANDLE engine, const GUID& layer, const GUID& sublayer,
-                       FWP_ACTION_TYPE action, UINT8 weight,
-                       FWPM_FILTER_CONDITION0* conditions, UINT32 condition_count,
-                       const wchar_t* name) {
-  FWPM_FILTER0 filter{};
-  filter.layerKey = layer;
-  filter.subLayerKey = sublayer;
-  filter.displayData.name = const_cast<wchar_t*>(name);
-  filter.action.type = action;
-  filter.weight.type = FWP_UINT8;
-  filter.weight.uint8 = weight;
-  filter.numFilterConditions = condition_count;
-  filter.filterCondition = conditions;
-  return AddFilter(engine, filter);
-}
-
 bool IsIpv6Layer(const GUID& layer) {
   return layer == FWPM_LAYER_ALE_AUTH_CONNECT_V6 ||
          layer == FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6 ||
@@ -920,15 +912,6 @@ bool AddSplitTunnelDomainFilters(HANDLE engine, const GUID& sublayer,
     split_domain_filters[engine].push_back({address, {installed.begin() + first, installed.end()}});
   }
   return true;
-}
-
-FWPM_FILTER_CONDITION0 NotLoopbackCondition() {
-  FWPM_FILTER_CONDITION0 condition{};
-  condition.fieldKey = FWPM_CONDITION_FLAGS;
-  condition.matchType = FWP_MATCH_FLAGS_NONE_SET;
-  condition.conditionValue.type = FWP_UINT32;
-  condition.conditionValue.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
-  return condition;
 }
 
 // Installed only in the dynamic session, for both the prepared and tunnel
@@ -1054,11 +1037,7 @@ bool AddSplitTunnelFilters(HANDLE engine, const GUID& sublayer,
 
 bool AddControlTrafficPermits(HANDLE engine, const GUID& sublayer,
                               FWP_BYTE_BLOB* system_app_id, bool ipv4_only) {
-  FWPM_FILTER_CONDITION0 system_app{};
-  system_app.fieldKey = FWPM_CONDITION_ALE_APP_ID;
-  system_app.matchType = FWP_MATCH_EQUAL;
-  system_app.conditionValue.type = FWP_BYTE_BLOB_TYPE;
-  system_app.conditionValue.byteBlob = system_app_id;
+  const auto system_app = AppCondition(system_app_id);
   AccountMatch dhcp_client(kDhcpClientSddl);
   if (!dhcp_client.valid()) return false;
   // Only the system's DHCP Client service using the DHCP client/server port
@@ -1614,11 +1593,7 @@ bool InstallFiltersLocked(bool prepared, NET_LUID interface_luid,
     control_app_id.reset(raw_control_app_id);
   }
 
-  FWPM_FILTER_CONDITION0 not_loopback{};
-  not_loopback.fieldKey = FWPM_CONDITION_FLAGS;
-  not_loopback.matchType = FWP_MATCH_FLAGS_NONE_SET;
-  not_loopback.conditionValue.type = FWP_UINT32;
-  not_loopback.conditionValue.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
+  auto not_loopback = FlagsNoneSetCondition(FWP_CONDITION_FLAG_IS_LOOPBACK);
 
   // The blocks and the exceptions they need. With the kill switch they are
   // persistent; without it they belong to the dynamic session only.
@@ -2401,7 +2376,7 @@ bool AddSplitTunnelDomainAddresses(const fuzevpn::SplitTunnelPolicy& policy,
     const std::size_t previous_addresses = split_domain_filters[transient_engine_handle].size();
     if (Capture(Stage::transaction_begin, FwpmTransactionBegin0(transient_engine_handle, 0)) !=
         ERROR_SUCCESS) return false;
-    const auto not_loopback = NotLoopbackCondition();
+    const auto not_loopback = FlagsNoneSetCondition(FWP_CONDITION_FLAG_IS_LOOPBACK);
     if (!AddSplitTunnelDomainFilters(transient_engine_handle, fuzevpn_network_persistence::kSublayer,
                                      active, added, not_loopback) ||
         Capture(Stage::transaction_commit, FwpmTransactionCommit0(transient_engine_handle)) !=
