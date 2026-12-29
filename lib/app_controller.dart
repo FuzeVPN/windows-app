@@ -6667,9 +6667,7 @@ class AppController extends ChangeNotifier {
       // location. That is missing metadata, not a failed device request.
       final migration = locationMigration;
       if (migration != null && migration.targetLocationId == desired.id) {
-        locationMigrationMessage ??= 'Changement de serveur en cours…';
-        _scheduleLocationMigrationPoll(migration.retryAfterSeconds);
-        errorMessage = locationMigrationMessage;
+        _followRunningChange(migration);
         notifyListeners();
         return true;
       }
@@ -6679,13 +6677,7 @@ class AppController extends ChangeNotifier {
           marker.targetLocationId == desired.id &&
           marker.userId == profile?.userId &&
           marker.deviceId == device.deviceId) {
-        pendingTargetLocation =
-            locations
-                .where((item) => item.id == marker.targetLocationId)
-                .firstOrNull ??
-            desired;
-        _migration.reconnectProtocol = VpnProtocol.openVpn;
-        errorMessage = 'Le changement de serveur est en cours. Réessayez dans quelques instants.';
+        _announceStoredChange(marker.targetLocationId, desired);
         await _resumeStoredLocationMigration(operationId: operationId);
         notifyListeners();
         return true;
@@ -6711,9 +6703,7 @@ class AppController extends ChangeNotifier {
     }
     final migration = locationMigration;
     if (migration != null && migration.targetLocationId == desired.id) {
-      locationMigrationMessage ??= 'Changement de serveur en cours…';
-      _scheduleLocationMigrationPoll(migration.retryAfterSeconds);
-      errorMessage = locationMigrationMessage;
+      _followRunningChange(migration);
     } else {
       final marker = await _safe(_store.locationMigration());
       if (!_acceptConnectionOperation(operationId)) return true;
@@ -6721,13 +6711,7 @@ class AppController extends ChangeNotifier {
           marker.targetLocationId == desired.id &&
           marker.userId == profile?.userId &&
           marker.deviceId == device.deviceId) {
-        pendingTargetLocation =
-            locations
-                .where((item) => item.id == marker.targetLocationId)
-                .firstOrNull ??
-            desired;
-        _migration.reconnectProtocol = VpnProtocol.openVpn;
-        errorMessage = 'Le changement de serveur est en cours. Réessayez dans quelques instants.';
+        _announceStoredChange(marker.targetLocationId, desired);
         await _resumeStoredLocationMigration(operationId: operationId);
       } else {
         // The user selected this destination while disconnected. Connecting
@@ -6743,6 +6727,21 @@ class AppController extends ChangeNotifier {
     }
     notifyListeners();
     return true;
+  }
+
+  void _followRunningChange(LocationMigration migration) {
+    locationMigrationMessage ??= 'Changement de serveur en cours…';
+    _scheduleLocationMigrationPoll(migration.retryAfterSeconds);
+    errorMessage = locationMigrationMessage;
+  }
+
+  /// The change to [targetId] that this PC noted was asked for before: it is
+  /// about to be followed again.
+  void _announceStoredChange(String targetId, Location desired) {
+    pendingTargetLocation =
+        locations.where((item) => item.id == targetId).firstOrNull ?? desired;
+    _migration.reconnectProtocol = VpnProtocol.openVpn;
+    errorMessage = 'Le changement de serveur est en cours. Réessayez dans quelques instants.';
   }
 
   /// A retry is offered only when it cannot hide a state that needs an
