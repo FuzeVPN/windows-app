@@ -2523,7 +2523,7 @@ std::pair<const char*, const char*> PublicFailure(TunnelFailure failure) {
 }
 
 void ReportFailure(flutter::MethodResult<flutter::EncodableValue>* result,
-                   TunnelFailure failure, const char* stage) {
+                   TunnelFailure failure, const char* stage = nullptr) {
   const auto [code, message] = PublicFailure(failure);
   if (stage) {
     result->Error(code, message, flutter::EncodableValue(flutter::EncodableMap{
@@ -2707,9 +2707,7 @@ void HandleWireGuardPrivilegedCall(
     if (!arguments ||
         !DecodeProtectionOptions(*arguments, &protection) ||
         (protection.amneziawg && protection.split.active())) {
-      const auto [code, message] =
-          PublicFailure(TunnelFailure::kInvalidConfiguration);
-      result->Error(code, message);
+      ReportFailure(result, TunnelFailure::kInvalidConfiguration);
       return;
     }
     protection.stealth = !protection.amneziawg && BoolArgument(*arguments, "stealth", false);
@@ -2741,19 +2739,16 @@ void HandleWireGuardPrivilegedCall(
     const bool reset = call.method_name() == "resetAmneziaWgIdentity";
     if ((!account && (!reset || (arguments && !arguments->empty()))) ||
         (account && !IsAccountID(*account))) {
-      const auto [code, message] = PublicFailure(TunnelFailure::kKeyUnavailable);
-      result->Error(code, message);
+      ReportFailure(result, TunnelFailure::kKeyUnavailable);
       return;
     }
     if (reset) {
       if (amneziawg_process && amneziawg_process->Running()) {
-        const auto [code, message] = PublicFailure(TunnelFailure::kTunnelActive);
-        result->Error(code, message);
+        ReportFailure(result, TunnelFailure::kTunnelActive);
       } else if (ResetAmneziaWgIdentity(account)) {
         result->Success();
       } else {
-        const auto [code, message] = PublicFailure(TunnelFailure::kStorageFailure);
-        result->Error(code, message);
+        ReportFailure(result, TunnelFailure::kStorageFailure);
       }
       return;
     }
@@ -2764,8 +2759,7 @@ void HandleWireGuardPrivilegedCall(
     if (AmneziaWgIdentity(*account, true, &public_key, &private_key, &failure)) {
       result->Success(flutter::EncodableValue(public_key));
     } else {
-      const auto [code, message] = PublicFailure(failure);
-      result->Error(code, message);
+      ReportFailure(result, failure);
     }
     return;
   }
@@ -2780,9 +2774,7 @@ void HandleWireGuardPrivilegedCall(
                                  ? nullptr
                                  : StringArgument(*arguments, "accountId");
     if (account_id == nullptr || !IsAccountID(*account_id)) {
-      const auto [code, message] =
-          PublicFailure(TunnelFailure::kKeyUnavailable);
-      result->Error(code, message);
+      ReportFailure(result, TunnelFailure::kKeyUnavailable);
       return;
     }
     TunnelFailure failure = TunnelFailure::kNone;
@@ -2790,8 +2782,7 @@ void HandleWireGuardPrivilegedCall(
       if (RecreateIdentityForAccount(*account_id, &failure)) {
         result->Success();
       } else {
-        const auto [code, message] = PublicFailure(failure);
-        result->Error(code, message);
+        ReportFailure(result, failure);
       }
       return;
     }
@@ -2799,8 +2790,7 @@ void HandleWireGuardPrivilegedCall(
       if (PrepareIdentityForAccount(*account_id, &failure)) {
         result->Success();
       } else {
-        const auto [code, message] = PublicFailure(failure);
-        result->Error(code, message);
+        ReportFailure(result, failure);
       }
       return;
     }
@@ -2813,8 +2803,7 @@ void HandleWireGuardPrivilegedCall(
       result->Success(flutter::EncodableValue(public_key));
       SecureErase(&public_key);
     } else {
-      const auto [code, message] = PublicFailure(failure);
-      result->Error(code, message);
+      ReportFailure(result, failure);
     }
     return;
   }
@@ -2823,8 +2812,7 @@ void HandleWireGuardPrivilegedCall(
       ? std::get_if<flutter::EncodableMap>(call.arguments()) : nullptr;
   ReconnectProtection requested;
   if (reconnect_arguments && !fuzevpn::DecodeReconnectProtection(*reconnect_arguments, &requested)) {
-    const auto [code, message] = PublicFailure(TunnelFailure::kInvalidConfiguration);
-    result->Error(code, message);
+    ReportFailure(result, TunnelFailure::kInvalidConfiguration);
     return;
   }
   if (reconnecting && !amneziawg_cache)
@@ -2836,8 +2824,7 @@ void HandleWireGuardPrivilegedCall(
       received = std::make_unique<AmneziaWgConfiguration>();
       const auto* argument = call.arguments();
       if (!argument || !DecodeAmneziaWgConfiguration(*argument, received.get())) {
-        const auto [code, message] = PublicFailure(TunnelFailure::kInvalidConfiguration);
-        result->Error(code, message);
+        ReportFailure(result, TunnelFailure::kInvalidConfiguration);
         return;
       }
     }
@@ -2864,8 +2851,7 @@ void HandleWireGuardPrivilegedCall(
       return;
     }
     if (!identity_exists) {
-      const auto [code, message] = PublicFailure(identity_failure);
-      result->Error(code, message);
+      ReportFailure(result, identity_failure);
       return;
     }
     TunnelFailure failure = TunnelFailure::kNone;
@@ -2903,9 +2889,7 @@ void HandleWireGuardPrivilegedCall(
     if (arguments == nullptr ||
         (configuration.protection.stealth && !stealth) ||
         !DecodeConfiguration(*arguments, &configuration)) {
-      const auto [code, message] =
-          PublicFailure(TunnelFailure::kInvalidConfiguration);
-      result->Error(code, message);
+      ReportFailure(result, TunnelFailure::kInvalidConfiguration);
       return;
     }
     TunnelFailure failure = TunnelFailure::kNone;
@@ -2967,8 +2951,7 @@ void HandleWireGuardPrivilegedCall(
     if (DisconnectTunnel(&failure)) {
       result->Success();
     } else {
-      const auto [code, message] = PublicFailure(failure);
-      result->Error(code, message);
+      ReportFailure(result, failure);
     }
     return;
   }
@@ -2976,8 +2959,7 @@ void HandleWireGuardPrivilegedCall(
     TunnelFailure failure = TunnelFailure::kNone;
     if (SuspendTunnelForMigration(&failure)) result->Success();
     else {
-      const auto [code, message] = PublicFailure(failure);
-      result->Error(code, message);
+      ReportFailure(result, failure);
     }
     return;
   }
@@ -2986,8 +2968,7 @@ void HandleWireGuardPrivilegedCall(
     if (ResetIdentity(&failure)) {
       result->Success();
     } else {
-      const auto [code, message] = PublicFailure(failure);
-      result->Error(code, message);
+      ReportFailure(result, failure);
     }
     return;
   }
@@ -3138,8 +3119,7 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
                                    ? nullptr
                                    : StringArgument(*arguments, "accountId");
       if (account_id == nullptr || !IsAccountID(*account_id)) {
-        const auto [code, message] = PublicFailure(TunnelFailure::kKeyUnavailable);
-        result->Error(code, message);
+        ReportFailure(result.get(), TunnelFailure::kKeyUnavailable);
         return;
       }
       {
@@ -3167,8 +3147,7 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
                                    ? nullptr
                                    : StringArgument(*arguments, "accountId");
       if (account_id == nullptr || !IsAccountID(*account_id)) {
-        const auto [code, message] = PublicFailure(TunnelFailure::kKeyUnavailable);
-        result->Error(code, message);
+        ReportFailure(result.get(), TunnelFailure::kKeyUnavailable);
         return;
       }
       TunnelFailure failure = TunnelFailure::kNone;
@@ -3184,8 +3163,7 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
       } else if (prepared == LocalIdentityPreparation::ready) {
         result->Success();
       } else {
-        const auto [code, message] = PublicFailure(failure);
-        result->Error(code, message);
+        ReportFailure(result.get(), failure);
       }
       return;
     }
@@ -3243,8 +3221,7 @@ void RegisterWireGuardChannel(flutter::FlutterEngine* engine) {
       } else if (reset == LocalIdentityPreparation::runtime_unknown) {
         CompleteRuntimeStatusFailure(std::move(result));
       } else if (reset == LocalIdentityPreparation::failed) {
-        const auto [code, message] = PublicFailure(failure);
-        result->Error(code, message);
+        ReportFailure(result.get(), failure);
       } else {
         result->Success();
       }
