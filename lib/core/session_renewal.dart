@@ -770,20 +770,8 @@ class SessionRenewal {
         _failure = null;
         return (_Answer.renewed, tokens);
       } on ApiException catch (error) {
-        final status = error.observedHttpStatus;
-        if (error.isUnauthorized && status == HttpStatus.unauthorized) {
-          return (_Answer.refused, null);
-        }
-        if (pending.upgrade &&
-            status == HttpStatus.notFound &&
-            _isRefusal(error)) {
-          return (_Answer.upgradeUnknown, null);
-        }
-        if (pending.upgrade &&
-            status == HttpStatus.conflict &&
-            error.errorCode == 'session_upgrade_conflict') {
-          return (_Answer.upgradeConflict, null);
-        }
+        final answer = _finalAnswer(error, upgrade: pending.upgrade);
+        if (answer != null) return (answer, null);
         // 409 session_transition, 429, 5xx, an invalid answer or a local
         // failure: the request may or may not have been committed.
         _failure = error;
@@ -812,6 +800,24 @@ class SessionRenewal {
       if (generation == _generation) await _waitForRotation(_wait(delay));
     }
     return (_Answer.unavailable, null);
+  }
+
+  /// What the API answered for good, null when the same request may still
+  /// succeed.
+  static _Answer? _finalAnswer(ApiException error, {required bool upgrade}) {
+    final status = error.observedHttpStatus;
+    if (error.isUnauthorized && status == HttpStatus.unauthorized) {
+      return _Answer.refused;
+    }
+    if (upgrade && status == HttpStatus.notFound && _isRefusal(error)) {
+      return _Answer.upgradeUnknown;
+    }
+    if (upgrade &&
+        status == HttpStatus.conflict &&
+        error.errorCode == 'session_upgrade_conflict') {
+      return _Answer.upgradeConflict;
+    }
+    return null;
   }
 
   void _retire(String token) {
