@@ -3597,6 +3597,21 @@ HWND dispatcher_window = nullptr;
 bool dispatcher_stopping = false;
 uint64_t next_call_id = 0;
 
+// Hands an outcome to the platform thread. False, once erased, when the
+// dispatcher stops.
+bool PostCompletion(PrivilegedCompletion* completed) {
+  std::lock_guard<std::mutex> lock(dispatcher_mutex);
+  if (dispatcher_stopping) {
+    Wipe(&completed->response);
+    return false;
+  }
+  dispatcher_completions.push_back(std::move(*completed));
+  // No pointer or reply handle travels through the message queue. All
+  // Flutter reply objects stay on the platform thread until completion.
+  PostMessageW(dispatcher_window, kPrivilegedCallCompletedMessage, 0, 0);
+  return true;
+}
+
 void RunPrivilegedCallWorker(std::deque<PendingPrivilegedCall>* requests) {
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   while (true) {
@@ -3617,17 +3632,7 @@ void RunPrivilegedCallWorker(std::deque<PendingPrivilegedCall>* requests) {
                                  &completed.windows_error)
         : Exchange(*call.request, call.start_if_missing, &completed.response, true,
                    &completed.failure, &completed.windows_error);
-    {
-      std::lock_guard<std::mutex> lock(dispatcher_mutex);
-      if (dispatcher_stopping) {
-        Wipe(&completed.response);
-        break;
-      }
-      dispatcher_completions.push_back(std::move(completed));
-      // No pointer or reply handle travels through the message queue. All
-      // Flutter reply objects stay on the platform thread until completion.
-      PostMessageW(dispatcher_window, kPrivilegedCallCompletedMessage, 0, 0);
-    }
+    if (!PostCompletion(&completed)) break;
   }
   CoUninitialize();
 }
@@ -3640,15 +3645,7 @@ void RunCancellationExchange(uint64_t id) {
   PrivilegedCompletion completed{id, false, ExchangeFailure::kNone, ERROR_SUCCESS, {}};
   completed.exchanged = ExchangeCancellation(&completed.response, &completed.failure,
                                              &completed.windows_error);
-  {
-    std::lock_guard<std::mutex> lock(dispatcher_mutex);
-    if (dispatcher_stopping) {
-      Wipe(&completed.response);
-    } else {
-      dispatcher_completions.push_back(std::move(completed));
-      PostMessageW(dispatcher_window, kPrivilegedCallCompletedMessage, 0, 0);
-    }
-  }
+  PostCompletion(&completed);
   cancellation_busy.store(false);
 }
 
@@ -3665,15 +3662,7 @@ void RunElevatedRelease(uint64_t id, HWND owner) {
   RecordElevatedReleaseFailure(exit_code);
   completed.response = ElevatedReleaseResponse(exit_code);
   completed.exchanged = !completed.response.empty();
-  {
-    std::lock_guard<std::mutex> lock(dispatcher_mutex);
-    if (dispatcher_stopping) {
-      Wipe(&completed.response);
-    } else {
-      dispatcher_completions.push_back(std::move(completed));
-      PostMessageW(dispatcher_window, kPrivilegedCallCompletedMessage, 0, 0);
-    }
-  }
+  PostCompletion(&completed);
   CoUninitialize();
   elevated_release_busy.store(false);
 }
