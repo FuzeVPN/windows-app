@@ -21,57 +21,10 @@ class _ConnectionPageState extends State<_ConnectionPage> {
   @override
   Widget build(BuildContext context) {
     final subscriptionRequired = _showsSubscriptionRequiredHero(controller);
-    final needsStealthUpdate =
-        controller.errorMessage == stealthUpdateRequiredMessage;
-    final switchingWhileBlocked = controller.canSwitchFromBlockedAmneziaWg;
-    final availableLocations = switchingWhileBlocked
-        ? [if (controller.selectedLocation case final location?) location]
-        : controller.locations;
-    final alternatives =
-        (controller.protocolPreference == VpnProtocolPreference.amneziaWg ||
-                switchingWhileBlocked) &&
-            !controller.isConnectionBusy &&
-            (!controller.requiresExplicitDisconnect || switchingWhileBlocked)
-        ? {
-            if (availableLocations.any(
-              (location) =>
-                  location.supportedProtocols.contains(VpnProtocol.wireGuard),
-            ))
-              VpnProtocolPreference.wireGuard: 'WireGuard',
-            if (controller.openVpnRuntimeAvailable &&
-                availableLocations.any(
-                  (location) =>
-                      location.supportedProtocols.contains(VpnProtocol.openVpn),
-                ))
-              VpnProtocolPreference.openVpn: 'OpenVPN',
-          }
-        : const <VpnProtocolPreference, String>{};
-    final state = controller.runtimeVerificationPending
-        ? _ConnectionState(
-            label: context.tr('État VPN inconnu'),
-            description: context.tr(
-              'FuzeVPN ne peut pas vérifier l’état du VPN. Réessayez la vérification.',
-            ),
-            icon: Icons.help_outline,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          )
-        : subscriptionRequired
-        ? _ConnectionState(
-            label: context.tr(controller.deviceEnrollmentIssue!.title),
-            description: context.tr(controller.deviceEnrollmentIssue!.message),
-            icon: Icons.workspace_premium_outlined,
-            color: AppTheme.warningFor(context),
-          )
-        : _showsLiveConnectionState(controller)
-        ? _connectionState(controller, context)
-        : _ConnectionState(
-            label: context.tr('Vérification de la protection…'),
-            description: context.tr(
-              'FuzeVPN vérifie le tunnel et le kill switch avant d’afficher votre état réseau.',
-            ),
-            icon: Icons.shield_outlined,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          );
+    final state = _heroState(
+      context,
+      subscriptionRequired: subscriptionRequired,
+    );
     return _PageLayout(
       title: 'Connexion VPN',
       subtitle:
@@ -95,126 +48,150 @@ class _ConnectionPageState extends State<_ConnectionPage> {
                   !controller.runtimeOwnedByAnotherUser,
             ),
           ),
-          // Installed copy only: the service performs the release.
-          if (controller.runtimeOwnedByAnotherUser &&
-              controller.updates.canUseInstaller) ...[
-            const SizedBox(height: 12),
-            _AdministratorReleaseCard(controller: controller),
-          ],
-          if (controller.isLocationMigrationActive ||
-              (controller.locationMigrationError != null &&
-                  // The removal of this PC has its own notice below.
-                  controller.locationMigrationError !=
-                      controller.removedDeviceNotice)) ...[
-            const SizedBox(height: 12),
-            _NoticeCard(
-              icon: controller.isLocationMigrationActive
-                  ? Icons.sync_outlined
-                  : Icons.info_outline,
-              title: controller.isLocationMigrationActive
-                  ? 'Changement de serveur…'
-                  : 'Changement de serveur',
-              message:
-                  controller.locationMigrationMessage ??
-                  controller.locationMigrationError ??
-                  'Le changement de serveur est en cours.',
-              detail:
-                  controller.locationMigrationMessage != null &&
-                      controller.locationMigrationError != null &&
-                      controller.locationMigrationError !=
-                          controller.locationMigrationMessage
-                  ? context.tr(controller.locationMigrationError!)
-                  : null,
-              actionLabel:
-                  controller.locationMigration != null &&
-                      controller.locationMigrationError != null
-                  ? 'Actualiser le suivi'
-                  : null,
-              onAction:
-                  controller.locationMigration != null &&
-                      controller.locationMigrationError != null &&
-                      !controller.isConnectionBusy
-                  ? controller.pollLocationMigrationNow
-                  : null,
-              waits: controller.answers.isAwaited(Asked.serverChange),
-              answer: controller.answers[Asked.serverChange],
-            ),
-          ],
-          // Its own card below already says so, with what to do.
-          if (controller.removedDeviceNotice case final notice?
-              when controller.deviceEnrollmentIssue?.kind !=
-                  DeviceEnrollmentIssueKind.deviceRemoved) ...[
-            const SizedBox(height: 12),
-            _NoticeCard(
-              icon: Icons.warning_amber_outlined,
-              title: 'À vérifier',
-              message: notice,
-            ),
-          ],
-          if (controller.killSwitchNotice case final notice?) ...[
-            const SizedBox(height: 12),
-            _NoticeCard(
-              icon: Icons.warning_amber_outlined,
-              title: 'À vérifier',
-              message: notice,
-            ),
-          ],
-          if (controller.splitTunnelNotice case final notice?) ...[
-            const SizedBox(height: 12),
-            _NoticeCard(
-              icon: Icons.warning_amber_outlined,
-              title: 'À vérifier',
-              message: notice,
-            ),
-          ],
-          if (controller.deviceEnrollmentIssue != null &&
-              !subscriptionRequired) ...[
-            const SizedBox(height: 12),
-            _DeviceEnrollmentIssueCard(
-              controller: controller,
-              issue: controller.deviceEnrollmentIssue!,
-              onChooseProtocol: widget.onChooseProtocol,
-            ),
-          ] else if (!subscriptionRequired &&
-              controller.errorMessage != null &&
-              controller.errorMessage != controller.locationMigrationMessage &&
-              controller.errorMessage != controller.locationMigrationError) ...[
-            const SizedBox(height: 12),
-            _NoticeCard(
-              icon: _isInformationalNotice(controller)
-                  ? Icons.info_outline
-                  : Icons.error_outline,
-              title: _isInformationalNotice(controller)
-                  ? 'Information'
-                  : 'À vérifier',
-              message:
-                  _isConnectionProgressMessage(controller) &&
-                      controller.vpnStatus == VpnStatus.blocked &&
-                      !controller.blockMayBePartial
-                  ? 'La préparation continue. Internet reste bloqué jusqu’à la connexion ou à l’arrêt des protections.'
-                  : controller.runtimeVerificationPending &&
-                        controller.runtimeVerificationWindowsError != null
-                  ? '${context.tr(controller.shownErrorMessage!)}\n${context.tr('Code Windows : {code}').replaceAll('{code}', controller.runtimeVerificationWindowsError.toString())}'
-                  : controller.shownErrorMessage!,
-              actionLabel: _isInformationalNotice(controller)
-                  ? null
-                  : needsStealthUpdate
-                  ? 'Mises à jour'
-                  : alternatives.isNotEmpty
-                  ? 'Protocole VPN'
-                  : 'Diagnostic',
-              onAction: _isInformationalNotice(controller)
-                  ? null
-                  : needsStealthUpdate
-                  ? () => _showUpdatesDialog(context, controller)
-                  : alternatives.isNotEmpty
-                  ? () => _selectAlternativeProtocol(context, alternatives)
-                  : () => controller.selectSection(AppSection.help),
-              answer: controller.answers[Asked.connection],
-            ),
-          ],
+          for (final notice in _notices(
+            context,
+            subscriptionRequired: subscriptionRequired,
+          )) ...[const SizedBox(height: 12), notice],
         ],
       ),
+    );
+  }
+
+  _ConnectionState _heroState(
+    BuildContext context, {
+    required bool subscriptionRequired,
+  }) => controller.runtimeVerificationPending
+      ? _ConnectionState(
+          label: context.tr('État VPN inconnu'),
+          description: context.tr(
+            'FuzeVPN ne peut pas vérifier l’état du VPN. Réessayez la vérification.',
+          ),
+          icon: Icons.help_outline,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        )
+      : subscriptionRequired
+      ? _ConnectionState(
+          label: context.tr(controller.deviceEnrollmentIssue!.title),
+          description: context.tr(controller.deviceEnrollmentIssue!.message),
+          icon: Icons.workspace_premium_outlined,
+          color: AppTheme.warningFor(context),
+        )
+      : _showsLiveConnectionState(controller)
+      ? _connectionState(controller, context)
+      : _ConnectionState(
+          label: context.tr('Vérification de la protection…'),
+          description: context.tr(
+            'FuzeVPN vérifie le tunnel et le kill switch avant d’afficher votre état réseau.',
+          ),
+          icon: Icons.shield_outlined,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        );
+
+  List<Widget> _notices(
+    BuildContext context, {
+    required bool subscriptionRequired,
+  }) => [
+    // Installed copy only: the service performs the release.
+    if (controller.runtimeOwnedByAnotherUser &&
+        controller.updates.canUseInstaller)
+      _AdministratorReleaseCard(controller: controller),
+    if (controller.isLocationMigrationActive ||
+        (controller.locationMigrationError != null &&
+            // The removal of this PC has its own notice below.
+            controller.locationMigrationError !=
+                controller.removedDeviceNotice))
+      _migrationNotice(context),
+    // Its own card below already says so, with what to do.
+    if (controller.removedDeviceNotice case final notice?
+        when controller.deviceEnrollmentIssue?.kind !=
+            DeviceEnrollmentIssueKind.deviceRemoved)
+      _warningNotice(notice),
+    if (controller.killSwitchNotice case final notice?) _warningNotice(notice),
+    if (controller.splitTunnelNotice case final notice?) _warningNotice(notice),
+    if (controller.deviceEnrollmentIssue != null && !subscriptionRequired)
+      _DeviceEnrollmentIssueCard(
+        controller: controller,
+        issue: controller.deviceEnrollmentIssue!,
+        onChooseProtocol: widget.onChooseProtocol,
+      )
+    else if (!subscriptionRequired &&
+        controller.errorMessage != null &&
+        controller.errorMessage != controller.locationMigrationMessage &&
+        controller.errorMessage != controller.locationMigrationError)
+      _errorNotice(context),
+  ];
+
+  Widget _migrationNotice(BuildContext context) => _NoticeCard(
+    icon: controller.isLocationMigrationActive
+        ? Icons.sync_outlined
+        : Icons.info_outline,
+    title: controller.isLocationMigrationActive
+        ? 'Changement de serveur…'
+        : 'Changement de serveur',
+    message:
+        controller.locationMigrationMessage ??
+        controller.locationMigrationError ??
+        'Le changement de serveur est en cours.',
+    detail:
+        controller.locationMigrationMessage != null &&
+            controller.locationMigrationError != null &&
+            controller.locationMigrationError !=
+                controller.locationMigrationMessage
+        ? context.tr(controller.locationMigrationError!)
+        : null,
+    actionLabel:
+        controller.locationMigration != null &&
+            controller.locationMigrationError != null
+        ? 'Actualiser le suivi'
+        : null,
+    onAction:
+        controller.locationMigration != null &&
+            controller.locationMigrationError != null &&
+            !controller.isConnectionBusy
+        ? controller.pollLocationMigrationNow
+        : null,
+    waits: controller.answers.isAwaited(Asked.serverChange),
+    answer: controller.answers[Asked.serverChange],
+  );
+
+  Widget _warningNotice(String message) => _NoticeCard(
+    icon: Icons.warning_amber_outlined,
+    title: 'À vérifier',
+    message: message,
+  );
+
+  Widget _errorNotice(BuildContext context) {
+    final informational = _isInformationalNotice(controller);
+    final needsStealthUpdate =
+        controller.errorMessage == stealthUpdateRequiredMessage;
+    final alternatives = _alternativeProtocols(controller);
+    return _NoticeCard(
+      icon: informational ? Icons.info_outline : Icons.error_outline,
+      title: informational ? 'Information' : 'À vérifier',
+      message:
+          _isConnectionProgressMessage(controller) &&
+              controller.vpnStatus == VpnStatus.blocked &&
+              !controller.blockMayBePartial
+          ? 'La préparation continue. Internet reste bloqué jusqu’à la connexion ou à l’arrêt des protections.'
+          : controller.runtimeVerificationPending &&
+                controller.runtimeVerificationWindowsError != null
+          ? '${context.tr(controller.shownErrorMessage!)}\n${context.tr('Code Windows : {code}').replaceAll('{code}', controller.runtimeVerificationWindowsError.toString())}'
+          : controller.shownErrorMessage!,
+      actionLabel: informational
+          ? null
+          : needsStealthUpdate
+          ? 'Mises à jour'
+          : alternatives.isNotEmpty
+          ? 'Protocole VPN'
+          : 'Diagnostic',
+      onAction: informational
+          ? null
+          : needsStealthUpdate
+          ? () => _showUpdatesDialog(context, controller)
+          : alternatives.isNotEmpty
+          ? () => _selectAlternativeProtocol(context, alternatives)
+          : () => controller.selectSection(AppSection.help),
+      answer: controller.answers[Asked.connection],
     );
   }
 
@@ -240,6 +217,34 @@ class _ConnectionPageState extends State<_ConnectionPage> {
       await controller.chooseAmneziaWgAlternative(selection);
     }
   }
+}
+
+/// The other protocols offered where AmneziaWG does not connect.
+Map<VpnProtocolPreference, String> _alternativeProtocols(
+  AppController controller,
+) {
+  final switchingWhileBlocked = controller.canSwitchFromBlockedAmneziaWg;
+  final availableLocations = switchingWhileBlocked
+      ? [if (controller.selectedLocation case final location?) location]
+      : controller.locations;
+  return (controller.protocolPreference == VpnProtocolPreference.amneziaWg ||
+              switchingWhileBlocked) &&
+          !controller.isConnectionBusy &&
+          (!controller.requiresExplicitDisconnect || switchingWhileBlocked)
+      ? {
+          if (availableLocations.any(
+            (location) =>
+                location.supportedProtocols.contains(VpnProtocol.wireGuard),
+          ))
+            VpnProtocolPreference.wireGuard: 'WireGuard',
+          if (controller.openVpnRuntimeAvailable &&
+              availableLocations.any(
+                (location) =>
+                    location.supportedProtocols.contains(VpnProtocol.openVpn),
+              ))
+            VpnProtocolPreference.openVpn: 'OpenVPN',
+        }
+      : const <VpnProtocolPreference, String>{};
 }
 
 // The startup resume under a retained kill switch runs before the controller
