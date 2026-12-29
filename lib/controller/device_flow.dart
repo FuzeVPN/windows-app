@@ -67,41 +67,16 @@ extension DeviceFlow on AppController {
       if (!current() || !devicesReachable) return false;
       final name = await _deviceRegistry.name();
       if (!current()) return false;
-      final servers = <String, Location>{
-        for (final sameName in [true, false])
-          for (final device in devices)
-            if (device.location case final server?
-                when (device.name == name) == sameName &&
-                    server.id != target.id)
-              server.id:
-                  locations.where((item) => item.id == server.id).firstOrNull ??
-                  server,
-      };
-      for (final server in servers.values) {
+      for (final server in _serversToSearch(name, except: target)) {
         final String? deviceId;
         try {
-          if (protocol == VpnProtocol.amneziaWg) {
-            final enrolled = await _requestAmneziaProfile(
-              token: token,
-              userId: userId,
-              deviceId: null,
-              location: server,
-              current: current,
-            );
-            deviceId = enrolled?.profile.deviceId;
-          } else {
-            final publicKey = await _wireguard.getOrCreatePublicKey(
-              accountId: userId,
-            );
-            if (!current()) return false;
-            final registered = await _registerNewActivation(
-              token,
-              publicKey,
-              server,
-              current,
-            );
-            deviceId = registered?.configuration.deviceId;
-          }
+          deviceId = await _enrollSameKey(
+            token,
+            userId: userId,
+            protocol: protocol,
+            server: server,
+            current: current,
+          );
         } on ApiException catch (error) {
           // This server holds another device of the account.
           if (current() && _isDeviceLocationLocked(error)) continue;
@@ -125,6 +100,50 @@ extension DeviceFlow on AppController {
       // The refusal of the requested server is the failure to report.
     }
     return false;
+  }
+
+  /// The servers of the account's devices, those with this PC's [name] first.
+  Iterable<Location> _serversToSearch(
+    String name, {
+    required Location except,
+  }) => <String, Location>{
+    for (final sameName in [true, false])
+      for (final device in devices)
+        if (device.location case final server?
+            when (device.name == name) == sameName && server.id != except.id)
+          server.id:
+              locations.where((item) => item.id == server.id).firstOrNull ??
+              server,
+  }.values;
+
+  /// The device that holds this PC's key on [server]. Null when the answer
+  /// names none, or when the command no longer needs it.
+  Future<String?> _enrollSameKey(
+    String token, {
+    required String userId,
+    required VpnProtocol protocol,
+    required Location server,
+    required bool Function() current,
+  }) async {
+    if (protocol == VpnProtocol.amneziaWg) {
+      final enrolled = await _requestAmneziaProfile(
+        token: token,
+        userId: userId,
+        deviceId: null,
+        location: server,
+        current: current,
+      );
+      return enrolled?.profile.deviceId;
+    }
+    final publicKey = await _wireguard.getOrCreatePublicKey(accountId: userId);
+    if (!current()) return null;
+    final registered = await _registerNewActivation(
+      token,
+      publicKey,
+      server,
+      current,
+    );
+    return registered?.configuration.deviceId;
   }
 
   /// Best effort: if the server cannot retire the old device now, the new
