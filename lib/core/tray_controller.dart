@@ -233,10 +233,15 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     // goes away. A session that expires while the kill switch waits for a
     // server change, or for a connection, is not: nothing connects any more,
     // and the user must act. Nor is the connection that such an end stops
-    // without any block a connection replaced on purpose.
+    // without any block a connection replaced on purpose, nor the server
+    // change that it ends.
     final hasProfile = _controller.profile != null;
     final sessionExpired = _controller.sessionExpiredWhileBlocked;
-    final profileLost = _hadProfile && !hasProfile && !sessionExpired;
+    final profileLost =
+        _hadProfile &&
+        !hasProfile &&
+        !sessionExpired &&
+        !(_awaitsOutcome && _controller.locationChangeLostTunnel);
     _hadProfile = hasProfile;
     // An update or the removal of this device first waits for an answer, and
     // stops nothing without it: until then, a loss is still one.
@@ -331,6 +336,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
       sessionEnded: change.sessionEnded,
       cancelled: _controller.connectCancelledWhileBlocked,
       locationChangeFailed: change.locationChangeFailed,
+      locationChangeLostTunnel: _controller.locationChangeLostTunnel,
       waitingForLocationChange: _controller.isWaitingForLocationChange,
       released: change.released,
       anothers: _showsAnothersVpn,

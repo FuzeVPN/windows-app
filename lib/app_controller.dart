@@ -1985,8 +1985,9 @@ class AppController extends ChangeNotifier {
 
   bool get isLocationMigrationActive => _migration.isActive;
 
-  // A server change stopped the tunnel, then ended or was given up without
-  // bringing it back. Every new command starts over.
+  /// A server change stopped the tunnel, then ended or was given up without
+  /// bringing it back. Every new command starts over.
+  bool get locationChangeLostTunnel => _locationChangeLostTunnel;
   bool _locationChangeLostTunnel = false;
   // It ended with the account session, or the connection under the block did.
   bool _locationChangeSessionExpired = false;

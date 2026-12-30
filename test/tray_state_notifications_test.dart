@@ -1002,6 +1002,77 @@ void main() {
     });
   }
 
+  for (final connected in [true, false]) {
+    final asked = connected ? 'from a tunnel' : 'by Connect';
+    for (final (end, error) in <(String, ApiException?)>[
+      ('refused by the server', null),
+      (
+        'unknown to the server',
+        const ApiException(
+          statusCode: 404,
+          observedHttpStatus: 404,
+          errorCode: 'not_found',
+        ),
+      ),
+      (
+        'ended with the account session',
+        const ApiException(
+          statusCode: 401,
+          observedHttpStatus: 401,
+          errorCode: 'unauthorized',
+        ),
+      ),
+    ]) {
+      test('without the kill switch, a server change asked for $asked and $end '
+          'is notified once', () async {
+        if (!Platform.isWindows) return;
+        final api = _ExpiringSession()
+          ..startResult = _serverChange('draining')
+          ..pollResults = [_serverChange('blocked')];
+        final (app, window) = await changeServer(
+          api,
+          openVpn: migration.MigrationOpenVpn()..appliedKillSwitch = false,
+          connected: connected,
+          killSwitch: false,
+        );
+        // Waiting for the server is no failure.
+        expect(app.isWaitingForLocationChange, isTrue);
+        expect(window.notifications, isEmpty);
+        api.migrationPollFailure = error;
+        await app.pollLocationMigrationNow();
+        await pumpEventQueue();
+        // Nothing connects any more, nor blocks.
+        expect(app.vpnStatus, VpnStatus.disconnected);
+        expect(app.isLocationMigrationActive, isFalse);
+        expect(window.notifications, [unprotectedFailure]);
+
+        app
+          ..selectSection(AppSection.locations)
+          ..selectSection(AppSection.connection);
+        await pumpEventQueue();
+        expect(window.notifications, [unprotectedFailure]);
+      });
+    }
+
+    test('without the kill switch, a server change asked for $asked that '
+        'cannot begin is notified', () async {
+      if (!Platform.isWindows) return;
+      final (app, window) = await changeServer(
+        _UnreadableDevices()
+          ..startError = const ApiException(
+            statusCode: 503,
+            errorCode: 'target_unavailable',
+          ),
+        openVpn: migration.MigrationOpenVpn()..appliedKillSwitch = false,
+        connected: connected,
+        killSwitch: false,
+      );
+      expect(app.vpnStatus, VpnStatus.disconnected);
+      expect(app.isLocationMigrationActive, isFalse);
+      expect(window.notifications, [unprotectedFailure]);
+    });
+  }
+
   /// The server is ready, but the account session ends under the connection
   /// that follows, seen by [source].
   Future<(AppController, _Window)> expireDuringConnection(

@@ -47,6 +47,10 @@ enum VpnNotificationEvent {
 /// reconnection it promised. Its state may not change: the kill switch was
 /// already blocking while the change was followed.
 ///
+/// [locationChangeLostTunnel]: a server change left no tunnel and will not
+/// bring one back. Without a kill switch, the state then only says that the
+/// VPN is off.
+///
 /// [waitingForLocationChange]: the kill switch blocks until the server is
 /// ready, then the connection follows. That is no failure.
 ///
@@ -71,6 +75,7 @@ VpnNotificationEvent? vpnNotificationEventFor({
   bool sessionEnded = false,
   bool cancelled = false,
   bool locationChangeFailed = false,
+  bool locationChangeLostTunnel = false,
   bool waitingForLocationChange = false,
   bool released = false,
   bool anothers = false,
@@ -97,7 +102,9 @@ VpnNotificationEvent? vpnNotificationEventFor({
     released: released,
   );
   if (event != null || intentional || waitingForLocationChange) return event;
-  if (awaited && current == VpnStatus.error) {
+  if (awaited &&
+      (current == VpnStatus.error ||
+          locationChangeLostTunnel && current == VpnStatus.disconnected)) {
     return VpnNotificationEvent.importantError;
   }
   if (awaited && current == VpnStatus.blocked) {
