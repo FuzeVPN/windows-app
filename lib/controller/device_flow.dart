@@ -444,7 +444,7 @@ extension DeviceFlow on AppController {
     await cleanup(_openVpn.deleteProfile);
     // No command can begin while this device is being removed, so this
     // read settles the state the invalidation above left in `disconnecting`.
-    await _restoreNetworkStateAfterFailedDisconnect(activeProtocol);
+    await _readAndShowNativeState(activeProtocol);
     if (_disposed) return false;
     if (currentDeviceId == null || currentDeviceId == deviceId) {
       currentDeviceId = null;
@@ -560,7 +560,7 @@ extension DeviceFlow on AppController {
     } catch (_) {
       cleanupFailed = true;
     }
-    await _restoreNetworkStateAfterFailedDisconnect(
+    await _readAndShowNativeState(
       activeProtocol ?? _retainedProtectionProtocol,
       operationId: operationId,
     );
@@ -650,10 +650,10 @@ extension DeviceFlow on AppController {
         } catch (_) {
           // As after an unconfirmed Disconnect: its end is no loss.
           _userStoppedVpn = true;
-          await _restoreNetworkStateAfterFailedDisconnect(protocolToDisconnect);
+          await _readAndShowNativeState(protocolToDisconnect);
         }
       } else if (!_runtimeVerificationPending) {
-        await _restoreNetworkStateAfterFailedDisconnect(null);
+        await _readAndShowNativeState(null);
       }
       stopped.complete();
       try {

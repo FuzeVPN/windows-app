@@ -1230,16 +1230,10 @@ extension AppDiagnostics on AppController {
             if (confirmed) {
               confirmed = _markNativeDisconnected(operationId: operationId);
             } else {
-              await _restoreNetworkStateAfterFailedDisconnect(
-                protocol,
-                operationId: operationId,
-              );
+              await _readAndShowNativeState(protocol, operationId: operationId);
             }
           } catch (_) {
-            await _restoreNetworkStateAfterFailedDisconnect(
-              protocol,
-              operationId: operationId,
-            );
+            await _readAndShowNativeState(protocol, operationId: operationId);
           }
         },
         initialState: vpnStatus == VpnStatus.disconnected

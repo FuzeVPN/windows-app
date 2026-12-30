@@ -532,7 +532,7 @@ class AppController extends ChangeNotifier {
           }
           confirmed = true;
         } catch (_) {
-          await _restoreNetworkStateAfterFailedDisconnect(
+          await _readAndShowNativeState(
             activeProtocol ?? _retainedProtectionProtocol,
             operationId: operationId,
           );
@@ -3899,7 +3899,7 @@ class AppController extends ChangeNotifier {
           _protectionPartlyUnread) {
         // A stopped tunnel does not prove that its persistent filters are
         // absent. Retry the snapshot and retain a stop action if still unknown.
-        await _restoreNetworkStateAfterFailedDisconnect(
+        await _readAndShowNativeState(
           null,
           expectedSessionEpoch: sessionEpoch,
           restoringStartupState: true,
@@ -3926,7 +3926,7 @@ class AppController extends ChangeNotifier {
       if (keepStateIfUnanswered && activeProtocol == null) return;
       // A failed observation cannot confirm absence. Initial uncertainty is
       // distinct from a previous tunnel/protection that needs to be stopped.
-      await _restoreNetworkStateAfterFailedDisconnect(
+      await _readAndShowNativeState(
         activeProtocol,
         expectedSessionEpoch: sessionEpoch,
         restoringStartupState: !disconnectAttempted,
@@ -5663,10 +5663,7 @@ class AppController extends ChangeNotifier {
       if (protocol == VpnProtocol.openVpn && error is PlatformException) {
         _rememberOpenVpnCertificateRefusal(error.code);
       }
-      await _restoreNetworkStateAfterFailedDisconnect(
-        protocol,
-        operationId: operationId,
-      );
+      await _readAndShowNativeState(protocol, operationId: operationId);
       if (!_acceptConnectionOperation(operationId)) return;
       _showReconnectError(operationId, protocol, error);
     } finally {
@@ -6383,7 +6380,7 @@ class AppController extends ChangeNotifier {
       }
       _markNativeDisconnected(operationId: operationId);
     } catch (error) {
-      await _restoreNetworkStateAfterFailedDisconnect(
+      await _readAndShowNativeState(
         activeProtocol ?? _retainedProtectionProtocol,
         operationId: operationId,
       );
@@ -6562,7 +6559,7 @@ class AppController extends ChangeNotifier {
     if (_connectionCommand == null && vpnStatus == VpnStatus.disconnecting) {
       // The disconnect could not even start: never leave the transient
       // state behind, and never claim a release. The native truth decides.
-      await _restoreNetworkStateAfterFailedDisconnect(null);
+      await _readAndShowNativeState(null);
       if (_disposed) return false;
     }
     return vpnStatus == VpnStatus.disconnected &&
@@ -10361,7 +10358,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> signOut() => _signOut();
 
-  Future<void> _restoreNetworkStateAfterFailedDisconnect(
+  /// Reads both engines, then shows the tunnel or the protection they report.
+  /// Outside [restoringStartupState], the message left is the one of a
+  /// disconnect that failed.
+  Future<void> _readAndShowNativeState(
     VpnProtocol? assumedProtocol, {
     int? operationId,
     int? expectedSessionEpoch,
