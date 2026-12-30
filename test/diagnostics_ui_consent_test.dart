@@ -1375,6 +1375,55 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('each failed or unknown check has its own advice', (
+    tester,
+  ) async {
+    const reconnect =
+        'Déconnectez puis reconnectez manuellement le VPN, puis relancez le diagnostic. Si le problème persiste, contactez l’assistance.';
+    const unconfirmed =
+        'Cette protection n’est pas confirmée. Ne supposez pas que le trafic est bloqué. Vérifiez les réglages et contactez l’assistance si le problème persiste.';
+    const unavailable =
+        'Cette mesure est indisponible. Relancez le diagnostic. Si elle reste indéterminée, contactez l’assistance.';
+    const advice = {
+      'connectivity': 'Vérifiez votre connexion Internet, puis relancez le diagnostic. Le tunnel peut fonctionner même si l’API ne répond pas.',
+      'tunnel_configuration': reconnect,
+      'tunnel_connection': reconnect,
+      'handshake': reconnect,
+      'routing': reconnect,
+      'dns': reconnect,
+      'ipv4': reconnect,
+      'ipv6': reconnect,
+      'driver_availability': 'Le pilote VPN doit être vérifié. Contactez l’assistance avant de le modifier.',
+      'service_availability': 'Le moteur VPN n’est pas disponible. Relancez l’application. Si le problème persiste, contactez l’assistance.',
+      'secure_storage': 'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+      'certificate': 'Le certificat VPN n’est pas confirmé. Réessayez la connexion VPN, puis contactez l’assistance si le problème persiste.',
+      'permissions': 'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
+      'cleanup': 'La déconnexion n’est pas confirmée. Utilisez « Terminer la déconnexion » si cette action est proposée. Sinon, contactez l’assistance.',
+      'kill_switch': unconfirmed,
+      'webrtc': unconfirmed,
+      'proxy_settings': 'Cette vérification a échoué. Relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
+    };
+    final app = _UiController(_Diagnostics());
+    await _mount(tester, app);
+    for (final MapEntry(key: id, value: failed) in advice.entries) {
+      for (final (result, expected) in [
+        ('failed', failed),
+        ('unknown', failed == unconfirmed ? unconfirmed : unavailable),
+      ]) {
+        app
+          ..diagnosticResults = {
+            'checks': [
+              {'id': id, 'result': result},
+            ],
+          }
+          ..rebuild();
+        await tester.pumpAndSettle();
+        expect(find.text(expected), findsOneWidget, reason: '$id $result');
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('AUDIT8516-100 results show their date and a later VPN change', (
     tester,
   ) async {
