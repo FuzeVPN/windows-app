@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/amneziawg_models.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
+import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/dns_filter.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
@@ -2764,6 +2765,73 @@ void main() {
     expect(bridge.amneziaResets, 0);
   });
 
+  for (final (cut, code, message) in const <(Object, String, String)>[
+    (
+      SocketException('private-network-failure'),
+      'network_error',
+      'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.',
+    ),
+    (
+      HandshakeException('private-tls-failure'),
+      'tls_handshake_failed',
+      'La connexion sécurisée au service n’a pas pu être vérifiée.',
+    ),
+  ]) {
+    for (final killSwitch in [false, true]) {
+      test('an AmneziaWG enrollment without an answer names the service '
+          '($code, kill switch $killSwitch)', () async {
+        final api = _EnrollmentCutApi()..cut = cut;
+        final bridge = _AmneziaWireGuard();
+        final app = await _initialize(api, bridge, _AmneziaStore());
+        app.killSwitchEnabled = killSwitch;
+        await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+        final trace = <(String, String?)>[];
+        addTearDown(
+          DiagnosticLog.observe((_, event, code) => trace.add((event, code))),
+        );
+
+        await app.quickConnect();
+
+        expect(api.createCalls, 1);
+        expect(bridge.amneziaConnects, 0);
+        expect(app.vpnStatus, killSwitch ? VpnStatus.blocked : VpnStatus.error);
+        expect(app.errorMessage, message);
+        expect(app.deviceEnrollmentIssue, isNull);
+        expect(trace, contains(('api_enrollment_failed', code)));
+        expect(
+          trace.map((step) => step.$1),
+          isNot(contains('connection_failed')),
+        );
+
+        // The network is back: the next attempt goes through.
+        api.cut = null;
+        await app.retryConnection();
+        expect(app.vpnStatus, VpnStatus.connected);
+        expect(app.activeProtocol, VpnProtocol.amneziaWg);
+        expect(app.errorMessage, isNull);
+      });
+    }
+  }
+
+  test('a stop during an AmneziaWG enrollment hides its failure', () async {
+    final api = _EnrollmentCutApi()
+      ..cut = const SocketException('private-network-failure');
+    final app = await _initialize(api, _AmneziaWireGuard(), _AmneziaStore());
+    await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+    final trace = <String>[];
+    addTearDown(DiagnosticLog.observe((_, event, _) => trace.add(event)));
+    Future<void>? stopping;
+    api.onCut = () => stopping = app.disconnectVpn();
+
+    await app.quickConnect();
+    await stopping;
+
+    expect(api.createCalls, 1);
+    expect(app.vpnStatus, VpnStatus.disconnected);
+    expect(app.errorMessage, isNull);
+    expect(trace, isNot(contains('api_enrollment_failed')));
+  });
+
   test('Retry-After prevents a second AmneziaWG enrollment', () async {
     final api = _AmneziaApi()..rateLimited = true;
     final app = await _initialize(api, _AmneziaWireGuard(), _AmneziaStore());
@@ -3365,6 +3433,21 @@ class _MoveCutApi extends _AmneziaApi {
       locationId: locationId,
       ipFamilies: ipFamilies,
     );
+  }
+}
+
+// The network drops while the server is asked for an AmneziaWG profile.
+class _EnrollmentCutApi extends _AmneziaApi {
+  Object? cut;
+  void Function()? onCut;
+
+  @override
+  void _refuseEnrollment(bool dualStack) {
+    if (cut case final error?) {
+      onCut?.call();
+      throw error;
+    }
+    super._refuseEnrollment(dualStack);
   }
 }
 

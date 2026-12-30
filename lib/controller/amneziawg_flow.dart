@@ -680,6 +680,15 @@ extension AmneziaWgFlow on AppController {
       if (!current()) return;
       _transitionConnection(operationId, VpnStatus.error);
       errorMessage = 'Le profil AmneziaWG reçu est invalide.';
+    } on IOException catch (error) {
+      if (!current()) return;
+      if (!await _reportEnrollmentTransportFailure(
+        error,
+        area: 'amneziawg',
+        operationId: operationId,
+      )) {
+        rethrow;
+      }
     }
   }
 

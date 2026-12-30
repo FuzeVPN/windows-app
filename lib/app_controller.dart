@@ -8491,30 +8491,33 @@ class AppController extends ChangeNotifier {
     await _settleRemovedDevice(operationId);
   }
 
-  /// Ends an enrollment whose API request got no answer: no tunnel was
-  /// started, so the access to the service is at fault and not the VPN
-  /// engine. Returns false for any other error, left to the caller.
+  /// Ends an enrollment, or the [renewal] of a certificate, whose API request
+  /// got no answer: no tunnel was started, so the access to the service is at
+  /// fault and not the VPN engine. Returns false for any other error, left to
+  /// the caller.
   Future<bool> _reportEnrollmentTransportFailure(
     Object error, {
     required String area,
+    bool renewal = false,
     int? operationId,
   }) async {
     final untrusted = error is TlsException;
     if (!untrusted && error is! SocketException && error is! HttpException) {
       return false;
     }
+    final stage = renewal ? 'certificate_renewal' : 'enrollment';
     await DiagnosticLog.recordFailure(
       area: area,
-      event: 'api_enrollment_failed',
+      event: renewal ? 'certificate_renewal_failed' : 'api_enrollment_failed',
       error: error,
-      stage: 'enrollment',
+      stage: stage,
     );
     if (!_transitionConnection(operationId, VpnStatus.error)) return true;
     _diagnosticCandidate = DiagnosticError(
       code: untrusted ? 'tls_handshake_failed' : 'network_error',
       domain: 'api',
       operation: _diagnosticOperation,
-      stage: 'enrollment',
+      stage: stage,
     );
     errorMessage = untrusted
         ? 'La connexion sécurisée au service n’a pas pu être vérifiée.'
@@ -9656,6 +9659,15 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (!_transitionConnection(operationId, VpnStatus.error)) return;
+    if (!attempted &&
+        await _reportEnrollmentTransportFailure(
+          error,
+          area: 'openvpn',
+          renewal: true,
+          operationId: operationId,
+        )) {
+      return;
+    }
     if (native != null) {
       await DiagnosticLog.recordFailure(
         area: 'openvpn',
