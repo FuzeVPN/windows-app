@@ -100,7 +100,10 @@ List<String> _uncheckedWrites(
       found.add('${source.path}:${index + 1} $text');
     }
     if (waits.hasMatch(line)) checked = false;
-    if (checks.hasMatch(text)) checked = true;
+    // Given to what is awaited, or only defined, a check is not made yet.
+    if (checks.hasMatch(text.replaceFirst(RegExp(r'\(\) =>.*'), ''))) {
+      checked = true;
+    }
     if (command && !checked && writes.hasMatch(text)) {
       found.add('${source.path}:${index + 1} $text');
     }
@@ -130,5 +133,26 @@ void main() {
     ];
     expect(commands, greaterThan(50));
     expect(unchecked, isEmpty);
+  });
+
+  test('a check given to what a command waits for is not one made after the '
+      'wait', () {
+    final folder = Directory.systemTemp.createTempSync();
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final source = File('${folder.path}/source.dart')
+      ..writeAsStringSync('''
+  Future<void> _connect(int operationId) async {
+    await _waitWhile(() => _acceptConnectionOperation(operationId), read);
+    errorMessage = 'Late';
+    await _releaseAmneziaWgLock(
+      token,
+      current: () => _acceptConnectionOperation(operationId),
+    );
+    errorMessage = 'Late';
+    if (!_acceptConnectionOperation(operationId)) return;
+    errorMessage = 'In time';
+  }
+''');
+    expect(_uncheckedWrites(source, onCommand: () {}), hasLength(2));
   });
 }
