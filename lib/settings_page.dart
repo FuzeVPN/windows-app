@@ -1131,7 +1131,14 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
       _appError = error;
       _appAnswer = nextMoment();
     });
-    if (next != null) unawaited(_controller.setSplitTunnel(next));
+    if (next == null) return;
+    if (_editable) {
+      unawaited(_controller.setSplitTunnel(next));
+    } else {
+      // A connection has begun behind the picker. The page says why the list is
+      // locked, not that this choice is lost.
+      showNotice(context, 'Le tunnel fractionné n’a pas pu être enregistré.');
+    }
   }
 
   bool get _editable => _controller.canChangeNetworkProtection;
