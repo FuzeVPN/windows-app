@@ -84,6 +84,45 @@ void _open(
   expect(run.play(), isEmpty);
 }
 
+/// Plays [course] once this PC slept without a kill switch, [refused] keeping
+/// every attempt from bringing its VPN back: no tunnel and no protection left.
+void _afterFailedAttempts(
+  VpnProtocolPreference protocol,
+  String refused,
+  void Function(SequenceRun run) course,
+) {
+  final run = SequenceRun(
+    Settings(protocol, killSwitch: false, seed: 21),
+    const [],
+    course: (run) {
+      moves[refused]!(run);
+      run
+        ..sleep(const Duration(hours: 2), networkBackIn: 60)
+        ..advance(7200);
+      expect(run.world.up, isFalse);
+      expect(run.app.requiresExplicitDisconnect, isFalse);
+      course(run);
+    },
+  );
+  expect(run.play(), isEmpty, reason: '${protocol.name}, $refused');
+}
+
+/// The session ends, and the person signs in again.
+void _signInAgain(SequenceRun run) {
+  moves['session refused']!(run);
+  moves['refresh devices']!(run);
+  run.advance(100);
+  expect(run.app.profile, isNull);
+  run.world.sessionValid = true;
+  run
+    ..setting(
+      (app) =>
+          app.signIn(email: 'audit@example.invalid', password: 'synthetic'),
+    )
+    ..advance(100);
+  expect(run.app.profile, isNotNull, reason: run.app.errorMessage);
+}
+
 void _choose(SequenceRun run, _Choice choice) {
   switch (choice) {
     case _Choice.server:
@@ -232,5 +271,27 @@ void main() {
         DeviceEnrollmentIssueKind.emailVerificationRequired,
       ]),
     );
+  });
+
+  test('attempts that all failed do not keep anyone from signing in', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      for (final refused in const [
+        'subscription ended',
+        'PC removed from the account',
+        'server retired',
+      ]) {
+        _afterFailedAttempts(protocol, refused, _signInAgain);
+      }
+    }
+  });
+
+  test('nor the card of a removed PC from adding it again', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      _afterFailedAttempts(protocol, 'PC removed from the account', (run) {
+        expect(run.pressCard(), isTrue);
+        run.settle(120);
+        expect(run.world.up, isTrue, reason: run.app.errorMessage);
+      });
+    }
   });
 }

@@ -5912,6 +5912,9 @@ class AppController extends ChangeNotifier {
           vpnStatus == VpnStatus.connecting) {
         _transitionConnection(operationId, VpnStatus.error);
       }
+      // Left there, the lost tunnel would refuse a sign-in until a Disconnect
+      // that nothing offers any more.
+      _forgetActiveTunnel();
       if (deviceEnrollmentIssue?.kind !=
           DeviceEnrollmentIssueKind.deviceRemoved) {
         errorMessage ??= _reconnectUnfinishedMessage;
