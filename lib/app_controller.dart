@@ -4612,8 +4612,9 @@ class AppController extends ChangeNotifier {
   @visibleForTesting
   Future<void> loadOpenVpnRenewalMarkerNow() => _loadOpenVpnRenewalRequest();
 
-  /// Resolves the real server location before the UI asks the user to confirm
-  /// an asynchronous move. It never makes the target appear active early.
+  /// Chooses [target], or prepares the move that the UI then asks the user to
+  /// confirm. The server is asked nothing yet, and the target never appears
+  /// active early.
   Future<LocationChangePreparation> prepareLocationChange(
     Location target,
   ) async {
@@ -4650,39 +4651,13 @@ class AppController extends ChangeNotifier {
     // preference. Pressing Connect is the explicit action that starts the
     // server-side drain/activation workflow. So is it under the tunnel of
     // another account, which this one cannot move.
-    if (vpnStatus != VpnStatus.connected || runtimeOwnedByAnotherUser) {
-      if (!await _selectLocation(target)) {
-        return LocationChangePreparation.saveFailed;
-      }
-      pendingTargetLocation = target;
-      locationMigrationError = null;
-      notifyListeners();
-      return LocationChangePreparation.selectedLocally;
-    }
-    final token = await _safe(_accessToken());
-    if (profile == null || token == null || currentDeviceId == null) {
-      await selectLocation(target);
-      return LocationChangePreparation.selectedLocally;
-    }
-    await refreshDevices();
-    if (!devicesReachable) return LocationChangePreparation.unavailable;
-    final device = _deviceRegistry.current;
-    if (device == null) {
-      await selectLocation(target);
-      return LocationChangePreparation.selectedLocally;
-    }
-    final deviceLocation = device.location;
-    if (deviceLocation != null) {
-      realDeviceLocation = deviceLocation;
-    }
-    if (deviceLocation?.id == target.id) {
-      await selectLocation(target);
-      return LocationChangePreparation.alreadyOnTarget;
+    if (!await _selectLocation(target)) {
+      return LocationChangePreparation.saveFailed;
     }
     pendingTargetLocation = target;
     locationMigrationError = null;
     notifyListeners();
-    return LocationChangePreparation.confirmationRequired;
+    return LocationChangePreparation.selectedLocally;
   }
 
   /// Applies the single confirmation shared by WireGuard and OpenVPN.
