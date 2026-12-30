@@ -241,8 +241,12 @@ struct UpdateChannel::Impl {
       if (available >= sizeof(DWORD)) break;
       if (stopping || GetTickCount64() >= deadline)
         return Failed(stopping ? "update_cancelled" : "update_install_failed", "portable_ready", ERROR_TIMEOUT);
-      if (WaitForSingleObject(launched.value, 50) == WAIT_OBJECT_0)
-        return Failed("update_install_failed", "portable_ready", ERROR_PROCESS_ABORTED);
+      if (WaitForSingleObject(launched.value, 50) == WAIT_OBJECT_0) {
+        // A helper that refuses writes its reason and ends with it at once.
+        DWORD code = ERROR_SUCCESS;
+        if (!GetExitCodeProcess(launched.value, &code) || code == ERROR_SUCCESS) code = ERROR_PROCESS_ABORTED;
+        return Failed("update_install_failed", "portable_ready", code);
+      }
     }
     DWORD result = ERROR_INVALID_DATA, read = 0;
     if (!ReadFile(read_pipe.value, &result, sizeof(result), &read, nullptr) || read != sizeof(result))

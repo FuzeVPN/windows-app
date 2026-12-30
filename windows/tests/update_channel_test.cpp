@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // The production update channel, driven like the interface drives it. Around
 // it, the Flutter engine, the profile folder, the signatures, the archive and
-// the download are simulated: nothing is downloaded or launched, and nothing
-// is written outside the fixture folder.
+// the download are simulated: nothing is downloaded, this program is the only
+// one launched, and nothing is written outside the fixture folder.
 #include <windows.h>
 #include <aclapi.h>
 #include <bcrypt.h>
@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -105,6 +106,7 @@ bool TrustedPublisher(const fuzevpn_update::PinnedFile&, std::vector<BYTE>* publ
   if (status) *status = ERROR_SUCCESS;
   return true;
 }
+bool SamePublisher(const std::vector<BYTE>& first, const std::vector<BYTE>& second) { return first == second; }
 bool ReadVersion(const fs::path&, fuzevpn_update::Version* version, bool) {
   return fuzevpn_update::ParseVersion("1.5.1", version);
 }
@@ -172,6 +174,7 @@ bool FixtureValidateBundle(Rest&&...) { channel_fixture::certificates.Pass(); re
 #undef SHGetKnownFolderPath
 #define CurrentExecutable channel_fixture::Executable
 #define TrustedPublisher channel_fixture::TrustedPublisher
+#define SamePublisher channel_fixture::SamePublisher
 #define ReadVersion channel_fixture::ReadVersion
 #define VerifyBundle channel_fixture::VerifyBundle
 #define ExtractArchive FixtureExtractArchive
@@ -183,6 +186,7 @@ bool FixtureValidateBundle(Rest&&...) { channel_fixture::certificates.Pass(); re
 #undef ExtractArchive
 #undef VerifyBundle
 #undef ReadVersion
+#undef SamePublisher
 #undef TrustedPublisher
 #undef CurrentExecutable
 
@@ -201,6 +205,7 @@ struct Client {
   flutter::FlutterEngine engine;
   std::unique_ptr<UpdateChannel> channel;
   Answer answer;
+  std::string token;
 
   Client() : channel(std::make_unique<UpdateChannel>(&engine, HWND_MESSAGE)) {}
   ~Client() {
@@ -208,17 +213,25 @@ struct Client {
     Check(UpdateChannel::FinishStoppedWork(), "the worker ends");
   }
   void Prepare(const char* package) {
+    Send("prepareUpdate", {
+        {EncodableValue("download_url"), EncodableValue("https://updates.example.test/package")},
+        // Of the file that Download writes.
+        {EncodableValue("sha256"), EncodableValue("bc4a71180870f7945155fbb02f4b0a2e3faa2a62d6d31b7039013055ed19869a")},
+        {EncodableValue("version"), EncodableValue("1.6.0")},
+        {EncodableValue("package"), EncodableValue(package)}});
+  }
+  void Install() { Send("installUpdate", {{EncodableValue("token"), EncodableValue(token)}}); }
+  void Send(const char* method, EncodableMap arguments) {
     answer = {};
     const auto& codec = flutter::StandardMethodCodec::GetInstance();
-    const auto message = codec.EncodeMethodCall(flutter::MethodCall<EncodableValue>("prepareUpdate",
-        std::make_unique<EncodableValue>(EncodableMap{
-            {EncodableValue("download_url"), EncodableValue("https://updates.example.test/package")},
-            {EncodableValue("sha256"), EncodableValue(std::string(64, 'a'))},
-            {EncodableValue("version"), EncodableValue("1.6.0")},
-            {EncodableValue("package"), EncodableValue(package)}})));
+    const auto message = codec.EncodeMethodCall(flutter::MethodCall<EncodableValue>(method,
+        std::make_unique<EncodableValue>(std::move(arguments))));
     engine.messenger()->handler(message->data(), message->size(), [this](const uint8_t* reply, size_t size) {
       flutter::MethodResultFunctions<EncodableValue> result(
-          [this](const EncodableValue*) { answer.received = true; },
+          [this](const EncodableValue* value) {
+            answer.received = true;
+            if (const auto* text = value ? std::get_if<std::string>(value) : nullptr) token = *text;
+          },
           [this](const std::string& code, const std::string&, const EncodableValue* details) {
             answer.received = true;
             answer.code = code;
@@ -295,10 +308,40 @@ void RunQuitCases() {
           "AUDIT8516-312: the files of the cancelled " + name + " stay on the disk");
   }
 }
+
+// This program, started by the channel as the helper of a portable update. Like
+// the real one, it refuses with the same error in the pipe and at its end.
+int RefuseUpdate(int count, wchar_t** arguments) {
+  const DWORD error = ERROR_DISK_FULL;
+  for (int i = 2; i + 1 < count; ++i) {
+    if (wcscmp(arguments[i], L"--ready-handle")) continue;
+    const auto pipe = reinterpret_cast<HANDLE>(wcstoull(arguments[i + 1], nullptr, 10));
+    DWORD written = 0;
+    WriteFile(pipe, &error, sizeof(error), &written, nullptr);
+  }
+  return static_cast<int>(error);
+}
+void RunRefusedInstallation(const fs::path& folder) {
+  PortableCopy(folder);
+  fs::copy_file(executable, folder / L"fuzevpn-update.exe");
+  // The channel sees either the answer or the end of the helper first.
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    Client client;
+    client.Prepare("portable");
+    client.Wait();
+    client.Install();
+    client.Wait();
+    Check(client.answer.code == "update_install_failed" && client.answer.stage == "portable_ready" &&
+              client.answer.windows_error == ERROR_DISK_FULL,
+          "the reason why the helper refuses is lost, " + client.answer.Text() + " " +
+              std::to_string(client.answer.windows_error));
+  }
+}
 }  // namespace channel_fixture
 
-int wmain() {
+int wmain(int count, wchar_t** arguments) {
   using namespace channel_fixture;
+  if (count > 1 && !wcscmp(arguments[1], L"--apply-portable")) return RefuseUpdate(count, arguments);
   std::error_code ignored;
   std::wstring temporary(32768, L'\0');
   temporary.resize(GetLongPathNameW(fs::temp_directory_path().c_str(), temporary.data(),
@@ -390,6 +433,7 @@ int wmain() {
     const auto deep = root / std::wstring(160 - root.native().size() - 1, L'd');
     PortableCopy(deep / L"FuzeVPN");
     refused("AUDIT8516-308: an update that its folder is too deep for is downloaded");
+    RunRefusedInstallation(root / L"Refused" / L"FuzeVPN");
   } catch (const std::exception& error) {
     Check(false, error.what());
   }
