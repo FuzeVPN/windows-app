@@ -7484,7 +7484,8 @@ class AppController extends ChangeNotifier {
   }) async {
     _ignoreConnectivityEvents(const Duration(seconds: 12));
     // Only the profile this connection starts with is waited for: the rest
-    // of the preparation goes on behind it.
+    // of the preparation goes on behind it. OpenVPN has none prepared, and
+    // waits for the end of the preparation.
     await _joinPreparation(
       operationId,
       ready: () =>
