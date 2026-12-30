@@ -328,6 +328,56 @@ void main() {
     }
   });
 
+  test('attempts that all failed after the service stopped answering leave '
+      'nothing to disconnect', () {
+    for (final ipv4Only in [false, true]) {
+      for (final protocol in VpnProtocolPreference.values) {
+        // The third unanswered check comes between the end of the sleep and the
+        // attempt that follows it.
+        for (var silence = 90; silence <= 125; silence += 5) {
+          final run = SequenceRun(
+            Settings(protocol, killSwitch: false, seed: 7 + silence),
+            const [],
+            course: (run) {
+              if (ipv4Only) {
+                run
+                  ..pressStop()
+                  ..settle(30)
+                  ..setting((app) => app.setIpv4Only(true), protection: true)
+                  ..advance(20)
+                  ..pressMain()
+                  ..settle(60);
+              }
+              expect(run.world.up, isTrue);
+              moves['all servers silent']!(run);
+              run.world.unreadableUntil =
+                  run.world.elapsed() +
+                  Duration(milliseconds: silence * 100 + 300);
+              run.advance(silence);
+              run.world
+                ..stopService(1)
+                ..startService();
+              moves['PC resumed']!(run);
+              for (var second = 0; second < 600; second++) {
+                run.world.faults['prepare'] = 'network_protection_failed';
+                run.advance(10);
+              }
+              expect(run.world.tunnel, isNull);
+              expect(run.world.policyActive, isFalse);
+              expect(run.app.requiresExplicitDisconnect, isFalse);
+              expect(run.app.canRetryConnection, isTrue);
+            },
+          );
+          expect(
+            run.play(),
+            isEmpty,
+            reason: '${protocol.name}, IPv4 only $ipv4Only, silence $silence',
+          );
+        }
+      }
+    }
+  });
+
   test('a session refused once the attempt no longer waits for the answer is '
       'told to the window', () {
     for (var seed = 1; seed <= 12; seed++) {

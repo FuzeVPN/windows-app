@@ -1178,6 +1178,37 @@ void main() {
     h.controller.dispose();
   });
 
+  testWidgets('nor does a portable runtime that stopped answering before it', (
+    tester,
+  ) async {
+    final h = _Harness(killSwitch: false)
+      ..attachTunnel(VpnProtocol.wireGuard, killSwitch: false);
+    h.updates.portable = true;
+    await h.start();
+    h.wireGuard.statusUnavailable = h.openVpn.statusUnavailable = true;
+    await h.controller.checkTunnelHealthNow();
+    await h.controller.checkTunnelHealthNow();
+    h.clock.advance(const Duration(hours: 2));
+    await h.window.emit(WindowsConnectivityEvent.systemResumed);
+    // The third check comes before the attempt, which then finds no runtime.
+    await h.controller.checkTunnelHealthNow();
+    expect(h.controller.requiresExplicitDisconnect, isTrue);
+    h.wireGuard
+      ..statusUnavailable = false
+      ..connected = false
+      ..runtimeAbsent = true;
+    h.openVpn
+      ..statusUnavailable = false
+      ..runtimeAbsent = true;
+    await _elapse(tester, h, const Duration(seconds: 10));
+    expect(h.wireGuard.reconnectCalls, 0);
+    expect(h.controller.requiresExplicitDisconnect, isFalse);
+    expect(h.controller.activeProtocol, isNull);
+    expect(h.controller.canRetryConnection, isTrue);
+    h.guard.expectResting(tester);
+    h.controller.dispose();
+  });
+
   testWidgets('AUDIT8516-106 après un arrêt sans réponse du service, la '
       'protection connue reste signalée', (tester) async {
     final h = _Harness(killSwitch: true);

@@ -5026,7 +5026,7 @@ class AppController extends ChangeNotifier {
       message: failure,
     );
     if (!retained && _transitionConnection(operationId, VpnStatus.error)) {
-      _forgetActiveTunnel();
+      if (!requiresExplicitDisconnect) _forgetActiveTunnel();
       errorMessage = failure;
     }
     notifyListeners();
@@ -5770,7 +5770,7 @@ class AppController extends ChangeNotifier {
       // Nothing is retained any more: the attempt must still end in a
       // state the next command can begin from.
       if (_transitionConnection(operationId, VpnStatus.error)) {
-        _forgetActiveTunnel();
+        if (!requiresExplicitDisconnect) _forgetActiveTunnel();
         errorMessage ??= _reconnectUnfinishedMessage;
       }
     }
@@ -5948,9 +5948,9 @@ class AppController extends ChangeNotifier {
           vpnStatus == VpnStatus.connecting) {
         _transitionConnection(operationId, VpnStatus.error);
       }
-      // Left there, the lost tunnel would refuse a sign-in until a Disconnect
-      // that nothing offers any more.
-      _forgetActiveTunnel();
+      // With no Disconnect offered any more, the lost tunnel would refuse a
+      // sign-in. Until then, the health check needs it to settle its state.
+      if (!requiresExplicitDisconnect) _forgetActiveTunnel();
       if (deviceEnrollmentIssue?.kind !=
           DeviceEnrollmentIssueKind.deviceRemoved) {
         errorMessage ??= _reconnectUnfinishedMessage;
