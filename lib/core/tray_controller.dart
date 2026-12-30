@@ -353,11 +353,9 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   }
 
   /// The language of the notifications and of the menu.
-  AppLanguage get _shownLanguage => _controller.language == AppLanguage.system
-      ? AppLanguageLocale.fromLocales(
-          WidgetsBinding.instance.platformDispatcher.locales,
-        )
-      : _controller.language;
+  AppLanguage get _shownLanguage => _controller.language.shownFor(
+    WidgetsBinding.instance.platformDispatcher.locales,
+  );
 
   ({String title, String message}) _notificationFor(
     VpnNotificationEvent event,

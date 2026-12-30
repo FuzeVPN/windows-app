@@ -76,9 +76,7 @@ Future<void> _waitBeforeSurvivalCheck() =>
     Future<void>.delayed(const Duration(seconds: 3));
 
 AppStrings _shownStrings(AppController controller) => AppStrings.forLanguage(
-  controller.language == AppLanguage.system
-      ? AppLanguageLocale.fromLocales(PlatformDispatcher.instance.locales)
-      : controller.language,
+  controller.language.shownFor(PlatformDispatcher.instance.locales),
 );
 
 /// Another program can still have the shutdown cancelled after the VPN was
