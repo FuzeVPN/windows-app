@@ -537,9 +537,11 @@ void main() {
         diagnosticsBridge: bridge,
       );
       addTearDown(app.dispose);
-      await app.runUserDiagnostic(
-        send: true,
-      ); // No account => no sending, even if requested.
+      await app.runCompleteDiagnostic();
+      // No account => no sending, even if requested: an attempt would leave a
+      // failure.
+      await app.sendCompleteDiagnostic();
+      expect(app.diagnostics.lastFailure, isNull);
       expect(bridge.calls, 1);
       expect(app.preparedDiagnosticReport, isNotNull);
       expect(app.diagnostics.pendingReports, isEmpty);
@@ -660,7 +662,7 @@ void main() {
         accountId: fixtures.account.userId,
         tokenProvider: () async => 'synthetic-first-token',
       );
-      final collecting = app.runUserDiagnostic(send: true);
+      final collecting = app.runCompleteDiagnostic();
       while (bridge.calls == 0) {
         await Future<void>.delayed(Duration.zero);
       }
@@ -673,6 +675,7 @@ void main() {
       );
       bridge.gate!.complete();
       await collecting;
+      await app.sendCompleteDiagnostic();
       expect(app.profile!.userId, 'second-test-account');
       expect(app.preparedDiagnosticReport, isNull);
       expect(app.diagnosticResults, isNull);

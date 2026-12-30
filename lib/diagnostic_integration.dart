@@ -1123,10 +1123,9 @@ extension AppDiagnostics on AppController {
     }
   }
 
-  Future<void> runUserDiagnostic({bool send = false}) async {
+  Future<void> runUserDiagnostic() async {
     if (!canRunDiagnostic) return;
     final generation = ++_diagnosticGeneration;
-    final account = profile?.userId;
     diagnosticRunning = true;
     _clearDiagnosticPresentation();
     _notifyDiagnosticView();
@@ -1158,12 +1157,6 @@ extension AppDiagnostics on AppController {
           : 'Diagnostic terminé. Consultez les résultats ci-dessous.';
       diagnosticRunning = false;
       _notifyDiagnosticView();
-      if (send &&
-          account != null &&
-          account == profile?.userId &&
-          preparedDiagnosticReport != null) {
-        unawaited(diagnostics.sendPreparedReport(preparedDiagnosticReport!));
-      }
     } catch (_) {
       if (!_disposed && generation == _diagnosticGeneration) {
         diagnosticMessage = 'Le diagnostic est incomplet. Réessayez.';
