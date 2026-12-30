@@ -141,8 +141,8 @@ bool IsForeignTunnel(SC_HANDLE service) {
       fuzevpn_tunnel_host::IsForeignServiceCommand(config->lpBinaryPathName);
 }
 // Nothing else of the configuration changes.
-bool SetStartType(SC_HANDLE service, DWORD start_type) {
-  return ChangeServiceConfigW(service, SERVICE_NO_CHANGE, start_type,
+bool SetStartType(SC_HANDLE service, DWORD type) {
+  return ChangeServiceConfigW(service, SERVICE_NO_CHANGE, type,
       SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
       nullptr) != FALSE;
 }
