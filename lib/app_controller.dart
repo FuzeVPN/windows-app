@@ -4856,8 +4856,9 @@ class AppController extends ChangeNotifier {
   Future<void> chooseAmneziaWgAlternative(VpnProtocolPreference value) async {
     if (!requiresExplicitDisconnect) {
       // Refused, it says why by itself.
-      if (!canChangeNetworkProtection) return setProtocolPreference(value);
-      if (!await _persistProtocolPreference(value)) _showProtocolNotSaved();
+      final refused = !canChangeNetworkProtection;
+      await setProtocolPreference(value);
+      if (!refused && protocolPreference != value) _showProtocolNotSaved();
       return;
     }
     final attempt = _automaticReconnectInProgress ? _connectionCommand : null;
