@@ -424,7 +424,9 @@ extension ReconnectFlow on AppController {
         _retainedProtectionProtocol = protectionBefore;
       } else if (activeProtocol == protocol &&
           _lostItsKillSwitch(protocol.nativeOwner)) {
-        // Windows woke up: nothing had seen that the tunnel was gone.
+        // Windows woke up: nothing had seen that the tunnel was gone. The health
+        // check needs the one left unconfirmed, to settle its state.
+        if (!_tunnelHealthUnconfirmed) _forgetActiveTunnel();
         _leaveVpnReleased();
         return;
       }
