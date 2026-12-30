@@ -6353,6 +6353,8 @@ void main() {
       test('Connect names an ended subscription ($preference)', () async {
         final app = await open(preference);
         api.access = _endedSubscription;
+        // The automatic check may already have asked, on a loaded computer.
+        final asked = api.meCalls;
         await app.quickConnect();
         expect(
           app.deviceEnrollmentIssue?.kind,
@@ -6360,8 +6362,8 @@ void main() {
           reason: app.errorMessage,
         );
         expect(app.vpnStatus, VpnStatus.error);
-        // At launch, then after the failure.
-        expect(api.meCalls, 2);
+        // Once more, after the failure.
+        expect(api.meCalls, asked + 1);
         expect(store.cache, isNotNull);
       });
 
