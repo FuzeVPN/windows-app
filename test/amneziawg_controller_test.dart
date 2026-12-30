@@ -1960,6 +1960,52 @@ void main() {
       app.dispose();
     });
 
+    for (final attempt in ['fails', 'connects', 'is stopped']) {
+      testWidgets('${choice.name} chosen while the next attempt runs behind '
+          'the dialog, which then $attempt', (tester) async {
+        final (app, api, bridge, _, window) = await outage(tester);
+        // Only AmneziaWG still goes unanswered.
+        networkBack(api, bridge);
+        bridge.failReconnect = bridge.failAmnezia = true;
+        final gate = bridge.prepareGate = Completer<void>();
+        await elapse(tester, 10);
+        expect(bridge.waiting, isTrue);
+
+        final choosing = app.chooseAmneziaWgAlternative(choice);
+        await tester.pump();
+        if (attempt == 'connects') bridge.failAmnezia = false;
+        if (attempt == 'is stopped') unawaited(app.disconnectVpn());
+        gate.complete();
+        bridge.prepareGate = null;
+        await drive(tester, choosing);
+        await window.listener?.call(WindowsConnectivityEvent.networkAvailable);
+        await elapse(tester, 60);
+
+        // The person stopped the VPN, or AmneziaWG goes through again.
+        final chosen = attempt == 'fails';
+        final stopped = attempt == 'is stopped';
+        expect(
+          app.vpnStatus,
+          stopped ? VpnStatus.disconnected : VpnStatus.connected,
+        );
+        expect(
+          app.activeProtocol,
+          stopped
+              ? isNull
+              : chosen
+              ? protocol
+              : VpnProtocol.amneziaWg,
+        );
+        expect(
+          app.protocolPreference,
+          chosen ? choice : VpnProtocolPreference.amneziaWg,
+        );
+        expect(app.errorMessage, isNull);
+        expect(bridge.releasedBlock, stopped);
+        app.dispose();
+      });
+    }
+
     for (final stop in ['during the attempt', 'after it']) {
       testWidgets('AUDIT8516-398 a stop asked for $stop with ${choice.name} '
           'ends the recovery', (tester) async {
