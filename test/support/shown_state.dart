@@ -24,8 +24,6 @@ Map<String, Object?> shownState(AppController app) => {
   'updateInstallationBlocker': app.updateInstallationBlocker,
   'canCancelConnection': app.canCancelConnection,
   'canDisconnectVpn': app.canDisconnectVpn,
-  'canDisconnectDuringLaunch': app.canDisconnectDuringLaunch,
-  'canConnectDuringLaunch': app.canConnectDuringLaunch,
   'canCancelPlannedConnection': app.canCancelPlannedConnection,
   'canCancelAutomaticConnection': app.canCancelAutomaticConnection,
   'canRetryConnection': app.canRetryConnection,

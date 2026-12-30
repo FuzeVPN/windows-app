@@ -254,7 +254,6 @@ Map<VpnProtocolPreference, String> _alternativeProtocols(
 bool _showsLiveConnectionState(AppController controller) =>
     controller.isInitialized ||
     controller.canDisconnectDuringLaunch ||
-    controller.canConnectDuringLaunch ||
     controller.isConnectionCommandRunning ||
     controller.isStoppingVpn;
 
@@ -503,7 +502,7 @@ class _ConnectionHeroState extends State<_ConnectionHero> {
               controller.canCancelPlannedConnection ||
               controller.canDisconnectDuringLaunch
           ? controller.disconnectVpn
-          : !(enabled || controller.canConnectDuringLaunch) ||
+          : !enabled ||
                 controller.isConnectionBusy ||
                 // The controller ignores Connect while an account sign-in
                 // runs; a Disconnect stays available.
