@@ -35,7 +35,8 @@ func probeTunnel(ctx context.Context, index uint32, addresses []conf.IPCidr, ser
 			probeDNS(ctx, index, address, netip.AddrPortFrom(ip, 53)) {
 			return true
 		}
-		timer := time.NewTimer(time.Second)
+		// The first check is refused until the service opens the firewall for the tunnel.
+		timer := time.NewTimer(100 * time.Millisecond)
 		select {
 		case <-timer.C:
 		case <-ctx.Done():

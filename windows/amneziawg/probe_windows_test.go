@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amnezia-vpn/amneziawg-windows/v3/conf"
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/windows"
 )
@@ -126,4 +127,24 @@ func TestProbeDNSRejectsUnboundOrWrongFamily(t *testing.T) {
 		probeDNS(ctx, index, ip, netip.AddrPortFrom(resolver.Addr(), 0)) || ctx.Err() != nil {
 		t.Fatal("expected invalid bindings to be rejected before the DNS exchange")
 	}
+}
+
+// The firewall refuses the first checks: the service opens it for the tunnel a
+// little after READY. No interface has this address, so that every check fails
+// at once and sends nothing. The unusable last server ends the loop.
+func TestRefusedProbeIsTriedAgainQuickly(t *testing.T) {
+	_, index := probeResolver(t)
+	refused := net.IPv4(192, 0, 2, 1)
+	var elapsed time.Duration
+	for range 5 { // A busy computer can delay the checks themselves.
+		started := time.Now()
+		if probeTunnel(t.Context(), index, []conf.IPCidr{{IP: net.IPv4(192, 0, 2, 2), Cidr: 32}},
+			[]net.IP{refused, refused, refused, net.IPv4zero}) {
+			t.Fatal("a refused check was taken for traffic")
+		}
+		if elapsed = time.Since(started); elapsed < 1500*time.Millisecond {
+			return
+		}
+	}
+	t.Fatalf("three refused checks took %v", elapsed)
 }
