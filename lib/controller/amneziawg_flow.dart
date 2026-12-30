@@ -12,10 +12,11 @@ typedef _AmneziaEnrollment = ({
 extension AmneziaWgFlow on AppController {
   Future<bool> _checkAmneziaWgDeviceLocation(
     String token,
-    int? operationId,
-  ) async {
+    int? operationId, {
+    required bool devicesRead,
+  }) async {
     if (currentDeviceId == null) return true;
-    await _readFor(operationId, refreshDevices());
+    if (!devicesRead) await _readFor(operationId, refreshDevices());
     if (!_acceptConnectionOperation(operationId)) return false;
     bool settled() =>
         devicesReachable &&

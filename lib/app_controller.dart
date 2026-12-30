@@ -6923,13 +6923,17 @@ class AppController extends ChangeNotifier {
   }
 
   /// Refuses to request a tunnel configuration for a location that the API has
-  /// not yet confirmed for this logical device.
-  Future<bool> _ensureSelectedLocationMatchesDevice({int? operationId}) async {
+  /// not yet confirmed for this logical device. The list is asked for unless
+  /// this connection has [devicesRead] already.
+  Future<bool> _ensureSelectedLocationMatchesDevice({
+    required bool devicesRead,
+    int? operationId,
+  }) async {
     final desired = _requestedLocation;
     if (desired == null || currentDeviceId == null || profile == null) {
       return false;
     }
-    await _readFor(operationId, refreshDevices());
+    if (!devicesRead) await _readFor(operationId, refreshDevices());
     if (!_acceptConnectionOperation(operationId)) return true;
     if (!devicesReachable) {
       // A failure, which an automatic recovery then follows.
@@ -7471,6 +7475,7 @@ class AppController extends ChangeNotifier {
     if (token == null || !_acceptConnectionOperation(operationId)) return;
     final sessionEpoch = _session.epoch;
     final userId = profile?.userId;
+    final deviceEpoch = _deviceRegistry.mutationEpoch;
     if ((replay == null || _deviceServerUnknown) &&
             !await _checkAccountForConnection(
               token,
@@ -7489,6 +7494,7 @@ class AppController extends ChangeNotifier {
     await _connectOnRequestedServer(
       token,
       start,
+      deviceEpoch: deviceEpoch,
       identityWasReset: identityWasReset,
       skipLocationMigrationCheck: skipLocationMigrationCheck,
       forcedProtocol: forcedProtocol,
@@ -7724,11 +7730,20 @@ class AppController extends ChangeNotifier {
   Future<void> _connectOnRequestedServer(
     String token,
     _ConnectionStart start, {
+    required int deviceEpoch,
     required bool identityWasReset,
     required bool skipLocationMigrationCheck,
     VpnProtocol? forcedProtocol,
     int? operationId,
   }) async {
+    // An attempt nobody asked for read the devices in
+    // [_checkAccountForConnection]. That list serves the server check too,
+    // unless it got no answer or this PC's device changed since.
+    bool devicesRead() =>
+        !_connectionRequestedByUser &&
+        devicesReachable &&
+        !isLoadingDevices &&
+        _deviceRegistry.mutationEpoch == deviceEpoch;
     if (start.replay == null &&
         _amneziaWgProfileOnAnotherServer &&
         !await _releaseAmneziaWgLock(
@@ -7747,7 +7762,12 @@ class AppController extends ChangeNotifier {
     }
     if (start.replay == null &&
         vpnProtocol == VpnProtocol.amneziaWg &&
-        !await _checkAmneziaWgDeviceLocation(token, operationId)) {
+        !await _checkAmneziaWgDeviceLocation(
+          token,
+          operationId,
+          // Its profile is read with the list, but may go unanswered alone.
+          devicesRead: devicesRead() && _currentAmneziaWgPresence != null,
+        )) {
       if (!_acceptConnectionOperation(operationId)) return;
       await _restoreRetainedNetworkProtection(
         operationId: operationId,
@@ -7791,7 +7811,10 @@ class AppController extends ChangeNotifier {
     }
     if (vpnProtocol == VpnProtocol.openVpn &&
         !skipLocationMigrationCheck &&
-        await _ensureSelectedLocationMatchesDevice(operationId: operationId)) {
+        await _ensureSelectedLocationMatchesDevice(
+          devicesRead: devicesRead(),
+          operationId: operationId,
+        )) {
       if (!_acceptConnectionOperation(operationId)) return;
       if (vpnStatus == VpnStatus.connected) {
         notifyListeners();

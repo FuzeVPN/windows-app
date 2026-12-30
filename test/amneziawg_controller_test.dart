@@ -2832,6 +2832,30 @@ void main() {
     expect(trace, isNot(contains('api_enrollment_failed')));
   });
 
+  for (final (name, lost, lostProfiles, reads)
+      in const <(String, Set<int>, Set<int>, int)>[
+        // The start of the window reads them, then the connection.
+        ('once', {}, {}, 2),
+        ('again when their answer is lost', {2}, {}, 3),
+        ('again when the profile is not known', {}, {2}, 3),
+      ]) {
+    test('the AmneziaWG launch connection reads the devices $name', () async {
+      final api = _CountedDevicesApi()
+        ..legacyProfile = true
+        ..lostReads = lost
+        ..lostProfileReads = lostProfiles;
+      final app = await _initialize(
+        api,
+        _AmneziaWireGuard(),
+        _AmneziaLaunchStore()..deviceId = _deviceId,
+      );
+      expect(app.vpnStatus, VpnStatus.connected);
+      expect(app.activeProtocol, VpnProtocol.amneziaWg);
+      expect(api.attachCalls, 1);
+      expect(api.deviceReads, reads);
+    });
+  }
+
   test('Retry-After prevents a second AmneziaWG enrollment', () async {
     final api = _AmneziaApi()..rateLimited = true;
     final app = await _initialize(api, _AmneziaWireGuard(), _AmneziaStore());
@@ -3451,6 +3475,37 @@ class _EnrollmentCutApi extends _AmneziaApi {
   }
 }
 
+class _CountedDevicesApi extends _AmneziaApi {
+  int deviceReads = 0;
+  // The reads that get no answer, counted from 1.
+  Set<int> lostReads = const {};
+  Set<int> lostProfileReads = const {};
+
+  @override
+  Future<DeviceList> devices(String token) async {
+    if (lostReads.contains(++deviceReads)) {
+      throw const SocketException('Simulated offline');
+    }
+    return super.devices(token);
+  }
+
+  @override
+  Future<AmneziaWgProfile> getAmneziaWgProfile({
+    required String token,
+    required String deviceId,
+    String? locationId,
+  }) async {
+    final profile = super.getAmneziaWgProfile(
+      token: token,
+      deviceId: deviceId,
+      locationId: locationId,
+    );
+    if (!lostProfileReads.contains(profileReads)) return profile;
+    profile.ignore();
+    throw const SocketException('Simulated offline');
+  }
+}
+
 class _OverlappingDetailApi extends _AmneziaApi {
   Completer<AmneziaWgProfile>? nextDetail;
   final detailStarted = Completer<void>();
@@ -3494,6 +3549,13 @@ class _AmneziaStore extends audit.ProbeStore {
 
   @override
   Future<void> saveVpnProtocol(String value) async => preferredProtocol = value;
+}
+
+class _AmneziaLaunchStore extends _AmneziaStore {
+  @override
+  Future<String?> vpnProtocol() async => 'amneziawg';
+  @override
+  Future<String?> autoConnectOnLaunch() async => 'true';
 }
 
 class _AmneziaWireGuard extends audit.ProbeWireGuard {
