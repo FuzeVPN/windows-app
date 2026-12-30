@@ -4188,6 +4188,9 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The choice alone, from which the tests start: the pages go through
+  /// [prepareLocationChange].
+  @visibleForTesting
   Future<void> selectLocation(Location value) async {
     if (isConnectionBusy) return;
     await _selectLocation(value);
