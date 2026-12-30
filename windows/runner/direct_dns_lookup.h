@@ -14,8 +14,9 @@ inline constexpr std::uint64_t kRepeatedAnswerWaitMs = 2000;
 // Rounds over the servers. The lookup's deadline ends them first, except when
 // every question fails at once (no route, nothing listening).
 inline constexpr unsigned kMaximumLookupRounds = 4;
-// How long a round lasts at least when a server failed (SERVFAIL), which it
-// often does at once: its own link may be back a moment later.
+// How long a round lasts at least before the servers that failed (SERVFAIL) are
+// asked again: they often fail at once, and their own link may be back a moment
+// later.
 inline constexpr std::uint64_t kFailedRoundMs = 500;
 
 // Shared production lookup state machine. Exchange is bound to exactly one
@@ -65,10 +66,9 @@ bool LookupServer(const std::string& host, bool public_only, std::uint64_t deadl
 
 // DNS runs over UDP: one lost packet or one slow answer must not fail a
 // connection, so the servers that did not answer are asked again while time
-// remains (`rounds`), and so are those that failed, after a pause. The first
-// round only asks AAAA of a server that answered A: its next question is better
-// spent on another server, and a lost A must not leave the IPv6 addresses alone
-// on a network without IPv6.
+// remains (`rounds`). The first round only asks AAAA of a server that answered
+// A: its next question is better spent on another server, and a lost A must
+// not leave the IPv6 addresses alone on a network without IPv6.
 // In IPv4-only mode spend the common budget on A records across the entire
 // configured list first. Only a native endpoint lookup may then check AAAA
 // to distinguish an IPv6-only name from a lookup failure. Those records are
@@ -94,12 +94,11 @@ bool LookupServers(const std::vector<Server>& servers, const std::string& host,
   // Repeated questions leave time for the AAAA check below.
   const auto repeat_limit = check_ipv6_only && deadline > kFirstAnswerWaitMs
       ? deadline - kFirstAnswerWaitMs : deadline;
-  std::vector<bool> silent(servers.size(), true);
-  for (unsigned round = 0; round < rounds; ++round) {
+  std::vector<bool> silent(servers.size(), true), failing(servers.size());
+  for (unsigned round = 0, failed_rounds = 0; round < rounds; ++round) {
     const auto wait = round == 0 ? kFirstAnswerWaitMs : kRepeatedAnswerWaitMs;
     const auto limit = round == 0 ? deadline : repeat_limit;
     const auto failed_round_end = now() + kFailedRoundMs;
-    bool any_failed = false;
     for (std::size_t index = 0; index < servers.size(); ++index) {
       if (!silent[index]) continue;
       if (now() >= deadline) return false;
@@ -108,14 +107,19 @@ bool LookupServers(const std::vector<Server>& servers, const std::string& host,
       if (!ipv4_only && (round != 0 || !unanswered) &&
           !ask(servers[index], LookupFamily::ipv6, limit, wait, &unanswered, &failed)) return false;
       if (!addresses->empty()) return true;
-      silent[index] = unanswered || failed;
-      any_failed = any_failed || failed;
+      silent[index] = unanswered;
+      failing[index] = failed;
     }
-    if (std::find(silent.begin(), silent.end(), true) == silent.end()) break;
-    if (any_failed && round + 1 < rounds) {
-      if (failed_round_end >= repeat_limit) break;
-      pause_until(failed_round_end);
-    }
+    if (round + 1 < rounds &&
+        std::find(silent.begin(), silent.end(), true) != silent.end()) continue;
+    // No server is silent any more, or they had all their rounds. Only now are
+    // those that failed asked again, from the second round on: they may be slow
+    // to fail, and would use up the time of the others.
+    silent = failing;
+    if (std::find(silent.begin(), silent.end(), true) == silent.end() ||
+        failed_round_end >= repeat_limit || ++failed_rounds == rounds) break;
+    pause_until(failed_round_end);
+    round = 0;
   }
   if (!check_ipv6_only) return false;
   for (const auto& server : servers) {

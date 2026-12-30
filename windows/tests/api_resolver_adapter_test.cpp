@@ -440,6 +440,23 @@ void LostPackets() {
           return server == 1 ? Reply::failed : Reply::lost;
         }) && times(201) == 4 && clock == 6000,
         "a failed server takes no time from the one that stays silent");
+  Check(lookup({1, 2, 3}, false, [&](unsigned server, unsigned, std::uint64_t wait) {
+          if (server == 3) return times(301) == 1 ? Reply::lost : Reply::address;
+          if (wait < 900) return Reply::lost;
+          clock += 900;
+          return Reply::failed;
+        }) && clock == 4600,
+        "servers that are slow to fail take no time from one that lost a question");
+  Check(lookup({1, 2}, false, [&](unsigned server, unsigned, std::uint64_t) {
+          if (server == 1) return times(101) == 1 ? Reply::failed : Reply::address;
+          return times(201) == 1 ? Reply::lost : Reply::unknown_name;
+        }) && questions == std::vector<unsigned>{101, 128, 201, 201, 228, 101, 128} &&
+            clock == 1500,
+        "a failed server is asked again once no other stays silent");
+  Check(lookup({1, 2}, true, [&](unsigned server, unsigned, std::uint64_t) {
+          return server == 2 ? Reply::refused : times(101) == 1 ? Reply::failed : Reply::address;
+        }) && clock == 500,
+        "a server that refuses at once does not keep a failed one from being asked again");
   for (const auto negative : {Reply::unknown_name, Reply::denied}) {
     Check(!lookup({1, 2}, false, [&](unsigned, unsigned, std::uint64_t) { return negative; }) &&
               questions == std::vector<unsigned>{101, 128, 201, 228} && clock == 0,
