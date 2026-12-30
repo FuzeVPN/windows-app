@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
@@ -121,6 +123,22 @@ void _signInAgain(SequenceRun run) {
     )
     ..advance(100);
   expect(run.app.profile, isNotNull, reason: run.app.errorMessage);
+}
+
+/// An administrator releases the VPN from another account while the service is
+/// stopped, just before the PC wakes up. The service that starts again does not
+/// answer at first: the attempt made then cannot know.
+void _releaseUnseen(SequenceRun run, String fault) {
+  expect(run.world.up, isTrue);
+  run.advance(150);
+  run.world.stopService(4);
+  run.advance(1);
+  moves['released by an administrator']!(run);
+  run.world
+    ..faults['prepare'] = fault
+    ..unansweredReads = (1, 4);
+  run.advance(1);
+  moves['PC resumed']!(run);
 }
 
 void _choose(SequenceRun run, _Choice choice) {
@@ -375,6 +393,77 @@ void main() {
           );
         }
       }
+    }
+  });
+
+  test('an attempt that failed does not bring back a VPN that an administrator '
+      'released, nor keep anyone from signing in', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      for (final fault in const [
+        'broker_unavailable',
+        'network_protection_failed',
+      ]) {
+        for (final followed in [true, false]) {
+          (bool, VpnStatus)? ended;
+          final run = SequenceRun(
+            Settings(protocol, seed: 9),
+            const [],
+            course: (run) {
+              _releaseUnseen(run, fault);
+              run.advance(50);
+              if (!followed) {
+                run.setting((app) => app.setAutomaticReconnect(false));
+              }
+              run.advance(1200);
+              _signInAgain(run);
+              ended = (run.world.up, run.app.vpnStatus);
+            },
+          );
+          run.play();
+          expect(ended, (
+            false,
+            VpnStatus.disconnected,
+          ), reason: '${protocol.name}, $fault, followed: $followed');
+        }
+      }
+    }
+  });
+
+  test('nor does it when this PC was being removed from the account', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      bool? signedIn;
+      final run = SequenceRun(
+        Settings(protocol, seed: 9),
+        const [],
+        course: (run) {
+          _releaseUnseen(run, 'broker_unavailable');
+          while (!run.app.isConnectionBusy) {
+            run.advance(1);
+          }
+          // The session is over, which the API only says once the attempt has
+          // failed: nothing is removed.
+          run.world
+            ..api = ApiMode.slow
+            ..sessionValid = false;
+          unawaited(
+            run.app.revokeDevice(
+              run.app.devices.firstWhere(run.app.isCurrentDevice),
+            ),
+          );
+          run.advance(300);
+          run.world
+            ..api = ApiMode.ok
+            ..sessionValid = true;
+          unawaited(
+            run.app
+                .signIn(email: 'audit@example.invalid', password: 'synthetic')
+                .then((value) => signedIn = value),
+          );
+          run.advance(100);
+        },
+      );
+      run.play();
+      expect(signedIn, isTrue, reason: protocol.name);
     }
   });
 

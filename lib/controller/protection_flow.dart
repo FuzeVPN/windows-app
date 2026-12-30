@@ -365,6 +365,21 @@ extension ProtectionFlow on AppController {
     connectedAt = null;
   }
 
+  /// Leaves nothing of the tunnel lost before an attempt that failed: once no
+  /// Disconnect is offered any more, it would refuse a sign-in. Until then, the
+  /// health check needs it to settle its state. When its kill switch is gone,
+  /// an administrator released the VPN, and no other attempt follows.
+  void _forgetLostTunnel() {
+    if (requiresExplicitDisconnect) return;
+    final owner = activeProtocol?.nativeOwner;
+    _forgetActiveTunnel();
+    if (owner != null &&
+        !_connectionRequestedByUser &&
+        _lostItsKillSwitch(owner)) {
+      _leaveVpnReleased();
+    }
+  }
+
   /// [another] is the state just read of a VPN that another account has: the
   /// reads made here may stay without an answer.
   Future<bool> _restoreRetainedNetworkProtection({
@@ -660,8 +675,8 @@ extension ProtectionFlow on AppController {
       message: failure,
     );
     if (!retained && _transitionConnection(operationId, VpnStatus.error)) {
-      if (!requiresExplicitDisconnect) _forgetActiveTunnel();
       errorMessage = failure;
+      _forgetLostTunnel();
     }
     _notify();
   }

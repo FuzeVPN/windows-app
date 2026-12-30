@@ -552,7 +552,7 @@ extension ReconnectFlow on AppController {
       // Nothing is retained any more: the attempt must still end in a
       // state the next command can begin from.
       if (_transitionConnection(operationId, VpnStatus.error)) {
-        if (!requiresExplicitDisconnect) _forgetActiveTunnel();
+        _forgetLostTunnel();
         errorMessage ??= AppController._reconnectUnfinishedMessage;
       }
     }
@@ -731,9 +731,7 @@ extension ReconnectFlow on AppController {
           vpnStatus == VpnStatus.connecting) {
         _transitionConnection(operationId, VpnStatus.error);
       }
-      // With no Disconnect offered any more, the lost tunnel would refuse a
-      // sign-in. Until then, the health check needs it to settle its state.
-      if (!requiresExplicitDisconnect) _forgetActiveTunnel();
+      _forgetLostTunnel();
       if (deviceEnrollmentIssue?.kind !=
           DeviceEnrollmentIssueKind.deviceRemoved) {
         errorMessage ??= AppController._reconnectUnfinishedMessage;
