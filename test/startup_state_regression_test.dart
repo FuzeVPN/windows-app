@@ -112,6 +112,11 @@ class _StartupOpenVpn extends fixture.ProbeOpenVpn {
   }
 }
 
+class _SilentOpenVpn extends _StartupOpenVpn {
+  @override
+  Future<bool> isAvailable() => Completer<bool>().future;
+}
+
 class _StartupApi extends fixture.ProbeApi {
   int locationsCalls = 0;
   int loginCalls = 0;
@@ -210,6 +215,13 @@ class _StartupStore extends fixture.ProbeStore {
 class _NoUpdates extends WindowsUpdateController {
   @override
   Future<void> checkForUpdates() async {}
+}
+
+class _DarkGermanStore extends _StartupStore {
+  @override
+  Future<String?> themeMode() async => 'dark';
+  @override
+  Future<String?> appLanguage() async => AppLanguage.german.storageValue;
 }
 
 /// Windows cannot read the saved session yet.
@@ -365,6 +377,24 @@ Future<void> _closeApp(WidgetTester tester, AppController controller) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('the saved theme and language do not wait for the native '
+      'services', (tester) async {
+    final wg = _StartupWireGuard()..statusGate = Completer<bool>();
+    final app = _makeController(
+      api: _StartupApi(),
+      store: _DarkGermanStore(),
+      wireguard: wg,
+      openVpn: _SilentOpenVpn(),
+    );
+    await _pumpApp(tester, app);
+    expect(wg.statusCalls, 1);
+    final shown = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(shown.themeMode, ThemeMode.dark);
+    expect(shown.locale, AppLanguage.german.locale);
+    expect(app.isInitialized, isFalse);
+    await _closeApp(tester, app);
+  });
 
   testWidgets('AUDIT8516-239 the AmneziaWG notice does not blame locations '
       'that are not loaded', (tester) async {

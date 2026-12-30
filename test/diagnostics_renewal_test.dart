@@ -39,7 +39,7 @@ class _EventDiagnostics extends _RecordingDiagnostics {
 }
 
 class _RenewApi extends fixtures.ProbeApi {
-  ApiException? renewalError;
+  Object? renewalError;
   bool recoverRevokedIdentity = false;
   int registrations = 0;
 
@@ -209,6 +209,28 @@ void main() {
         expect(error.httpStatus, 503);
       },
     );
+  }
+
+  for (final (failure, code) in const <(Object, String)>[
+    (SocketException('private-network-failure'), 'network_error'),
+    (HandshakeException('private-tls-failure'), 'tls_handshake_failed'),
+  ]) {
+    test('a renewal the service did not answer is reported as such '
+        '($code)', () async {
+      final diagnostics = _RecordingDiagnostics();
+      final app = _controller(
+        diagnostics: diagnostics,
+        api: _RenewApi()..renewalError = failure,
+      );
+      addTearDown(app.dispose);
+      await app.renewOpenVpnProfile();
+      expect(diagnostics.errors, hasLength(1));
+      final error = diagnostics.errors.single;
+      expect(error.code, code);
+      expect(error.domain, 'api');
+      expect(error.operation, 'renew');
+      expect(error.stage, 'certificate_renewal');
+    });
   }
 
   test('unrecovered renewal connection failure is reported once', () async {

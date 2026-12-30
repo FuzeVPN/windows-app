@@ -1185,6 +1185,59 @@ void main() {
     h.controller.dispose();
   });
 
+  for (final (code, message) in const [
+    (
+      'broker_response_timeout',
+      'L’état de la protection réseau ne peut pas être confirmé. '
+          'Déconnectez-vous avant de réessayer.',
+    ),
+    // What the user has to do is still said first.
+    ('runtime_unavailable', installedFileMissingMessage),
+  ]) {
+    for (final killSwitch in [false, true]) {
+      testWidgets('an automatic attempt that ends without knowing the '
+          'protection does not ask to try again ($code, '
+          '${_label(killSwitch)})', (tester) async {
+        final h = _Harness(killSwitch: killSwitch)
+          ..attachTunnel(VpnProtocol.wireGuard, killSwitch: killSwitch);
+        await h.start();
+        await h.dropTunnel(VpnProtocol.wireGuard);
+        h.wireGuard
+          ..failReconnect = true
+          ..reconnectFailure = code
+          ..reconnectGate.arm();
+        await tester.pump(const Duration(seconds: 3));
+        await _held(tester, h.wireGuard.reconnectGate);
+        h.wireGuard.statusUnavailable = h.openVpn.statusUnavailable = true;
+        h.wireGuard.reconnectGate.open();
+        await _settle(tester, h.controller);
+        expect(h.controller.vpnStatus, VpnStatus.error);
+        expect(h.controller.requiresExplicitDisconnect, isTrue);
+        expect(h.controller.canRetryConnection, isFalse);
+        expect(h.controller.errorMessage, message);
+
+        // The next attempts still run, more slowly under a kill switch.
+        await _elapse(tester, h, const Duration(minutes: 3));
+        expect(h.wireGuard.reconnectCalls, greaterThan(4));
+        expect(h.controller.errorMessage, message);
+        if (code == 'broker_response_timeout') {
+          // The answers of the service alone end that state, without a stop.
+          h.wireGuard.statusUnavailable = h.openVpn.statusUnavailable = false;
+          await _elapse(tester, h, Duration(seconds: killSwitch ? 100 : 15));
+          expect(
+            h.controller.vpnStatus,
+            killSwitch ? VpnStatus.blocked : VpnStatus.disconnected,
+          );
+          expect(h.controller.canRetryConnection, isTrue);
+          expect(h.wireGuard.protectionActive, killSwitch);
+          expect(h.wireGuard.disconnectCalls + h.openVpn.disconnectCalls, 0);
+        }
+        h.guard.expectResting(tester);
+        h.controller.dispose();
+      });
+    }
+  }
+
   // The service is still starting when FuzeVPN opens: the first read of the
   // state goes unanswered, and only a later one finds the kill switch.
   for (final found in [

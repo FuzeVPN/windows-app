@@ -816,7 +816,9 @@ extension AutomaticFlow on AppController {
         );
       } on ApiException catch (error) {
         if (run.current() && _sessionRefused(error)) {
-          await _expireLocalSession();
+          await _expireLocalSession(
+            resumeConnection: _connectionRequestedByUser,
+          );
           return false;
         }
       } catch (_) {

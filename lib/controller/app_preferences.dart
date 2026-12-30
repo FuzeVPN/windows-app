@@ -701,12 +701,15 @@ class AppPreferences {
       otherCopyLaunchesWithWindows = otherCopy;
       _notify();
     } catch (_) {
+      if (change != _launchWithWindowsChanges) return;
       launchWithWindows = previous;
       launchBlockedByWindows = previouslyBlocked;
       otherCopyLaunchesWithWindows = previousOtherCopy;
       experienceSettingsError =
           'Le lancement avec Windows n’a pas pu être modifié.';
       _notify();
+      // The change before may have been refused too.
+      await refreshLaunchWithWindows();
     }
   }
 

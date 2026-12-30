@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/amneziawg_models.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
+import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/dns_filter.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/native_tunnel_errors.dart';
@@ -2749,6 +2750,35 @@ void main() {
     });
   }
 
+  for (final dismissedAt in ['key', 'reset']) {
+    for (final killSwitch in [false, true]) {
+      test('a dismissed Windows prompt ends a new AmneziaWG identity calmly '
+          '($dismissedAt, kill switch $killSwitch)', () async {
+        final bridge = _DismissedPrompt()..keyFailure = 'key_unavailable';
+        final app = await _initialize(_AmneziaApi(), bridge, _AmneziaStore());
+        app.killSwitchEnabled = killSwitch;
+        await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+        await app.quickConnect();
+        expect(
+          app.deviceEnrollmentIssue?.kind,
+          DeviceEnrollmentIssueKind.localIdentityUnavailable,
+        );
+
+        bridge.dismissedAt = dismissedAt;
+        await app.retryAfterIdentityReset(replaceCurrentDevice: true);
+        expect(bridge.amneziaResets, 0);
+        expect(bridge.amneziaConnects, 0);
+        expect(app.deviceEnrollmentIssue, isNull);
+        expect(
+          (app.vpnStatus, app.errorMessage),
+          killSwitch
+              ? (VpnStatus.blocked, connectionCancelledBlockedMessage)
+              : (VpnStatus.disconnected, null),
+        );
+      });
+    }
+  }
+
   test('AUDIT8516-273 a passing AmneziaWG key read failure only asks to '
       'try again', () async {
     final bridge = _AmneziaWireGuard()..keyFailure = 'storage_failure';
@@ -2763,6 +2793,97 @@ void main() {
     expect(app.deviceEnrollmentIssue, isNull);
     expect(bridge.amneziaResets, 0);
   });
+
+  for (final (cut, code, message) in const <(Object, String, String)>[
+    (
+      SocketException('private-network-failure'),
+      'network_error',
+      'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.',
+    ),
+    (
+      HandshakeException('private-tls-failure'),
+      'tls_handshake_failed',
+      'La connexion sécurisée au service n’a pas pu être vérifiée.',
+    ),
+  ]) {
+    for (final killSwitch in [false, true]) {
+      test('an AmneziaWG enrollment without an answer names the service '
+          '($code, kill switch $killSwitch)', () async {
+        final api = _EnrollmentCutApi()..cut = cut;
+        final bridge = _AmneziaWireGuard();
+        final app = await _initialize(api, bridge, _AmneziaStore());
+        app.killSwitchEnabled = killSwitch;
+        await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+        final trace = <(String, String?)>[];
+        addTearDown(
+          DiagnosticLog.observe((_, event, code) => trace.add((event, code))),
+        );
+
+        await app.quickConnect();
+
+        expect(api.createCalls, 1);
+        expect(bridge.amneziaConnects, 0);
+        expect(app.vpnStatus, killSwitch ? VpnStatus.blocked : VpnStatus.error);
+        expect(app.errorMessage, message);
+        expect(app.deviceEnrollmentIssue, isNull);
+        expect(trace, contains(('api_enrollment_failed', code)));
+        expect(
+          trace.map((step) => step.$1),
+          isNot(contains('connection_failed')),
+        );
+
+        // The network is back: the next attempt goes through.
+        api.cut = null;
+        await app.retryConnection();
+        expect(app.vpnStatus, VpnStatus.connected);
+        expect(app.activeProtocol, VpnProtocol.amneziaWg);
+        expect(app.errorMessage, isNull);
+      });
+    }
+  }
+
+  test('a stop during an AmneziaWG enrollment hides its failure', () async {
+    final api = _EnrollmentCutApi()
+      ..cut = const SocketException('private-network-failure');
+    final app = await _initialize(api, _AmneziaWireGuard(), _AmneziaStore());
+    await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+    final trace = <String>[];
+    addTearDown(DiagnosticLog.observe((_, event, _) => trace.add(event)));
+    Future<void>? stopping;
+    api.onCut = () => stopping = app.disconnectVpn();
+
+    await app.quickConnect();
+    await stopping;
+
+    expect(api.createCalls, 1);
+    expect(app.vpnStatus, VpnStatus.disconnected);
+    expect(app.errorMessage, isNull);
+    expect(trace, isNot(contains('api_enrollment_failed')));
+  });
+
+  for (final (name, lost, lostProfiles, reads)
+      in const <(String, Set<int>, Set<int>, int)>[
+        // The start of the window reads them, then the connection.
+        ('once', {}, {}, 2),
+        ('again when their answer is lost', {2}, {}, 3),
+        ('again when the profile is not known', {}, {2}, 3),
+      ]) {
+    test('the AmneziaWG launch connection reads the devices $name', () async {
+      final api = _CountedDevicesApi()
+        ..legacyProfile = true
+        ..lostReads = lost
+        ..lostProfileReads = lostProfiles;
+      final app = await _initialize(
+        api,
+        _AmneziaWireGuard(),
+        _AmneziaLaunchStore()..deviceId = _deviceId,
+      );
+      expect(app.vpnStatus, VpnStatus.connected);
+      expect(app.activeProtocol, VpnProtocol.amneziaWg);
+      expect(api.attachCalls, 1);
+      expect(api.deviceReads, reads);
+    });
+  }
 
   test('Retry-After prevents a second AmneziaWG enrollment', () async {
     final api = _AmneziaApi()..rateLimited = true;
@@ -3368,6 +3489,52 @@ class _MoveCutApi extends _AmneziaApi {
   }
 }
 
+// The network drops while the server is asked for an AmneziaWG profile.
+class _EnrollmentCutApi extends _AmneziaApi {
+  Object? cut;
+  void Function()? onCut;
+
+  @override
+  void _refuseEnrollment(bool dualStack) {
+    if (cut case final error?) {
+      onCut?.call();
+      throw error;
+    }
+    super._refuseEnrollment(dualStack);
+  }
+}
+
+class _CountedDevicesApi extends _AmneziaApi {
+  int deviceReads = 0;
+  // The reads that get no answer, counted from 1.
+  Set<int> lostReads = const {};
+  Set<int> lostProfileReads = const {};
+
+  @override
+  Future<DeviceList> devices(String token) async {
+    if (lostReads.contains(++deviceReads)) {
+      throw const SocketException('Simulated offline');
+    }
+    return super.devices(token);
+  }
+
+  @override
+  Future<AmneziaWgProfile> getAmneziaWgProfile({
+    required String token,
+    required String deviceId,
+    String? locationId,
+  }) async {
+    final profile = super.getAmneziaWgProfile(
+      token: token,
+      deviceId: deviceId,
+      locationId: locationId,
+    );
+    if (!lostProfileReads.contains(profileReads)) return profile;
+    profile.ignore();
+    throw const SocketException('Simulated offline');
+  }
+}
+
 class _OverlappingDetailApi extends _AmneziaApi {
   Completer<AmneziaWgProfile>? nextDetail;
   final detailStarted = Completer<void>();
@@ -3411,6 +3578,13 @@ class _AmneziaStore extends audit.ProbeStore {
 
   @override
   Future<void> saveVpnProtocol(String value) async => preferredProtocol = value;
+}
+
+class _AmneziaLaunchStore extends _AmneziaStore {
+  @override
+  Future<String?> vpnProtocol() async => 'amneziawg';
+  @override
+  Future<String?> autoConnectOnLaunch() async => 'true';
 }
 
 class _AmneziaWireGuard extends audit.ProbeWireGuard {
@@ -3512,6 +3686,30 @@ class _AmneziaWireGuard extends audit.ProbeWireGuard {
     amneziaResets++;
     keyFailure = null;
     expect(accountId, audit.account.userId);
+  }
+}
+
+/// The portable copy asks Windows again to start its service, and the person
+/// dismisses that prompt.
+class _DismissedPrompt extends _AmneziaWireGuard {
+  String? dismissedAt;
+
+  void _ask(String call) {
+    if (call == dismissedAt) {
+      throw PlatformException(code: connectionCancelledCode);
+    }
+  }
+
+  @override
+  Future<String> getOrCreatePublicKey({required String accountId}) async {
+    _ask('key');
+    return super.getOrCreatePublicKey(accountId: accountId);
+  }
+
+  @override
+  Future<void> resetAmneziaWgIdentity({String? accountId}) async {
+    _ask('reset');
+    await super.resetAmneziaWgIdentity(accountId: accountId);
   }
 }
 
