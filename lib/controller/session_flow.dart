@@ -350,11 +350,9 @@ extension AccountSessionFlow on AppController {
     _notify();
     _browserAuthStage = 'browser_auth_listener';
     _traceControllerPhase('account', 'browser_auth_listener', 'begin');
-    final browserLanguage = language == AppLanguage.system
-        ? AppLanguageLocale.fromLocales(
-            WidgetsBinding.instance.platformDispatcher.locales,
-          )
-        : language;
+    final browserLanguage = language.shownFor(
+      WidgetsBinding.instance.platformDispatcher.locales,
+    );
     _browserAuth.pageTexts = AppStrings.forLanguage(browserLanguage)
         .browserAuthPageTexts;
     final creating = _browserAuth.start();

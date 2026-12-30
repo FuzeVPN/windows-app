@@ -999,8 +999,7 @@ class AppController extends ChangeNotifier {
     title: 'Identité VPN à renouveler',
     message: _localIdentityUnavailableMessage,
   );
-  static const _openVpnPreparationProgressMessage =
-      'La préparation OpenVPN continue. Le kill switch bloque le trafic jusqu’à la connexion ou une déconnexion explicite.';
+  static const _openVpnPreparationProgressMessage = openVpnPreparationMessage;
   bool get requiresExplicitDisconnect =>
       vpnStatus == VpnStatus.connected ||
       vpnStatus == VpnStatus.blocked ||
@@ -4746,8 +4745,7 @@ class AppController extends ChangeNotifier {
       'La connexion VPN s’est interrompue. Le kill switch bloque toujours le trafic réseau.';
   static const _reconnectUnfinishedMessage =
       'La reconnexion automatique n’a pas pu être terminée. Réessayez.';
-  static const _serverChangeInProgressMessage =
-      'Changement de serveur en cours…';
+  static const _serverChangeInProgressMessage = locationChangeMessage;
   static const _serverChangePendingMessage =
       'Le changement de serveur est en cours. Réessayez dans quelques instants.';
 

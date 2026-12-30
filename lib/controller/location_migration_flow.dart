@@ -400,7 +400,8 @@ extension LocationMigrationFlow on AppController {
     }
     final retained = await _restoreRetainedNetworkProtection(
       operationId: operationId,
-      message: failure ?? locationMigrationError ?? 'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
+      message:
+          failure ?? locationMigrationError ?? locationChangeBlockedMessage,
     );
     if (!retained &&
         (vpnStatus == VpnStatus.preparing ||

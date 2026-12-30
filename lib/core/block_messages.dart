@@ -27,10 +27,8 @@ const _causes = {
       'Le nom du serveur WireGuard n’a pas pu être résolu. Réessayez lorsque le réseau est disponible.',
   'Le renouvellement OpenVPN a échoué. Le kill switch bloque toujours le trafic réseau.':
       'Le profil OpenVPN n’a pas pu être renouvelé.',
-  'La préparation OpenVPN continue. Le kill switch bloque le trafic jusqu’à la connexion ou une déconnexion explicite.':
-      'Nous préparons votre connexion sécurisée.',
-  'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.':
-      'Le changement de serveur est en cours.',
+  openVpnPreparationMessage: 'Nous préparons votre connexion sécurisée.',
+  locationChangeBlockedMessage: 'Le changement de serveur est en cours.',
   'Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.':
       'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.',
   connectionCancelledBlockedMessage: connectionCancelledMessage,
