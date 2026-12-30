@@ -347,6 +347,32 @@ void main() {
     expect(delivery.sent, hasLength(1));
   });
 
+  test('the complete diagnostic reads the log an earlier start left', () async {
+    const earlier = '2026-10-05T20:12:11.932Z';
+    final directory = await Directory.systemTemp.createTemp('fuzevpn-log-');
+    final path = '${directory.path}${Platform.pathSeparator}diagnostic.log';
+    await File(path)
+        .writeAsString('$earlier area=startup event=begin stage=initialize\n');
+    final redirected = DiagnosticLog.debugFilePathOverride;
+    DiagnosticLog.debugFilePathOverride = path;
+    addTearDown(() async {
+      await DiagnosticLog.flush();
+      DiagnosticLog.debugFilePathOverride = redirected;
+      await directory.delete(recursive: true);
+    });
+    final controller = app(_Bridge(), delivery: _Delivery());
+    await controller.runCompleteDiagnostic();
+    final report = jsonDecode(controller.diagnosticLocalExport) as Map;
+    final support = (report['windows'] as Map)['support'] as Map;
+    expect(
+      (support['timeline'] as List).cast<Map<Object?, Object?>>().where(
+        (event) =>
+            event['source'] == 'application' && event['timestamp'] == earlier,
+      ),
+      hasLength(1),
+    );
+  });
+
   test('without automatic consent the complete diagnostic stays local until one explicit send', () async {
     final delivery = _Delivery(consent: false);
     final controller = app(_Bridge(), delivery: delivery, signedIn: true);
