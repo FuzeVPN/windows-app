@@ -847,7 +847,10 @@ extension AccountSessionFlow on AppController {
           expectedEpoch != _session.epoch) {
         return;
       }
-      await _loadTunnelState(observationOnly: true);
+      await _loadTunnelState(
+        observationOnly: true,
+        expectedGeneration: _connectionStateMachine.generation,
+      );
       if (stopping == null &&
           isSettlingExpiredConnection &&
           vpnStatus == VpnStatus.blocked &&
