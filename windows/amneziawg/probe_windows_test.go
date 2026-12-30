@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,6 +59,7 @@ func TestProbeDNSLoopback(t *testing.T) {
 		{"server failure", false, func(m *dnsmessage.Message) { m.RCode = dnsmessage.RCodeServerFailure }},
 		{"malformed", false, nil},
 		{"oversized", false, nil},
+		{"larger than the buffer", false, nil},
 		{"canceled while reading", false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,8 +67,11 @@ func TestProbeDNSLoopback(t *testing.T) {
 			resolver := server.LocalAddr().(*net.UDPAddr).AddrPort()
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			done := make(chan bool, 1)
-			go func() { done <- probeDNS(ctx, index, resolver.Addr().AsSlice(), resolver) }()
+			done := make(chan [2]bool, 1)
+			go func() {
+				confirmed, answered := probeDNS(ctx, index, resolver.Addr().AsSlice(), resolver)
+				done <- [2]bool{confirmed, answered}
+			}()
 
 			var packet [1024]byte
 			n, client, err := server.ReadFromUDPAddrPort(packet[:])
@@ -98,6 +103,8 @@ func TestProbeDNSLoopback(t *testing.T) {
 					wire = wire[:len(wire)-1]
 				case "oversized":
 					wire = append(wire, make([]byte, 513-len(wire))...)
+				case "larger than the buffer":
+					wire = append(wire, make([]byte, 600-len(wire))...)
 				}
 				if _, err := server.WriteToUDPAddrPort(wire, client); err != nil {
 					t.Fatal(err)
@@ -105,8 +112,8 @@ func TestProbeDNSLoopback(t *testing.T) {
 			}
 			select {
 			case got := <-done:
-				if got != tc.want {
-					t.Fatalf("probeDNS returned %v, want %v", got, tc.want)
+				if want := [2]bool{tc.want, tc.name != "canceled while reading"}; got != want {
+					t.Fatalf("probeDNS returned %v, want %v", got, want)
 				}
 			case <-time.After(time.Second):
 				t.Fatal("probeDNS did not finish promptly")
@@ -122,16 +129,19 @@ func TestProbeDNSRejectsUnboundOrWrongFamily(t *testing.T) {
 	defer cancel()
 	ip := net.IP(resolver.Addr().AsSlice())
 	v6 := netip.AddrPortFrom(netip.IPv6Loopback(), resolver.Port())
-	if probeDNS(ctx, 0, ip, resolver) || probeDNS(ctx, index, net.IPv6loopback, resolver) ||
-		probeDNS(ctx, index, ip, v6) || probeDNS(ctx, index, net.IPv4zero, resolver) ||
-		probeDNS(ctx, index, ip, netip.AddrPortFrom(resolver.Addr(), 0)) || ctx.Err() != nil {
+	accepted := func(index uint32, localIP net.IP, resolver netip.AddrPort) bool {
+		confirmed, answered := probeDNS(ctx, index, localIP, resolver)
+		return confirmed || answered
+	}
+	if accepted(0, ip, resolver) || accepted(index, net.IPv6loopback, resolver) ||
+		accepted(index, ip, v6) || accepted(index, net.IPv4zero, resolver) ||
+		accepted(index, ip, netip.AddrPortFrom(resolver.Addr(), 0)) || ctx.Err() != nil {
 		t.Fatal("expected invalid bindings to be rejected before the DNS exchange")
 	}
 }
 
-// The firewall refuses the first checks: the service opens it for the tunnel a
-// little after READY. No interface has this address, so that every check fails
-// at once and sends nothing. The unusable last server ends the loop.
+// No interface has this address, so that every check fails at once and sends
+// nothing. The unusable last server ends the loop.
 func TestRefusedProbeIsTriedAgainQuickly(t *testing.T) {
 	_, index := probeResolver(t)
 	refused := net.IPv4(192, 0, 2, 1)
@@ -147,4 +157,81 @@ func TestRefusedProbeIsTriedAgainQuickly(t *testing.T) {
 		}
 	}
 	t.Fatalf("three refused checks took %v", elapsed)
+}
+
+// answerProbes is the resolver of the tunnel. reply gives the code of the
+// answer to the nth question it receives, or false to leave it without one.
+func answerProbes(t *testing.T, reply func(nth int, name string) (dnsmessage.RCode, bool)) (uint32, netip.AddrPort) {
+	t.Helper()
+	server, index := probeResolver(t)
+	if err := server.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		var packet [1024]byte
+		for nth := 0; ; nth++ {
+			n, client, err := server.ReadFromUDPAddrPort(packet[:])
+			if err != nil {
+				return
+			}
+			var message dnsmessage.Message
+			if message.Unpack(packet[:n]) != nil || len(message.Questions) != 1 {
+				continue
+			}
+			code, answered := reply(nth, message.Questions[0].Name.String())
+			if !answered {
+				continue
+			}
+			message.Response, message.RCode, message.Additionals = true, code, nil
+			if wire, err := message.Pack(); err == nil {
+				server.WriteToUDPAddrPort(wire, client)
+			}
+		}
+	}()
+	return index, server.LocalAddr().(*net.UDPAddr).AddrPort()
+}
+
+// Until the service opens the firewall for the tunnel, Windows can drop the
+// first question without an error for its sender. The whole check used to wait
+// four seconds for the answer.
+func TestQuestionLostByFirewallIsAskedAgainQuickly(t *testing.T) {
+	var confirmed bool
+	var elapsed time.Duration
+	for range 5 { // A busy computer can delay the checks themselves.
+		index, resolver := answerProbes(t, func(nth int, _ string) (dnsmessage.RCode, bool) {
+			return dnsmessage.RCodeNameError, nth > 0
+		})
+		started := time.Now()
+		confirmed = checkTraffic(t.Context(), index, resolver.Addr().AsSlice(), resolver)
+		if elapsed = time.Since(started); confirmed && elapsed < 1500*time.Millisecond {
+			return
+		}
+	}
+	t.Fatalf("one lost question: confirmed %v after %v", confirmed, elapsed)
+}
+
+// The HTTPS check asks the same resolver for its own server. When nothing
+// answers yet, it would only keep the next question waiting for four seconds.
+func TestHTTPSCheckFollowsAnUnusableAnswerOnly(t *testing.T) {
+	for _, answers := range []bool{true, false} {
+		var https atomic.Bool
+		for range 5 { // A busy computer can delay the answers.
+			index, resolver := answerProbes(t, func(_ int, name string) (dnsmessage.RCode, bool) {
+				if name == "api.fuzevpn.com." {
+					https.Store(true)
+					return dnsmessage.RCodeNameError, true
+				}
+				return dnsmessage.RCodeServerFailure, answers
+			})
+			if checkTraffic(t.Context(), index, resolver.Addr().AsSlice(), resolver) {
+				t.Fatal("no check could succeed")
+			}
+			if https.Load() == answers {
+				break
+			}
+		}
+		if https.Load() != answers {
+			t.Fatalf("the resolver answers: %v, HTTPS check: %v", answers, https.Load())
+		}
+	}
 }

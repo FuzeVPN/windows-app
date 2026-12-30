@@ -331,11 +331,13 @@ These initial timings are subject to
   the tunnel to generate traffic. It records the driver's receive counter at
   the handshake and requires an increase for the same handshake.
 - For AmneziaWG, the broker requires a fresh handshake and an increase in
-  both transmit and receive counters. The helper also checks
-  `https://api.fuzevpn.com/healthz`.
-  If HTTPS fails, a matching DNS reply from the VPN resolver can confirm
-  traffic, including a valid NXDOMAIN response. Both probes use the tunnel
-  interface and its assigned address.
+  both transmit and receive counters. The helper also asks the VPN resolver
+  one DNS question. A matching reply confirms traffic, including a valid
+  NXDOMAIN response. The helper repeats the question four times a second:
+  Windows can drop it without an error until the broker opens the firewall
+  for the tunnel. The helper checks `https://api.fuzevpn.com/healthz` only
+  after an unusable reply, since that check needs the same resolver. Both
+  probes use the tunnel interface and its assigned address.
 
 A handshake or traffic timeout lets Automatic try the next available step.
 So does an engine that does not start on this PC (`tunnel_failure`,

@@ -1471,7 +1471,7 @@ std::optional<std::filesystem::path> EngineExecutable(fuzevpn_awg::Mode mode) {
   return helper;
 }
 
-// The helper starts its tunnel-bound HTTPS probe once the adapter is ready.
+// The helper starts to check the traffic of its tunnel once the adapter is ready.
 // The first fresh handshake starts one traffic window. Subsequent status
 // samples cannot keep extending it when only outbound traffic progresses.
 struct AmneziaWgStartupWindow {

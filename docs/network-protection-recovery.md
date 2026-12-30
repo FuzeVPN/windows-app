@@ -936,9 +936,9 @@ réussissent. Ces délais initiaux restent à ajuster lors des
   le tunnel et exige une hausse du compteur de réception du pair après la
   poignée de main.
 - Pour AmneziaWG, les compteurs d’émission et de réception doivent progresser.
-  Le moteur vérifie aussi l’accès HTTPS à l’API. En cas d’échec, une réponse
-  valide du résolveur DNS du VPN peut confirmer le passage du trafic. Les
-  deux sondes utilisent l’interface du tunnel.
+  Le moteur interroge aussi le résolveur DNS du VPN : une réponse valide
+  confirme le passage du trafic. Il ne vérifie l’accès HTTPS à l’API qu’après
+  une réponse inutilisable. Les deux sondes utilisent l’interface du tunnel.
 
 Le mode automatique mémorise le dernier protocole qui a fonctionné sur ce
 réseau et ce nœud. Il recommence par WireGuard direct si le réseau change ou reste
