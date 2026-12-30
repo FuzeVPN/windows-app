@@ -847,7 +847,16 @@ extension AmneziaWgFlow on AppController {
         forcedProtocol: VpnProtocol.amneziaWg,
         operationId: operationId,
       );
-    } on PlatformException {
+    } on PlatformException catch (error) {
+      if (error.code == connectionCancelledCode) {
+        await _settleCancelledConnect(
+          operationId,
+          area: 'amneziawg',
+          error: error,
+        );
+        _notify();
+        return;
+      }
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
       await _settleFailedIdentityReset(operationId);
       _notify();
@@ -859,6 +868,8 @@ extension AmneziaWgFlow on AppController {
       await _wireguard.getOrCreatePublicKey(accountId: userId);
       return false;
     } on PlatformException catch (error) {
+      // A dismissed Windows prompt says nothing of the key.
+      if (error.code == connectionCancelledCode) rethrow;
       return error.code == 'key_unavailable';
     }
   }

@@ -2750,6 +2750,35 @@ void main() {
     });
   }
 
+  for (final dismissedAt in ['key', 'reset']) {
+    for (final killSwitch in [false, true]) {
+      test('a dismissed Windows prompt ends a new AmneziaWG identity calmly '
+          '($dismissedAt, kill switch $killSwitch)', () async {
+        final bridge = _DismissedPrompt()..keyFailure = 'key_unavailable';
+        final app = await _initialize(_AmneziaApi(), bridge, _AmneziaStore());
+        app.killSwitchEnabled = killSwitch;
+        await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+        await app.quickConnect();
+        expect(
+          app.deviceEnrollmentIssue?.kind,
+          DeviceEnrollmentIssueKind.localIdentityUnavailable,
+        );
+
+        bridge.dismissedAt = dismissedAt;
+        await app.retryAfterIdentityReset(replaceCurrentDevice: true);
+        expect(bridge.amneziaResets, 0);
+        expect(bridge.amneziaConnects, 0);
+        expect(app.deviceEnrollmentIssue, isNull);
+        expect(
+          (app.vpnStatus, app.errorMessage),
+          killSwitch
+              ? (VpnStatus.blocked, connectionCancelledBlockedMessage)
+              : (VpnStatus.disconnected, null),
+        );
+      });
+    }
+  }
+
   test('AUDIT8516-273 a passing AmneziaWG key read failure only asks to '
       'try again', () async {
     final bridge = _AmneziaWireGuard()..keyFailure = 'storage_failure';
@@ -3657,6 +3686,30 @@ class _AmneziaWireGuard extends audit.ProbeWireGuard {
     amneziaResets++;
     keyFailure = null;
     expect(accountId, audit.account.userId);
+  }
+}
+
+/// The portable copy asks Windows again to start its service, and the person
+/// dismisses that prompt.
+class _DismissedPrompt extends _AmneziaWireGuard {
+  String? dismissedAt;
+
+  void _ask(String call) {
+    if (call == dismissedAt) {
+      throw PlatformException(code: connectionCancelledCode);
+    }
+  }
+
+  @override
+  Future<String> getOrCreatePublicKey({required String accountId}) async {
+    _ask('key');
+    return super.getOrCreatePublicKey(accountId: accountId);
+  }
+
+  @override
+  Future<void> resetAmneziaWgIdentity({String? accountId}) async {
+    _ask('reset');
+    await super.resetAmneziaWgIdentity(accountId: accountId);
   }
 }
 
