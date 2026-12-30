@@ -7248,6 +7248,42 @@ void main() {
     });
   }
 
+  for (final launch in [false, true]) {
+    test('a session refused while Automatic asks for the AmneziaWG profile '
+        'resumes only a connection asked for (launch $launch)', () async {
+      api
+        ..advertiseAll = true
+        ..hasWireGuard = true
+        ..enabled = false
+        ..amneziaError = _busyService;
+      // The session ends while the server gives no answer to WireGuard.
+      bridge = _SelectiveBridge((_) {
+        api.amneziaError = const ApiException(
+          statusCode: HttpStatus.unauthorized,
+          observedHttpStatus: HttpStatus.unauthorized,
+          errorCode: 'unauthorized',
+        );
+        return false;
+      })..amneziaAvailable = true;
+      store
+        ..preference = 'auto'
+        ..autoConnect = launch
+        ..deviceId = audit.device.deviceId
+        ..cache = StealthCache(
+          accountId: audit.account.userId,
+          publicKey: _clientKey,
+          location: _allProtocols,
+          configuration: _activation,
+        );
+      final app = await initialize();
+      if (!launch) await app.quickConnect();
+      await pumpEventQueue();
+      expect(bridge.sequence, [VpnProtocol.wireGuard]);
+      expect(app.profile, isNull);
+      expect(app.takeResumeConnectionAfterSignIn(), !launch);
+    });
+  }
+
   test('AUDIT8516-278 a Stealth start that Windows has not finished is named '
       'as such', () async {
     seedCache();
