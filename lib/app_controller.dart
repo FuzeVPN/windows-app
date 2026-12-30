@@ -868,7 +868,8 @@ class AppController extends ChangeNotifier {
           (requiresExplicitDisconnect || _runtimeVerificationPending));
 
   /// The launch still awaits the account and the servers, but the state of the
-  /// VPN has been read and [disconnectVpn] can already stop it.
+  /// VPN has been read and [disconnectVpn] can already stop it. Nothing watches
+  /// that state before the launch ends: it is not shown as the current one.
   bool get canDisconnectDuringLaunch =>
       !isInitialized &&
       !_vpnStateUnknown &&

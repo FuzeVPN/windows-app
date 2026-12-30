@@ -3674,7 +3674,9 @@ void main() {
       expect(h.controller.isInitialized, isFalse);
       expect(h.api.meGate.holding, isTrue);
       expect(h.controller.vpnStatus, VpnStatus.connected);
-      expect(find.text('Vérification de la protection…'), findsNothing);
+      // Nothing watches that tunnel yet: it is not announced as protected.
+      expect(find.text('Vérification de la protection…'), findsOneWidget);
+      expect(find.text('Protégé'), findsNothing);
       expect(
         find.descendant(of: primary, matching: find.text('Déconnecter')),
         findsOneWidget,

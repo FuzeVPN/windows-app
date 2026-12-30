@@ -572,12 +572,10 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     return _ConnectionItemIntent.connect;
   }
 
-  /// The startup resume runs before the controller is initialized, and a
-  /// tunnel already up is read before the account: the live state is shown, as
-  /// in the window.
+  /// The startup resume runs before the controller is initialized: its
+  /// live state is shown, as in the window.
   bool get _showsLiveState =>
       _controller.isInitialized ||
-      _controller.canDisconnectDuringLaunch ||
       _controller.isConnectionCommandRunning ||
       _controller.isStoppingVpn;
 
