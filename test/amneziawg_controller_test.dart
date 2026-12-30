@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' show SizedBox, ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/amneziawg_models.dart';
+import 'package:fuzevpn_windows/core/answers.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/dns_filter.dart';
@@ -2547,6 +2548,49 @@ void main() {
     },
   );
 
+  for (final killSwitch in [true, false]) {
+    test('a protocol chosen on the connection page that cannot be saved is '
+        'explained there each time, and only then (kill switch: $killSwitch)',
+        () async {
+      final store = _AmneziaStore()
+        ..deviceId = _deviceId
+        ..themeUnreadable = true;
+      final app = await _initialize(
+        _AmneziaApi()..legacyProfile = true,
+        _AmneziaWireGuard()..failAmnezia = true,
+        store,
+      );
+      app.killSwitchEnabled = killSwitch;
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      await app.quickConnect();
+      expect(app.vpnStatus, killSwitch ? VpnStatus.blocked : VpnStatus.error);
+      expect(app.requiresExplicitDisconnect, killSwitch);
+
+      store.protocolWritable = false;
+      for (var press = 1; press <= 2; press++) {
+        final answered = app.answers[Asked.connection];
+        await app.chooseAmneziaWgAlternative(VpnProtocolPreference.wireGuard);
+        expect(
+          app.errorMessage,
+          'Le protocole VPN n’a pas pu être enregistré sur cet ordinateur.',
+        );
+        expect(app.answers[Asked.connection], isNot(answered));
+        expect(app.protocolPreference, VpnProtocolPreference.amneziaWg);
+      }
+
+      // What the Settings say of the unreadable theme stays there.
+      store.protocolWritable = true;
+      await app.chooseAmneziaWgAlternative(VpnProtocolPreference.wireGuard);
+      expect(app.protocolPreference, VpnProtocolPreference.wireGuard);
+      expect(app.settingsPageError, isNotNull);
+      expect(app.errorMessage, isNull);
+      expect(
+        app.vpnStatus,
+        killSwitch ? VpnStatus.connected : VpnStatus.disconnected,
+      );
+    });
+  }
+
   for (final existing in [false, true]) {
     test('AUDIT8516-376 an AmneziaWG engine removed since the start asks to '
         'check the quarantine (profile already there: $existing)', () async {
@@ -3622,8 +3666,17 @@ class _AmneziaStore extends audit.ProbeStore {
   @override
   Future<void> clearCurrentDeviceId() async => deviceId = null;
 
+  bool protocolWritable = true;
   @override
-  Future<void> saveVpnProtocol(String value) async => preferredProtocol = value;
+  Future<void> saveVpnProtocol(String value) async => protocolWritable
+      ? preferredProtocol = value
+      : throw PlatformException(code: 'storage_io_error');
+
+  bool themeUnreadable = false;
+  @override
+  Future<String?> themeMode() async => themeUnreadable
+      ? throw PlatformException(code: 'storage_io_error')
+      : super.themeMode();
 }
 
 class _AmneziaLaunchStore extends _AmneziaStore {

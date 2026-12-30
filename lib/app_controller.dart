@@ -4864,7 +4864,9 @@ class AppController extends ChangeNotifier {
       }
     }
     if (!requiresExplicitDisconnect) {
-      await setProtocolPreference(value);
+      // Refused, it says why by itself.
+      if (!canChangeNetworkProtection) return setProtocolPreference(value);
+      if (!await _persistProtocolPreference(value)) _showProtocolNotSaved();
       return;
     }
     final selected = selectedLocation;
@@ -4877,7 +4879,9 @@ class AppController extends ChangeNotifier {
     };
     if (!selected.supportedProtocols.contains(protocol)) return;
     final recovering = _automaticReconnectIntent != null;
-    if (!await _persistProtocolPreference(value)) return;
+    if (!await _persistProtocolPreference(value)) {
+      return _showProtocolNotSaved();
+    }
     // Resumed, the service would bring AmneziaWG back, here or in a window
     // opened again.
     _serviceCacheOutdated = true;
@@ -4894,6 +4898,14 @@ class AppController extends ChangeNotifier {
       userConnect: true,
       replacesRecovery: recovering ? protocol : null,
     );
+  }
+
+  /// The connection page shows nothing of what the Settings say.
+  void _showProtocolNotSaved() {
+    if (_disposed) return;
+    errorMessage = settingsPageError;
+    answers.add(Asked.connection);
+    notifyListeners();
   }
 
   Future<bool> _persistProtocolPreference(VpnProtocolPreference value) =>
