@@ -123,7 +123,7 @@ class _LocationsPageState extends State<_LocationsPage> {
   Location? _candidate(List<Location> locations) =>
       widget.controller.preferredLocation(locations);
 
-  String _unavailableReason(List<Location> locations) =>
+  String get _unavailableReason =>
       context.tr('Aucun serveur compatible avec le protocole choisi.');
 
   VoidCallback? _select(Location? location) =>
@@ -140,9 +140,7 @@ class _LocationsPageState extends State<_LocationsPage> {
       key: key ?? ValueKey('location-server-${location.id}'),
       location: location,
       title: cityTitle,
-      unavailableReason: candidate == null
-          ? _unavailableReason([location])
-          : null,
+      unavailableReason: candidate == null ? _unavailableReason : null,
       selected: location.id == controller.selectedLocation?.id,
       favorite: controller.isFavoriteLocation(location),
       recent: controller.isRecentLocation(location),
@@ -172,7 +170,7 @@ class _LocationsPageState extends State<_LocationsPage> {
       name: name,
       count: count,
       candidateLabel: candidate == null
-          ? _unavailableReason(locations)
+          ? _unavailableReason
           : context
                 .tr(selected ? 'Sélectionné : {server}' : 'Choisir : {server}')
                 .replaceAll('{server}', candidate.displayName),
