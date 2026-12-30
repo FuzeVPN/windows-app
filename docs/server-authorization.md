@@ -143,7 +143,10 @@ renvoie (`ServerAuthorization` dans `lib/core/models.dart`, vers les arguments
 transmise. Pour activer la vérification : publier la clé publique P-256 (X et
 Y, 32 octets chacun) et l'ajouter à `kPinnedApiKeys`, puis, une fois toutes
 les réponses de l'API signées, passer `kRequireApiAttestation` à `true` dans
-une version ultérieure.
+une version ultérieure. Avant ce dernier changement, la demande
+`wireguard.connectAmneziaWg` doit elle aussi porter ces trois champs, que sa
+table dans `windows/runner/broker_protocol.h` refuse et que l'interface
+n'envoie pas encore : sinon, toutes les connexions AmneziaWG seraient refusées.
 
 Tant que le backend ne signe pas les configurations, cette protection reste
 partielle : les contrôles de forme ci-dessus limitent ce
