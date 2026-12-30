@@ -76,9 +76,9 @@ Exception pageFailure(String request) {
     'revokeOpenVpn' ||
     'resendVerificationEmail' => ('invalid_api_response', true),
     'registerDevice' ||
-    'attachWireGuard' => ('invalid_device_configuration', false),
-    'createOpenVpn' => ('invalid_activation_response', false),
-    'startMove' || 'getMove' => ('invalid_migration_response', false),
+    'attachWireGuard' => ('invalid_device_configuration', true),
+    'createOpenVpn' => ('invalid_activation_response', true),
+    'startMove' || 'getMove' => ('invalid_migration_response', true),
     'subscription' => ('subscription_response_invalid', false),
     _ => (null, false),
   };

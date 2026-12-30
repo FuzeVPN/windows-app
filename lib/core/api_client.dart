@@ -920,10 +920,7 @@ class ApiClient {
             response.statusCode != HttpStatus.created) ||
         !_hasNoStore(response)) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: HttpStatus.badGateway,
-        errorCode: 'invalid_device_configuration',
-      );
+      throw _invalidProfileResponse(response, 'invalid_device_configuration');
     }
     return _readWireGuardConfiguration(
       response,
@@ -951,15 +948,9 @@ class ApiClient {
       }
       return configuration;
     } on FormatException {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_device_configuration',
-      );
+      throw _invalidProfileResponse(response, 'invalid_device_configuration');
     } on TypeError {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_device_configuration',
-      );
+      throw _invalidProfileResponse(response, 'invalid_device_configuration');
     }
   }
 
@@ -995,10 +986,7 @@ class ApiClient {
     if (response.statusCode != HttpStatus.ok &&
         response.statusCode != HttpStatus.accepted) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     }
     return _readLocationMigration(response, expectedDeviceId: deviceId);
   }
@@ -1015,10 +1003,7 @@ class ApiClient {
     );
     if (response.statusCode != HttpStatus.ok) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     }
     return _readLocationMigration(response, expectedDeviceId: deviceId);
   }
@@ -1029,10 +1014,7 @@ class ApiClient {
   }) async {
     if (!_hasNoStore(response)) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     }
     try {
       final decoded = jsonDecode(await _readResponseBody(response));
@@ -1045,15 +1027,9 @@ class ApiClient {
         retryAfterSeconds: _retryAfterSeconds(response),
       );
     } on FormatException {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     } on TypeError {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     }
   }
 
@@ -1114,10 +1090,7 @@ class ApiClient {
     );
     if (response.statusCode != HttpStatus.created || !_hasNoStore(response)) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_activation_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_activation_response');
     }
     final body = await _readJsonObject(response);
     try {
@@ -1131,15 +1104,9 @@ class ApiClient {
       }
       return activation;
     } on FormatException {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_activation_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_activation_response');
     } on TypeError {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_activation_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_activation_response');
     }
   }
 
