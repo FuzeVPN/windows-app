@@ -197,8 +197,7 @@ class _LocationsPageState extends State<_LocationsPage> {
       title: 'Emplacements',
       notice: _notices(context),
       subtitle: controller.isLocationMigrationActive
-          ? (controller.locationMigrationMessage ??
-                'Changement de serveur en cours…')
+          ? (controller.locationMigrationMessage ?? locationChangeMessage)
           : controller.vpnStatus == VpnStatus.connected &&
                 !controller.runtimeOwnedByAnotherUser
           ? 'Changer d’emplacement interrompra le VPN pendant la reconnexion.'

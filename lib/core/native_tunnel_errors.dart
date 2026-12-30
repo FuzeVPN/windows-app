@@ -38,6 +38,14 @@ const connectionCancelledMessage = 'La connexion VPN a été annulée.';
 const connectionCancelledBlockedMessage =
     'La connexion VPN a été annulée. Le kill switch bloque toujours le trafic réseau.';
 
+/// Shown as a failure would be while work goes on: the connection page knows
+/// by these texts that nothing failed.
+const openVpnPreparationMessage =
+    'La préparation OpenVPN continue. Le kill switch bloque le trafic jusqu’à la connexion ou une déconnexion explicite.';
+const locationChangeBlockedMessage =
+    'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.';
+const locationChangeMessage = 'Changement de serveur en cours…';
+
 /// The portable copy runs from a network drive, a SUBST drive or a folder
 /// reached through a link: its engine never starts from there.
 const portableFolderUnsupportedCode = 'portable_folder_unsupported';

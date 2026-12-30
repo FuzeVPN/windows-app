@@ -20,6 +20,9 @@ import 'core/native_tunnel_errors.dart'
         installedFileMissingMessage,
         isNetworkShareRefusal,
         localServiceUnavailableMessage,
+        locationChangeBlockedMessage,
+        locationChangeMessage,
+        openVpnPreparationMessage,
         otherSessionMessage,
         portableFolderUnsupportedMessage;
 import 'core/split_tunnel.dart';
