@@ -463,6 +463,17 @@ BOOL WINAPI IdentityTerminateProcess(HANDLE process, UINT code) {
 DWORD WINAPI IdentityWaitForSingleObject(HANDLE handle, DWORD milliseconds) {
   return WaitForSingleObject(handle, fixture::short_waits ? std::min<DWORD>(milliseconds, 200) : milliseconds);
 }
+// The broker's own path, or the one a test gives it. Windows cuts a path that
+// does not fit, and returns the size it was given.
+namespace fixture { std::wstring broker_image; }
+DWORD WINAPI IdentityGetModuleFileNameW(HMODULE module, LPWSTR path, DWORD size) {
+  const auto& image = fixture::broker_image;
+  if (module || image.empty()) return GetModuleFileNameW(module, path, size);
+  const auto length = std::min<size_t>(image.size(), size - 1);
+  std::copy_n(image.c_str(), length, path);
+  path[length] = L'\0';
+  return static_cast<DWORD>(std::min<size_t>(image.size(), size));
+}
 
 #define AddInboundBlockRule IdentityAddInboundBlockRule
 #define RemoveInboundBlockRule IdentityRemoveInboundBlockRule
@@ -492,9 +503,11 @@ DWORD WINAPI IdentityWaitForSingleObject(HANDLE handle, DWORD milliseconds) {
 #define SHGetKnownFolderPath IdentitySHGetKnownFolderPath
 #define GetSecurityInfo IdentityGetSecurityInfo
 #define MoveFileExW IdentityMoveFileExW
+#define GetModuleFileNameW IdentityGetModuleFileNameW
 #include "../runner/wireguard_tunnel.cpp"
 #undef GetSecurityInfo
 #undef MoveFileExW
+#undef GetModuleFileNameW
 #undef AddInboundBlockRule
 #undef RemoveInboundBlockRule
 #undef TerminateProcess
@@ -1341,6 +1354,29 @@ void TestTunnelHostPreflight() {
   Check(BrokerReadyForTunnel(&failure) && failure == TunnelFailure::kNone,
         "a present host and a Go-free broker are ready for a tunnel");
   std::filesystem::remove(host, ignored);
+
+  // The longest path Windows gives a program without long paths: 259 characters.
+  wchar_t temp[MAX_PATH + 1]{};
+  Check(GetTempPathW(MAX_PATH, temp) != 0, "temporary directory unavailable");
+  const auto sandbox = std::filesystem::path(temp) / (L"fuzevpn-long-" + std::to_wstring(GetCurrentProcessId()));
+  const std::wstring broker_name = L"fuzevpn-service.exe";
+  auto folder = sandbox.wstring();
+  while (folder.size() + 1 + broker_name.size() < MAX_PATH - 1) {
+    const auto missing = MAX_PATH - 1 - (folder.size() + 1 + broker_name.size());
+    if (missing == 1) folder += L'x';
+    else folder += L'\\' + std::wstring(std::min<size_t>(missing - 1, 60), L'x');
+  }
+  std::filesystem::create_directories(folder, ignored);
+  for (const auto* name : {L"fuzevpn-tunnel.exe", L"tunnel.dll", L"wireguard.dll"})
+    Check(std::ofstream(std::filesystem::path(folder) / name).good(), "a probe file could not be created");
+  fixture::broker_image = folder + L'\\' + broker_name;
+  failure = TunnelFailure::kNone;
+  const auto distant = TunnelHostBesideBroker(&failure);
+  Check(fixture::broker_image.size() == 259 && distant.has_value() && failure == TunnelFailure::kNone &&
+            *distant == std::filesystem::path(folder) / L"fuzevpn-tunnel.exe",
+        "the tunnel host is found beside a broker whose path has 259 characters");
+  fixture::broker_image.clear();
+  std::filesystem::remove_all(sandbox, ignored);
 
   // The export scan itself: kernel32 has no Go entry point; a null module is
   // not a match.

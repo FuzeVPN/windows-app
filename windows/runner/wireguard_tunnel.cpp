@@ -1133,10 +1133,10 @@ bool IsInstalledFile(const std::filesystem::path& file) {
 // protection is prepared too, because the WireGuard policy permits the host's
 // app ID and would otherwise report a missing host as a filter failure.
 std::optional<std::filesystem::path> TunnelHostBesideBroker(TunnelFailure* failure) {
-  std::wstring executable(MAX_PATH, L'\0');
+  std::wstring executable(32768, L'\0');
   const DWORD size = GetModuleFileNameW(
       nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-  if (size == 0 || size >= executable.size() - 1) {
+  if (size == 0 || size >= executable.size()) {
     *failure = TunnelFailure::kServiceFailure;
     return std::nullopt;
   }
