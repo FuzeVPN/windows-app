@@ -1150,7 +1150,10 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
     } else {
       // A connection has begun behind the picker. The page says why the list is
       // locked, not that this choice is lost.
-      showNotice(context, 'Le tunnel fractionné n’a pas pu être enregistré.');
+      showFailureNotice(
+        context,
+        'Le tunnel fractionné n’a pas pu être enregistré.',
+      );
     }
   }
 

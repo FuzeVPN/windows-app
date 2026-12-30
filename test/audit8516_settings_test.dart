@@ -517,6 +517,38 @@ void main() {
     await _close(tester, controller);
   });
 
+  testWidgets('an application not kept is said above an open dialog', (
+    tester,
+  ) async {
+    final window = _Window();
+    final controller = _Settings(window: window)
+      ..splitTunnel = SplitTunnelSettings.disabled.copyWith(enabled: true);
+    await _open(tester, controller, 'privacy');
+    await tester.ensureVisible(_key('split-tunnel-add-app'));
+    await tester.tap(_key('split-tunnel-add-app'));
+    controller
+      ..vpnStatus = VpnStatus.connected
+      ..rebuild();
+    await tester.pumpAndSettle();
+    // The notification area asks before it quits, behind the file picker.
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.byType(Scaffold).first),
+        builder: (_) => const AlertDialog(content: Text('open')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    window.picker.complete(r'C:\Games\one.exe');
+    await tester.pumpAndSettle();
+    expect(
+      find
+          .text('Le tunnel fractionné n’a pas pu être enregistré.')
+          .hitTestable(),
+      findsOneWidget,
+    );
+    await _close(tester, controller);
+  });
+
   testWidgets('AUDIT8516-229 no settings category is cut in a wide window', (
     tester,
   ) async {
