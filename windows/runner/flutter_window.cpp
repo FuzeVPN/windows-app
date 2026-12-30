@@ -10,8 +10,10 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <chrono>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <flutter/method_channel.h>
@@ -38,6 +40,7 @@
 namespace {
 
 constexpr UINT kConnectivityRestoredMessage = WM_APP + 41;
+constexpr UINT kBackgroundAnswerMessage = WM_APP + 46;
 constexpr UINT_PTR kMaintenanceTimer = 0x4655;
 constexpr size_t kMaximumShutdownReasonLength = 256;
 
@@ -495,10 +498,6 @@ bool AnswerApplicationCall(const flutter::MethodCall<flutter::EncodableValue>& c
     else result->Success();
     return true;
   }
-  if (call.method_name() == "splitTunnelAppsAvailability") {
-    result->Success(SplitTunnelAppsAvailability());
-    return true;
-  }
   return false;
 }
 
@@ -600,6 +599,11 @@ void FlutterWindow::HandleWindowCall(
     result->Success();
     return;
   }
+  if (call.method_name() == "splitTunnelAppsAvailability") {
+    // Reads every driver service of the PC.
+    AnswerInBackground(SplitTunnelAppsAvailability, std::move(result));
+    return;
+  }
   if (call.method_name() == "pickSplitTunnelApplication") {
     AnswerSplitTunnelPicker(window, call.arguments(), result.get());
     return;
@@ -662,6 +666,28 @@ void FlutterWindow::BeginSessionEndCleanup(HWND window,
   session_end_.SetRunning(true);
   ShutdownBlockReasonCreate(window, reason.c_str());
   result->Success();
+}
+
+void FlutterWindow::AnswerInBackground(
+    flutter::EncodableValue (*compute)(),
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  std::packaged_task<flutter::EncodableValue()> task(compute);
+  background_answers_.push_back({task.get_future(), std::move(result)});
+  std::thread([task = std::move(task), window = GetHandle()]() mutable {
+    task();
+    PostMessageW(window, kBackgroundAnswerMessage, 0, 0);
+  }).detach();
+}
+
+void FlutterWindow::SendBackgroundAnswers() {
+  for (auto answer = background_answers_.begin(); answer != background_answers_.end();) {
+    if (answer->value.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      ++answer;
+      continue;
+    }
+    answer->result->Success(answer->value.get());
+    answer = background_answers_.erase(answer);
+  }
 }
 
 void FlutterWindow::NotifyDart(const char* method) {
@@ -739,6 +765,9 @@ void FlutterWindow::OnDestroy() {
   // window still exists here; WM_DESTROY marks it otherwise.
   MarkFuzeVpnWindowClosing(GetHandle());
   fuzevpn_diagnostics::ShutdownLocalDiagnostics();
+  // A thread still at work completes a future that nobody reads any more.
+  for (const auto& answer : background_answers_) answer.result->Error("window_unavailable");
+  background_answers_.clear();
   tls_trust_channel_.reset();
   diagnostics_store_channel_.reset();
   update_channel_.reset();
@@ -819,6 +848,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       return 0;
     case kTlsTrustCompletedMessage:
       if (tls_trust_channel_) tls_trust_channel_->ProcessCompletions();
+      return 0;
+    case kBackgroundAnswerMessage:
+      SendBackgroundAnswers();
       return 0;
     case WM_CLOSE:
       if (fuzevpn_window::DecideClose(tray_available_) ==
