@@ -113,6 +113,10 @@ func serveTunnel(ctx context.Context, config *conf.Config, output io.Writer) str
 		case <-engine.Wait():
 			return "engine_stopped"
 		case <-probe:
+			// The service also waits for counters that show this traffic.
+			if code := writeStats(output, engine, peerKey); code != "" {
+				return code
+			}
 			if _, err := fmt.Fprintln(output, "PROBE"); err != nil {
 				return ""
 			}
