@@ -200,38 +200,51 @@ class _SettingsPageState extends State<_SettingsPage> {
             .map(
               (value) => DropdownMenuItem(
                 value: value,
-                child: Row(
-                  children: [
-                    FocusOutline(
-                      child: value == AppLanguage.system
-                          ? const Icon(Icons.language_outlined, size: 24)
-                          : _CountryFlag(
-                              countryCode: value.flagCountryCode!,
-                              width: 24,
-                              height: 16,
-                            ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        AppLocalizations.of(context).strings
-                            .languageName(value),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textDirection: value == AppLanguage.system
-                            ? Directionality.of(context)
-                            : value.isRightToLeft
-                            ? TextDirection.rtl
-                            : TextDirection.ltr,
-                      ),
-                    ),
-                  ],
-                ),
+                child: _languageRow(context, value),
               ),
             )
             .toList(growable: false),
+        // Closed, the field would otherwise hold the rows and the flags of all
+        // the languages.
+        selectedItemBuilder: (context) {
+          final shown = _languageFieldKey.currentState?.value;
+          return AppLanguage.sortedValues
+              .map(
+                (value) => value == shown
+                    ? _languageRow(context, value)
+                    : const SizedBox.shrink(),
+              )
+              .toList(growable: false);
+        },
         onChanged: _selectLanguage,
       );
+
+  Widget _languageRow(BuildContext context, AppLanguage value) => Row(
+    children: [
+      FocusOutline(
+        child: value == AppLanguage.system
+            ? const Icon(Icons.language_outlined, size: 24)
+            : _CountryFlag(
+                countryCode: value.flagCountryCode!,
+                width: 24,
+                height: 16,
+              ),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Text(
+          AppLocalizations.of(context).strings.languageName(value),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textDirection: value == AppLanguage.system
+              ? Directionality.of(context)
+              : value.isRightToLeft
+              ? TextDirection.rtl
+              : TextDirection.ltr,
+        ),
+      ),
+    ],
+  );
 
   Widget _windowsPanel(BuildContext context) => _SettingsPanel(
     icon: Icons.window_outlined,
@@ -1131,7 +1144,17 @@ class _SplitTunnelPanelState extends State<_SplitTunnelPanel> {
       _appError = error;
       _appAnswer = nextMoment();
     });
-    if (next != null) unawaited(_controller.setSplitTunnel(next));
+    if (next == null) return;
+    if (_editable) {
+      unawaited(_controller.setSplitTunnel(next));
+    } else {
+      // A connection has begun behind the picker. The page says why the list is
+      // locked, not that this choice is lost.
+      showFailureNotice(
+        context,
+        'Le tunnel fractionné n’a pas pu être enregistré.',
+      );
+    }
   }
 
   bool get _editable => _controller.canChangeNetworkProtection;

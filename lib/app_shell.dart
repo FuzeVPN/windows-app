@@ -20,6 +20,9 @@ import 'core/native_tunnel_errors.dart'
         installedFileMissingMessage,
         isNetworkShareRefusal,
         localServiceUnavailableMessage,
+        locationChangeBlockedMessage,
+        locationChangeMessage,
+        openVpnPreparationMessage,
         otherSessionMessage,
         portableFolderUnsupportedMessage;
 import 'core/split_tunnel.dart';
@@ -175,11 +178,7 @@ class _AppShellState extends State<AppShell> {
               ? null
               : Drawer(
                   backgroundColor: AppTheme.brand,
-                  child: _Sidebar(
-                    controller: controller,
-                    compact: false,
-                    closeOnSelect: true,
-                  ),
+                  child: _Sidebar(controller: controller, closeOnSelect: true),
                 ),
           body: SafeArea(
             child: Row(
@@ -187,9 +186,7 @@ class _AppShellState extends State<AppShell> {
                 // Tab goes through one, then the other, whatever is at the
                 // same height.
                 if (desktop)
-                  FocusTraversalGroup(
-                    child: _Sidebar(controller: controller, compact: false),
-                  ),
+                  FocusTraversalGroup(child: _Sidebar(controller: controller)),
                 Expanded(child: FocusTraversalGroup(child: _body())),
               ],
             ),
@@ -246,7 +243,9 @@ class _AppShellState extends State<AppShell> {
   );
 
   Widget _savedSessionNotice() {
-    if (!controller.savedSessionVerificationPending) {
+    // The launch makes the first check itself: nothing has failed before.
+    if (!controller.isInitialized ||
+        !controller.savedSessionVerificationPending) {
       return const SizedBox.shrink();
     }
     final VoidCallback? retry = _canRetrySavedSession(controller)
@@ -313,9 +312,8 @@ class _AppShellState extends State<AppShell> {
 }
 
 class _FuzeBrand extends StatelessWidget {
-  const _FuzeBrand({this.compact = false, this.onDark = false});
+  const _FuzeBrand({this.onDark = false});
 
-  final bool compact;
   final bool onDark;
 
   @override
@@ -335,19 +333,17 @@ class _FuzeBrand extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             FuzeEmblem(color: color),
-            if (!compact) ...[
-              const SizedBox(width: 8),
-              Text(
-                'FuzeVPN',
-                textScaler: TextScaler.noScaling,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  color: color,
-                  fontSize: 25,
-                  letterSpacing: -0.9,
-                  fontWeight: FontWeight.w800,
-                ),
+            const SizedBox(width: 8),
+            Text(
+              'FuzeVPN',
+              textScaler: TextScaler.noScaling,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                color: color,
+                fontSize: 25,
+                letterSpacing: -0.9,
+                fontWeight: FontWeight.w800,
               ),
-            ],
+            ),
           ],
         ),
       ),
@@ -356,14 +352,9 @@ class _FuzeBrand extends StatelessWidget {
 }
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({
-    required this.controller,
-    required this.compact,
-    this.closeOnSelect = false,
-  });
+  const _Sidebar({required this.controller, this.closeOnSelect = false});
 
   final AppController controller;
-  final bool compact;
   final bool closeOnSelect;
 
   void _select(BuildContext context, AppSection section) {
@@ -375,40 +366,35 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: compact
-        ? 80
-        : closeOnSelect
-        ? 280
-        : 220,
+    width: closeOnSelect ? 280 : 220,
     child: Material(
       color: AppTheme.brand,
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(compact ? 20 : 22, 26, 18, 20),
-              child: _FuzeBrand(compact: compact, onDark: true),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(22, 26, 18, 20),
+              child: _FuzeBrand(onDark: true),
             ),
-            if (!compact)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                child: Row(
-                  children: [
-                    Container(width: 20, height: 2, color: AppTheme.signal),
-                    const SizedBox(width: 9),
-                    Text(
-                      'WINDOWS',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: AppTheme.ivory.withValues(alpha: 0.6),
-                        fontSize: 10,
-                        letterSpacing: 1.5,
-                        fontWeight: FontWeight.w600,
-                      ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+              child: Row(
+                children: [
+                  Container(width: 20, height: 2, color: AppTheme.signal),
+                  const SizedBox(width: 9),
+                  Text(
+                    'WINDOWS',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: AppTheme.ivory.withValues(alpha: 0.6),
+                      fontSize: 10,
+                      letterSpacing: 1.5,
+                      fontWeight: FontWeight.w600,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -418,7 +404,6 @@ class _Sidebar extends StatelessWidget {
                     label: 'Connexion',
                     icon: Icons.shield_outlined,
                     controller: controller,
-                    compact: compact,
                     onSelected: () => _select(context, AppSection.connection),
                   ),
                   _NavItem(
@@ -426,7 +411,6 @@ class _Sidebar extends StatelessWidget {
                     label: 'Emplacements',
                     icon: Icons.public_outlined,
                     controller: controller,
-                    compact: compact,
                     onSelected: () => _select(context, AppSection.locations),
                   ),
                   _NavItem(
@@ -434,7 +418,6 @@ class _Sidebar extends StatelessWidget {
                     label: 'Appareils',
                     icon: Icons.devices_other_outlined,
                     controller: controller,
-                    compact: compact,
                     onSelected: () => _select(context, AppSection.devices),
                   ),
                   Padding(
@@ -451,7 +434,6 @@ class _Sidebar extends StatelessWidget {
                     label: 'Réglages',
                     icon: Icons.tune_outlined,
                     controller: controller,
-                    compact: compact,
                     onSelected: () => _select(context, AppSection.settings),
                   ),
                   _NavItem(
@@ -459,18 +441,13 @@ class _Sidebar extends StatelessWidget {
                     label: 'Diagnostic',
                     icon: Icons.help_outline,
                     controller: controller,
-                    compact: compact,
                     onSelected: () => _select(context, AppSection.help),
                   ),
                 ],
               ),
             ),
             Divider(color: AppTheme.ivory.withValues(alpha: 0.12)),
-            _AccountBlock(
-              controller: controller,
-              compact: compact,
-              onDark: true,
-            ),
+            _AccountBlock(controller: controller, compact: false, onDark: true),
           ],
         ),
       ),
@@ -484,16 +461,14 @@ class _NavItem extends StatefulWidget {
     required this.label,
     required this.icon,
     required this.controller,
-    required this.compact,
-    this.onSelected,
+    required this.onSelected,
   });
 
   final AppSection section;
   final String label;
   final IconData icon;
   final AppController controller;
-  final bool compact;
-  final VoidCallback? onSelected;
+  final VoidCallback onSelected;
 
   @override
   State<_NavItem> createState() => _NavItemState();
@@ -505,8 +480,7 @@ class _NavItemState extends State<_NavItem> {
   String get label => widget.label;
   IconData get icon => widget.icon;
   AppController get controller => widget.controller;
-  bool get compact => widget.compact;
-  VoidCallback? get onSelected => widget.onSelected;
+  VoidCallback get onSelected => widget.onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -529,15 +503,15 @@ class _NavItemState extends State<_NavItem> {
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
             child: InkWell(
-              onTap: onSelected ?? () => controller.selectSection(section),
+              onTap: onSelected,
               onFocusChange: (focused) => setState(() => _focused = focused),
               focusColor: Colors.transparent,
               hoverColor: AppTheme.ivory.withValues(alpha: 0.05),
               borderRadius: BorderRadius.circular(6),
               child: Container(
                 constraints: const BoxConstraints(minHeight: 46),
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 16 : 14,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
                   vertical: 13,
                 ),
                 decoration: BoxDecoration(
@@ -552,26 +526,20 @@ class _NavItemState extends State<_NavItem> {
                   ),
                 ),
                 child: Row(
-                  mainAxisAlignment: compact
-                      ? MainAxisAlignment.center
-                      : MainAxisAlignment.start,
                   children: [
                     Icon(icon, color: color, size: 21),
-                    if (!compact) ...[
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          displayLabel,
-                          style: Theme.of(context).textTheme.labelLarge
-                              ?.copyWith(
-                                color: color,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                              ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        displayLabel,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: color,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                         ),
                       ),
-                    ],
+                    ),
                   ],
                 ),
               ),

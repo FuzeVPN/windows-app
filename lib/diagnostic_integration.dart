@@ -239,9 +239,6 @@ _LocalDiagnosticApiFailure _apiFailureOf(Object error, int? answeredStatus) {
   return _LocalDiagnosticApiFailure(code, windowsError, httpStatus, tlsReason);
 }
 
-final _diagnosticApiFailures = Expando<_LocalDiagnosticApiFailure>();
-final _diagnosticNativeFailures = Expando<_LocalDiagnosticApiFailure>();
-
 Map<String, Object?> _unavailableCollection(
   String status, {
   int? windowsError,
@@ -732,9 +729,9 @@ extension AppDiagnostics on AppController {
     return checks
         .map((check) {
           final failure = check.id == 'api_reachability'
-              ? _diagnosticApiFailures[this]
+              ? _diagnosticApiFailure
               : check.id == 'service_availability'
-              ? _diagnosticNativeFailures[this]
+              ? _diagnosticNativeFailure
               : null;
           final code = _localDiagnosticCode(failure?.code ?? check.code);
           return DiagnosticCheckView(
@@ -990,7 +987,7 @@ extension AppDiagnostics on AppController {
 
   /// Adds what the native runner measured, or why it could not be asked.
   Future<void> _addNativeSnapshot(Map<String, Object?> result) async {
-    _diagnosticNativeFailures[this] = null;
+    _diagnosticNativeFailure = null;
     try {
       final native = await _diagnosticsBridge.collectSnapshot().timeout(
         DiagnosticsBridge.snapshotTimeout,
@@ -1033,7 +1030,7 @@ extension AppDiagnostics on AppController {
             ? 'request_timeout'
             : 'native_bridge_unavailable',
       )!;
-      _diagnosticNativeFailures[this] = _LocalDiagnosticApiFailure(
+      _diagnosticNativeFailure = _LocalDiagnosticApiFailure(
         code,
         windowsError,
         null,
@@ -1055,7 +1052,7 @@ extension AppDiagnostics on AppController {
   Future<({Object? check, String connectivity, String? connectivityCode})>
   _measureApiReachability() async {
     final clock = Stopwatch()..start();
-    _diagnosticApiFailures[this] = null;
+    _diagnosticApiFailure = null;
     // The same unauthenticated request measures Internet access: any HTTP
     // reply proves it, only a network-level failure disproves it, and a local
     // resolver, broker or storage failure leaves it unmeasured.
@@ -1074,7 +1071,7 @@ extension AppDiagnostics on AppController {
       );
     } catch (error) {
       final failure = _apiFailureOf(error, locationsStatus);
-      _diagnosticApiFailures[this] = failure;
+      _diagnosticApiFailure = failure;
       final _LocalDiagnosticApiFailure(:code, :httpStatus) = failure;
       final localUnavailable =
           httpStatus == null &&
@@ -1123,10 +1120,9 @@ extension AppDiagnostics on AppController {
     }
   }
 
-  Future<void> runUserDiagnostic({bool send = false}) async {
+  Future<void> runUserDiagnostic() async {
     if (!canRunDiagnostic) return;
     final generation = ++_diagnosticGeneration;
-    final account = profile?.userId;
     diagnosticRunning = true;
     _clearDiagnosticPresentation();
     _notifyDiagnosticView();
@@ -1158,12 +1154,6 @@ extension AppDiagnostics on AppController {
           : 'Diagnostic terminé. Consultez les résultats ci-dessous.';
       diagnosticRunning = false;
       _notifyDiagnosticView();
-      if (send &&
-          account != null &&
-          account == profile?.userId &&
-          preparedDiagnosticReport != null) {
-        unawaited(diagnostics.sendPreparedReport(preparedDiagnosticReport!));
-      }
     } catch (_) {
       if (!_disposed && generation == _diagnosticGeneration) {
         diagnosticMessage = 'Le diagnostic est incomplet. Réessayez.';
@@ -1230,16 +1220,10 @@ extension AppDiagnostics on AppController {
             if (confirmed) {
               confirmed = _markNativeDisconnected(operationId: operationId);
             } else {
-              await _restoreNetworkStateAfterFailedDisconnect(
-                protocol,
-                operationId: operationId,
-              );
+              await _readAndShowNativeState(protocol, operationId: operationId);
             }
           } catch (_) {
-            await _restoreNetworkStateAfterFailedDisconnect(
-              protocol,
-              operationId: operationId,
-            );
+            await _readAndShowNativeState(protocol, operationId: operationId);
           }
         },
         initialState: vpnStatus == VpnStatus.disconnected

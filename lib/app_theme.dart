@@ -164,15 +164,6 @@ abstract final class AppTheme {
           borderSide: BorderSide(color: scheme.primary, width: 2),
         ),
       ),
-      navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: scheme.surface,
-        indicatorColor: scheme.primaryContainer,
-        selectedIconTheme: IconThemeData(color: scheme.primary),
-        selectedLabelTextStyle: TextStyle(
-          color: scheme.primary,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
       filledButtonTheme: _filledButtons(locale, scheme, palette),
       outlinedButtonTheme: _outlinedButtons(palette),
       textButtonTheme: _textButtons(palette),

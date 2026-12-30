@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 
 import 'support/connection_sequences.dart';
+import 'support/connection_world.dart';
 
 typedef _Moves = List<Step>;
 
@@ -160,4 +161,38 @@ void main() {
       _expectNone(failures, of: way);
     }, timeout: const Timeout(Duration(minutes: 5)));
   }
+
+  // The change has stopped the tunnel: the person waits for the next one.
+  test(
+    'a VPN released while its server change is asked for is notified once',
+    () {
+      for (var seed = 1; seed <= 12; seed++) {
+        final run = SequenceRun(
+          Settings(VpnProtocolPreference.openVpn, seed: seed),
+          const [],
+          course: (run) {
+            run
+              ..settle(30)
+              ..chooseServer(targetServer);
+            for (var tenth = 0; tenth < 200; tenth++) {
+              if (run.world.pendingCalls.containsKey('startMove')) break;
+              run.advance(1);
+            }
+            final from = run.world.log.length;
+            run.world.releaseForAnotherAccount();
+            run
+              ..settle(90)
+              ..advance(100);
+            final told = run.world.log.skip(from).toList();
+            expect(told, contains(endsWith('released by an administrator')));
+            expect(run.app.vpnStatus, VpnStatus.disconnected);
+            expect(told.where((line) => line.contains('notified: ')), [
+              contains('VPN déconnecté'),
+            ]);
+          },
+        );
+        expect(run.play(), isEmpty, reason: 'seed $seed');
+      }
+    },
+  );
 }

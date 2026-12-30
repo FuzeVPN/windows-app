@@ -1153,6 +1153,62 @@ void main() {
     h.controller.dispose();
   });
 
+  testWidgets('a portable runtime that died while the PC slept leaves no VPN '
+      'to disconnect', (tester) async {
+    final h = _Harness(killSwitch: false)
+      ..attachTunnel(VpnProtocol.wireGuard, killSwitch: false);
+    h.updates.portable = true;
+    await h.start();
+    h.wireGuard
+      ..connected = false
+      ..runtimeAbsent = true;
+    h.openVpn.runtimeAbsent = true;
+    // Nothing had seen that the tunnel was gone.
+    h.clock.advance(const Duration(hours: 2));
+    await h.window.emit(WindowsConnectivityEvent.systemResumed);
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester, h.controller);
+    expect(h.wireGuard.reconnectCalls, 0);
+    expect(h.controller.vpnStatus, VpnStatus.error);
+    expect(h.controller.requiresExplicitDisconnect, isFalse);
+    // A sign-in, and the button of a card, wait for that.
+    expect(h.controller.activeProtocol, isNull);
+    expect(h.controller.canRetryConnection, isTrue);
+    h.guard.expectResting(tester);
+    h.controller.dispose();
+  });
+
+  testWidgets('nor does a portable runtime that stopped answering before it', (
+    tester,
+  ) async {
+    final h = _Harness(killSwitch: false)
+      ..attachTunnel(VpnProtocol.wireGuard, killSwitch: false);
+    h.updates.portable = true;
+    await h.start();
+    h.wireGuard.statusUnavailable = h.openVpn.statusUnavailable = true;
+    await h.controller.checkTunnelHealthNow();
+    await h.controller.checkTunnelHealthNow();
+    h.clock.advance(const Duration(hours: 2));
+    await h.window.emit(WindowsConnectivityEvent.systemResumed);
+    // The third check comes before the attempt, which then finds no runtime.
+    await h.controller.checkTunnelHealthNow();
+    expect(h.controller.requiresExplicitDisconnect, isTrue);
+    h.wireGuard
+      ..statusUnavailable = false
+      ..connected = false
+      ..runtimeAbsent = true;
+    h.openVpn
+      ..statusUnavailable = false
+      ..runtimeAbsent = true;
+    await _elapse(tester, h, const Duration(seconds: 10));
+    expect(h.wireGuard.reconnectCalls, 0);
+    expect(h.controller.requiresExplicitDisconnect, isFalse);
+    expect(h.controller.activeProtocol, isNull);
+    expect(h.controller.canRetryConnection, isTrue);
+    h.guard.expectResting(tester);
+    h.controller.dispose();
+  });
+
   testWidgets('AUDIT8516-106 après un arrêt sans réponse du service, la '
       'protection connue reste signalée', (tester) async {
     final h = _Harness(killSwitch: true);
@@ -1184,6 +1240,59 @@ void main() {
     h.expectReleased();
     h.controller.dispose();
   });
+
+  for (final (code, message) in const [
+    (
+      'broker_response_timeout',
+      'L’état de la protection réseau ne peut pas être confirmé. '
+          'Déconnectez-vous avant de réessayer.',
+    ),
+    // What the user has to do is still said first.
+    ('runtime_unavailable', installedFileMissingMessage),
+  ]) {
+    for (final killSwitch in [false, true]) {
+      testWidgets('an automatic attempt that ends without knowing the '
+          'protection does not ask to try again ($code, '
+          '${_label(killSwitch)})', (tester) async {
+        final h = _Harness(killSwitch: killSwitch)
+          ..attachTunnel(VpnProtocol.wireGuard, killSwitch: killSwitch);
+        await h.start();
+        await h.dropTunnel(VpnProtocol.wireGuard);
+        h.wireGuard
+          ..failReconnect = true
+          ..reconnectFailure = code
+          ..reconnectGate.arm();
+        await tester.pump(const Duration(seconds: 3));
+        await _held(tester, h.wireGuard.reconnectGate);
+        h.wireGuard.statusUnavailable = h.openVpn.statusUnavailable = true;
+        h.wireGuard.reconnectGate.open();
+        await _settle(tester, h.controller);
+        expect(h.controller.vpnStatus, VpnStatus.error);
+        expect(h.controller.requiresExplicitDisconnect, isTrue);
+        expect(h.controller.canRetryConnection, isFalse);
+        expect(h.controller.errorMessage, message);
+
+        // The next attempts still run, more slowly under a kill switch.
+        await _elapse(tester, h, const Duration(minutes: 3));
+        expect(h.wireGuard.reconnectCalls, greaterThan(4));
+        expect(h.controller.errorMessage, message);
+        if (code == 'broker_response_timeout') {
+          // The answers of the service alone end that state, without a stop.
+          h.wireGuard.statusUnavailable = h.openVpn.statusUnavailable = false;
+          await _elapse(tester, h, Duration(seconds: killSwitch ? 100 : 15));
+          expect(
+            h.controller.vpnStatus,
+            killSwitch ? VpnStatus.blocked : VpnStatus.disconnected,
+          );
+          expect(h.controller.canRetryConnection, isTrue);
+          expect(h.wireGuard.protectionActive, killSwitch);
+          expect(h.wireGuard.disconnectCalls + h.openVpn.disconnectCalls, 0);
+        }
+        h.guard.expectResting(tester);
+        h.controller.dispose();
+      });
+    }
+  }
 
   // The service is still starting when FuzeVPN opens: the first read of the
   // state goes unanswered, and only a later one finds the kill switch.
@@ -3661,10 +3770,22 @@ void main() {
       tester.view.physicalSize = const Size(1080, 640);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
+      const channel = MethodChannel('tray_manager');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var tooltip = '';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'setToolTip') {
+          tooltip = (call.arguments as Map)['toolTip']! as String;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final h = _Harness(killSwitch: killSwitch, autoConnect: true)
         ..attachTunnel(VpnProtocol.wireGuard, killSwitch: killSwitch);
       h.api.locationsGate.arm();
       h.api.meGate.arm();
+      final tray = TrayController(h.controller, window: h.window);
+      await tray.initialize();
       await tester.pumpWidget(FuzeVpnApp(controller: h.controller));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -3674,7 +3795,10 @@ void main() {
       expect(h.controller.isInitialized, isFalse);
       expect(h.api.meGate.holding, isTrue);
       expect(h.controller.vpnStatus, VpnStatus.connected);
-      expect(find.text('Vérification de la protection…'), findsNothing);
+      // Nothing watches that tunnel yet: it is not announced as protected.
+      expect(find.text('Vérification de la protection…'), findsOneWidget);
+      expect(find.text('Protégé'), findsNothing);
+      expect(tooltip, 'FuzeVPN — VPN : vérification en cours');
       expect(
         find.descendant(of: primary, matching: find.text('Déconnecter')),
         findsOneWidget,
@@ -3686,6 +3810,11 @@ void main() {
       await _settle(tester, h.controller);
       expect(h.controller.isInitialized, isFalse);
       h.expectReleased();
+      // Asked for and confirmed: nothing is being checked any more.
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Non protégé'), findsOneWidget);
+      expect(find.text('Vérification de la protection…'), findsNothing);
+      expect(tooltip, 'FuzeVPN — VPN : non protégé');
 
       // The answers come at last: the launch ends without connecting again.
       h.api.locationsGate.open();
@@ -3699,6 +3828,7 @@ void main() {
       expect(h.wireGuard.connectCalls, 0);
       expect(h.wireGuard.reconnectCalls, 0);
       expect(tester.takeException(), isNull);
+      tray.dispose();
       await tester.pumpWidget(const SizedBox.shrink());
       h.controller.dispose();
     });

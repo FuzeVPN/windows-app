@@ -162,14 +162,19 @@ administrators can open. The broker overwrites and deletes it once loaded. Its
 cleanups, the one at startup included, do the same to a temporary file left by
 an engine that stopped while writing it.
 
-A connection waits only for the profile it starts with. Automatic starts
-direct WireGuard as soon as the server returns its configuration, also on a
-device just enrolled or moved, and prepares the other profiles behind it. It
-waits for them only when WireGuard gets no answer. A protocol chosen by hand
-never waits for the profile of another one. Cancelling a connection
-never waits for the background preparation, which goes on, nor for an answer it
-only reads (session, subscription, devices, locations) or for a Stealth access.
-A request that enrolls, removes or moves a device is always waited for.
+Except with OpenVPN, a connection waits only for the profile it starts with.
+Automatic starts direct WireGuard as soon as the server returns its
+configuration, also on a device just enrolled or moved, and prepares the other
+profiles behind it. It waits for them only when WireGuard gets no answer. A
+protocol chosen by hand does not wait for the profile of another one once its
+own is ready. Until then, it waits for a preparation in progress. Nothing is
+prepared for OpenVPN: a connection with it waits for the end of that
+preparation, which gives AmneziaWG up to 30 seconds to become active. Its own
+request thus comes after those that change the same device, and AmneziaWG is
+normally ready if OpenVPN then fails. Cancelling a connection never waits for
+the background preparation, which goes on, nor for an answer it only reads
+(session, subscription, devices, locations) or for a Stealth access. A request
+that enrolls, removes or moves a device is always waited for.
 
 An attached AmneziaWG profile locks the device to its node
 (`device_location_locked`). The user never removes it: when a connection

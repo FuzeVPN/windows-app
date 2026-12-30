@@ -233,10 +233,15 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     // goes away. A session that expires while the kill switch waits for a
     // server change, or for a connection, is not: nothing connects any more,
     // and the user must act. Nor is the connection that such an end stops
-    // without any block a connection replaced on purpose.
+    // without any block a connection replaced on purpose, nor the server
+    // change that it ends.
     final hasProfile = _controller.profile != null;
     final sessionExpired = _controller.sessionExpiredWhileBlocked;
-    final profileLost = _hadProfile && !hasProfile && !sessionExpired;
+    final profileLost =
+        _hadProfile &&
+        !hasProfile &&
+        !sessionExpired &&
+        !(_awaitsOutcome && _controller.locationChangeLostTunnel);
     _hadProfile = hasProfile;
     // An update or the removal of this device first waits for an answer, and
     // stops nothing without it: until then, a loss is still one.
@@ -331,6 +336,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
       sessionEnded: change.sessionEnded,
       cancelled: _controller.connectCancelledWhileBlocked,
       locationChangeFailed: change.locationChangeFailed,
+      locationChangeLostTunnel: _controller.locationChangeLostTunnel,
       waitingForLocationChange: _controller.isWaitingForLocationChange,
       released: change.released,
       anothers: _showsAnothersVpn,
@@ -353,11 +359,9 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   }
 
   /// The language of the notifications and of the menu.
-  AppLanguage get _shownLanguage => _controller.language == AppLanguage.system
-      ? AppLanguageLocale.fromLocales(
-          WidgetsBinding.instance.platformDispatcher.locales,
-        )
-      : _controller.language;
+  AppLanguage get _shownLanguage => _controller.language.shownFor(
+    WidgetsBinding.instance.platformDispatcher.locales,
+  );
 
   ({String title, String message}) _notificationFor(
     VpnNotificationEvent event,
@@ -530,6 +534,12 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
       connectionDisabled:
           (isBusy && !canCancel) ||
           _controller.runtimeOwnedByAnotherUser ||
+          // As in the window: the launch may have a server change to resume,
+          // or be about to connect by itself.
+          (intent == _ConnectionItemIntent.connect &&
+              canQuickConnect &&
+              !_controller.isInitialized &&
+              !_controller.canConnectDuringLaunch) ||
           // The controller ignores both during a sign-in.
           ((intent == _ConnectionItemIntent.connect ||
                   intent == _ConnectionItemIntent.retrySession) &&
@@ -572,12 +582,12 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     return _ConnectionItemIntent.connect;
   }
 
-  /// The startup resume runs before the controller is initialized, and a
-  /// tunnel already up is read before the account: the live state is shown, as
-  /// in the window.
+  /// What this window does before the controller is initialized is shown, as
+  /// in the window itself.
   bool get _showsLiveState =>
       _controller.isInitialized ||
-      _controller.canDisconnectDuringLaunch ||
+      _controller.canConnectDuringLaunch ||
+      _controller.settledDuringLaunch ||
       _controller.isConnectionCommandRunning ||
       _controller.isStoppingVpn;
 

@@ -12,10 +12,11 @@ typedef _AmneziaEnrollment = ({
 extension AmneziaWgFlow on AppController {
   Future<bool> _checkAmneziaWgDeviceLocation(
     String token,
-    int? operationId,
-  ) async {
+    int? operationId, {
+    required bool devicesRead,
+  }) async {
     if (currentDeviceId == null) return true;
-    await _readFor(operationId, refreshDevices());
+    if (!devicesRead) await _readFor(operationId, refreshDevices());
     if (!_acceptConnectionOperation(operationId)) return false;
     bool settled() =>
         devicesReachable &&
@@ -680,6 +681,15 @@ extension AmneziaWgFlow on AppController {
       if (!current()) return;
       _transitionConnection(operationId, VpnStatus.error);
       errorMessage = 'Le profil AmneziaWG reçu est invalide.';
+    } on IOException catch (error) {
+      if (!current()) return;
+      if (!await _reportEnrollmentTransportFailure(
+        error,
+        area: 'amneziawg',
+        operationId: operationId,
+      )) {
+        rethrow;
+      }
     }
   }
 
@@ -837,7 +847,16 @@ extension AmneziaWgFlow on AppController {
         forcedProtocol: VpnProtocol.amneziaWg,
         operationId: operationId,
       );
-    } on PlatformException {
+    } on PlatformException catch (error) {
+      if (error.code == connectionCancelledCode) {
+        await _settleCancelledConnect(
+          operationId,
+          area: 'amneziawg',
+          error: error,
+        );
+        _notify();
+        return;
+      }
       if (!_transitionConnection(operationId, VpnStatus.error)) return;
       await _settleFailedIdentityReset(operationId);
       _notify();
@@ -849,6 +868,8 @@ extension AmneziaWgFlow on AppController {
       await _wireguard.getOrCreatePublicKey(accountId: userId);
       return false;
     } on PlatformException catch (error) {
+      // A dismissed Windows prompt says nothing of the key.
+      if (error.code == connectionCancelledCode) rethrow;
       return error.code == 'key_unavailable';
     }
   }

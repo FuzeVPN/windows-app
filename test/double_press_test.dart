@@ -426,7 +426,7 @@ void main() {
       final b = await _state(tester, 'settings');
       final language = b.controller.language;
       final theme = b.controller.themeMode;
-      await _twice(b, _saying(b, 'Azərbaycanca').first, input, gap);
+      await _twice(b, _saying(b, 'Langue').first, input, gap);
       expect(b.controller.language, language);
       final routes = b.routes;
       await _twice(b, _saying(b, 'Dansk').first, input, gap);

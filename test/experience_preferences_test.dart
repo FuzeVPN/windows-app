@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
+
 import 'native_protection_status_fixture.dart';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
@@ -112,6 +115,47 @@ void main() {
     expect(window.launchAtStartup, isTrue);
     expect(store.savedAutoConnect, isTrue);
     expect(store.savedNotifications, isFalse);
+  });
+
+  test('un changement refusé du lancement avec Windows laisse le choix '
+      'suivant', () async {
+    final window = _SlowStartupWindow();
+    final controller = _controller(store: _ExperienceStore(), window: window);
+    addTearDown(controller.dispose);
+    await controller.initialize();
+
+    for (final choice in [true, false, true]) {
+      unawaited(controller.setLaunchWithWindows(choice));
+    }
+    await window.answer(accepted: false);
+    expect(controller.launchWithWindows, isTrue);
+    await window.answer(accepted: true);
+    await window.answer(accepted: true);
+
+    expect(window.launchAtStartup, isTrue);
+    expect(controller.launchWithWindows, isTrue);
+    expect(controller.experienceSettingsError, isNull);
+  });
+
+  test('deux changements refusés du lancement avec Windows montrent celui que '
+      'Windows a gardé', () async {
+    final window = _SlowStartupWindow();
+    final controller = _controller(store: _ExperienceStore(), window: window);
+    addTearDown(controller.dispose);
+    await controller.initialize();
+
+    for (final choice in [true, false]) {
+      unawaited(controller.setLaunchWithWindows(choice));
+    }
+    await window.answer(accepted: false);
+    await window.answer(accepted: false);
+
+    expect(window.launchAtStartup, isFalse);
+    expect(controller.launchWithWindows, isFalse);
+    expect(
+      controller.experienceSettingsError,
+      'Le lancement avec Windows n’a pas pu être modifié.',
+    );
   });
 
   test('mémorise et restaure le mode IPv4 uniquement', () async {
@@ -279,6 +323,32 @@ class _ExperienceWindow extends WindowBridge {
   ) {}
   @override
   void stopConnectivityListener() {}
+}
+
+/// Windows answers each change of the launch only when told to.
+class _SlowStartupWindow extends _ExperienceWindow {
+  final _changes = <(bool, Completer<void>)>[];
+
+  @override
+  Future<bool> isOtherCopyLaunchedAtStartup() async => false;
+  @override
+  Future<void> setLaunchAtStartup(bool enabled) {
+    final answer = Completer<void>();
+    _changes.add((enabled, answer));
+    return answer.future;
+  }
+
+  /// Answers the oldest change.
+  Future<void> answer({required bool accepted}) {
+    final (enabled, answer) = _changes.removeAt(0);
+    if (accepted) {
+      launchAtStartup = enabled;
+      answer.complete();
+    } else {
+      answer.completeError(PlatformException(code: 'startup_update_failed'));
+    }
+    return pumpEventQueue();
+  }
 }
 
 class _ExperienceApi extends ApiClient {

@@ -6353,6 +6353,8 @@ void main() {
       test('Connect names an ended subscription ($preference)', () async {
         final app = await open(preference);
         api.access = _endedSubscription;
+        // The automatic check may already have asked, on a loaded computer.
+        final asked = api.meCalls;
         await app.quickConnect();
         expect(
           app.deviceEnrollmentIssue?.kind,
@@ -6360,8 +6362,8 @@ void main() {
           reason: app.errorMessage,
         );
         expect(app.vpnStatus, VpnStatus.error);
-        // At launch, then after the failure.
-        expect(api.meCalls, 2);
+        // Once more, after the failure.
+        expect(api.meCalls, asked + 1);
         expect(store.cache, isNotNull);
       });
 
@@ -7245,6 +7247,42 @@ void main() {
       await pumpEventQueue();
       expect(app.vpnStatus, VpnStatus.disconnected);
       expect(notified.notifications, [failure]);
+    });
+  }
+
+  for (final launch in [false, true]) {
+    test('a session refused while Automatic asks for the AmneziaWG profile '
+        'resumes only a connection asked for (launch $launch)', () async {
+      api
+        ..advertiseAll = true
+        ..hasWireGuard = true
+        ..enabled = false
+        ..amneziaError = _busyService;
+      // The session ends while the server gives no answer to WireGuard.
+      bridge = _SelectiveBridge((_) {
+        api.amneziaError = const ApiException(
+          statusCode: HttpStatus.unauthorized,
+          observedHttpStatus: HttpStatus.unauthorized,
+          errorCode: 'unauthorized',
+        );
+        return false;
+      })..amneziaAvailable = true;
+      store
+        ..preference = 'auto'
+        ..autoConnect = launch
+        ..deviceId = audit.device.deviceId
+        ..cache = StealthCache(
+          accountId: audit.account.userId,
+          publicKey: _clientKey,
+          location: _allProtocols,
+          configuration: _activation,
+        );
+      final app = await initialize();
+      if (!launch) await app.quickConnect();
+      await pumpEventQueue();
+      expect(bridge.sequence, [VpnProtocol.wireGuard]);
+      expect(app.profile, isNull);
+      expect(app.takeResumeConnectionAfterSignIn(), !launch);
     });
   }
 

@@ -67,6 +67,7 @@ extension AccountSessionFlow on AppController {
           durationMs: clock.elapsedMilliseconds,
         );
         await _clearRejectedSavedSessionToken(sessionEpoch);
+        _notify();
       } else {
         _session.validationPending = true;
         if ((error.observedHttpStatus ?? 0) >= HttpStatus.badRequest &&
@@ -349,11 +350,9 @@ extension AccountSessionFlow on AppController {
     _notify();
     _browserAuthStage = 'browser_auth_listener';
     _traceControllerPhase('account', 'browser_auth_listener', 'begin');
-    final browserLanguage = language == AppLanguage.system
-        ? AppLanguageLocale.fromLocales(
-            WidgetsBinding.instance.platformDispatcher.locales,
-          )
-        : language;
+    final browserLanguage = language.shownFor(
+      WidgetsBinding.instance.platformDispatcher.locales,
+    );
     _browserAuth.pageTexts = AppStrings.forLanguage(browserLanguage)
         .browserAuthPageTexts;
     final creating = _browserAuth.start();
@@ -847,7 +846,10 @@ extension AccountSessionFlow on AppController {
           expectedEpoch != _session.epoch) {
         return;
       }
-      await _loadTunnelState(observationOnly: true);
+      await _loadTunnelState(
+        observationOnly: true,
+        expectedGeneration: _connectionStateMachine.generation,
+      );
       if (stopping == null &&
           isSettlingExpiredConnection &&
           vpnStatus == VpnStatus.blocked &&

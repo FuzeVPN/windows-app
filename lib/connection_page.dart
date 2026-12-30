@@ -247,13 +247,14 @@ Map<VpnProtocolPreference, String> _alternativeProtocols(
       : const <VpnProtocolPreference, String>{};
 }
 
-// The startup resume under a retained kill switch runs before the controller
-// is initialized, and a tunnel already up is read before the account: the real
-// state is shown, with the stop it can be given, rather than a verification
-// notice nothing can act on.
+// A tunnel found up is not shown as protected before the launch ends: nothing
+// watches it until then. What this window does or has done meanwhile is shown,
+// with the stop it can be given, and so is a VPN found off that Connect can
+// already start.
 bool _showsLiveConnectionState(AppController controller) =>
     controller.isInitialized ||
-    controller.canDisconnectDuringLaunch ||
+    controller.canConnectDuringLaunch ||
+    controller.settledDuringLaunch ||
     controller.isConnectionCommandRunning ||
     controller.isStoppingVpn;
 
@@ -269,9 +270,9 @@ bool _showsSubscriptionRequiredHero(AppController controller) =>
 // These legacy controller messages describe pending work, not a failed action.
 // Do not infer this from `blocked`: an actual failure can also retain protection.
 bool _isConnectionProgressMessage(AppController controller) => const {
-  'La préparation OpenVPN continue. Le kill switch bloque le trafic jusqu’à la connexion ou une déconnexion explicite.',
-  'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
-  'Changement de serveur en cours…',
+  openVpnPreparationMessage,
+  locationChangeBlockedMessage,
+  locationChangeMessage,
 }.contains(controller.errorMessage);
 
 // A connect the user cancelled is no failure: its notice only says
@@ -502,7 +503,7 @@ class _ConnectionHeroState extends State<_ConnectionHero> {
               controller.canCancelPlannedConnection ||
               controller.canDisconnectDuringLaunch
           ? controller.disconnectVpn
-          : !enabled ||
+          : !(enabled || controller.canConnectDuringLaunch) ||
                 controller.isConnectionBusy ||
                 // The controller ignores Connect while an account sign-in
                 // runs; a Disconnect stays available.

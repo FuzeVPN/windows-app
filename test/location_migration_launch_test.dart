@@ -49,6 +49,9 @@ LocationMigration _migration(String status) => LocationMigration.fromJson({
 class _Api extends audit.ProbeApi {
   Location deviceLocation = _b;
   bool devicesFail = false;
+  int deviceReads = 0;
+  // The reads of the device list that get no answer, counted from 1.
+  Set<int> lostDeviceReads = const {};
   List<LocationMigration> polls = [];
   int pollCalls = 0;
   int startCalls = 0;
@@ -61,7 +64,8 @@ class _Api extends audit.ProbeApi {
 
   @override
   Future<DeviceList> devices(String token) async {
-    if (offline || devicesFail) {
+    deviceReads++;
+    if (offline || devicesFail || lostDeviceReads.contains(deviceReads)) {
       throw const SocketException('Simulated offline');
     }
     return DeviceList(
@@ -194,6 +198,34 @@ void main() {
         expect(h.openVpn.importCalls, 1, reason: h.seen);
         expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
         expect(h.api.startCalls, 0);
+      } finally {
+        h.app.dispose();
+      }
+    });
+  }
+
+  for (final (name, lost, reads) in const <(String, Set<int>, int)>[
+    // The start of the window reads it, then the connection.
+    ('once', {}, 2),
+    ('again when its answer is lost', {2}, 3),
+  ]) {
+    testWidgets('the launch connection reads the device list $name', (
+      tester,
+    ) async {
+      final h = _Harness(const [], changing: false);
+      h.api.lostDeviceReads = lost;
+      try {
+        await h.app.initialize();
+        await _elapse(tester, 5);
+        expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
+        expect(h.openVpn.importCalls, 1);
+        expect(h.api.deviceReads, reads);
+
+        // A connection the user asks for reads it itself.
+        await h.app.disconnectVpn();
+        await h.app.quickConnect();
+        expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
+        expect(h.api.deviceReads, reads + 1);
       } finally {
         h.app.dispose();
       }

@@ -176,6 +176,42 @@ class _RefusedStop extends migration.MigrationOpenVpn {
       throw PlatformException(code: 'openvpn_operation_failed');
 }
 
+/// The reads of the state, each answered a little after it was asked.
+class _Reads {
+  void Function()? asked;
+
+  Future<bool> answer(bool state) async {
+    asked?.call();
+    await pumpEventQueue(times: 2);
+    return state;
+  }
+}
+
+class _ReadWireGuard extends migration.MigrationWireGuard {
+  _ReadWireGuard(this.reads);
+  final _Reads reads;
+  @override
+  Future<bool> isConnected() => reads.answer(connected);
+  @override
+  Future<bool> isNetworkProtectionActive() =>
+      reads.answer(protectionActive || connected);
+}
+
+/// A stop takes longer than a read.
+class _ReadOpenVpn extends migration.MigrationOpenVpn {
+  _ReadOpenVpn(this.reads);
+  final _Reads reads;
+  @override
+  Future<bool> isConnected() => reads.answer(connected);
+  @override
+  Future<bool> isNetworkProtectionActive() => reads.answer(protectionActive);
+  @override
+  Future<void> disconnect() async {
+    await pumpEventQueue();
+    await super.disconnect();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -779,6 +815,7 @@ void main() {
   /// or connects to another server than the one this device is on.
   Future<(AppController, _Window)> changeServer(
     migration.MigrationApi api, {
+    migration.MigrationWireGuard? wireGuard,
     migration.MigrationOpenVpn? openVpn,
     migration.MigrationStore? store,
     bool connected = true,
@@ -796,7 +833,7 @@ void main() {
               ),
             store: store ?? migration.MigrationStore(),
             window: fixtures.ProbeWindow(),
-            wireguard: migration.MigrationWireGuard(),
+            wireguard: wireGuard ?? migration.MigrationWireGuard(),
             openVpn: (openVpn ?? migration.MigrationOpenVpn())
               ..connected = connected,
             updates: _NoUpdates(),
@@ -1002,10 +1039,82 @@ void main() {
     });
   }
 
+  for (final connected in [true, false]) {
+    final asked = connected ? 'from a tunnel' : 'by Connect';
+    for (final (end, error) in <(String, ApiException?)>[
+      ('refused by the server', null),
+      (
+        'unknown to the server',
+        const ApiException(
+          statusCode: 404,
+          observedHttpStatus: 404,
+          errorCode: 'not_found',
+        ),
+      ),
+      (
+        'ended with the account session',
+        const ApiException(
+          statusCode: 401,
+          observedHttpStatus: 401,
+          errorCode: 'unauthorized',
+        ),
+      ),
+    ]) {
+      test('without the kill switch, a server change asked for $asked and $end '
+          'is notified once', () async {
+        if (!Platform.isWindows) return;
+        final api = _ExpiringSession()
+          ..startResult = _serverChange('draining')
+          ..pollResults = [_serverChange('blocked')];
+        final (app, window) = await changeServer(
+          api,
+          openVpn: migration.MigrationOpenVpn()..appliedKillSwitch = false,
+          connected: connected,
+          killSwitch: false,
+        );
+        // Waiting for the server is no failure.
+        expect(app.isWaitingForLocationChange, isTrue);
+        expect(window.notifications, isEmpty);
+        api.migrationPollFailure = error;
+        await app.pollLocationMigrationNow();
+        await pumpEventQueue();
+        // Nothing connects any more, nor blocks.
+        expect(app.vpnStatus, VpnStatus.disconnected);
+        expect(app.isLocationMigrationActive, isFalse);
+        expect(window.notifications, [unprotectedFailure]);
+
+        app
+          ..selectSection(AppSection.locations)
+          ..selectSection(AppSection.connection);
+        await pumpEventQueue();
+        expect(window.notifications, [unprotectedFailure]);
+      });
+    }
+
+    test('without the kill switch, a server change asked for $asked that '
+        'cannot begin is notified', () async {
+      if (!Platform.isWindows) return;
+      final (app, window) = await changeServer(
+        _UnreadableDevices()
+          ..startError = const ApiException(
+            statusCode: 503,
+            errorCode: 'target_unavailable',
+          ),
+        openVpn: migration.MigrationOpenVpn()..appliedKillSwitch = false,
+        connected: connected,
+        killSwitch: false,
+      );
+      expect(app.vpnStatus, VpnStatus.disconnected);
+      expect(app.isLocationMigrationActive, isFalse);
+      expect(window.notifications, [unprotectedFailure]);
+    });
+  }
+
   /// The server is ready, but the account session ends under the connection
   /// that follows, seen by [source].
   Future<(AppController, _Window)> expireDuringConnection(
     String source, {
+    migration.MigrationWireGuard? wireGuard,
     migration.MigrationOpenVpn? openVpn,
     bool killSwitch = true,
     void Function(AppController app)? onExpired,
@@ -1020,6 +1129,7 @@ void main() {
       ..pollResults = [_serverChange('ready')];
     final (app, window) = await changeServer(
       api,
+      wireGuard: wireGuard,
       openVpn: openVpn,
       killSwitch: killSwitch,
     );
@@ -1129,6 +1239,34 @@ void main() {
         ]);
       });
     }
+  }
+
+  // The tunnel then the protection, of each engine in turn.
+  for (var read = 1; read <= 4; read++) {
+    test('AUDIT8516-388 a stop asked for during read $read of the state that '
+        'an expired connection left stays silent', () async {
+      if (!Platform.isWindows) return;
+      final reads = _Reads();
+      Future<void>? stop;
+      final (app, window) = await expireDuringConnection(
+        'the profile',
+        wireGuard: _ReadWireGuard(reads),
+        openVpn: _ReadOpenVpn(reads),
+        onExpired: (app) {
+          var asked = 0;
+          reads.asked = () {
+            if (app.isConnectionCommandRunning || ++asked != read) return;
+            expect(app.isSettlingExpiredConnection, isTrue);
+            stop = app.disconnectVpn();
+          };
+        },
+      );
+      expect(stop, isNotNull);
+      await stop;
+      await pumpEventQueue();
+      expect(app.vpnStatus, VpnStatus.disconnected);
+      expect(window.notifications, isEmpty);
+    });
   }
 
   test('AUDIT8516-388 a sign-out asked for as the session expires stays '

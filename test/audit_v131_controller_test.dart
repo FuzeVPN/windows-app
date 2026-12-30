@@ -146,6 +146,15 @@ class _WireGuard extends f.ProbeWireGuard {
     await super.resetIdentity();
   }
 
+  // Thrown once, before any answer that a read could catch.
+  Error? nextReadError;
+  @override
+  Future<bool> isConnected() {
+    final error = nextReadError;
+    nextReadError = null;
+    return error == null ? super.isConnected() : throw error;
+  }
+
   int failedPreparations = 0;
   @override
   Future<void> prepareNetworkProtection() async {
@@ -597,6 +606,26 @@ void main() {
         expect(h.app.vpnStatus, VpnStatus.disconnected);
       },
     );
+
+    test('without a known binding, an identity left by an unexpected error is '
+        'told', () async {
+      final h = _Fixture();
+      h.store.deviceId = null;
+      addTearDown(h.app.dispose);
+      await h.app.initialize();
+      h.wireGuard.nextReadError = StateError('synthetic');
+
+      expect(
+        await h.app.signOutAndForgetDevice(),
+        DeviceForgetResult.forgottenWithLocalCleanupWarning,
+      );
+      expect(h.wireGuard.resets, 0);
+      expect(h.app.profile, isNull);
+      expect(
+        h.app.errorMessage,
+        'L’accès VPN a été retiré, mais le nettoyage local n’a pas pu être terminé.',
+      );
+    });
   });
 
   group('A: device revocation', () {

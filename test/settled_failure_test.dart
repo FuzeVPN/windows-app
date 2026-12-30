@@ -84,6 +84,45 @@ void _open(
   expect(run.play(), isEmpty);
 }
 
+/// Plays [course] once this PC slept without a kill switch, [refused] keeping
+/// every attempt from bringing its VPN back: no tunnel and no protection left.
+void _afterFailedAttempts(
+  VpnProtocolPreference protocol,
+  String refused,
+  void Function(SequenceRun run) course,
+) {
+  final run = SequenceRun(
+    Settings(protocol, killSwitch: false, seed: 21),
+    const [],
+    course: (run) {
+      moves[refused]!(run);
+      run
+        ..sleep(const Duration(hours: 2), networkBackIn: 60)
+        ..advance(7200);
+      expect(run.world.up, isFalse);
+      expect(run.app.requiresExplicitDisconnect, isFalse);
+      course(run);
+    },
+  );
+  expect(run.play(), isEmpty, reason: '${protocol.name}, $refused');
+}
+
+/// The session ends, and the person signs in again.
+void _signInAgain(SequenceRun run) {
+  moves['session refused']!(run);
+  moves['refresh devices']!(run);
+  run.advance(100);
+  expect(run.app.profile, isNull);
+  run.world.sessionValid = true;
+  run
+    ..setting(
+      (app) =>
+          app.signIn(email: 'audit@example.invalid', password: 'synthetic'),
+    )
+    ..advance(100);
+  expect(run.app.profile, isNotNull, reason: run.app.errorMessage);
+}
+
 void _choose(SequenceRun run, _Choice choice) {
   switch (choice) {
     case _Choice.server:
@@ -232,5 +271,149 @@ void main() {
         DeviceEnrollmentIssueKind.emailVerificationRequired,
       ]),
     );
+  });
+
+  test('attempts that all failed do not keep anyone from signing in', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      for (final refused in const [
+        'subscription ended',
+        'PC removed from the account',
+        'server retired',
+      ]) {
+        _afterFailedAttempts(protocol, refused, _signInAgain);
+      }
+    }
+  });
+
+  test('nor the card of a removed PC from adding it again', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      _afterFailedAttempts(protocol, 'PC removed from the account', (run) {
+        expect(run.pressCard(), isTrue);
+        run.settle(120);
+        expect(run.world.up, isTrue, reason: run.app.errorMessage);
+      });
+    }
+  });
+
+  test('nor does a protection that could not be prepared any more', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      final run = SequenceRun(
+        Settings(protocol, killSwitch: false, seed: 5),
+        const [],
+        course: (run) {
+          // Only then is a protection prepared without a kill switch.
+          run
+            ..pressStop()
+            ..settle(30)
+            ..setting((app) => app.setIpv4Only(true), protection: true)
+            ..advance(20)
+            ..pressMain()
+            ..settle(60);
+          expect(run.world.up, isTrue);
+          // The service restarts while the PC sleeps, then refuses each time.
+          run.world
+            ..stopService(1)
+            ..startService();
+          run.sleep(const Duration(hours: 2), networkBackIn: 60);
+          for (var second = 0; second < 120; second++) {
+            run.world.faults['prepare'] = 'network_protection_failed';
+            run.advance(10);
+          }
+          run.world.faults.clear();
+          expect(run.app.requiresExplicitDisconnect, isFalse);
+          _signInAgain(run);
+        },
+      );
+      expect(run.play(), isEmpty, reason: protocol.name);
+    }
+  });
+
+  test('attempts that all failed after the service stopped answering leave '
+      'nothing to disconnect', () {
+    for (final ipv4Only in [false, true]) {
+      for (final protocol in VpnProtocolPreference.values) {
+        // The third unanswered check comes between the end of the sleep and the
+        // attempt that follows it.
+        for (var silence = 90; silence <= 125; silence += 5) {
+          final run = SequenceRun(
+            Settings(protocol, killSwitch: false, seed: 7 + silence),
+            const [],
+            course: (run) {
+              if (ipv4Only) {
+                run
+                  ..pressStop()
+                  ..settle(30)
+                  ..setting((app) => app.setIpv4Only(true), protection: true)
+                  ..advance(20)
+                  ..pressMain()
+                  ..settle(60);
+              }
+              expect(run.world.up, isTrue);
+              moves['all servers silent']!(run);
+              run.world.unreadableUntil =
+                  run.world.elapsed() +
+                  Duration(milliseconds: silence * 100 + 300);
+              run.advance(silence);
+              run.world
+                ..stopService(1)
+                ..startService();
+              moves['PC resumed']!(run);
+              for (var second = 0; second < 600; second++) {
+                run.world.faults['prepare'] = 'network_protection_failed';
+                run.advance(10);
+              }
+              expect(run.world.tunnel, isNull);
+              expect(run.world.policyActive, isFalse);
+              expect(run.app.requiresExplicitDisconnect, isFalse);
+              expect(run.app.canRetryConnection, isTrue);
+            },
+          );
+          expect(
+            run.play(),
+            isEmpty,
+            reason: '${protocol.name}, IPv4 only $ipv4Only, silence $silence',
+          );
+        }
+      }
+    }
+  });
+
+  test('a session refused once the attempt no longer waits for the answer is '
+      'told to the window', () {
+    for (var seed = 1; seed <= 12; seed++) {
+      final run = SequenceRun(
+        Settings(
+          VpnProtocolPreference.automatic,
+          killSwitch: false,
+          seed: seed,
+        ),
+        const [],
+        course: (run) {
+          // Opened again, the window does not know the account yet.
+          run
+            ..pressStop()
+            ..settle(60);
+          run.world.api = ApiMode.silent;
+          run
+            ..reopen(10)
+            ..advance(450);
+          run.world
+            ..silentServers.addAll([sourceServer.id, targetServer.id])
+            ..sessionValid = false
+            ..api = ApiMode.slow;
+          var shown = true;
+          void show() => shown = run.app.savedSessionVerificationPending;
+          run.app.addListener(show);
+          run
+            ..pressMain()
+            ..settle(180)
+            ..advance(300);
+          run.app.removeListener(show);
+          expect(run.app.savedSessionVerificationPending, isFalse);
+          expect(shown, isFalse, reason: 'seed $seed');
+        },
+      );
+      expect(run.play(), isEmpty, reason: 'seed $seed');
+    }
   });
 }

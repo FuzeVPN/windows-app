@@ -122,6 +122,39 @@ void main() {
     },
   );
 
+  testWidgets('the closed language field holds only the row it shows', (
+    tester,
+  ) async {
+    final store = _LanguageStore()..writeGate = Completer<void>();
+    final controller = await _afterOpenVpnDisconnect(tester, store);
+    final field = find.byType(DropdownButton<AppLanguage>);
+    void expectShown(AppLanguage language) {
+      expect(
+        find.descendant(
+          of: field,
+          matching: find.byType(Image, skipOffstage: false),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: field, matching: find.text(language.nativeName)),
+        findsOneWidget,
+      );
+    }
+
+    expectShown(AppLanguage.french);
+    // A choice is shown while it is being saved, and taken back when it could
+    // not be.
+    await _chooseLanguage(tester, AppLanguage.english);
+    expect(controller.language, AppLanguage.french);
+    expectShown(AppLanguage.english);
+    store.writeGate!.completeError(StateError('disk'));
+    await tester.pumpAndSettle();
+    expect(controller.language, AppLanguage.french);
+    expectShown(AppLanguage.french);
+  });
+
   testWidgets(
     'open language menu survives controller notifications after disconnect',
     (tester) async {

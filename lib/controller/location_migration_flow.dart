@@ -86,10 +86,7 @@ extension LocationMigrationFlow on AppController {
       );
     } catch (_) {
       if (!_acceptConnectionOperation(operationId)) return;
-      await _restoreNetworkStateAfterFailedDisconnect(
-        sourceProtocol,
-        operationId: operationId,
-      );
+      await _readAndShowNativeState(sourceProtocol, operationId: operationId);
       if (!_acceptConnectionOperation(operationId)) return;
       errorMessage ??= AppController._locationChangeFailedMessage;
       if (sourceProtocol != null) _noteLocationChangeLostTunnel();
@@ -164,10 +161,7 @@ extension LocationMigrationFlow on AppController {
       }
     } catch (_) {
       if (!_acceptConnectionOperation(operationId)) return false;
-      await _restoreNetworkStateAfterFailedDisconnect(
-        protocol,
-        operationId: operationId,
-      );
+      await _readAndShowNativeState(protocol, operationId: operationId);
       if (!_acceptConnectionOperation(operationId)) return false;
       if (!runtimeOwnedByAnotherUser) {
         errorMessage = switch (vpnStatus) {
@@ -406,7 +400,8 @@ extension LocationMigrationFlow on AppController {
     }
     final retained = await _restoreRetainedNetworkProtection(
       operationId: operationId,
-      message: failure ?? locationMigrationError ?? 'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
+      message:
+          failure ?? locationMigrationError ?? locationChangeBlockedMessage,
     );
     if (!retained &&
         (vpnStatus == VpnStatus.preparing ||

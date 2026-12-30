@@ -372,11 +372,14 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
       leading: const Icon(Icons.description_outlined),
       childrenPadding: const EdgeInsets.all(20),
       children: [
-        SelectableText(
-          key: const PageStorageKey('diagnostic-complete-content'),
-          controller.diagnosticLocalExport,
-          textDirection: TextDirection.ltr,
-          style: Theme.of(context).textTheme.bodySmall,
+        // Closed, the tile does not build this, nor write out the report.
+        Builder(
+          builder: (context) => SelectableText(
+            key: const PageStorageKey('diagnostic-complete-content'),
+            controller.diagnosticLocalExport,
+            textDirection: TextDirection.ltr,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ),
       ],
     ),
@@ -939,27 +942,27 @@ String? _diagnosticGuidance(DiagnosticCheckView check) {
         'La vérification n’a pas abouti. La cause n’est pas encore identifiée.',
     };
   }
-  if (check.label == 'Kill switch' || check.label == 'Protection WebRTC') {
+  if (check.id == 'kill_switch' || check.id == 'webrtc') {
     return 'Cette protection n’est pas confirmée. Ne supposez pas que le trafic est bloqué. Vérifiez les réglages et contactez l’assistance si le problème persiste.';
   }
   if (check.result == 'unknown') {
     return 'Cette mesure est indisponible. Relancez le diagnostic. Si elle reste indéterminée, contactez l’assistance.';
   }
-  return switch (check.label) {
-    'Accès Internet' => 'Vérifiez votre connexion Internet, puis relancez le diagnostic. Le tunnel peut fonctionner même si l’API ne répond pas.',
-    'Configuration du tunnel' ||
-    'État du tunnel' ||
-    'Échange avec le serveur VPN' ||
-    'Routes du tunnel' ||
-    'Configuration DNS' ||
-    'Configuration IPv4' ||
-    'Configuration IPv6' => 'Déconnectez puis reconnectez manuellement le VPN, puis relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
-    'Pilote VPN' => 'Le pilote VPN doit être vérifié. Contactez l’assistance avant de le modifier.',
-    'Moteur VPN' => 'Le moteur VPN n’est pas disponible. Relancez l’application. Si le problème persiste, contactez l’assistance.',
-    'Stockage protégé' => 'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
-    'Certificat VPN' => 'Le certificat VPN n’est pas confirmé. Réessayez la connexion VPN, puis contactez l’assistance si le problème persiste.',
-    'Autorisations' => 'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
-    'Nettoyage du tunnel' => 'La déconnexion n’est pas confirmée. Utilisez « Terminer la déconnexion » si cette action est proposée. Sinon, contactez l’assistance.',
+  return switch (check.id) {
+    'connectivity' => 'Vérifiez votre connexion Internet, puis relancez le diagnostic. Le tunnel peut fonctionner même si l’API ne répond pas.',
+    'tunnel_configuration' ||
+    'tunnel_connection' ||
+    'handshake' ||
+    'routing' ||
+    'dns' ||
+    'ipv4' ||
+    'ipv6' => 'Déconnectez puis reconnectez manuellement le VPN, puis relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
+    'driver_availability' => 'Le pilote VPN doit être vérifié. Contactez l’assistance avant de le modifier.',
+    'service_availability' => 'Le moteur VPN n’est pas disponible. Relancez l’application. Si le problème persiste, contactez l’assistance.',
+    'secure_storage' => 'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+    'certificate' => 'Le certificat VPN n’est pas confirmé. Réessayez la connexion VPN, puis contactez l’assistance si le problème persiste.',
+    'permissions' => 'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
+    'cleanup' => 'La déconnexion n’est pas confirmée. Utilisez « Terminer la déconnexion » si cette action est proposée. Sinon, contactez l’assistance.',
     _ => 'Cette vérification a échoué. Relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
   };
 }
