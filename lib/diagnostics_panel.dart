@@ -372,11 +372,14 @@ class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
       leading: const Icon(Icons.description_outlined),
       childrenPadding: const EdgeInsets.all(20),
       children: [
-        SelectableText(
-          key: const PageStorageKey('diagnostic-complete-content'),
-          controller.diagnosticLocalExport,
-          textDirection: TextDirection.ltr,
-          style: Theme.of(context).textTheme.bodySmall,
+        // Closed, the tile does not build this, nor write out the report.
+        Builder(
+          builder: (context) => SelectableText(
+            key: const PageStorageKey('diagnostic-complete-content'),
+            controller.diagnosticLocalExport,
+            textDirection: TextDirection.ltr,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ),
       ],
     ),

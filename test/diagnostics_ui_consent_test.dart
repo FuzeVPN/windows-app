@@ -211,6 +211,22 @@ class _ReceivingApi extends fixtures.ProbeApi {
   }
 }
 
+/// Counts how many times the report is written out.
+class _CountedReport extends Fake implements FrozenDiagnosticReport {
+  _CountedReport(this._report);
+
+  final FrozenDiagnosticReport _report;
+  int written = 0;
+
+  @override
+  String get reportId => _report.reportId;
+  @override
+  Map<String, Object?> get json {
+    written++;
+    return _report.json;
+  }
+}
+
 class _UiController extends AppController {
   _UiController(DiagnosticsController diagnostics, {super.now})
     : super(
@@ -913,6 +929,50 @@ void main() {
       findsNothing,
     );
     expect(copy, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the complete diagnostic is written out only while it is open', (
+    tester,
+  ) async {
+    final diagnostics = _Diagnostics();
+    final report = _CountedReport(diagnostics.prepareManualReport()!);
+    final app = _UiController(diagnostics)
+      ..preparedDiagnosticReport = report
+      ..diagnosticMessage = _localOnly;
+    await _mount(tester, app);
+    final title = find.text('Diagnostic complet');
+    Future<void> toggle() async {
+      await tester.ensureVisible(title);
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+    }
+
+    Finder shown(FrozenDiagnosticReport report) =>
+        find.textContaining(report.reportId);
+
+    app.rebuild();
+    await tester.pump();
+    expect(title, findsOneWidget);
+    expect(report.written, 0);
+
+    await toggle();
+    expect(shown(report), findsOneWidget);
+    // A new diagnostic replaces the text of an open section.
+    final next = _CountedReport(diagnostics.prepareManualReport()!);
+    app
+      ..preparedDiagnosticReport = next
+      ..rebuild();
+    await tester.pump();
+    expect(shown(report), findsNothing);
+    expect(shown(next), findsOneWidget);
+
+    await toggle();
+    expect(shown(next), findsNothing);
+    final written = next.written;
+    app.rebuild();
+    await tester.pump();
+    expect(next.written, written);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
