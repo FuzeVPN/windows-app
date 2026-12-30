@@ -145,6 +145,45 @@ class _TrayWindow extends WindowBridge {
   Future<void> setTrayAvailable(bool available) async {}
 }
 
+/// The notification area, as Windows is asked to show it.
+class _Tray {
+  _Tray(WidgetTester tester, AppController app)
+    : _controller = TrayController(app, window: _TrayWindow()) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const channel = MethodChannel('tray_manager');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final arguments = call.arguments as Map<Object?, Object?>?;
+      if (call.method == 'setToolTip') {
+        tooltip = arguments!['toolTip']! as String;
+      }
+      if (call.method == 'setIconBadge') {
+        badge = arguments!['badge']! as String;
+      }
+      if (call.method == 'setContextMenu') {
+        final menu = arguments!['menu']! as Map<Object?, Object?>;
+        _connection = (menu['items']! as List<Object?>)
+            .cast<Map<Object?, Object?>>()
+            .singleWhere((item) => item['key'] == 'connection');
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    unawaited(_controller.initialize());
+  }
+
+  final TrayController _controller;
+  String tooltip = '';
+  String badge = '';
+  Map<Object?, Object?> _connection = const {};
+
+  /// Whether the menu offers what the main button does.
+  bool get connects =>
+      _connection['label'] == 'Connexion rapide' &&
+      _connection['disabled'] == false;
+
+  void dispose() => _controller.dispose();
+}
+
 class _NoUpdates extends WindowsUpdateController {
   @override
   Future<void> checkForUpdates() async {}
@@ -187,8 +226,8 @@ class _Harness {
     expect(api.meCalls, 1, reason: seen);
   }
 
-  /// Asks for a connection: in the window or, while the launch is to connect
-  /// by itself, in the menu of the notification area, which alone offers it.
+  /// Asks for a connection: with the main button or, while the launch is to
+  /// connect by itself, without it. Nothing on screen offers it then.
   Future<void> connect(WidgetTester tester) async {
     if (store.autoConnect) {
       unawaited(app.quickConnect());
@@ -248,30 +287,16 @@ void main() {
     testWidgets('the window and the notification area say « $state » while the '
         'API has not answered', (tester) async {
       if (!Platform.isWindows) return;
-      var (shownTooltip, shownBadge) = ('', '');
-      final messenger = tester.binding.defaultBinaryMessenger;
-      const channel = MethodChannel('tray_manager');
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        final arguments = call.arguments as Map<Object?, Object?>?;
-        if (call.method == 'setToolTip') {
-          shownTooltip = arguments!['toolTip']! as String;
-        }
-        if (call.method == 'setIconBadge') {
-          shownBadge = arguments!['badge']! as String;
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final h = _Harness(launchConnection: launchConnection);
-      final tray = TrayController(h.app, window: _TrayWindow());
-      unawaited(tray.initialize());
+      final tray = _Tray(tester, h.app);
       await h.open(tester);
       expect(find.text(state), findsOneWidget);
       expect(_label('Connexion rapide'), findsOneWidget);
       // A press would take the place of the connection the launch is to make.
       expect(_enabled(tester), !launchConnection);
-      expect(shownTooltip, tooltip);
-      expect(shownBadge, badge);
+      expect(tray.connects, !launchConnection);
+      expect(tray.tooltip, tooltip);
+      expect(tray.badge, badge);
       tray.dispose();
       await h.close(tester);
     });
@@ -416,10 +441,13 @@ void main() {
     testWidgets('$name keeps the main button off until the launch ends', (
       tester,
     ) async {
+      if (!Platform.isWindows) return;
       final h = _Harness();
       arrange(h);
+      final tray = _Tray(tester, h.app);
       await h.open(tester);
       expect(_enabled(tester), isFalse);
+      expect(tray.connects, isFalse);
       await tester.tap(_primary, warnIfMissed: false);
       await tester.pump(const Duration(seconds: 5));
       expect(h.app.isConnectionBusy, isFalse, reason: h.seen);
@@ -433,6 +461,7 @@ void main() {
         h.store.change != null,
         reason: h.seen,
       );
+      tray.dispose();
       await h.close(tester);
     });
   }

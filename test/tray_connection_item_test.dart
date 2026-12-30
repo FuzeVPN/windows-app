@@ -49,6 +49,8 @@ class _TrayApp extends AppController {
   bool sessionUnverified = false;
   @override
   bool canResumeOffline = false;
+  @override
+  bool canConnectDuringLaunch = false;
   final commands = <String>[];
 
   @override
@@ -417,6 +419,43 @@ void main() {
     expect(menus.last.disabled('connection'), isFalse);
     await click(tester, controller, 'connection');
     expect(app.commands, ['disconnectVpn']);
+  });
+
+  testWidgets('during the launch, Quick Connect waits as the main button '
+      'does', (tester) async {
+    if (!Platform.isWindows) return;
+    final (app, controller) = await start(
+      tester,
+      arrange: (app) => app
+        ..isInitialized = false
+        ..profile = null,
+    );
+    // Without an account nor a saved activation, only a sign-in is left.
+    expect(menus.last.label('connection'), 'Se connecter');
+    expect(menus.last.disabled('connection'), isFalse);
+
+    // A server change may be left to resume, or the launch connects by itself.
+    app
+      ..canResumeOffline = true
+      ..changed();
+    await tester.pump();
+    expect(menus.last.label('connection'), 'Connexion rapide');
+    expect(menus.last.disabled('connection'), isTrue);
+
+    app
+      ..canConnectDuringLaunch = true
+      ..changed();
+    await tester.pump();
+    expect(menus.last.disabled('connection'), isFalse);
+    await click(tester, controller, 'connection');
+    expect(app.commands, ['quickConnect']);
+
+    app
+      ..canConnectDuringLaunch = false
+      ..isInitialized = true
+      ..changed();
+    await tester.pump();
+    expect(menus.last.disabled('connection'), isFalse);
   });
 
   testWidgets('a menu that offered to connect never disconnects once a '

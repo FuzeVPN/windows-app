@@ -528,6 +528,12 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
       connectionDisabled:
           (isBusy && !canCancel) ||
           _controller.runtimeOwnedByAnotherUser ||
+          // As in the window: the launch may have a server change to resume,
+          // or be about to connect by itself.
+          (intent == _ConnectionItemIntent.connect &&
+              canQuickConnect &&
+              !_controller.isInitialized &&
+              !_controller.canConnectDuringLaunch) ||
           // The controller ignores both during a sign-in.
           ((intent == _ConnectionItemIntent.connect ||
                   intent == _ConnectionItemIntent.retrySession) &&
