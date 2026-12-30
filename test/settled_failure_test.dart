@@ -294,4 +294,37 @@ void main() {
       });
     }
   });
+
+  test('nor does a protection that could not be prepared any more', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      final run = SequenceRun(
+        Settings(protocol, killSwitch: false, seed: 5),
+        const [],
+        course: (run) {
+          // Only then is a protection prepared without a kill switch.
+          run
+            ..pressStop()
+            ..settle(30)
+            ..setting((app) => app.setIpv4Only(true), protection: true)
+            ..advance(20)
+            ..pressMain()
+            ..settle(60);
+          expect(run.world.up, isTrue);
+          // The service restarts while the PC sleeps, then refuses each time.
+          run.world
+            ..stopService(1)
+            ..startService();
+          run.sleep(const Duration(hours: 2), networkBackIn: 60);
+          for (var second = 0; second < 120; second++) {
+            run.world.faults['prepare'] = 'network_protection_failed';
+            run.advance(10);
+          }
+          run.world.faults.clear();
+          expect(run.app.requiresExplicitDisconnect, isFalse);
+          _signInAgain(run);
+        },
+      );
+      expect(run.play(), isEmpty, reason: protocol.name);
+    }
+  });
 }

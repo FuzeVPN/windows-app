@@ -1153,6 +1153,31 @@ void main() {
     h.controller.dispose();
   });
 
+  testWidgets('a portable runtime that died while the PC slept leaves no VPN '
+      'to disconnect', (tester) async {
+    final h = _Harness(killSwitch: false)
+      ..attachTunnel(VpnProtocol.wireGuard, killSwitch: false);
+    h.updates.portable = true;
+    await h.start();
+    h.wireGuard
+      ..connected = false
+      ..runtimeAbsent = true;
+    h.openVpn.runtimeAbsent = true;
+    // Nothing had seen that the tunnel was gone.
+    h.clock.advance(const Duration(hours: 2));
+    await h.window.emit(WindowsConnectivityEvent.systemResumed);
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester, h.controller);
+    expect(h.wireGuard.reconnectCalls, 0);
+    expect(h.controller.vpnStatus, VpnStatus.error);
+    expect(h.controller.requiresExplicitDisconnect, isFalse);
+    // A sign-in, and the button of a card, wait for that.
+    expect(h.controller.activeProtocol, isNull);
+    expect(h.controller.canRetryConnection, isTrue);
+    h.guard.expectResting(tester);
+    h.controller.dispose();
+  });
+
   testWidgets('AUDIT8516-106 après un arrêt sans réponse du service, la '
       'protection connue reste signalée', (tester) async {
     final h = _Harness(killSwitch: true);

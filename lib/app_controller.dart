@@ -4997,6 +4997,7 @@ class AppController extends ChangeNotifier {
       message: failure,
     );
     if (!retained && _transitionConnection(operationId, VpnStatus.error)) {
+      _forgetActiveTunnel();
       errorMessage = failure;
     }
     notifyListeners();
@@ -5735,6 +5736,7 @@ class AppController extends ChangeNotifier {
       // Nothing is retained any more: the attempt must still end in a
       // state the next command can begin from.
       if (_transitionConnection(operationId, VpnStatus.error)) {
+        _forgetActiveTunnel();
         errorMessage ??= _reconnectUnfinishedMessage;
       }
     }
