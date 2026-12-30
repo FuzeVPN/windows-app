@@ -548,6 +548,27 @@ void main() {
     });
   }
 
+  testWidgets('a tunnel found lost, which nothing brings back, is shown lost '
+      'while the API has not answered', (tester) async {
+    final h = _Harness()
+      ..store.killSwitchSetting = false
+      ..store.automaticReconnectSetting = false;
+    h.wireGuard
+      ..protectionActive = true
+      ..appliedKillSwitch = false;
+    final tray = _Tray(tester, h.app);
+    await h.open(tester);
+    expect(h.app.vpnStatus, VpnStatus.error, reason: h.seen);
+    expect(_label('Déconnecter'), findsOneWidget);
+    // Only the account and the servers are awaited: nothing is being checked.
+    expect(find.text('Connexion impossible'), findsOneWidget);
+    expect(find.text('Vérification de la protection…'), findsNothing);
+    expect(tray.tooltip, 'FuzeVPN — VPN : connexion impossible');
+    expect(tray.badge, 'alert');
+    tray.dispose();
+    await h.close(tester);
+  });
+
   testWidgets('a tunnel found up is not shown as protected after a stop that '
       'Windows refused', (tester) async {
     final h = _Harness();

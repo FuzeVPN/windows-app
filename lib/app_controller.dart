@@ -884,7 +884,7 @@ class AppController extends ChangeNotifier {
 
   /// The launch still awaits the account and the servers, but the state of the
   /// VPN has been read and [disconnectVpn] can already stop it. Nothing watches
-  /// that state before the launch ends: it is not shown as the current one.
+  /// that state before the launch ends: see [settledDuringLaunch].
   bool get canDisconnectDuringLaunch =>
       !isInitialized &&
       !_vpnStateUnknown &&
@@ -906,15 +906,16 @@ class AppController extends ChangeNotifier {
       canResumeOffline;
 
   /// The launch still awaits the account and the servers, but this window has
-  /// just connected or stopped the VPN, or nothing is left of it. That can be
-  /// shown before anything watches it, unlike a tunnel found up, which has no
-  /// [connectedAt].
+  /// just connected or stopped the VPN, or nothing is left of it, or it was
+  /// found lost. That can be shown before anything watches it, unlike a tunnel
+  /// found up, which has no [connectedAt].
   bool get settledDuringLaunch =>
       !isInitialized &&
       !_vpnStateUnknown &&
       (vpnStatus == VpnStatus.connected
           ? connectedAt != null
           : _connectionStateMachine.generation > 0 ||
+                canDisconnectDuringLaunch ||
                 _userStoppedVpn && vpnStatus == VpnStatus.disconnected);
 
   /// With no tunnel and no protection left, the VPN still connects by itself
