@@ -675,6 +675,7 @@ class DiagnosticsController extends ChangeNotifier {
               generation: generation,
               reportId: report.reportId,
             );
+            if (!_current(generation)) return;
             continue;
           }
           if (!_isToSend(report)) continue;

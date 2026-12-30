@@ -307,6 +307,9 @@ class AppController extends ChangeNotifier {
   Map<String, Object?>? diagnosticResults;
   // When the shown checks were made, and the VPN state they describe.
   ({DateTime at, Object vpn})? _diagnosticObservation;
+  // Why the last check of the API, or of the local service, failed.
+  _LocalDiagnosticApiFailure? _diagnosticApiFailure;
+  _LocalDiagnosticApiFailure? _diagnosticNativeFailure;
   FrozenDiagnosticReport? preparedDiagnosticReport;
   bool diagnosticRunning = false;
   bool diagnosticRepairRunning = false;
