@@ -267,9 +267,9 @@ bool _showsSubscriptionRequiredHero(AppController controller) =>
 // These legacy controller messages describe pending work, not a failed action.
 // Do not infer this from `blocked`: an actual failure can also retain protection.
 bool _isConnectionProgressMessage(AppController controller) => const {
-  'La préparation OpenVPN continue. Le kill switch bloque le trafic jusqu’à la connexion ou une déconnexion explicite.',
-  'Le changement de serveur continue. Le kill switch bloque le trafic jusqu’à la reconnexion ou une déconnexion explicite.',
-  'Changement de serveur en cours…',
+  openVpnPreparationMessage,
+  locationChangeBlockedMessage,
+  locationChangeMessage,
 }.contains(controller.errorMessage);
 
 // A connect the user cancelled is no failure: its notice only says
