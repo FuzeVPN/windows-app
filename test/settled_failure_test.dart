@@ -327,4 +327,43 @@ void main() {
       expect(run.play(), isEmpty, reason: protocol.name);
     }
   });
+
+  test('a session refused once the attempt no longer waits for the answer is '
+      'told to the window', () {
+    for (var seed = 1; seed <= 12; seed++) {
+      final run = SequenceRun(
+        Settings(
+          VpnProtocolPreference.automatic,
+          killSwitch: false,
+          seed: seed,
+        ),
+        const [],
+        course: (run) {
+          // Opened again, the window does not know the account yet.
+          run
+            ..pressStop()
+            ..settle(60);
+          run.world.api = ApiMode.silent;
+          run
+            ..reopen(10)
+            ..advance(450);
+          run.world
+            ..silentServers.addAll([sourceServer.id, targetServer.id])
+            ..sessionValid = false
+            ..api = ApiMode.slow;
+          var shown = true;
+          void show() => shown = run.app.savedSessionVerificationPending;
+          run.app.addListener(show);
+          run
+            ..pressMain()
+            ..settle(180)
+            ..advance(300);
+          run.app.removeListener(show);
+          expect(run.app.savedSessionVerificationPending, isFalse);
+          expect(shown, isFalse, reason: 'seed $seed');
+        },
+      );
+      expect(run.play(), isEmpty, reason: 'seed $seed');
+    }
+  });
 }

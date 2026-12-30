@@ -67,6 +67,7 @@ extension AccountSessionFlow on AppController {
           durationMs: clock.elapsedMilliseconds,
         );
         await _clearRejectedSavedSessionToken(sessionEpoch);
+        _notify();
       } else {
         _session.validationPending = true;
         if ((error.observedHttpStatus ?? 0) >= HttpStatus.badRequest &&
