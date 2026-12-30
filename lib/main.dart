@@ -257,6 +257,9 @@ class _FuzeVpnAppState extends State<FuzeVpnApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
+    // Not only for the theme and the language: no page listens to the
+    // controller. They are refreshed, and their didUpdateWidget called, because
+    // MaterialApp is built again at each notification.
     animation: _controller,
     builder: (context, _) => MaterialApp(
       navigatorKey: widget.navigatorKey,
