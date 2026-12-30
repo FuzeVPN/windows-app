@@ -26,6 +26,8 @@ typedef _StatusChange = ({
   bool sessionEnded,
   bool sessionExpired,
   bool settled,
+  // The connection that the person asked for runs, or ends with it.
+  bool answersPress,
   bool released,
   bool needsAttention,
   bool locationChangeFailed,
@@ -50,10 +52,10 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   // A real resume began while reading the startup state. Remember it until
   // initialization finishes, even if the command has already settled.
   VpnStatus? _startupAttempt;
-  // The last settled state that the person knows of: a notification told it,
-  // or it answered their own press. Null until such an answer. The state just
-  // before a loss is not enough: an attempt that began by itself, or a state
-  // that nobody could read, may have come in between without a word.
+  // The last settled state that the person knows of: a notification told it, it
+  // answered their own press, or the startup met a tunnel. Null until then. The
+  // state just before a loss is not enough: an attempt that began by itself, or
+  // a state that nobody could read, may have come in between without a word.
   VpnStatus? _knownStatus;
   // The last state shown, and whether it comes from the VPN of another Windows
   // account. Once that account is done, it is still on screen for a moment.
@@ -189,7 +191,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     // The error shown until then says neither why nor that Internet is blocked.
     if (_controller.isSettlingExpiredConnection) return;
     final change = _observeStatusChange();
-    if (!_controller.isInitialized) {
+    if (!_tells(change)) {
       _rememberStartupAttempt(change);
       return;
     }
@@ -273,6 +275,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     }
     final userConnect = _controller.isUserConnectRunning;
     final connectBegins = userConnect && !_userConnectRunning;
+    final answersPress = userConnect || _userConnectRunning;
     if (stoppingOnPurpose || current == VpnStatus.connected || connectBegins) {
       _reportedFailures.clear();
     }
@@ -293,6 +296,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
       sessionEnded: sessionEnded,
       sessionExpired: sessionExpired,
       settled: settled,
+      answersPress: answersPress,
       released: released,
       needsAttention:
           current == VpnStatus.blocked ||
@@ -303,8 +307,19 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     );
   }
 
-  /// Before the end of the startup, nothing is told: see [_startupAttempt].
+  /// Before the end of the startup, nothing is told (see [_startupAttempt]),
+  /// except what becomes of a tunnel, and how a connection that the person
+  /// asked for ends. That of a press made before the VPN was read means nothing:
+  /// the end of the startup answers it.
+  bool _tells(_StatusChange change) =>
+      _controller.isInitialized ||
+      _isReady &&
+          (_knownStatus != null || _showsLiveState && change.answersPress);
+
   void _rememberStartupAttempt(_StatusChange change) {
+    if (change.settled && change.current == VpnStatus.connected) {
+      _knownStatus = VpnStatus.connected;
+    }
     if (change.intentional ||
         !_controller.windowsNotificationsEnabled ||
         _controller.runtimeVerificationPending) {
@@ -330,7 +345,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
           ? startupAttempt ?? change.previous
           : change.previous,
       current: change.current,
-      initialized: _controller.isInitialized,
+      initialized: _tells(change),
       enabled: _controller.windowsNotificationsEnabled,
       intentional: change.intentional,
       sessionEnded: change.sessionEnded,

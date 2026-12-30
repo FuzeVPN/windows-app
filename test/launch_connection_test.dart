@@ -103,7 +103,19 @@ class _Store extends audit.ProbeStore {
   StoredLocationMigration? change;
   bool changeUnreadable = false;
   String protocol = 'wireguard';
+  bool notifications = false;
 
+  /// How long Windows takes to give the saved session back.
+  Duration sessionTime = Duration.zero;
+
+  @override
+  Future<String?> token() async {
+    if (sessionTime > Duration.zero) await Future<void>.delayed(sessionTime);
+    return super.token();
+  }
+
+  @override
+  Future<String?> windowsNotifications() async => '$notifications';
   @override
   Future<String?> vpnProtocol() async => protocol;
   @override
@@ -131,6 +143,9 @@ class _WireGuard extends audit.ProbeWireGuard {
   /// How long the service takes to say whether the tunnel is up.
   Duration readTime = Duration.zero;
 
+  /// Whether it says it at all.
+  bool answers = true;
+
   // Without an engine for Stealth, no activation is saved.
   @override
   Future<String?> stealthEngineVersion() async => '26.11.9';
@@ -138,6 +153,7 @@ class _WireGuard extends audit.ProbeWireGuard {
   @override
   Future<bool> isConnected() async {
     if (readTime > Duration.zero) await Future<void>.delayed(readTime);
+    if (!answers) throw PlatformException(code: 'broker_unavailable');
     return super.isConnected();
   }
 
@@ -163,6 +179,13 @@ class _WireGuard extends audit.ProbeWireGuard {
 }
 
 class _TrayWindow extends WindowBridge {
+  final told = <String>[];
+
+  @override
+  Future<void> showNotification({
+    required String title,
+    required String message,
+  }) async => told.add(title);
   @override
   Future<void> setTrayAvailable(bool available) async {}
   @override
@@ -171,8 +194,8 @@ class _TrayWindow extends WindowBridge {
 
 /// The notification area, as Windows is asked to show it.
 class _Tray {
-  _Tray(WidgetTester tester, AppController app)
-    : _controller = TrayController(app, window: _TrayWindow()) {
+  _Tray(WidgetTester tester, AppController app) {
+    _controller = TrayController(app, window: window);
     final messenger = tester.binding.defaultBinaryMessenger;
     const channel = MethodChannel('tray_manager');
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -195,7 +218,8 @@ class _Tray {
     unawaited(_controller.initialize());
   }
 
-  final TrayController _controller;
+  final window = _TrayWindow();
+  late final TrayController _controller;
   String tooltip = '';
   String badge = '';
   Map<Object?, Object?> _connection = const {};
@@ -210,6 +234,13 @@ class _Tray {
     expect(_connection['disabled'], isFalse);
     _controller.onTrayMenuItemClick(MenuItem(key: 'connection'));
   }
+
+  void retry() => _controller.onTrayMenuItemClick(MenuItem(key: 'retry'));
+
+  /// Explorer, which holds the icon, goes away or comes back.
+  void showIcon(bool shown) => shown
+      ? _controller.onTrayIconAvailable()
+      : _controller.onTrayIconUnavailable();
 
   void dispose() => _controller.dispose();
 }
@@ -593,6 +624,176 @@ void main() {
     });
   }
 
+  for (final killSwitch in [false, true]) {
+    testWidgets('a connection made during the launch is watched before the '
+        'launch ends (${killSwitch ? '' : 'no '}kill switch)', (tester) async {
+      final h = _Harness()..store.killSwitchSetting = killSwitch;
+      final tray = _Tray(tester, h.app);
+      await h.open(tester);
+      await h.connect(tester);
+      await h.finish(tester);
+      expect(find.text('Protégé'), findsOneWidget);
+
+      h.wireGuard
+        ..network = false
+        ..connected = false
+        ..protectionActive = killSwitch;
+      // Two checks in a row, four seconds apart, find the tunnel down.
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.text('Protégé'), findsNothing);
+      expect(tray.tooltip, isNot('FuzeVPN — VPN : protégé'));
+
+      h.wireGuard.network = true;
+      await tester.pump(const Duration(seconds: 60));
+      expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
+      expect(h.app.isInitialized, isFalse, reason: h.seen);
+      tray.dispose();
+      await h.close(tester);
+    });
+  }
+
+  // What becomes of a tunnel, once it is shown connected.
+  final ends = <String, void Function(_WireGuard, {required bool killSwitch})>{
+    'is lost': (service, {required killSwitch}) => service
+      ..connected = false
+      ..protectionActive = killSwitch,
+    'is lost with its server': (service, {required killSwitch}) => service
+      ..network = false
+      ..blocksAfterFailure = killSwitch
+      ..connected = false
+      ..protectionActive = killSwitch,
+    'can no longer be confirmed': (service, {required killSwitch}) =>
+        service.answers = false,
+  };
+  for (final (what, askedAgain) in [
+    for (final what in ends.keys) (what, null),
+    // Before the server is back, then after it.
+    for (final second in [18, 36]) ('is lost with its server', second),
+  ]) {
+    final happens = ends[what]!;
+    final then = askedAgain == null
+        ? ''
+        : ', asked for again $askedAgain s on,';
+    for (final killSwitch in [false, true]) {
+      for (final reconnects in [false, true]) {
+        // An attempt that began by itself still awaits the account then.
+        if (askedAgain != null && reconnects && !killSwitch) continue;
+        testWidgets('Windows tells the same of a connection that $what$then '
+            'during the launch as after it (${killSwitch ? '' : 'no '}kill '
+            'switch, ${reconnects ? '' : 'no '}automatic reconnection)', (
+          tester,
+        ) async {
+          // Told when the launch ends that many seconds after it happened:
+          // before the connection, in the middle, or never.
+          final told = <int?, List<String>>{};
+          for (final launchEnds in [0, 5, 15, 25, null]) {
+            final h = _Harness()
+              ..store.notifications = true
+              ..store.killSwitchSetting = killSwitch
+              ..store.automaticReconnectSetting = reconnects;
+            final tray = _Tray(tester, h.app);
+            await h.open(tester);
+            if (launchEnds == 0) await h.answer(tester, accountFirst: true);
+            await h.connect(tester);
+            await h.finish(tester);
+            expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
+            happens(h.wireGuard, killSwitch: killSwitch);
+            for (var second = 1; second <= 90; second++) {
+              if (second == launchEnds) {
+                await h.answer(tester, accountFirst: true);
+              }
+              if (second == 35) {
+                h.wireGuard
+                  ..network = true
+                  ..answers = true;
+              }
+              if (second == askedAgain) {
+                killSwitch ? tray.retry() : tray.press('Connexion rapide');
+              }
+              await tester.pump(const Duration(seconds: 1));
+            }
+            told[launchEnds] = [...tray.window.told];
+            tray.dispose();
+            await h.close(tester);
+          }
+          expect(told[0], hasLength(greaterThan(1)));
+          for (final entry in told.entries) {
+            expect(entry.value, told[0], reason: 'launch over: ${entry.key} s');
+          }
+        });
+      }
+    }
+  }
+
+  for (final (how, iconMissing) in [
+    ('once the icon, missing when it was made, is back', true),
+    ('to another Windows account', false),
+  ]) {
+    testWidgets('Windows tells at once a connection made during the launch and '
+        'lost $how', (tester) async {
+      for (final launchOver in [true, false]) {
+        final h = _Harness()
+          ..store.notifications = true
+          ..store.killSwitchSetting = false
+          ..store.automaticReconnectSetting = false;
+        final tray = _Tray(tester, h.app);
+        await h.open(tester);
+        if (launchOver) await h.answer(tester, accountFirst: true);
+        if (iconMissing) tray.showIcon(false);
+        await h.connect(tester);
+        await h.finish(tester);
+        expect(tray.window.told, [if (!iconMissing) 'VPN connecté']);
+        tray.window.told.clear();
+
+        if (iconMissing) {
+          tray.showIcon(true);
+          h.wireGuard
+            ..connected = false
+            ..protectionActive = false;
+        } else {
+          h.wireGuard.ownedByAnotherUser = true;
+        }
+        await tester.pump(const Duration(seconds: 10));
+        expect(tray.window.told, [
+          'VPN déconnecté',
+        ], reason: 'launch over: $launchOver, ${h.seen}');
+        tray.dispose();
+        await h.close(tester);
+      }
+    });
+  }
+
+  for (final (found, up, reconnects, status, told) in [
+    ('up', true, false, 'vérification en cours', <String>[]),
+    ('lost', false, false, 'trafic bloqué', ['Connexion VPN impossible']),
+    ('lost, then brought back,', false, true, 'protégé', <String>[]),
+  ]) {
+    testWidgets(
+      'Windows tells ${told.isEmpty ? 'nothing' : 'the block'} of a tunnel '
+      'found $found after a press that came before it was read',
+      (tester) async {
+        final h = _Harness()
+          ..store.notifications = true
+          ..store.automaticReconnectSetting = reconnects
+          ..store.sessionTime = const Duration(milliseconds: 100);
+        h.wireGuard
+          ..connected = up
+          ..protectionActive = true;
+        final tray = _Tray(tester, h.app);
+        await h.show(tester);
+        tray.press('Se connecter');
+        await tester.pump(const Duration(seconds: 1));
+        expect(tray.tooltip, 'FuzeVPN — VPN : $status', reason: h.seen);
+        expect(tray.window.told, told);
+        await h.answer(tester, accountFirst: true);
+        await tester.pump(const Duration(seconds: 10));
+        expect(tray.window.told, told);
+        tray.dispose();
+        await h.close(tester);
+      },
+    );
+  }
+
   testWidgets('a tunnel found lost, which nothing brings back, is shown lost '
       'while the API has not answered', (tester) async {
     final h = _Harness()
@@ -630,7 +831,7 @@ void main() {
     expect(h.wireGuard.disconnectCalls, 1, reason: h.seen);
     expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
     expect(h.app.isInitialized, isFalse, reason: h.seen);
-    // Nothing watches that tunnel yet.
+    // This window did not make that tunnel.
     expect(find.text('Protégé'), findsNothing);
     expect(tray.tooltip, 'FuzeVPN — VPN : vérification en cours');
     tray.dispose();

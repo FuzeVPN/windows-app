@@ -255,9 +255,10 @@ void main() {
   Future<(_TrayApp, _Window, TrayController)> start(
     WidgetTester tester, {
     bool signedIn = true,
+    bool launching = false,
   }) async {
     mockTray();
-    final app = _TrayApp(signedIn: signedIn);
+    final app = _TrayApp(signedIn: signedIn)..isInitialized = !launching;
     final window = _Window();
     final controller = TrayController(app, window: window);
     addTearDown(app.dispose);
@@ -426,8 +427,11 @@ void main() {
     tester,
   ) async {
     if (!Platform.isWindows) return;
-    final (app, window, _) = await start(tester, signedIn: false);
-    app.isInitialized = false;
+    final (app, window, _) = await start(
+      tester,
+      signedIn: false,
+      launching: true,
+    );
     await show(tester, app, VpnStatus.blocked);
     app.resuming = true;
     await show(tester, app, VpnStatus.preparing);
@@ -479,8 +483,11 @@ void main() {
   for (final scenario in ['observation', 'recovered', 'disabled']) {
     testWidgets('no startup alert after $scenario', (tester) async {
       if (!Platform.isWindows) return;
-      final (app, window, _) = await start(tester, signedIn: false);
-      app.isInitialized = false;
+      final (app, window, _) = await start(
+        tester,
+        signedIn: false,
+        launching: true,
+      );
       if (scenario != 'observation') {
         app.resuming = true;
         await show(tester, app, VpnStatus.preparing);
@@ -1194,13 +1201,9 @@ void main() {
       );
       await stop;
       await pumpEventQueue();
-      expect(
-        app.vpnStatus,
-        fails ? VpnStatus.blocked : VpnStatus.disconnected,
-      );
+      expect(app.vpnStatus, fails ? VpnStatus.blocked : VpnStatus.disconnected);
       expect(window.notifications, [
-        if (fails)
-          'VPN : trafic bloqué|Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.',
+        if (fails) 'VPN : trafic bloqué|Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.',
       ]);
     });
   }
@@ -1234,8 +1237,7 @@ void main() {
           fails ? VpnStatus.blocked : VpnStatus.disconnected,
         );
         expect(window.notifications, [
-          if (fails)
-            'VPN : trafic bloqué|Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.',
+          if (fails) 'VPN : trafic bloqué|Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.',
         ]);
       });
     }

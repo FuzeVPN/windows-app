@@ -210,6 +210,8 @@ extension CommandFlow on AppController {
         if (!_disposed &&
             activeProtocol != null &&
             vpnStatus == VpnStatus.connected) {
+          // The end of the launch, which starts it too, may be far away.
+          if (!isInitialized) _startTunnelHealthMonitoring();
           _scheduleStealthRefresh();
           if (_needsProfilePreparation) {
             _scheduleProfilePreparation();

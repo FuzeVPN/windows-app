@@ -884,7 +884,7 @@ class AppController extends ChangeNotifier {
 
   /// The launch still awaits the account and the servers, but the state of the
   /// VPN has been read and [disconnectVpn] can already stop it. Nothing watches
-  /// that state before the launch ends: see [settledDuringLaunch].
+  /// a tunnel found up before the launch ends: see [settledDuringLaunch].
   bool get canDisconnectDuringLaunch =>
       !isInitialized &&
       !_vpnStateUnknown &&
@@ -907,8 +907,8 @@ class AppController extends ChangeNotifier {
 
   /// The launch still awaits the account and the servers, but this window has
   /// just connected or stopped the VPN, or nothing is left of it, or it was
-  /// found lost. That can be shown before anything watches it, unlike a tunnel
-  /// found up, which has no [connectedAt].
+  /// found lost. That can be shown at once, unlike a tunnel found up, which has
+  /// no [connectedAt] and which nothing watches yet.
   bool get settledDuringLaunch =>
       !isInitialized &&
       !_vpnStateUnknown &&
