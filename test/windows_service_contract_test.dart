@@ -621,4 +621,17 @@ void main() {
     expect('return Finish('.allMatches(run), hasLength(5));
     expect(RegExp(r'\breturn\b').allMatches(run), hasLength(5));
   });
+
+  test('the announced Stealth engine is the one of the helper', () {
+    // The API refuses Stealth to an engine it finds too old.
+    final built = RegExp(r'stealthBuild=([\d.]+)')
+        .firstMatch(source('tools/build-amneziawg.ps1'))
+        ?.group(1);
+    final announced = RegExp(
+      r'"stealthEngineVersion".*?EncodableValue\("(.*?)"\)',
+      dotAll: true,
+    ).firstMatch(source('windows/runner/wireguard_tunnel.cpp'))?.group(1);
+    expect(built, isNotNull);
+    expect(announced, built);
+  });
 }
