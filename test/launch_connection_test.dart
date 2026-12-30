@@ -401,20 +401,42 @@ void main() {
           '($launch, $protocol)', (tester) async {
         final h = _Harness(launchConnection: launchConnection)
           ..store.protocol = protocol;
+        final tray = _Tray(tester, h.app);
         await h.open(tester);
         await h.connect(tester);
         await h.finish(tester);
         expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
         expect(_label('Déconnecter'), findsOneWidget);
+        // It has just connected: there is nothing left to check.
+        expect(find.text('Protégé'), findsOneWidget);
+        expect(tray.tooltip, 'FuzeVPN — VPN : protégé');
         expect(h.app.isInitialized, isFalse, reason: h.seen);
         await tester.pump(const Duration(seconds: 120));
         expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
         expect(h.wireGuard.connectCalls, 1, reason: h.seen);
         expect(h.wireGuard.disconnectCalls, 0, reason: h.seen);
         expect(h.wireGuard.reconnectCalls, 0, reason: h.seen);
+        tray.dispose();
         await h.close(tester);
       });
     }
+
+    testWidgets('a connection that fails while the API has not answered tells '
+        'at once that nothing passes any more ($launch)', (tester) async {
+      final h = _Harness(launchConnection: launchConnection)
+        ..wireGuard.network = false;
+      final tray = _Tray(tester, h.app);
+      await h.open(tester);
+      await h.connect(tester);
+      await h.finish(tester);
+      expect(h.app.vpnStatus, VpnStatus.blocked, reason: h.seen);
+      expect(h.app.isInitialized, isFalse, reason: h.seen);
+      expect(_label('Déconnecter'), findsOneWidget);
+      expect(find.text('Trafic bloqué'), findsOneWidget);
+      expect(tray.tooltip, 'FuzeVPN — VPN : trafic bloqué');
+      tray.dispose();
+      await h.close(tester);
+    });
 
     for (final (answers, failure) in const [
       ('accept the session', null),
@@ -525,6 +547,29 @@ void main() {
       await h.close(tester);
     });
   }
+
+  testWidgets('a tunnel found up is not shown as protected after a stop that '
+      'Windows refused', (tester) async {
+    final h = _Harness();
+    h.wireGuard
+      ..connected = true
+      ..protectionActive = true
+      ..failDisconnect = true;
+    final tray = _Tray(tester, h.app);
+    await h.open(tester);
+    expect(_label('Déconnecter'), findsOneWidget);
+    await tester.tap(_primary);
+    await tester.pump();
+    await h.finish(tester);
+    expect(h.wireGuard.disconnectCalls, 1, reason: h.seen);
+    expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
+    expect(h.app.isInitialized, isFalse, reason: h.seen);
+    // Nothing watches that tunnel yet.
+    expect(find.text('Protégé'), findsNothing);
+    expect(tray.tooltip, 'FuzeVPN — VPN : vérification en cours');
+    tray.dispose();
+    await h.close(tester);
+  });
 
   for (final early in [true, false]) {
     for (final told in [false, true]) {

@@ -893,14 +893,17 @@ class AppController extends ChangeNotifier {
       !runtimeOwnedByAnotherUser &&
       canResumeOffline;
 
-  /// The launch still awaits the account and the servers, but nothing is left
-  /// of the VPN since its stop. Unlike a tunnel found up, that can be shown
-  /// before anything watches it.
-  bool get stoppedDuringLaunch =>
+  /// The launch still awaits the account and the servers, but this window has
+  /// just connected or stopped the VPN, or nothing is left of it. That can be
+  /// shown before anything watches it, unlike a tunnel found up, which has no
+  /// [connectedAt].
+  bool get settledDuringLaunch =>
       !isInitialized &&
       !_vpnStateUnknown &&
-      _userStoppedVpn &&
-      vpnStatus == VpnStatus.disconnected;
+      (vpnStatus == VpnStatus.connected
+          ? connectedAt != null
+          : _connectionStateMachine.generation > 0 ||
+                _userStoppedVpn && vpnStatus == VpnStatus.disconnected);
 
   /// With no tunnel and no protection left, the VPN still connects by itself
   /// once the server change in progress ends. [disconnectVpn] cancels that

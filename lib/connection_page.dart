@@ -247,15 +247,14 @@ Map<VpnProtocolPreference, String> _alternativeProtocols(
       : const <VpnProtocolPreference, String>{};
 }
 
-// The startup resume under a retained kill switch runs before the controller
-// is initialized: its real state is shown, with the stop it can be given,
-// rather than a verification notice nothing can act on. So is a VPN that is
-// off, once Connect can start it or a stop has ended it: that never claims a
-// protection.
+// A tunnel found up is not shown as protected before the launch ends: nothing
+// watches it until then. What this window does or has done meanwhile is shown,
+// with the stop it can be given, and so is a VPN found off that Connect can
+// already start.
 bool _showsLiveConnectionState(AppController controller) =>
     controller.isInitialized ||
     controller.canConnectDuringLaunch ||
-    controller.stoppedDuringLaunch ||
+    controller.settledDuringLaunch ||
     controller.isConnectionCommandRunning ||
     controller.isStoppingVpn;
 

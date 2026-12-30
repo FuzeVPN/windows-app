@@ -582,12 +582,12 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     return _ConnectionItemIntent.connect;
   }
 
-  /// The startup resume runs before the controller is initialized: its
-  /// live state is shown, as in the window.
+  /// What this window does before the controller is initialized is shown, as
+  /// in the window itself.
   bool get _showsLiveState =>
       _controller.isInitialized ||
       _controller.canConnectDuringLaunch ||
-      _controller.stoppedDuringLaunch ||
+      _controller.settledDuringLaunch ||
       _controller.isConnectionCommandRunning ||
       _controller.isStoppingVpn;
 
