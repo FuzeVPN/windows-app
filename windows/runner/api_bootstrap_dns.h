@@ -149,7 +149,8 @@ inline bool PublicAddress(const Address& address) {
          !(b[0] == 100 && b[1] >= 64 && b[1] <= 127);
 }
 
-enum class Response { invalid, truncated, valid };
+// `failed`: the server could not answer this question for now (SERVFAIL).
+enum class Response { invalid, truncated, failed, valid };
 
 inline bool EndpointAddress(const Address& address) {
   // VPN endpoints may legitimately use a private, ULA or loopback address.
@@ -174,7 +175,7 @@ inline Response ParseForHost(const std::vector<std::uint8_t>& data, std::uint16_
   if (!Read16(data, &offset, &received_id) || !Read16(data, &offset, &flags) ||
       !Read16(data, &offset, &questions) || !Read16(data, &offset, &answers) ||
       !Read16(data, &offset, &ignored) || !Read16(data, &offset, &ignored) ||
-      received_id != id || (flags & 0xf80f) != 0x8000 || questions != 1 || answers > 128)
+      received_id != id || (flags & 0xf80d) != 0x8000 || questions != 1 || answers > 128)
     return Response::invalid;
   std::string question;
   std::uint16_t type = 0, record_class = 0;
@@ -182,6 +183,7 @@ inline Response ParseForHost(const std::vector<std::uint8_t>& data, std::uint16_
       !Read16(data, &offset, &type) || type != (ipv6 ? 28 : 1) ||
       !Read16(data, &offset, &record_class) || record_class != 1)
     return Response::invalid;
+  if ((flags & 0x000f) == 2) return Response::failed;
   if ((flags & 0x0200) != 0) return Response::truncated;
 
   struct Record { std::string owner, alias; Address address; bool has_address = false; };

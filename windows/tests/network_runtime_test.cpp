@@ -365,6 +365,19 @@ void BootstrapDnsParsing() {
   Check(Parse(truncated, id, false, &addresses) == Response::invalid,
         "wrong transaction cannot request TCP fallback");
 
+  // The return code is the low half of byte 3.
+  auto negative = Query(id, false);
+  negative[2] = 0x81;
+  for (const int code : {1, 2, 3, 4, 5, 10}) {
+    negative[3] = static_cast<std::uint8_t>(0x80 | code);
+    Check(Parse(negative, id, false, &addresses) == (code == 2 ? Response::failed : Response::invalid),
+          "only SERVFAIL tells that the server may answer later");
+  }
+  negative[3] = 0x82;
+  Check(Parse(negative, id + 1, false, &addresses) == Response::invalid &&
+            Parse(negative, id, true, &addresses) == Response::invalid,
+        "a failure counts only for the question that was asked");
+
   auto cname = Query(id, false);
   cname[2] = 0x81; cname[3] = 0x80; cname[7] = 2;
   for (auto word : {0xc00c, 5, 1, 0, 30, 6}) Put16(&cname, static_cast<std::uint16_t>(word));
