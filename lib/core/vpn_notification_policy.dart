@@ -107,6 +107,10 @@ VpnNotificationEvent? vpnNotificationEventFor({
           locationChangeLostTunnel && current == VpnStatus.disconnected)) {
     return VpnNotificationEvent.importantError;
   }
+  // The VPN was shown off already, a server change having stopped its tunnel.
+  if (awaited && released && current == VpnStatus.disconnected) {
+    return VpnNotificationEvent.unexpectedDisconnection;
+  }
   if (awaited && current == VpnStatus.blocked) {
     return cancelled
         ? VpnNotificationEvent.cancelledWhileBlocked
