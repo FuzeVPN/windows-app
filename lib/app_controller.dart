@@ -875,6 +875,17 @@ class AppController extends ChangeNotifier {
       requiresExplicitDisconnect &&
       canDisconnectVpn;
 
+  /// The launch still awaits the account and the servers, but nothing is up
+  /// and the saved activation lets [quickConnect] do without them.
+  bool get canConnectDuringLaunch =>
+      !isInitialized &&
+      !_vpnStateUnknown &&
+      _noStoredServerChange &&
+      !isLocationMigrationActive &&
+      !requiresExplicitDisconnect &&
+      !runtimeOwnedByAnotherUser &&
+      canResumeOffline;
+
   /// With no tunnel and no protection left, the VPN still connects by itself
   /// once the server change in progress ends. [disconnectVpn] cancels that
   /// connection; the change goes on without it.
@@ -1325,6 +1336,9 @@ class AppController extends ChangeNotifier {
   // The first state read of this window has not answered: a tunnel may run
   // while the state shown is still the initial one.
   bool _startupStatePending = false;
+  // This launch has read that no server change of an earlier run is left to
+  // resume, which needs the account.
+  bool _noStoredServerChange = false;
   bool _collectingStartupState = false;
   _StateRead? _lastStateRead;
   bool _runtimeInteractionStarted = false;
@@ -2211,6 +2225,14 @@ class AppController extends ChangeNotifier {
     int sessionEpoch, {
     required bool Function() current,
   }) async {
+    if (canResumeOffline) {
+      try {
+        final change = await _store.locationMigration();
+        _noStoredServerChange = current() && change == null;
+      } catch (_) {
+        // Unreadable: one may be left.
+      }
+    }
     await Future.wait([
       refreshLocations(savedLocation),
       // Resuming a retained protection may have verified the account already.
