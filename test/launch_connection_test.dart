@@ -128,9 +128,18 @@ class _WireGuard extends audit.ProbeWireGuard {
   /// Without the kill switch, the service blocks nothing after a failure.
   bool blocksAfterFailure = true;
 
+  /// How long the service takes to say whether the tunnel is up.
+  Duration readTime = Duration.zero;
+
   // Without an engine for Stealth, no activation is saved.
   @override
   Future<String?> stealthEngineVersion() async => '26.11.9';
+
+  @override
+  Future<bool> isConnected() async {
+    if (readTime > Duration.zero) await Future<void>.delayed(readTime);
+    return super.isConnected();
+  }
 
   @override
   Future<void> connect(DeviceConfiguration configuration) async {
@@ -234,14 +243,18 @@ class _Harness {
       'initialized=${app.isInitialized} account=${app.profile != null} '
       'message=${app.errorMessage}';
 
-  /// The window, once nothing is left to read on this PC.
-  Future<void> open(WidgetTester tester) async {
+  Future<void> show(WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1080, 640);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(FuzeVpnApp(controller: app));
     await tester.pump();
+  }
+
+  /// The window, once nothing is left to read on this PC.
+  Future<void> open(WidgetTester tester) async {
+    await show(tester);
     await tester.pump(const Duration(milliseconds: 100));
     expect(app.isInitialized, isFalse, reason: seen);
     expect(api.meCalls, 1, reason: seen);
@@ -543,6 +556,38 @@ void main() {
         h.store.change != null,
         reason: h.seen,
       );
+      tray.dispose();
+      await h.close(tester);
+    });
+  }
+
+  for (final apiAnswers in [false, true]) {
+    testWidgets('leaving the account during the launch does not tell the VPN '
+        'off before it is (${apiAnswers ? 'quick' : 'silent'} API)', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.wireGuard
+        ..connected = true
+        ..protectionActive = true
+        ..readTime = const Duration(seconds: 2);
+      if (apiAnswers) {
+        h.api.accountGate.complete();
+        h.api.serversGate.complete();
+      }
+      final tray = _Tray(tester, h.app);
+      await h.show(tester);
+      await tester.pump(const Duration(milliseconds: 700));
+      unawaited(h.app.signOut());
+      for (var tenth = 0; tenth < 300 && h.wireGuard.connected; tenth++) {
+        expect(find.text('Non protégé'), findsNothing, reason: h.seen);
+        expect(tray.tooltip, isNot('FuzeVPN — VPN : non protégé'));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(h.wireGuard.connected, isFalse, reason: h.seen);
+      expect(h.app.isInitialized, apiAnswers, reason: h.seen);
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text('Non protégé'), findsOneWidget);
       tray.dispose();
       await h.close(tester);
     });

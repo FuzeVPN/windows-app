@@ -624,6 +624,7 @@ extension DeviceFlow on AppController {
     final sessionEnded = _endStoredSession(stopped.future)..ignore();
     try {
       final mayNeedDisconnect =
+          _startupStatePending ||
           requiresExplicitDisconnect ||
           activeProtocol != null ||
           _retainedProtectionProtocol != null ||
