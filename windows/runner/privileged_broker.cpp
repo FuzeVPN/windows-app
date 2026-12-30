@@ -2353,14 +2353,17 @@ void WINAPI VpnServiceMain(DWORD, wchar_t**) {
     return;
   }
   service_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  // A creation that succeeds clears the error of the one before it.
+  DWORD event_error = GetLastError();
   service_yield_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (service_stop_event) event_error = GetLastError();
   service_idle_request.Clear();
   service_accepts_yield.store(false);
   if (service_stop_event == nullptr || service_yield_event == nullptr) {
     if (service_stop_event) CloseHandle(service_stop_event);
     if (service_yield_event) CloseHandle(service_yield_event);
     service_stop_event = service_yield_event = nullptr;
-    SetVpnServiceStatus(SERVICE_STOPPED, GetLastError());
+    SetVpnServiceStatus(SERVICE_STOPPED, event_error);
     return;
   }
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);

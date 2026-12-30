@@ -31,11 +31,25 @@ bool inspect_pipe_connections = false;
 bool inspect_service_status = false;
 unsigned inspected_service_status_updates = 0;
 DWORD inspected_service_state = SERVICE_RUNNING;
+DWORD inspected_service_error = NO_ERROR;
 BOOL WINAPI ObserveSetServiceStatus(SERVICE_STATUS_HANDLE handle, LPSERVICE_STATUS status) {
   if (!inspect_service_status) return SetServiceStatus(handle, status);
   ++inspected_service_status_updates;
   inspected_service_state = status->dwCurrentState;
+  inspected_service_error = status->dwWin32ExitCode;
   return TRUE;
+}
+SERVICE_STATUS_HANDLE WINAPI ObserveRegisterServiceHandler(LPCWSTR name, LPHANDLER_FUNCTION_EX handler,
+                                                           LPVOID context) {
+  if (!inspect_service_status) return RegisterServiceCtrlHandlerExW(name, handler, context);
+  return reinterpret_cast<SERVICE_STATUS_HANDLE>(static_cast<ULONG_PTR>(108));
+}
+// Which of the next events this thread creates is refused: 1 is the first, 0 none.
+thread_local unsigned refused_event = 0;
+HANDLE WINAPI ObserveCreateEvent(LPSECURITY_ATTRIBUTES attributes, BOOL manual, BOOL initial, LPCWSTR name) {
+  if (refused_event == 0 || --refused_event != 0) return CreateEventW(attributes, manual, initial, name);
+  SetLastError(ERROR_NO_SYSTEM_RESOURCES);
+  return nullptr;
 }
 DWORD transport_open_error = ERROR_PIPE_BUSY;
 unsigned transport_open_attempts = 0;
@@ -370,6 +384,8 @@ using TestServicePipeEndpoint = endpoint_detail::PublishedPipe<TestServicePipeAp
 #define LaunchPortableRuntime ObserveLaunchPortableRuntime
 #define OpenMutexW ObserveOpenMutex
 #define SetServiceStatus ObserveSetServiceStatus
+#define RegisterServiceCtrlHandlerExW ObserveRegisterServiceHandler
+#define CreateEventW ObserveCreateEvent
 #define CloseServiceHandle ObserveCloseService
 #define GetSecurityInfo ObserveGetSecurityInfo
 #define SetSecurityInfo ObserveSetSecurityInfo
@@ -399,6 +415,8 @@ using TestServicePipeEndpoint = endpoint_detail::PublishedPipe<TestServicePipeAp
 #undef LaunchPortableRuntime
 #undef OpenMutexW
 #undef SetServiceStatus
+#undef RegisterServiceCtrlHandlerExW
+#undef CreateEventW
 #undef CloseServiceHandle
 #undef GetSecurityInfo
 #undef SetSecurityInfo
@@ -685,6 +703,26 @@ void CheckInteractiveRights(const wchar_t* sddl, DWORD required,
   }
   Check(found, "interactive ACE exists");
   LocalFree(descriptor);
+}
+
+void TestServiceStartFailure() {
+  const auto previous_status_handle = service_status_handle;
+  inspect_service_status = inspect_acl_writes = true;
+  for (const unsigned refused : {1u, 2u}) {
+    inspected_service_state = SERVICE_RUNNING;
+    inspected_service_error = NO_ERROR;
+    refused_event = refused;
+    VpnServiceMain(0, nullptr);
+    Check(refused_event == 0 && inspected_service_state == SERVICE_STOPPED &&
+              service_stop_event == nullptr && service_yield_event == nullptr,
+          "a service that cannot create its events stops");
+    Check(inspected_service_error == ERROR_NO_SYSTEM_RESOURCES,
+          refused == 1 ? "a service whose first event is refused stops with the error of Windows, which restarts it"
+                       : "a service whose second event is refused stops with the error of Windows, which restarts it");
+  }
+  inspect_service_status = inspect_acl_writes = false;
+  service_status_handle = previous_status_handle;
+  SetPrivilegedRuntimeKind(PrivilegedRuntimeKind::user_interface);
 }
 
 void TestInstallationPolicy() {
@@ -4756,6 +4794,7 @@ int main() {
   TestIdleYieldDuringDriverCheck();
   TestServiceStartBesidePortableEngine();
   TestServiceIdleHandoff();
+  TestServiceStartFailure();
   TestInstallationPolicy();
   TestProtocolValidation();
   TestRuntimeOwnership();
