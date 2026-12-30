@@ -70,6 +70,20 @@ void main() {
     expect(main, isNot(contains('fuzevpn-service')));
   });
 
+  test('the window does not wait for the shaders of the default renderer', () {
+    final main = source('windows/runner/main.cpp');
+    final project = main.indexOf('\n  flutter::DartProject project(L"data");');
+    final renderer = main.indexOf(
+      '\n  project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);',
+    );
+    // The window copies the project: a later choice would change nothing.
+    final window = main.indexOf('\n  FlutterWindow window(project);');
+
+    expect(project, isNot(-1));
+    expect(renderer, greaterThan(project));
+    expect(window, greaterThan(renderer));
+  });
+
   test(
     'le nom d’appareil Windows expose les versions sans numéro de build',
     () {

@@ -9,6 +9,12 @@ Flutter 3.47.9 with Dart 3.13.7. WiX source builds additionally use .NET 10 (pin
 ARM64 packages are cross-compiled on the x64 host; the public build scripts do
 not support an ARM64 host.
 
+At each Flutter upgrade, measure again the time between the start of the
+application and its first frame, with and without the `set_impeller_switch`
+line of `windows/runner/main.cpp`. That line replaces the default renderer,
+which compiles all its shaders before the first frame (flutter/flutter#191860).
+A later engine may keep the option and ignore it, without a build error.
+
 The dependency versions and integrity pins are recorded in
 `tools/dependency-pins.json`, `pubspec.yaml`, `pubspec.lock` and the vendored
 OpenVPN build definitions. Bootstrap fetches the complete file tree for the
