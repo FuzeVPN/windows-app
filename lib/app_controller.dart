@@ -880,11 +880,14 @@ class AppController extends ChangeNotifier {
       canDisconnectVpn;
 
   /// The launch still awaits the account and the servers, but nothing is up
-  /// and the saved activation lets [quickConnect] do without them.
+  /// and the saved activation lets [quickConnect] do without them. Never while
+  /// the launch is to connect by itself: a press would take the place of that
+  /// connection, and nothing would connect any more if it failed.
   bool get canConnectDuringLaunch =>
       !isInitialized &&
       !_vpnStateUnknown &&
       _noStoredServerChange &&
+      !_canAutoConnectOnLaunch &&
       !isLocationMigrationActive &&
       !requiresExplicitDisconnect &&
       !runtimeOwnedByAnotherUser &&

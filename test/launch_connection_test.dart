@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: MPL-2.0
-// The main button while a launch still awaits the account and the servers,
-// with the activation this PC saved. Synthetic data only: no network, no
-// Windows change.
+// Connect while a launch still awaits the account and the servers, with the
+// activation this PC saved. Synthetic data only: no network, no Windows
+// change.
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/stealth_cache.dart';
 import 'package:fuzevpn_windows/core/stealth_models.dart';
+import 'package:fuzevpn_windows/core/tray_controller.dart';
+import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/main.dart';
 
@@ -37,6 +40,7 @@ final _change = StoredLocationMigration(
   userId: audit.account.userId,
   targetProtocols: const {VpnProtocol.openVpn},
 );
+const _offline = SocketException('Simulated offline');
 const _refused = ApiException(
   statusCode: HttpStatus.unauthorized,
   observedHttpStatus: HttpStatus.unauthorized,
@@ -109,9 +113,36 @@ class _Store extends audit.ProbeStore {
 }
 
 class _WireGuard extends audit.ProbeWireGuard {
+  /// Without a network, no server answers.
+  bool network = true;
+
   // Without an engine for Stealth, no activation is saved.
   @override
   Future<String?> stealthEngineVersion() async => '26.11.9';
+
+  @override
+  Future<void> connect(DeviceConfiguration configuration) async {
+    if (network) return super.connect(configuration);
+    connectCalls++;
+    await _noAnswer();
+  }
+
+  @override
+  Future<bool> reconnect() async {
+    if (network) return super.reconnect();
+    reconnectCalls++;
+    return _noAnswer();
+  }
+
+  Future<Never> _noAnswer() async {
+    await Future<void>.delayed(const Duration(seconds: 6));
+    throw PlatformException(code: 'tunnel_handshake_timeout');
+  }
+}
+
+class _TrayWindow extends WindowBridge {
+  @override
+  Future<void> setTrayAvailable(bool available) async {}
 }
 
 class _NoUpdates extends WindowsUpdateController {
@@ -127,12 +158,13 @@ class _Harness {
   final api = _Api();
   final store = _Store();
   final wireGuard = _WireGuard();
+  final window = audit.ProbeWindow();
   late final app = AppController(
     api: api,
     store: store,
     wireguard: wireGuard,
     openVpn: audit.ProbeOpenVpn(),
-    window: audit.ProbeWindow(),
+    window: window,
     updates: _NoUpdates(),
   );
 
@@ -155,12 +187,20 @@ class _Harness {
     expect(api.meCalls, 1, reason: seen);
   }
 
-  /// A press, and what it leads to.
-  Future<void> press(WidgetTester tester) async {
-    await tester.tap(_primary);
+  /// Asks for a connection: in the window or, while the launch is to connect
+  /// by itself, in the menu of the notification area, which alone offers it.
+  Future<void> connect(WidgetTester tester) async {
+    if (store.autoConnect) {
+      unawaited(app.quickConnect());
+    } else {
+      await tester.tap(_primary);
+    }
     await tester.pump();
+  }
+
+  /// What was asked for has ended, and the time of a double press with it.
+  Future<void> finish(WidgetTester tester) async {
     await settle(tester);
-    // Past the time of a double press.
     await tester.pump(const Duration(seconds: 1));
   }
 
@@ -196,20 +236,89 @@ bool _enabled(WidgetTester tester) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final (launchConnection, state, tooltip, badge) in const [
+    (false, 'Non protégé', 'FuzeVPN — VPN : non protégé', 'none'),
+    (
+      true,
+      'Vérification de la protection…',
+      'FuzeVPN — VPN : vérification en cours',
+      'pending',
+    ),
+  ]) {
+    testWidgets('the window and the notification area say « $state » while the '
+        'API has not answered', (tester) async {
+      if (!Platform.isWindows) return;
+      var (shownTooltip, shownBadge) = ('', '');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = MethodChannel('tray_manager');
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final arguments = call.arguments as Map<Object?, Object?>?;
+        if (call.method == 'setToolTip') {
+          shownTooltip = arguments!['toolTip']! as String;
+        }
+        if (call.method == 'setIconBadge') {
+          shownBadge = arguments!['badge']! as String;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final h = _Harness(launchConnection: launchConnection);
+      final tray = TrayController(h.app, window: _TrayWindow());
+      unawaited(tray.initialize());
+      await h.open(tester);
+      expect(find.text(state), findsOneWidget);
+      expect(_label('Connexion rapide'), findsOneWidget);
+      // A press would take the place of the connection the launch is to make.
+      expect(_enabled(tester), !launchConnection);
+      expect(shownTooltip, tooltip);
+      expect(shownBadge, badge);
+      tray.dispose();
+      await h.close(tester);
+    });
+  }
+
+  for (final killSwitch in [false, true]) {
+    testWidgets('a launch that connects by itself still does once the network '
+        'is there, whatever is pressed before '
+        '(${killSwitch ? '' : 'no '}kill switch)', (tester) async {
+      final h = _Harness(launchConnection: true)
+        ..store.killSwitchSetting = killSwitch
+        ..wireGuard.network = false
+        ..api.failure = _offline;
+      await h.open(tester);
+      await tester.tap(_primary, warnIfMissed: false);
+      await tester.pump();
+      await h.finish(tester);
+
+      await h.answer(tester, accountFirst: true);
+      await h.finish(tester);
+      expect(
+        h.app.vpnStatus,
+        killSwitch ? VpnStatus.blocked : VpnStatus.error,
+        reason: h.seen,
+      );
+
+      h.wireGuard.network = true;
+      h.api.failure = null;
+      unawaited(h.window.listener!(WindowsConnectivityEvent.networkAvailable));
+      await tester.pump(const Duration(seconds: 120));
+      expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
+      expect(h.app.profile, isNotNull, reason: h.seen);
+      expect(h.app.errorMessage, isNull, reason: h.seen);
+      await h.close(tester);
+    });
+  }
+
   for (final launchConnection in [false, true]) {
     final launch = launchConnection ? 'connects at launch' : 'waits at launch';
     for (final protocol in ['wireguard', 'auto']) {
-      testWidgets('the main button connects while the API has not answered '
+      testWidgets('Connect works while the API has not answered '
           '($launch, $protocol)', (tester) async {
         final h = _Harness(launchConnection: launchConnection)
           ..store.protocol = protocol;
         await h.open(tester);
-        expect(find.text('Vérification de la protection…'), findsNothing);
-        expect(find.text('Non protégé'), findsOneWidget);
-        expect(_label('Connexion rapide'), findsOneWidget);
-        expect(_enabled(tester), isTrue);
-
-        await h.press(tester);
+        await h.connect(tester);
+        await h.finish(tester);
         expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
         expect(_label('Déconnecter'), findsOneWidget);
         expect(h.app.isInitialized, isFalse, reason: h.seen);
@@ -224,7 +333,7 @@ void main() {
 
     for (final (answers, failure) in const [
       ('accept the session', null),
-      ('are lost', SocketException('Simulated offline')),
+      ('are lost', _offline),
       ('refuse the session', _refused),
     ]) {
       for (final accountFirst in [true, false]) {
@@ -237,12 +346,12 @@ void main() {
             final h = _Harness(launchConnection: launchConnection);
             await h.open(tester);
             if (late) {
-              await h.press(tester);
+              await h.connect(tester);
+              await h.finish(tester);
               expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
             } else {
               h.wireGuard.connectGate = Completer<void>();
-              await tester.tap(_primary);
-              await tester.pump();
+              await h.connect(tester);
               expect(h.wireGuard.connectCalls, 1, reason: h.seen);
             }
             h.api.failure = failure;
@@ -266,11 +375,15 @@ void main() {
         'next ($launch)', (tester) async {
       final h = _Harness(launchConnection: launchConnection);
       await h.open(tester);
-      await h.press(tester);
+      await h.connect(tester);
+      await h.finish(tester);
       expect(_label('Déconnecter'), findsOneWidget);
-      await h.press(tester);
+      await tester.tap(_primary);
+      await tester.pump();
+      await h.finish(tester);
       expect(h.app.vpnStatus, VpnStatus.disconnected, reason: h.seen);
-      // The same button connects again, still without the API.
+      // Nothing connects by itself any more: the same button connects again,
+      // still without the API.
       expect(h.app.isInitialized, isFalse, reason: h.seen);
       expect(_label('Connexion rapide'), findsOneWidget);
       expect(_enabled(tester), isTrue);
