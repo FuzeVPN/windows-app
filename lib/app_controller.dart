@@ -1662,6 +1662,8 @@ class AppController extends ChangeNotifier {
             );
           }
         }
+        // The account check that came due meanwhile gave way to this command.
+        _scheduleSavedSessionVerificationRetry();
         _connectionCommandCancellable = false;
         _connectionRequestedByUser = false;
         _connectionTargetLocation = null;
@@ -5378,9 +5380,9 @@ class AppController extends ChangeNotifier {
       // session is confirmed (see [_resumeDeferredStartupAutoConnect]).
       _deferredStartupAutoConnect = true;
     }
-    // The verification in progress may have started without the network: if it
-    // fails, this hint gives it its retries again.
-    if (_session.recoveryInProgress) _session.verificationRetries = 0;
+    // The verification may have started, or used up its retries, without the
+    // network: this hint gives it all of them again.
+    _session.verificationRetries = 0;
     final catalogueRequests = _locationsRefreshEpoch;
     // After an explicit stop the saved session is still validated, but the
     // launch connection it could start is not.

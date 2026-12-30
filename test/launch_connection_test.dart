@@ -125,6 +125,9 @@ class _WireGuard extends audit.ProbeWireGuard {
   /// Without a network, no server answers.
   bool network = true;
 
+  /// Without the kill switch, the service blocks nothing after a failure.
+  bool blocksAfterFailure = true;
+
   // Without an engine for Stealth, no activation is saved.
   @override
   Future<String?> stealthEngineVersion() async => '26.11.9';
@@ -145,6 +148,7 @@ class _WireGuard extends audit.ProbeWireGuard {
 
   Future<Never> _noAnswer() async {
     await Future<void>.delayed(const Duration(seconds: 6));
+    if (!blocksAfterFailure) protectionActive = false;
     throw PlatformException(code: 'tunnel_handshake_timeout');
   }
 }
@@ -520,5 +524,41 @@ void main() {
       tray.dispose();
       await h.close(tester);
     });
+  }
+
+  for (final early in [true, false]) {
+    for (final told in [false, true]) {
+      testWidgets('the account is checked again after a connection that failed '
+          '${early ? 'during' : 'just after'} the launch, once the network is '
+          'back (told by Windows: $told)', (tester) async {
+        final h = _Harness()
+          ..wireGuard.network = false
+          ..wireGuard.blocksAfterFailure = false
+          ..api.failure = _offline;
+        await h.open(tester);
+        if (early) await h.connect(tester);
+        await h.answer(tester, accountFirst: true);
+        if (!early) await h.connect(tester);
+        expect(h.app.isConnectionBusy, isTrue, reason: h.seen);
+        await h.settle(tester);
+        expect(h.app.vpnStatus, VpnStatus.error, reason: h.seen);
+        expect(h.app.savedSessionVerificationPending, isTrue, reason: h.seen);
+
+        if (told) {
+          // The retries are used up when Windows tells it, a moment before the
+          // API can be reached.
+          await tester.pump(const Duration(seconds: 20));
+          unawaited(
+            h.window.listener!(WindowsConnectivityEvent.networkAvailable),
+          );
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+        h.api.failure = null;
+        await tester.pump(const Duration(seconds: 5));
+        expect(h.app.savedSessionVerificationPending, isFalse, reason: h.seen);
+        expect(h.app.profile, isNotNull, reason: h.seen);
+        await h.close(tester);
+      });
+    }
   }
 }
