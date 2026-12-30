@@ -2007,6 +2007,50 @@ void main() {
       });
     }
 
+    testWidgets('without a kill switch, ${choice.name} chosen while the next '
+        'attempt runs behind the dialog leaves the recovery going', (
+      tester,
+    ) async {
+      final (app, api, bridge, _) = await confined(
+        tester,
+        preference: VpnProtocolPreference.amneziaWg,
+        overAmnezia: true,
+        killSwitch: false,
+        savedProfiles: true,
+        openVpn: _ConfinedOpenVpn.new,
+      );
+      // Only AmneziaWG goes unanswered, and the service resumes nothing.
+      bridge
+        ..resumeCache = false
+        ..failAmnezia = true;
+      await elapse(tester, 5);
+      expect(app.vpnStatus, VpnStatus.error);
+      expect(app.requiresExplicitDisconnect, isFalse);
+      final failure = app.errorMessage;
+      final gate = api.devicesGate = Completer<void>();
+      await elapse(tester, 10);
+      expect(app.isConnectionBusy, isTrue);
+
+      final choosing = app.chooseAmneziaWgAlternative(choice);
+      await tester.pump();
+      expect(
+        app.errorMessage,
+        'Déconnectez-vous avant de modifier le protocole VPN.',
+      );
+      gate.complete();
+      api.devicesGate = null;
+      await drive(tester, choosing);
+      await elapse(tester, 1);
+      expect(app.vpnStatus, VpnStatus.error);
+      expect(app.errorMessage, failure);
+      bridge.failAmnezia = false;
+      await elapse(tester, 60);
+      expect(app.vpnStatus, VpnStatus.connected);
+      expect(app.activeProtocol, VpnProtocol.amneziaWg);
+      expect(app.protocolPreference, VpnProtocolPreference.amneziaWg);
+      app.dispose();
+    });
+
     for (final stop in ['during the attempt', 'after it']) {
       testWidgets('AUDIT8516-398 a stop asked for $stop with ${choice.name} '
           'ends the recovery', (tester) async {

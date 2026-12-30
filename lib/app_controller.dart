@@ -4849,23 +4849,20 @@ class AppController extends ChangeNotifier {
       _retainedProtectionProtocol == VpnProtocol.amneziaWg;
 
   Future<void> chooseAmneziaWgAlternative(VpnProtocolPreference value) async {
-    final attempt = _automaticReconnectInProgress ? _connectionCommand : null;
-    if (attempt != null) {
-      // It began behind the dialog, as in [confirmPreparedLocationChange].
-      final sessionEpoch = _session.epoch;
-      await attempt;
-      if (_disposed ||
-          _userStoppedVpn ||
-          sessionEpoch != _session.epoch ||
-          vpnStatus == VpnStatus.connected) {
-        return;
-      }
-    }
     if (!requiresExplicitDisconnect) {
       // Refused, it says why by itself.
       if (!canChangeNetworkProtection) return setProtocolPreference(value);
       if (!await _persistProtocolPreference(value)) _showProtocolNotSaved();
       return;
+    }
+    final attempt = _automaticReconnectInProgress ? _connectionCommand : null;
+    if (attempt != null) {
+      // It began behind the dialog, as in [confirmPreparedLocationChange].
+      final sessionEpoch = _session.epoch;
+      await attempt;
+      if (_disposed || _userStoppedVpn || sessionEpoch != _session.epoch) {
+        return;
+      }
     }
     final selected = selectedLocation;
     if (!canSwitchFromBlockedAmneziaWg || selected == null) return;
