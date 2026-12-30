@@ -517,7 +517,8 @@ extension DeviceFlow on AppController {
       await _safe<void>(
         _runConnectionCommand(
           (operationId) async {
-            ran = true;
+            // Failed until every step has succeeded: one could throw.
+            ran = localCleanupFailed = true;
             localCleanupFailed = !await _eraseIdentityWithoutDevice(
               operationId,
             );
