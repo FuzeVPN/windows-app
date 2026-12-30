@@ -11,7 +11,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
-import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 import 'package:fuzevpn_windows/core/models.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 
@@ -396,8 +395,6 @@ void main() {
   late List<ForeignAnswer> kinds;
   final overrides = HttpOverrides.current;
   setUpAll(() async {
-    // Nothing reads this log here, and thousands of requests would write it.
-    DiagnosticLog.debugFilePathOverride = '';
     HttpOverrides.global = null;
     table = await playForeignAnswers();
     kinds = {
@@ -408,7 +405,6 @@ void main() {
     }.values.toList();
   });
   tearDownAll(() {
-    DiagnosticLog.debugFilePathOverride = null;
     HttpOverrides.global = overrides;
   });
 
