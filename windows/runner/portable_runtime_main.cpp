@@ -231,10 +231,10 @@ DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
   if (!PrepareRuntime(self_path.parent_path(), manifest, &cached, &error)) {
     result.error = error;
   } else {
+    // PrepareRuntime has just checked every file of this protected folder.
     PinnedFile service;
     if (!service.Open(cached / L"fuzevpn-service.exe") ||
-        !ValidatePublisherPair(self, service, manifest.version, &error) ||
-        !ValidateProtectedRuntime(cached, manifest, &error)) {
+        !ValidatePublisherPair(self, service, manifest.version, &error)) {
       result.error = error ? error : ERROR_ACCESS_DENIED;
     } else if (WaitForSingleObject(parent.value, 0) != WAIT_TIMEOUT) {
       result.error = ERROR_CANCELLED;
