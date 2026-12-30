@@ -5970,6 +5970,9 @@ class AppController extends ChangeNotifier {
       };
       errorMessage = asksForUserAction(cause)
           ? cause
+          : _disconnectUnconfirmed
+          // The service answered nothing: only a stop is offered.
+          ? _unknownProtectionMessage
           : _locationSelectionUnavailable && selectedLocation == null
           // Only the former server could be tried: the way out is another.
           ? _removedLocationMessage
