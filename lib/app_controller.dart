@@ -10119,13 +10119,6 @@ class AppController extends ChangeNotifier {
           'Le service OpenVPN est momentanément indisponible. Réessayez plus tard.',
         );
         return;
-      case 'node_unavailable':
-        await _handleDeviceEnrollmentError(
-          error,
-          identityWasReset: identityWasReset,
-          operationId: operationId,
-        );
-        return;
       default:
         await _handleDeviceEnrollmentError(
           error,
