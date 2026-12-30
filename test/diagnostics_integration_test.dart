@@ -88,6 +88,15 @@ class _DisconnectedSnapshot extends _Snapshot {
   }
 }
 
+class _RefusedSnapshot extends _Snapshot {
+  @override
+  Future<Map<String, Object?>> collectSnapshot() async =>
+      throw PlatformException(
+        code: 'broker_unavailable',
+        details: {'win32_error': 5},
+      );
+}
+
 class _UiController extends AppController {
   _UiController(_Snapshot snapshot)
     : super(
@@ -682,6 +691,19 @@ void main() {
       expect(app.diagnostics.pendingReports, isEmpty);
     },
   );
+
+  test('a refused native check keeps its code and its Windows error', () async {
+    final app = _UiController(_RefusedSnapshot());
+    addTearDown(app.dispose);
+    await app.runUserDiagnostic();
+    final check = app.diagnosticChecks.firstWhere(
+      (check) => check.id == 'service_availability',
+    );
+    expect(
+      (check.result, check.code, check.windowsError),
+      ('unknown', 'broker_unavailable', 5),
+    );
+  });
 
   test('another Windows owner is never offered cleanup', () async {
     final bridge = _Snapshot()
