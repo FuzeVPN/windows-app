@@ -2160,6 +2160,8 @@ class AppController extends ChangeNotifier {
     _windowListenerStarted = true;
     _traceControllerPhase('startup', 'connectivity_listener', 'completed');
     await _preferences.loadLanguage();
+    // The theme and the language do not wait for the native services.
+    if (!_disposed) notifyListeners();
     final savedLocation = await _preferences.loadSelectedLocation();
     _unavailableLocationId = savedLocation;
     _chosenLocationId = savedLocation;
