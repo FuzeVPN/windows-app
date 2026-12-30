@@ -587,6 +587,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   bool get _showsLiveState =>
       _controller.isInitialized ||
       _controller.canConnectDuringLaunch ||
+      _controller.stoppedDuringLaunch ||
       _controller.isConnectionCommandRunning ||
       _controller.isStoppingVpn;
 

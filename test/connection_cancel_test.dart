@@ -3739,10 +3739,22 @@ void main() {
       tester.view.physicalSize = const Size(1080, 640);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
+      const channel = MethodChannel('tray_manager');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var tooltip = '';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'setToolTip') {
+          tooltip = (call.arguments as Map)['toolTip']! as String;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final h = _Harness(killSwitch: killSwitch, autoConnect: true)
         ..attachTunnel(VpnProtocol.wireGuard, killSwitch: killSwitch);
       h.api.locationsGate.arm();
       h.api.meGate.arm();
+      final tray = TrayController(h.controller, window: h.window);
+      await tray.initialize();
       await tester.pumpWidget(FuzeVpnApp(controller: h.controller));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -3755,6 +3767,7 @@ void main() {
       // Nothing watches that tunnel yet: it is not announced as protected.
       expect(find.text('Vérification de la protection…'), findsOneWidget);
       expect(find.text('Protégé'), findsNothing);
+      expect(tooltip, 'FuzeVPN — VPN : vérification en cours');
       expect(
         find.descendant(of: primary, matching: find.text('Déconnecter')),
         findsOneWidget,
@@ -3766,6 +3779,11 @@ void main() {
       await _settle(tester, h.controller);
       expect(h.controller.isInitialized, isFalse);
       h.expectReleased();
+      // Asked for and confirmed: nothing is being checked any more.
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Non protégé'), findsOneWidget);
+      expect(find.text('Vérification de la protection…'), findsNothing);
+      expect(tooltip, 'FuzeVPN — VPN : non protégé');
 
       // The answers come at last: the launch ends without connecting again.
       h.api.locationsGate.open();
@@ -3779,6 +3797,7 @@ void main() {
       expect(h.wireGuard.connectCalls, 0);
       expect(h.wireGuard.reconnectCalls, 0);
       expect(tester.takeException(), isNull);
+      tray.dispose();
       await tester.pumpWidget(const SizedBox.shrink());
       h.controller.dispose();
     });
