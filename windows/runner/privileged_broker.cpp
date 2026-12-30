@@ -753,6 +753,7 @@ void WriteSafeDiagnostic(const std::string& operation,
        operation != "wireguard.prepareIdentityForAccount" &&
        operation != "wireguard.recreateIdentityForAccount" &&
        operation != "wireguard.resetIdentity" &&
+       operation != "wireguard.suspendForMigration" &&
        operation != "openvpn.importAndConnect" &&
        operation != "openvpn.reconnect" &&
        operation != "openvpn.prepareConnection" &&
@@ -788,6 +789,7 @@ void WriteSafeOperation(const std::string& operation, const char* state) {
       operation == "wireguard.prepareIdentityForAccount" ||
       operation == "wireguard.recreateIdentityForAccount" ||
       operation == "wireguard.resetIdentity" ||
+      operation == "wireguard.suspendForMigration" ||
       operation == "openvpn.importAndConnect" ||
       operation == "openvpn.reconnect" ||
       operation == "openvpn.prepareConnection" ||
@@ -2082,7 +2084,6 @@ bool AcceptQueuedIdleHandoff(ServiceRequestGate* gate) {
 // again after its lookup: the VPN may have changed hands meanwhile.
 std::vector<uint8_t> AnswerApiAddressLookup(const std::vector<std::string>& addresses) {
   EncodedMethodResult result;
-  const std::string name = "wireguard.resolveApiAddresses";
   const std::string user = ProtectedStoreUserId();
   if (user.empty()) {
     result.Error("runtime_status_unavailable", "Windows account is unavailable.");
@@ -2092,7 +2093,7 @@ std::vector<uint8_t> AnswerApiAddressLookup(const std::vector<std::string>& addr
   } else {
     AnswerApiAddressResolution(addresses, &result);
   }
-  return TakeRecorded(name, &result);
+  return result.Take();
 }
 
 // Runs one request. `admit` takes the request gate into `lock` and tells

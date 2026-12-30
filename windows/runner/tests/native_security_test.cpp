@@ -1065,7 +1065,8 @@ void TestNativeDiagnosticIdentifiers() {
         "AUDIT8516-193 a cause whose code holds a digit is logged");
   // AmneziaWG and Stealth share the WireGuard channel; a reconnect has its own request.
   for (const char* operation : {"connectAmneziaWg", "prepareAmneziaWgConnection", "getOrCreateAmneziaWgPublicKey",
-                                "resetAmneziaWgIdentity", "connectStealth", "reconnect"}) {
+                                "resetAmneziaWgIdentity", "connectStealth", "reconnect",
+                                "suspendForMigration"}) {
     const std::string method = std::string("wireguard.") + operation;
     test_written_diagnostic.clear(); test_written_last_error.clear();
     WriteSafeOperation(method, "started");
