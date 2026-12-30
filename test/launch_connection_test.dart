@@ -17,6 +17,7 @@ import 'package:fuzevpn_windows/core/tray_controller.dart';
 import 'package:fuzevpn_windows/core/window_bridge.dart';
 import 'package:fuzevpn_windows/core/windows_update_controller.dart';
 import 'package:fuzevpn_windows/main.dart';
+import 'package:tray_manager/tray_manager.dart' show MenuItem;
 
 import 'support/audit_fixtures.dart' as audit;
 
@@ -73,6 +74,14 @@ class _Api extends audit.ProbeApi {
   @override
   Future<StealthAvailability> getStealth(String token) async =>
       const StealthAvailability.unavailable();
+
+  @override
+  Future<DeviceConfiguration> attachWireGuardProfile({
+    required String token,
+    required String deviceId,
+    required String publicKey,
+    List<IpFamily>? ipFamilies,
+  }) async => _activation.configuration;
 
   @override
   Future<LocationMigration> getLocationMigration({
@@ -143,6 +152,8 @@ class _WireGuard extends audit.ProbeWireGuard {
 class _TrayWindow extends WindowBridge {
   @override
   Future<void> setTrayAvailable(bool available) async {}
+  @override
+  Future<void> show() async {}
 }
 
 /// The notification area, as Windows is asked to show it.
@@ -180,6 +191,12 @@ class _Tray {
   bool get connects =>
       _connection['label'] == 'Connexion rapide' &&
       _connection['disabled'] == false;
+
+  void press(String label) {
+    expect(_connection['label'], label);
+    expect(_connection['disabled'], isFalse);
+    _controller.onTrayMenuItemClick(MenuItem(key: 'connection'));
+  }
 
   void dispose() => _controller.dispose();
 }
@@ -266,6 +283,9 @@ class _Harness {
   }
 }
 
+final _accountNotice = find.byKey(
+  const ValueKey('saved-session-verification-notice'),
+);
 final _primary = find.byKey(const ValueKey('connection-primary-action'));
 Finder _label(String text) =>
     find.descendant(of: _primary, matching: find.text(text));
@@ -297,6 +317,42 @@ void main() {
       expect(tray.connects, !launchConnection);
       expect(tray.tooltip, tooltip);
       expect(tray.badge, badge);
+      tray.dispose();
+      await h.close(tester);
+    });
+  }
+
+  testWidgets('the window asks to check the account again only once the '
+      'launch could not', (tester) async {
+    final h = _Harness()..api.failure = _offline;
+    await h.open(tester);
+    expect(_accountNotice, findsNothing);
+    await h.answer(tester, accountFirst: true);
+    expect(_accountNotice, findsOneWidget);
+    await h.close(tester);
+  });
+
+  for (final place in ['« Mon compte »', 'the notification area']) {
+    testWidgets('« Réessayer » in $place, while the launch checks the account, '
+        'keeps the connection that it is to make', (tester) async {
+      if (!Platform.isWindows) return;
+      final h = _Harness(launchConnection: true)..store.activation = null;
+      final tray = _Tray(tester, h.app);
+      await h.open(tester);
+      if (place == 'the notification area') {
+        tray.press('Réessayer');
+      } else {
+        await tester.tap(find.byTooltip('Mon compte'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('pending-account-retry')));
+      }
+      await tester.pumpAndSettle();
+      expect(h.api.meCalls, 1, reason: h.seen);
+
+      await h.answer(tester, accountFirst: true);
+      await h.finish(tester);
+      expect(h.app.vpnStatus, VpnStatus.connected, reason: h.seen);
+      expect(h.wireGuard.connectCalls, 1, reason: h.seen);
       tray.dispose();
       await h.close(tester);
     });

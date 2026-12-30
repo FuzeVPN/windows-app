@@ -5279,13 +5279,18 @@ class AppController extends ChangeNotifier {
   /// Validates the saved account without login, native identity work, cached
   /// tunnel reconnection or a new location migration. Only confirmed
   /// authentication rejection may remove the saved credential.
-  Future<void> retrySavedSessionVerification() => _asked(Asked.account, () {
-    _cancelStartupAutoConnect();
-    _cancelSavedSessionVerificationRetry();
-    _sessions.retryNow();
-    _api.invalidateBootstrapCache();
-    return _recoverSavedSession(allowAutoConnect: false);
-  });
+  Future<void> retrySavedSessionVerification() {
+    // The launch is checking it already: this would check nothing, and only
+    // give up the connection at launch.
+    if (!isInitialized) return Future<void>.value();
+    return _asked(Asked.account, () {
+      _cancelStartupAutoConnect();
+      _cancelSavedSessionVerificationRetry();
+      _sessions.retryNow();
+      _api.invalidateBootstrapCache();
+      return _recoverSavedSession(allowAutoConnect: false);
+    });
+  }
 
   Future<void> _handleWindowsEvent(WindowsConnectivityEvent event) async {
     if (event != WindowsConnectivityEvent.standbyEnded) {

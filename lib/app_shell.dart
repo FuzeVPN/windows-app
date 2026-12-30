@@ -243,7 +243,9 @@ class _AppShellState extends State<AppShell> {
   );
 
   Widget _savedSessionNotice() {
-    if (!controller.savedSessionVerificationPending) {
+    // The launch makes the first check itself: nothing has failed before.
+    if (!controller.isInitialized ||
+        !controller.savedSessionVerificationPending) {
       return const SizedBox.shrink();
     }
     final VoidCallback? retry = _canRetrySavedSession(controller)
