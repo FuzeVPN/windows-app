@@ -8,9 +8,10 @@
 # CMake includes this file at the end of every project() call. The first call
 # (the top-level fuzevpn_windows project) adds the sanitizer to the directory
 # compile options before any subdirectory or target exists, so every C/C++
-# target of the tree (application, service, runtime, helpers, Flutter wrapper,
-# every registered native test) is instrumented. Use run-asan-native-tests.ps1;
-# never package or sign binaries from this build tree.
+# target of the tree (application, service, Flutter wrapper, every registered
+# native test) is instrumented, except the images that search System32 only
+# (below). Use run-asan-native-tests.ps1; never package or sign binaries from
+# this build tree.
 include_guard(GLOBAL)
 
 if(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -28,8 +29,12 @@ message(STATUS "FuzeVPN: AddressSanitizer native test variant enabled (do not di
 set(FUZEVPN_ASAN_BUILD ON CACHE INTERNAL "Native tree instrumented with AddressSanitizer")
 
 # Only C and C++ compilations: resource and MIDL tools must not see /fsanitize.
+# Images linked with /DEPENDENTLOADFLAG:0x800 (the elevated helpers, their
+# elevated_dll_search test and the tunnel host) are not instrumented: Windows
+# searches System32 only for their DLLs, does not find the sanitizer runtime
+# and shows an error message that blocks them instead of starting them.
 add_compile_options(
-  "$<$<COMPILE_LANGUAGE:C,CXX>:/fsanitize=address>"
+  "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<IN_LIST:/DEPENDENTLOADFLAG:0x800,$<TARGET_PROPERTY:LINK_OPTIONS>>>>:/fsanitize=address>"
   # Symbolized reports; also avoids warning C5072 under the tree's /WX.
   "$<$<COMPILE_LANGUAGE:C,CXX>:/Zi>")
 if(FUZEVPN_ASAN_DISABLE_CONTAINER_ANNOTATIONS)

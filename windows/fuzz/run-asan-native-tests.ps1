@@ -80,8 +80,11 @@ try {
   $firstTarget = if ($BuildApplication) { 'ALL_BUILD' } else { 'flutter_assemble' }
   Invoke-FuzeChecked $tools.CMake @('--build', $buildRoot, '--config', 'Release',
     '--target', $firstTarget, '--parallel', "$Parallel")
+  # elevated_dll_search starts the two elevated helpers, which the
+  # fuzevpn_native_tests aggregate does not build.
   Invoke-FuzeChecked $tools.CMake @('--build', $buildRoot, '--config', 'Release',
-    '--target', 'fuzevpn_native_tests', '--parallel', "$Parallel")
+    '--target', 'fuzevpn_native_tests', 'fuzevpn_runtime', 'fuzevpn_update',
+    '--parallel', "$Parallel")
 
   $runtimeDirectoryFile = Join-Path $buildRoot 'fuzevpn-asan-runtime-dir.txt'
   if (-not (Test-Path -LiteralPath $runtimeDirectoryFile -PathType Leaf)) { throw 'The ASan project include was not applied to this build tree.' }
