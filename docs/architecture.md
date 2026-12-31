@@ -342,7 +342,10 @@ These initial timings are subject to
   Windows can drop it without an error until the broker opens the firewall
   for the tunnel. The helper checks `https://api.fuzevpn.com/healthz` only
   after an unusable reply, since that check needs the same resolver. Both
-  probes use the tunnel interface and its assigned address.
+  probes use the tunnel interface and its assigned address. Only a check that
+  passes four seconds or more after the adapter is ready confirms the
+  connection: a filtering network can let a tunnel start and cut it within
+  seconds, and Automatic must then go on to Stealth.
 
 A handshake or traffic timeout lets Automatic try the next available step.
 So does an engine that does not start on this PC (`tunnel_failure`,

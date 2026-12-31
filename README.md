@@ -70,9 +70,8 @@ started by 1.4.6 retain the entire previous folder until you remove it.
 ### 1.5.3 source
 
 The next version opens its window faster. Disconnect works as soon as the state
-of the VPN is read, and so does Quick connect in most cases. With the default
-settings, AmneziaWG connects about four seconds sooner. It also corrects a case
-where, after an outage, signing in was refused until FuzeVPN was quit.
+of the VPN is read, and so does Quick connect in most cases. It also corrects a
+case where, after an outage, signing in was refused until FuzeVPN was quit.
 
 ### Version 1.5.2
 

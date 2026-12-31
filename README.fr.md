@@ -77,8 +77,7 @@ l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
 
 La prochaine version ouvre sa fenêtre plus vite. « Déconnecter » répond dès que
 l’état du VPN est lu, et « Connexion rapide » aussi dans la plupart des cas.
-Avec les réglages par défaut, AmneziaWG se connecte environ quatre secondes plus
-tôt. Elle corrige aussi un cas où, après une coupure, la connexion au compte
+Cette version corrige aussi un cas où, après une coupure, la connexion au compte
 était refusée jusqu’à ce que l’on quitte FuzeVPN.
 
 ### Version 1.5.2

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-windows/v3/conf"
@@ -149,7 +150,7 @@ func TestRefusedProbeIsTriedAgainQuickly(t *testing.T) {
 	for range 5 { // A busy computer can delay the checks themselves.
 		started := time.Now()
 		if probeTunnel(t.Context(), index, []conf.IPCidr{{IP: net.IPv4(192, 0, 2, 2), Cidr: 32}},
-			[]net.IP{refused, refused, refused, net.IPv4zero}) {
+			[]net.IP{refused, refused, refused, net.IPv4zero}, checkTraffic) {
 			t.Fatal("a refused check was taken for traffic")
 		}
 		if elapsed = time.Since(started); elapsed < 1500*time.Millisecond {
@@ -157,6 +158,34 @@ func TestRefusedProbeIsTriedAgainQuickly(t *testing.T) {
 		}
 	}
 	t.Fatalf("three refused checks took %v", elapsed)
+}
+
+// A filtering network can let a tunnel start and cut it within seconds. Taken
+// for a working one, it kept Automatic from going on to Stealth.
+func TestTunnelIsConfirmedOnceItHasLasted(t *testing.T) {
+	for _, tunnel := range []struct{ silentFrom, silentUntil, confirmedAfter time.Duration }{
+		{silentFrom: 700 * time.Millisecond, silentUntil: time.Hour},
+		{silentFrom: 3900 * time.Millisecond, silentUntil: time.Hour},
+		{confirmedAfter: 4 * time.Second},
+		// Lost packets only delay the answer.
+		{silentFrom: time.Second, silentUntil: 6 * time.Second, confirmedAfter: 6 * time.Second},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			// The broker gives up 15 seconds after the handshake.
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			started := time.Now()
+			confirmed := probeTunnel(ctx, 1, []conf.IPCidr{{IP: net.IPv4(192, 0, 2, 2), Cidr: 32}},
+				[]net.IP{net.IPv4(192, 0, 2, 1)}, func(context.Context, uint32, net.IP, netip.AddrPort) bool {
+					elapsed := time.Since(started)
+					return elapsed < tunnel.silentFrom || elapsed >= tunnel.silentUntil
+				})
+			elapsed := time.Since(started)
+			if confirmed != (tunnel.confirmedAfter != 0) || confirmed && elapsed != tunnel.confirmedAfter {
+				t.Errorf("%+v: confirmed %v after %v", tunnel, confirmed, elapsed)
+			}
+		})
+	}
 }
 
 // answerProbes is the resolver of the tunnel. reply gives the code of the

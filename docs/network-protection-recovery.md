@@ -939,6 +939,10 @@ réussissent. Ces délais initiaux restent à ajuster lors des
   Le moteur interroge aussi le résolveur DNS du VPN : une réponse valide
   confirme le passage du trafic. Il ne vérifie l’accès HTTPS à l’API qu’après
   une réponse inutilisable. Les deux sondes utilisent l’interface du tunnel.
+  La connexion n’est confirmée que si le trafic passe encore quatre secondes
+  ou plus après la préparation de l’adaptateur : un réseau filtré peut laisser
+  un tunnel démarrer puis le couper en quelques secondes, et le mode
+  automatique doit alors passer au mode furtif.
 
 Le mode automatique mémorise le dernier protocole qui a fonctionné sur ce
 réseau et ce nœud. Il recommence par WireGuard direct si le réseau change ou reste
