@@ -316,19 +316,25 @@ extension AutomaticFlow on AppController {
       if (!location.supportedProtocols.contains(VpnProtocol.wireGuard)) return;
       final token = await _accessToken();
       if (!current() || token == null || currentDeviceId != device) return;
+      Future<StealthCache?> prepare() => _prepareActivation(
+        token,
+        userId: userId,
+        device: device,
+        location: location,
+        current: current,
+      );
+
       var cache = _boundActivation(location);
       if (cache == null ||
           (device != null &&
               (_profiles.unansweredDevice == device ||
                   _stealth.missingWireGuard == device))) {
-        cache = await _prepareActivation(
-          token,
-          userId: userId,
-          device: device,
-          location: location,
-          current: current,
-        );
+        cache = await prepare();
         if (cache == null) return;
+      } else if (device != null &&
+          !cache.configuration.supportsIpv6 &&
+          _offersIpv6(location.id)) {
+        cache = await _safe<StealthCache?>(prepare()) ?? cache;
       }
       if (!current()) return;
       final reading = _stealth.reading;
@@ -355,7 +361,7 @@ extension AutomaticFlow on AppController {
   }) async {
     final key = await _wireguard.getOrCreatePublicKey(accountId: userId);
     if (!current() || currentDeviceId != device) return null;
-    final DeviceConfiguration activation;
+    final DeviceConfiguration? activation;
     if (device == null) {
       if (selectedLocation?.id != location.id ||
           !apiReachable ||
@@ -373,10 +379,12 @@ extension AutomaticFlow on AppController {
       activation = registered.configuration;
     } else {
       try {
-        activation = await _api.attachWireGuardProfile(
+        activation = await _attachWireGuardProfile(
           token: token,
           deviceId: device,
           publicKey: key,
+          locationId: location.id,
+          current: current,
         );
       } on ApiException catch (error) {
         // Only an answer closes the question. After a cut or an API
@@ -386,7 +394,7 @@ extension AutomaticFlow on AppController {
         }
         rethrow;
       }
-      if (activation.deviceId != device) return null;
+      if (activation == null || activation.deviceId != device) return null;
     }
     if (!current() || currentDeviceId != device) return null;
     currentDeviceId = activation.deviceId;

@@ -1041,6 +1041,64 @@ void main() {
     },
   );
 
+  for (final (catalogue, expected) in [
+    ('dual stack', [dualStackIpFamilies]),
+    ('IPv6 unavailable', [dualStackIpFamilies, null]),
+    ('IPv4 only', [null]),
+    ('missing location', [null]),
+  ]) {
+    test('WireGuard IPv6 after AmneziaWG enrollment ($catalogue)', () async {
+      final api = _AmneziaApi()
+        ..wireGuardIpv6 = catalogue != 'IPv4 only'
+        ..ipv6Unavailable = catalogue == 'IPv6 unavailable';
+      final bridge = _RecordingWireGuard();
+      final app = await _initialize(api, bridge, _AmneziaStore());
+      await app.setProtocolPreference(VpnProtocolPreference.amneziaWg);
+      await app.quickConnect();
+      expect(app.activeProtocol, VpnProtocol.amneziaWg);
+      expect(api.createCalls, 1);
+      await app.disconnectVpn();
+      await app.setProtocolPreference(VpnProtocolPreference.wireGuard);
+      if (catalogue == 'missing location') app.locations = [audit.target];
+      final reads = api.locationReads;
+
+      await app.quickConnect();
+
+      expect(api.wireGuardFamilies, expected);
+      expect(api.locationReads, reads);
+      expect(api.wireGuardRegistrations, 0);
+      expect(bridge.configuration.deviceId, _deviceId);
+      expect(bridge.configuration.supportsIpv6, catalogue == 'dual stack');
+      expect(app.activeProtocol, VpnProtocol.wireGuard);
+      expect(app.errorMessage, isNull);
+      expect(app.deviceEnrollmentIssue, isNull);
+    });
+  }
+
+  test('WireGuard IPv6 fallback stops with the connection', () async {
+    final api = _AmneziaApi()
+      ..amneziaProfile = true
+      ..wireGuardIpv6 = true
+      ..ipv6Unavailable = true;
+    final bridge = _AmneziaWireGuard();
+    final app = await _initialize(
+      api,
+      bridge,
+      _AmneziaStore()..deviceId = _deviceId,
+    );
+    final gate = api.attachmentGate = Completer<void>();
+    final connecting = app.quickConnect();
+    await pumpEventQueue();
+    expect(api.wireGuardFamilies, hasLength(1));
+    final stopping = app.disconnectVpn();
+    gate.complete();
+    await connecting;
+    await stopping;
+    expect(api.wireGuardFamilies, hasLength(1));
+    expect(bridge.connectCalls, 0);
+    expect(app.activeProtocol, isNull);
+  });
+
   test('switches protocols on the same device at the account limit', () async {
     final api = _AmneziaApi()
       ..amneziaProfile = true
@@ -3286,6 +3344,10 @@ class _AmneziaApi extends audit.ProbeApi {
   bool includeProfileMetadata = true;
   // The catalogue announces IPv6 for AmneziaWG at the source.
   bool dualStackAnnounced = false;
+  bool wireGuardIpv6 = false;
+  final wireGuardFamilies = <List<IpFamily>?>[];
+  List<IpFamily> deviceFamilies = const [IpFamily.ipv4];
+  Completer<void>? attachmentGate;
   // The node has no IPv6 exit: dual-stack requests are refused.
   bool ipv6Unavailable = false;
   // The key already holds a dual-stack profile, which is never reduced.
@@ -3319,6 +3381,15 @@ class _AmneziaApi extends audit.ProbeApi {
     return [
       !advertised
           ? _sourceWithoutAmneziaWg
+          : wireGuardIpv6
+          ? const Location(
+              id: 'source',
+              city: 'Source',
+              countryCode: 'DE',
+              displayName: 'Source',
+              supportedProtocols: _advertised,
+              supportedIpFamilies: {...dualStackIpFamilies},
+            )
           : dualStackAnnounced
           ? _sourceDualStack
           : _source,
@@ -3432,16 +3503,28 @@ class _AmneziaApi extends audit.ProbeApi {
   }) async {
     wireGuardAttachments.add((deviceId: deviceId, publicKey: publicKey));
     expect(deviceId, _deviceId);
-    expect(ipFamilies, isNull);
+    wireGuardFamilies.add(ipFamilies);
+    await attachmentGate?.future;
     if (attachmentErrors.isNotEmpty) throw attachmentErrors.removeAt(0);
+    if (ipv6Unavailable && ipFamilies?.contains(IpFamily.ipv6) == true) {
+      throw const ApiException(
+        statusCode: HttpStatus.serviceUnavailable,
+        observedHttpStatus: HttpStatus.serviceUnavailable,
+        errorCode: 'ipv6_unavailable',
+      );
+    }
+    deviceFamilies = ipFamilies ?? deviceFamilies;
+    final dual = deviceFamilies.contains(IpFamily.ipv6);
     legacyProfile = true;
-    return const DeviceConfiguration(
+    return DeviceConfiguration(
       deviceId: _deviceId,
       address: '10.0.0.2/32',
-      dns: ['10.0.0.1'],
+      ipFamilies: deviceFamilies,
+      addresses: ['10.0.0.2/32', if (dual) 'fd00::2/128'],
+      dns: const ['10.0.0.1'],
       serverPublicKey: 'synthetic-wireguard-server-key',
       endpoint: '192.0.2.1:51820',
-      allowedIps: ['0.0.0.0/0'],
+      allowedIps: ['0.0.0.0/0', if (dual) '::/0'],
     );
   }
 
@@ -3853,6 +3936,16 @@ class _DismissedPrompt extends _AmneziaWireGuard {
   Future<void> resetAmneziaWgIdentity({String? accountId}) async {
     _ask('reset');
     await super.resetAmneziaWgIdentity(accountId: accountId);
+  }
+}
+
+class _RecordingWireGuard extends _AmneziaWireGuard {
+  late DeviceConfiguration configuration;
+
+  @override
+  Future<void> connect(DeviceConfiguration configuration) {
+    this.configuration = configuration;
+    return super.connect(configuration);
   }
 }
 

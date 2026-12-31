@@ -62,13 +62,15 @@ final _activation = DeviceConfiguration(
 // Every answer of the API is decoded into an object of its own, and may carry
 // a newer attestation of the same server.
 int _answers = 0;
-DeviceConfiguration _answer() => DeviceConfiguration(
+DeviceConfiguration _answer({bool dualStack = false}) => DeviceConfiguration(
   deviceId: _activation.deviceId,
   address: _activation.address,
+  addresses: [_activation.address, if (dualStack) 'fd00::2/128'],
+  ipFamilies: dualStack ? dualStackIpFamilies : const [IpFamily.ipv4],
   dns: [..._activation.dns],
   serverPublicKey: _activation.serverPublicKey,
   endpoint: _activation.endpoint,
-  allowedIps: [..._activation.allowedIps],
+  allowedIps: [..._activation.allowedIps, if (dualStack) '::/0'],
   serverAuthorization: ServerAuthorization(
     keyId: 'test',
     expires: '${2000000000 + _answers++}',
@@ -121,6 +123,10 @@ const _endedSubscription = Subscription(
 class _Api extends audit.ProbeApi {
   bool enabled = true;
   bool advertiseAll = false;
+  Location catalogueSource = _allProtocols;
+  bool ipv6Unavailable = false;
+  bool wireGuardDualStack = false;
+  final wireGuardFamilies = <List<IpFamily>?>[];
   bool hasWireGuard = false;
   bool hasAmnezia = false;
   // Where a registration moved the device; the server refuses the move
@@ -155,7 +161,7 @@ class _Api extends audit.ProbeApi {
   Future<List<Location>> locations() async {
     locationsCalls++;
     if (offline || failLocations) throw const SocketException('offline');
-    return [advertiseAll ? _allProtocols : audit.source, audit.target];
+    return [advertiseAll ? catalogueSource : audit.source, audit.target];
   }
 
   @override
@@ -237,6 +243,7 @@ class _Api extends audit.ProbeApi {
   }) async {
     await super.revokeDevice(token: token, deviceId: deviceId);
     hasWireGuard = false;
+    wireGuardDualStack = false;
     hasAmnezia = false;
   }
 
@@ -248,12 +255,23 @@ class _Api extends audit.ProbeApi {
     List<IpFamily>? ipFamilies,
   }) async {
     wireGuardAttachments.add(deviceId);
+    wireGuardFamilies.add(ipFamilies);
     await attachGate?.future;
     if (attachError case final error?) throw error;
     if (offline) throw const SocketException('offline');
     expectSync(publicKey, _clientKey);
+    if (ipFamilies != null) {
+      if (ipv6Unavailable && ipFamilies.contains(IpFamily.ipv6)) {
+        throw const ApiException(
+          statusCode: HttpStatus.serviceUnavailable,
+          observedHttpStatus: HttpStatus.serviceUnavailable,
+          errorCode: 'ipv6_unavailable',
+        );
+      }
+      wireGuardDualStack = ipFamilies.contains(IpFamily.ipv6);
+    }
     hasWireGuard = true;
-    return _answer();
+    return _answer(dualStack: wireGuardDualStack);
   }
 
   AmneziaWgProfile get _amnezia => AmneziaWgProfile.fromJson({
@@ -1565,6 +1583,110 @@ void main() {
           ),
         );
     }
+
+    final dualStackSource = Location(
+      id: _allProtocols.id,
+      city: _allProtocols.city,
+      countryCode: _allProtocols.countryCode,
+      displayName: _allProtocols.displayName,
+      supportedProtocols: _allProtocols.supportedProtocols,
+      supportedIpFamilies: dualStackIpFamilies.toSet(),
+    );
+
+    Future<AppController> ipv4Device({bool connect = false}) async {
+      seedPreparedCache();
+      api
+        ..hasWireGuard = true
+        ..hasAmnezia = true;
+      final app = await prepare();
+      if (connect) {
+        await app.quickConnect();
+        expect(app.activeProtocol, wg);
+      }
+      expect(store.cache!.configuration.supportsIpv6, isFalse);
+      expect(app.realDeviceLocation!.supportsIpv6, isFalse);
+      api.catalogueSource = dualStackSource;
+      await app.refreshLocations();
+      return app;
+    }
+
+    test('WireGuard IPv6 upgrades the cache once, keeping both profiles', () async {
+      final app = await ipv4Device();
+      final before = store.cache!;
+      await app.prepareConnectionProfiles();
+      expect(api.wireGuardFamilies, [dualStackIpFamilies]);
+      final after = store.cache!;
+      expect(persisted(after).configuration.supportsIpv6, isTrue);
+      expect(after.grant, same(before.grant!));
+      expect(after.amneziaWg, same(before.amneziaWg!));
+      expect(after.amneziaPublicKey, _amneziaKey);
+      await app.prepareConnectionProfiles();
+      expect(api.wireGuardFamilies, [dualStackIpFamilies]);
+      expect(api.requests, 0);
+      expect(api.amneziaAttachments, isEmpty);
+      expect(api.registrations, isEmpty);
+    });
+
+    test('WireGuard IPv6 retries a 503 on the next preparation', () async {
+      final app = await ipv4Device();
+      api.ipv6Unavailable = true;
+      await app.prepareConnectionProfiles();
+      await pumpEventQueue();
+      expect(api.wireGuardFamilies, [dualStackIpFamilies, null]);
+      expect(store.cache!.configuration.supportsIpv6, isFalse);
+      expect(store.cache!.grant, isNotNull);
+      expect(store.cache!.amneziaWg, isNotNull);
+      api.ipv6Unavailable = false;
+      await app.prepareConnectionProfiles();
+      expect(api.wireGuardFamilies, [
+        dualStackIpFamilies,
+        null,
+        dualStackIpFamilies,
+      ]);
+      expect(store.cache!.configuration.supportsIpv6, isTrue);
+    });
+
+    test('WireGuard IPv6 failure still allows both alternatives', () async {
+      seedPreparedCache();
+      store.cache = store.cache!.withGrant(null).withAmnezia(null, null);
+      final original = store.cache!.configuration;
+      api
+        ..hasWireGuard = true
+        ..catalogueSource = dualStackSource
+        ..attachError = _busyService;
+      await initialize();
+      expect(api.wireGuardFamilies, [dualStackIpFamilies]);
+      expect(store.cache!.configuration, same(original));
+      expect(store.cache!.grant, isNotNull);
+      expect(store.cache!.amneziaWg, isNotNull);
+    });
+
+    test('WireGuard IPv6 preparation leaves a running tunnel alone', () async {
+      final app = await ipv4Device(connect: true);
+      await app.prepareConnectionProfiles();
+      expect(app.activeProtocol, wg);
+      expect(app.vpnStatus, VpnStatus.connected);
+      expect(bridge.sequence, [wg]);
+      expect(bridge.disconnectCalls, 0);
+      expect(bridge.reconnectCalls, 0);
+      expect(bridge.suspendCalls, 0);
+    });
+
+    test('WireGuard IPv6 background fallback survives Disconnect', () async {
+      final app = await ipv4Device(connect: true);
+      api
+        ..ipv6Unavailable = true
+        ..attachGate = Completer<void>();
+      final preparing = app.prepareConnectionProfiles();
+      await pumpEventQueue();
+      expect(api.wireGuardFamilies, [dualStackIpFamilies]);
+      await app.disconnectVpn();
+      api.attachGate!.complete();
+      await preparing;
+      expect(api.wireGuardFamilies, [dualStackIpFamilies, null]);
+      expect(app.vpnStatus, VpnStatus.disconnected);
+      expect(store.cache!.configuration.supportsIpv6, isFalse);
+    });
 
     test(
       'a missing active WireGuard profile must be restored before a new grant',

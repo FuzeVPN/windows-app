@@ -575,18 +575,57 @@ extension EnrollmentFlow on AppController {
       }
 
       verifyDeviceBinding();
-      // The server holds the location and IP families of this device.
-      final configuration = await _api.attachWireGuardProfile(
+      final configuration = await _attachWireGuardProfile(
         token: token,
         deviceId: attachmentDeviceId,
         publicKey: publicKey,
+        locationId: _requestedLocation!.id,
+        current: current,
       );
-      if (!current()) return null;
+      if (!current() || configuration == null) return null;
       verifyDeviceBinding();
       return (configuration: configuration, requestedDualStack: false);
     }
     final target = _requestedLocation!;
     return _registerNewActivation(token, publicKey, target, current);
+  }
+
+  // The device list can omit the families advertised by the catalogue.
+  bool _offersIpv6(String locationId) =>
+      locations.any((node) => node.id == locationId && node.supportsIpv6);
+
+  Future<DeviceConfiguration?> _attachWireGuardProfile({
+    required String token,
+    required String deviceId,
+    required String publicKey,
+    required String locationId,
+    required bool Function() current,
+  }) async {
+    Future<DeviceConfiguration> attach([List<IpFamily>? families]) =>
+        _api.attachWireGuardProfile(
+          token: token,
+          deviceId: deviceId,
+          publicKey: publicKey,
+          ipFamilies: families,
+        );
+
+    if (!_offersIpv6(locationId)) return attach();
+    try {
+      return await attach(dualStackIpFamilies);
+    } on ApiException catch (error) {
+      if (!current()) return null;
+      if (error.statusCode != HttpStatus.serviceUnavailable ||
+          error.errorCode != 'ipv6_unavailable') {
+        rethrow;
+      }
+      await DiagnosticLog.record(
+        area: 'network',
+        event: 'ipv6_enrollment_fallback',
+        code: 'ipv6_unavailable',
+      );
+      if (!current() || currentDeviceId != deviceId) return null;
+      return attach();
+    }
   }
 
   Future<({DeviceConfiguration configuration, bool requestedDualStack})?>
