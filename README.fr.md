@@ -58,11 +58,11 @@ FuzeVPN dans la liste des applications installées.
 
 ## Versions Windows
 
-[FuzeVPN 1.5.2](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.2)
-corrige les défauts trouvés par une relecture complète de la 1.5.1.
+[FuzeVPN 1.5.3](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.3)
+ouvre sa fenêtre plus vite et corrige des défauts trouvés par une relecture
+complète de la 1.5.2.
 Les paquets signés sont disponibles sur la page de la
 [dernière version](https://github.com/FuzeVPN/windows-app/releases/latest).
-La version **1.5.3** de ce dépôt est en développement.
 Consultez la [politique de prise en charge](SECURITY.md#supported-versions).
 
 ### Changements introduits en 1.4.6
@@ -73,9 +73,9 @@ déclenche plus de connexion VPN. Un changement de protocole annule la reprise
 en attente. Les mises à jour portables lancées depuis la 1.4.6 conservent
 l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
 
-### Sources 1.5.3
+### Version 1.5.3
 
-La prochaine version ouvre sa fenêtre plus vite. « Déconnecter » répond dès que
+Cette version ouvre sa fenêtre plus vite. « Déconnecter » répond dès que
 l’état du VPN est lu, et « Connexion rapide » aussi dans la plupart des cas.
 Cette version corrige aussi un cas où, après une coupure, la connexion au compte
 était refusée jusqu’à ce que l’on quitte FuzeVPN.

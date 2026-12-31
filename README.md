@@ -54,10 +54,11 @@ list of installed apps.
 
 ## Windows versions
 
-[FuzeVPN 1.5.2](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.2)
-corrects the defects found by a full review of 1.5.1. Check the
+[FuzeVPN 1.5.3](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.3)
+opens its window faster and corrects defects found by a full review of 1.5.2.
+Check the
 [latest release](https://github.com/FuzeVPN/windows-app/releases/latest)
-for signed packages. This repository contains **1.5.3** in development.
+for signed packages.
 See the [support policy](SECURITY.md#supported-versions).
 
 ### Changes introduced in 1.4.6
@@ -67,9 +68,9 @@ unavailable. Signing back in to view the account no longer starts a VPN
 connection. Changing protocol cancels a pending retry. Portable updates
 started by 1.4.6 retain the entire previous folder until you remove it.
 
-### 1.5.3 source
+### Version 1.5.3
 
-The next version opens its window faster. Disconnect works as soon as the state
+This version opens its window faster. Disconnect works as soon as the state
 of the VPN is read, and so does Quick connect in most cases. It also corrects a
 case where, after an outage, signing in was refused until FuzeVPN was quit.
 
