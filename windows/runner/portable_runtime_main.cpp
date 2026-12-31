@@ -135,6 +135,50 @@ void StopSuspendedEngine(HANDLE engine, DWORD error) {
   TerminateProcess(engine, error);
   WaitForSingleObject(engine, INFINITE);
 }
+bool OpenParent(DWORD parent_pid, Handle* parent) {
+  {
+    InspectionPrivilege privilege;
+    parent->value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, parent_pid);
+  }
+  DWORD parent_session = 0, helper_session = 0;
+  return parent->value && WaitForSingleObject(parent->value, 0) == WAIT_TIMEOUT &&
+      ProcessIdToSessionId(parent_pid, &parent_session) &&
+      ProcessIdToSessionId(GetCurrentProcessId(), &helper_session) && parent_session == helper_session;
+}
+bool ConnectToParent(DWORD parent_pid, const std::string& nonce, HANDLE parent, Handle* pipe) {
+  const auto name = fuzevpn_portable::BootstrapPipeName(parent_pid, nonce);
+  // Identification-only prevents a malicious pipe server from impersonating
+  // the elevated bootstrap token. The server must also be the held GUI process.
+  pipe->value = CreateFileW(name.c_str(), FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES, 0, nullptr,
+      OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+  ULONG server_pid = 0;
+  return pipe->value != INVALID_HANDLE_VALUE && GetNamedPipeServerProcessId(pipe->value, &server_pid) &&
+      server_pid == parent_pid && WaitForSingleObject(parent, 0) == WAIT_TIMEOUT;
+}
+struct SuspendedEngine {
+  Handle process;
+  Handle thread;
+  DWORD pid = 0;
+};
+bool StartSuspendedEngine(const std::filesystem::path& cached, DWORD parent_pid,
+                          fuzevpn_portable::EngineJob* job, SuspendedEngine* engine, DWORD* error) {
+  auto environment = EngineEnvironment();
+  const auto executable = cached / L"fuzevpn-service.exe";
+  std::wstring command = L"\"" + executable.wstring() + L"\" --fuzevpn-portable-broker " + std::to_wstring(parent_pid);
+  STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!job->Create(error)) return false;
+  if (environment.empty() || !CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+      CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
+      environment.data(), cached.c_str(), &startup, &process)) {
+    *error = environment.empty() ? ERROR_BAD_ENVIRONMENT : GetLastError();
+    return false;
+  }
+  engine->thread.value = process.hThread;
+  engine->process.value = process.hProcess;
+  engine->pid = process.dwProcessId;
+  return job->AssignSuspended(engine->process.value, error);
+}
 DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
   using namespace fuzevpn_portable;
   using fuzevpn_update::PinnedFile;
@@ -142,15 +186,7 @@ DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
   fuzevpn_window::SetShutdownLevel(fuzevpn_window::kHelperShutdownLevel);
   if (parent_pid == GetCurrentProcessId()) return ERROR_INVALID_PARAMETER;
   Handle parent;
-  {
-    InspectionPrivilege privilege;
-    parent.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, parent_pid);
-  }
-  DWORD parent_session = 0, helper_session = 0;
-  if (!parent.value || WaitForSingleObject(parent.value, 0) != WAIT_TIMEOUT ||
-      !ProcessIdToSessionId(parent_pid, &parent_session) ||
-      !ProcessIdToSessionId(GetCurrentProcessId(), &helper_session) || parent_session != helper_session)
-    return ERROR_ACCESS_DENIED;
+  if (!OpenParent(parent_pid, &parent)) return ERROR_ACCESS_DENIED;
   std::filesystem::path gui_path;
   const auto self_path = fuzevpn_update::CurrentExecutable();
   if (!ProcessImage(parent.value, &gui_path) ||
@@ -182,14 +218,8 @@ DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
       !ReadModuleManifest(GetModuleHandleW(nullptr), &manifest, &error) || !same_publisher(gui) ||
       !open(&source_service, self_path.parent_path() / L"fuzevpn-service.exe") ||
       !same_publisher(source_service)) return error ? error : ERROR_ACCESS_DENIED;
-  const auto name = BootstrapPipeName(parent_pid, nonce);
-  // Identification-only prevents a malicious pipe server from impersonating
-  // the elevated bootstrap token. The server must also be the held GUI process.
-  Handle pipe(CreateFileW(name.c_str(), FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES, 0, nullptr,
-      OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
-  ULONG server_pid = 0;
-  if (pipe.value == INVALID_HANDLE_VALUE || !GetNamedPipeServerProcessId(pipe.value, &server_pid) ||
-      server_pid != parent_pid || WaitForSingleObject(parent.value, 0) != WAIT_TIMEOUT) return ERROR_ACCESS_DENIED;
+  Handle pipe;
+  if (!ConnectToParent(parent_pid, nonce, parent.value, &pipe)) return ERROR_ACCESS_DENIED;
   BootstrapResult result;
   fuzevpn_handoff::InstalledServiceLease installed_service;
   // Declared after the lease: on exceptional unwinding the job closes (and
@@ -197,73 +227,55 @@ DWORD Prepare(DWORD parent_pid, const std::string& nonce) {
   EngineJob engine_job;
   std::filesystem::path cached;
   HANDLE remote = nullptr;
-  Handle engine;
-  Handle engine_thread;
+  SuspendedEngine engine;
   if (!PrepareRuntime(self_path.parent_path(), manifest, &cached, &error)) {
     result.error = error;
   } else {
+    // PrepareRuntime has just checked every file of this protected folder.
     PinnedFile service;
     if (!service.Open(cached / L"fuzevpn-service.exe") ||
-        !ValidatePublisherPair(self, service, manifest.version, &error) ||
-        !ValidateProtectedRuntime(cached, manifest, &error)) {
+        !ValidatePublisherPair(self, service, manifest.version, &error)) {
       result.error = error ? error : ERROR_ACCESS_DENIED;
     } else if (WaitForSingleObject(parent.value, 0) != WAIT_TIMEOUT) {
       result.error = ERROR_CANCELLED;
     } else if (!installed_service.Acquire(self, parent.value, &error)) {
       result.error = error ? error : ERROR_BUSY;
+    } else if (!StartSuspendedEngine(cached, parent_pid, &engine_job, &engine, &error)) {
+      result.error = error;
+    } else if (!installed_service.TrackEngine(engine.process.value, &error)) {
+      // The suspended engine's PID/session/creation time must be durable
+      // before the GUI can ACK and before any VPN code can execute. Failure
+      // follows the existing terminate-and-wait path, then restores the lease.
+      result.error = error;
+    } else if (!DuplicateHandle(GetCurrentProcess(), engine.process.value, parent.value, &remote,
+        PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, 0)) {
+      result.error = GetLastError();
     } else {
-      auto environment = EngineEnvironment();
-      const auto executable = cached / L"fuzevpn-service.exe";
-      std::wstring command = L"\"" + executable.wstring() + L"\" --fuzevpn-portable-broker " + std::to_wstring(parent_pid);
-      STARTUPINFOW startup{}; startup.cb = sizeof(startup);
-      PROCESS_INFORMATION process{};
-      if (!engine_job.Create(&error)) {
-        result.error = error;
-      } else if (environment.empty() || !CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
-          CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
-          environment.data(), cached.c_str(), &startup, &process)) {
-        result.error = environment.empty() ? ERROR_BAD_ENVIRONMENT : GetLastError();
-      } else {
-        engine_thread.value = process.hThread;
-        engine.value = process.hProcess;
-        // The suspended engine's PID/session/creation time must be durable
-        // before the GUI can ACK and before any VPN code can execute. Failure
-        // follows the existing terminate-and-wait path, then restores the lease.
-        if (!engine_job.AssignSuspended(engine.value, &error)) {
-          result.error = error;
-        } else if (!installed_service.TrackEngine(engine.value, &error)) {
-          result.error = error;
-        } else if (!DuplicateHandle(GetCurrentProcess(), engine.value, parent.value, &remote,
-            PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, 0)) {
-          result.error = GetLastError();
-        } else {
-          result.pid = process.dwProcessId;
-          result.handle = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remote));
-        }
-      }
+      result.pid = engine.pid;
+      result.handle = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remote));
     }
   }
   if (!SendResult(pipe.value, parent.value, result)) {
     CloseRemoteHandle(parent.value, remote);
-    StopSuspendedEngine(engine.value, ERROR_CANCELLED);
+    StopSuspendedEngine(engine.process.value, ERROR_CANCELLED);
     return ERROR_BROKEN_PIPE;
   }
   if (result.error != ERROR_SUCCESS) {
-    StopSuspendedEngine(engine.value, result.error);
+    StopSuspendedEngine(engine.process.value, result.error);
     return result.error;
   }
   if (!ReadAck(pipe.value, parent.value)) {
-    StopSuspendedEngine(engine.value, ERROR_CANCELLED);
+    StopSuspendedEngine(engine.process.value, ERROR_CANCELLED);
     return ERROR_CANCELLED;
   }
-  if (ResumeThread(engine_thread.value) == static_cast<DWORD>(-1)) {
+  if (ResumeThread(engine.thread.value) == static_cast<DWORD>(-1)) {
     const DWORD resume_error = GetLastError();
-    StopSuspendedEngine(engine.value, resume_error);
+    StopSuspendedEngine(engine.process.value, resume_error);
     return resume_error;
   }
   // Keep the authenticated helper alive as the lease owner. Engine shutdown
   // completes VPN cleanup and releases its runtime mutex before restoration.
-  if (WaitForSingleObject(engine.value, INFINITE) != WAIT_OBJECT_0) return GetLastError();
+  if (WaitForSingleObject(engine.process.value, INFINITE) != WAIT_OBJECT_0) return GetLastError();
   return installed_service.Restore(&error) ? result.error : error;
 }
 } // namespace

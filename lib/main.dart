@@ -76,9 +76,7 @@ Future<void> _waitBeforeSurvivalCheck() =>
     Future<void>.delayed(const Duration(seconds: 3));
 
 AppStrings _shownStrings(AppController controller) => AppStrings.forLanguage(
-  controller.language == AppLanguage.system
-      ? AppLanguageLocale.fromLocales(PlatformDispatcher.instance.locales)
-      : controller.language,
+  controller.language.shownFor(PlatformDispatcher.instance.locales),
 );
 
 /// Another program can still have the shutdown cancelled after the VPN was
@@ -259,6 +257,9 @@ class _FuzeVpnAppState extends State<FuzeVpnApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
+    // Not only for the theme and the language: no page listens to the
+    // controller. They are refreshed, and their didUpdateWidget called, because
+    // MaterialApp is built again at each notification.
     animation: _controller,
     builder: (context, _) => MaterialApp(
       navigatorKey: widget.navigatorKey,

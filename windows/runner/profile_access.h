@@ -45,6 +45,9 @@ class BoundedProfileAccess final {
     std::thread thread;
     try {
       thread = std::thread([this, job, account] { Execute(*job, account); });
+      // While every processor is busy, a new thread waits for its turn, and one
+      // request needs a dozen of them. Only its creator can spare it that wait.
+      SetThreadPriority(thread.native_handle(), THREAD_PRIORITY_HIGHEST);
     } catch (const std::system_error&) {
       return false;
     }

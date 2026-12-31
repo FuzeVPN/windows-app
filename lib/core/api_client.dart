@@ -17,6 +17,9 @@ import 'wireguard_bridge.dart';
 import 'windows_update_models.dart';
 import 'windows_tls_trust.dart';
 
+part 'api_connection.dart';
+part 'api_exception.dart';
+
 const _apiTraceZoneKey = #fuzeApiTraceRequest;
 final _locationsStatusKey = Object();
 
@@ -25,247 +28,6 @@ extension DiagnosticLocations on ApiClient {
   /// the body fails. A parallel refresh must not affect the diagnostic.
   Future<List<Location>> diagnosticLocations(void Function(int) onStatus) =>
       runZoned(locations, zoneValues: {_locationsStatusKey: onStatus});
-}
-
-/// A deliberately small representation of an API error.
-///
-/// It keeps only the stable fields the UI is allowed to act upon. Raw
-/// responses, credentials and VPN configuration are intentionally discarded.
-class ApiException implements Exception, DiagnosticFailureDetails {
-  const ApiException({
-    required this.statusCode,
-    required this.errorCode,
-    this.retryAfterSeconds,
-    this.serverRequestId,
-    this.observedHttpStatus,
-    this.localErrorCode,
-    this.windowsError,
-  });
-
-  final int statusCode;
-  final String errorCode;
-  final int? retryAfterSeconds;
-
-  /// Bounded support reference returned by an AmneziaWG server failure.
-  final String? serverRequestId;
-
-  /// Null for locally synthesized transport failures, not an observed HTTP reply.
-  final int? observedHttpStatus;
-
-  /// Allowlisted local failure, never native exception text or credentials.
-  final String? localErrorCode;
-  final int? windowsError;
-
-  String get diagnosticErrorCode => localErrorCode ?? errorCode;
-
-  @override
-  String get diagnosticFailureCode =>
-      localErrorCode ??
-      (browserAuthTraceCodes.contains(errorCode) ||
-              deviceEnrollmentTraceCodes.contains(errorCode)
-          ? errorCode
-          : diagnosticCode(errorCode));
-  @override
-  int? get diagnosticWindowsError => windowsError;
-  @override
-  int? get diagnosticHttpStatus => observedHttpStatus;
-
-  static const _resolverLocalCodes = <String>{
-    'api_bootstrap_unavailable',
-    'api_resolver_invalid_response',
-    'native_bridge_unavailable',
-    'native_operation_failed',
-    'broker_busy',
-    'broker_protocol_error',
-    'broker_response_timeout',
-    'broker_unavailable',
-    'broker_write_failed',
-    'maintenance_in_progress',
-    'permission_denied',
-    'runtime_owned_by_another_user',
-    'runtime_detection_failed',
-    'runtime_status_unavailable',
-    'runtime_unavailable',
-    'service_configuration_mismatch',
-    'service_unavailable',
-  };
-
-  static ApiException _resolverFailure(Object error) {
-    String? code;
-    int? windowsError;
-    if (error is PlatformException &&
-        _resolverLocalCodes.contains(error.code)) {
-      code = error.code;
-      final details = error.details;
-      final value = details is Map ? details['win32_error'] : null;
-      if (value is int && value >= 0 && value <= 0xffffffff) {
-        windowsError = value;
-      }
-    } else if (error is MissingPluginException) {
-      code = 'native_bridge_unavailable';
-    } else if (error is FormatException || error is TypeError) {
-      code = 'api_resolver_invalid_response';
-    } else if (error is TimeoutException) {
-      code = 'network_timeout';
-    } else {
-      code = 'native_operation_failed';
-    }
-    return ApiException(
-      statusCode: 503,
-      errorCode: 'api_resolution_unavailable',
-      localErrorCode: code,
-      windowsError: windowsError,
-    );
-  }
-
-  /// Something else than the API answered: a filter, a captive portal or a
-  /// proxy, with a page of its own and any status. The API names each refusal
-  /// with a stable code, and its successes are read before they are believed.
-  bool get isForeign =>
-      observedHttpStatus != null &&
-      (errorCode == _noApiCode || observedHttpStatus != statusCode);
-
-  /// The status of the API itself, null when it did not answer. Whatever lasts
-  /// (a record erased, an operation given up, a pause, what is said of a device
-  /// or of a protocol) depends on this one, never on [observedHttpStatus].
-  int? get apiStatus => isForeign ? null : observedHttpStatus;
-
-  static const _noApiCode = 'api_error';
-  static const _longestForeignWaitSeconds = 60;
-
-  /// An intermediary status or an inconsistent body cannot revoke a session.
-  bool get isUnauthorized =>
-      statusCode == HttpStatus.unauthorized && errorCode == 'unauthorized';
-
-  factory ApiException.fromResponse({
-    required int statusCode,
-    required String body,
-    String? retryAfterHeader,
-    bool keepServerRequestId = false,
-    DateTime? now,
-  }) {
-    var errorCode = _noApiCode;
-    int? retryAfterSeconds = _retryAfter(retryAfterHeader, now: now);
-    String? serverRequestId;
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is Map<String, dynamic>) {
-        final candidate = decoded['error'];
-        if (candidate is String && _isStableErrorCode(candidate)) {
-          errorCode = candidate;
-        }
-        retryAfterSeconds ??= _retryAfterValue(decoded['retry_after_seconds']);
-        final reference = decoded['request_id'];
-        if (keepServerRequestId &&
-            statusCode == HttpStatus.internalServerError &&
-            reference is String &&
-            RegExp(r'^[A-Za-z0-9_-]{1,64}$').stringMatch(reference) ==
-                reference) {
-          serverRequestId = reference;
-        }
-      }
-    } catch (_) {
-      // A malformed error response is still represented without retaining it.
-    }
-    if (errorCode == _noApiCode && retryAfterSeconds != null) {
-      // Otherwise the wait a filter asks for, a day sometimes, would go on once
-      // this PC has left its network.
-      retryAfterSeconds = retryAfterSeconds < 1
-          ? null
-          : retryAfterSeconds.clamp(1, _longestForeignWaitSeconds);
-    }
-    return ApiException(
-      statusCode: statusCode,
-      errorCode: errorCode,
-      retryAfterSeconds: retryAfterSeconds,
-      serverRequestId: serverRequestId,
-      observedHttpStatus: statusCode,
-    );
-  }
-
-  static bool _isStableErrorCode(String value) =>
-      RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(value);
-
-  static int? _retryAfter(String? value, {DateTime? now}) {
-    if (value == null) return null;
-    final numeric = _retryAfterValue(value);
-    if (numeric != null) return numeric;
-    try {
-      final clock = (now ?? DateTime.now()).toUtc();
-      final text = value.trim();
-      var date = HttpDate.parse(text).toUtc();
-      final shortYear = RegExp(
-        r'^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), '
-        r'\d{2}-[A-Za-z]{3}-(\d{2}) \d{2}:\d{2}:\d{2} GMT$',
-      ).firstMatch(text);
-      if (shortYear != null) {
-        // Dart leaves RFC 850's two-digit year unexpanded. RFC 9110 section
-        // 5.6.7 maps it to the most recent matching year at most 50 years ahead.
-        final latest = DateTime.utc(
-          clock.year + 50,
-          clock.month,
-          clock.day,
-          clock.hour,
-          clock.minute,
-          clock.second,
-          clock.millisecond,
-          clock.microsecond,
-        );
-        var year = ((clock.year + 50) ~/ 100) * 100 + date.year;
-        DateTime expand() => DateTime.utc(
-          year,
-          date.month,
-          date.day,
-          date.hour,
-          date.minute,
-          date.second,
-        );
-        var expanded = expand();
-        if (expanded.isAfter(latest)) {
-          year -= 100;
-          expanded = expand();
-        }
-        date = expanded;
-      }
-      final difference = date.difference(clock);
-      if (difference <= Duration.zero) return 0;
-      // Round up so a fractional remaining second cannot resume an upload early.
-      // Pending reports expire within 24 hours; a later date suspends them
-      // through their entire remaining lifetime without an unbounded timer.
-      final seconds = (difference.inMicroseconds + 999999) ~/ 1000000;
-      return seconds > 86400 ? 86400 : seconds;
-    } on HttpException {
-      return null;
-    } on FormatException {
-      return null;
-    }
-  }
-
-  static int? _retryAfterValue(Object? value) {
-    if (value is String) {
-      final text = value.trim();
-      if (!RegExp(r'^[0-9]+$').hasMatch(text)) return null;
-      final seconds = int.tryParse(text);
-      // An overflowing positive delay still suspends reports through their
-      // complete lifetime; it must not turn into the short fallback delay.
-      return seconds == null || seconds > 86400 ? 86400 : seconds;
-    }
-    if (value is int) {
-      return value < 0 ? null : (value > 86400 ? 86400 : value);
-    }
-    if (value is! num ||
-        !value.isFinite ||
-        value < 0 ||
-        value != value.truncateToDouble()) {
-      return null;
-    }
-    return value >= 86400 ? 86400 : value.toInt();
-  }
-
-  @override
-  String toString() => retryAfterSeconds == null
-      ? 'ApiException(statusCode: $statusCode, errorCode: $errorCode)'
-      : 'ApiException(statusCode: $statusCode, errorCode: $errorCode, retryAfterSeconds: $retryAfterSeconds)';
 }
 
 /// Cancels one diagnostics request without closing the shared API transport.
@@ -504,14 +266,10 @@ class ApiClient {
         allowNotModified: true,
       );
       final body = await _readResponseBody(response);
-      final etag = response.headers.value(HttpHeaders.etagHeader);
-      if (etag != null &&
-          (etag.length > 512 ||
-              !RegExp(r'^(W/)?"[\x21\x23-\x7e]*"$').hasMatch(etag))) {
-        throw const FormatException('Invalid update ETag.');
-      }
-      late final WindowsUpdateRelease release;
-      if (response.statusCode == HttpStatus.notModified) {
+      final etag = _updateEtag(response);
+      final revalidated = response.statusCode == HttpStatus.notModified;
+      final WindowsUpdateRelease release;
+      if (revalidated) {
         if (previous == null ||
             previousEtag == null ||
             body.isNotEmpty ||
@@ -533,45 +291,12 @@ class ApiClient {
         }
         release = WindowsUpdateRelease.fromJson(decoded, package: package);
       }
-      final cacheDirectives =
-          _cacheControl(response)
-              ?.toLowerCase()
-              .split(',')
-              .map((value) => value.trim())
-              .toList() ??
-          (response.statusCode == HttpStatus.notModified
-              ? cache.directives
-              : const <String>[]);
-      if (cacheDirectives.contains('no-store')) {
-        _clearWindowsUpdateCache(cache);
-      } else {
-        cache.directives = cacheDirectives;
-        cache.release = release;
-        cache.etag =
-            etag ??
-            (response.statusCode == HttpStatus.notModified
-                ? previousEtag
-                : null);
-        cache.cachedAt = _windowsUpdateNow;
-        // A response may already have spent part of its lifetime in a CDN.
-        // Do not add another full minute after receiving an aged response.
-        var seconds = cacheDirectives.contains('no-cache') ? 0 : 60;
-        for (final directive in cacheDirectives) {
-          if (!directive.startsWith('max-age=')) continue;
-          final maximum = int.tryParse(directive.substring(8));
-          if (maximum == null || maximum < 0) {
-            seconds = 0;
-          } else if (maximum < seconds) {
-            seconds = maximum;
-          }
-        }
-        final ageHeader = response.headers.value(HttpHeaders.ageHeader);
-        final responseAge = ageHeader == null ? 0 : int.tryParse(ageHeader);
-        seconds = responseAge == null || responseAge < 0
-            ? 0
-            : (seconds - responseAge).clamp(0, 60);
-        cache.freshness = Duration(seconds: seconds);
-      }
+      _cacheWindowsUpdate(
+        cache,
+        response,
+        release,
+        etag: etag ?? (revalidated ? previousEtag : null),
+      );
       return release;
     } on ApiException catch (error) {
       _clearWindowsUpdateCache(cache);
@@ -585,6 +310,68 @@ class ApiClient {
       _clearWindowsUpdateCache(cache);
       rethrow;
     }
+  }
+
+  static String? _updateEtag(HttpClientResponse response) {
+    final etag = response.headers.value(HttpHeaders.etagHeader);
+    if (etag != null &&
+        (etag.length > 512 ||
+            !RegExp(r'^(W/)?"[\x21\x23-\x7e]*"$').hasMatch(etag))) {
+      throw const FormatException('Invalid update ETag.');
+    }
+    return etag;
+  }
+
+  /// Keeps [release] as long as [response] allows.
+  void _cacheWindowsUpdate(
+    _WindowsUpdateCache cache,
+    HttpClientResponse response,
+    WindowsUpdateRelease release, {
+    required String? etag,
+  }) {
+    final directives =
+        _cacheControl(response)
+            ?.toLowerCase()
+            .split(',')
+            .map((value) => value.trim())
+            .toList() ??
+        (response.statusCode == HttpStatus.notModified
+            ? cache.directives
+            : const <String>[]);
+    if (directives.contains('no-store')) {
+      _clearWindowsUpdateCache(cache);
+      return;
+    }
+    cache.directives = directives;
+    cache.release = release;
+    cache.etag = etag;
+    cache.cachedAt = _windowsUpdateNow;
+    cache.freshness = _updateFreshness(response, directives);
+  }
+
+  static Duration _updateFreshness(
+    HttpClientResponse response,
+    List<String> directives,
+  ) {
+    // A response may already have spent part of its lifetime in a CDN.
+    // Do not add another full minute after receiving an aged response.
+    var seconds = directives.contains('no-cache') ? 0 : 60;
+    for (final directive in directives) {
+      if (!directive.startsWith('max-age=')) continue;
+      final maximum = int.tryParse(directive.substring(8));
+      if (maximum == null || maximum < 0) {
+        seconds = 0;
+      } else if (maximum < seconds) {
+        seconds = maximum;
+      }
+    }
+    final ageHeader = response.headers.value(HttpHeaders.ageHeader);
+    final responseAge = ageHeader == null ? 0 : int.tryParse(ageHeader);
+    return Duration(
+      seconds: responseAge == null || responseAge < 0
+          ? 0
+          : (seconds - responseAge).clamp(0, 60),
+    );
   }
 
   /// The network changed: neither its addresses nor its connections are used
@@ -632,13 +419,10 @@ class ApiClient {
     final recovery = () async {
       final traceId = Zone.current[_apiTraceZoneKey] as int?;
       final timer = Stopwatch()..start();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_transport',
-          event: 'windows_trust_started',
-          stage: 'windows_certificate_verification',
-          requestId: traceId,
-        ),
+      _traceTransport(
+        'windows_trust_started',
+        stage: 'windows_certificate_verification',
+        requestId: traceId,
       );
       try {
         final anchor = await _verifyApiCertificate!(
@@ -646,56 +430,38 @@ class ApiClient {
           hostname,
         ).timeout(_requestTimeout);
         if (_closed || anchor == null) {
-          unawaited(
-            DiagnosticLog.record(
-              area: 'api_transport',
-              event: 'windows_trust_rejected',
-              stage: 'windows_certificate_verification',
-              requestId: traceId,
-              durationMs: timer.elapsedMilliseconds,
-            ),
+          _traceTransport(
+            'windows_trust_rejected',
+            stage: 'windows_certificate_verification',
+            requestId: traceId,
+            durationMs: timer.elapsedMilliseconds,
           );
           return null;
         }
         if (anchor.isEmpty || anchor.length > 65536) {
           throw const FormatException('Invalid Windows trust anchor.');
         }
-        final encoded = base64Encode(anchor);
-        final pem = StringBuffer('-----BEGIN CERTIFICATE-----\n');
-        for (var offset = 0; offset < encoded.length; offset += 64) {
-          final end = offset + 64 < encoded.length
-              ? offset + 64
-              : encoded.length;
-          pem.writeln(encoded.substring(offset, end));
-        }
-        pem.writeln('-----END CERTIFICATE-----');
         // Only an anchor returned after strict Windows chain/SSL policy
         // verification is added. The rejected server certificate is never
         // trusted directly, and the next TLS handshake still checks its chain
         // and original hostname with Dart's ordinary certificate verifier.
         final refreshed = SecurityContext(withTrustedRoots: true)
-          ..setTrustedCertificatesBytes(utf8.encode(pem.toString()));
+          ..setTrustedCertificatesBytes(utf8.encode(_pemCertificate(anchor)));
         _securityContext = refreshed;
-        unawaited(
-          DiagnosticLog.record(
-            area: 'api_transport',
-            event: 'windows_trust_completed',
-            stage: 'windows_certificate_verification',
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-          ),
+        _traceTransport(
+          'windows_trust_completed',
+          stage: 'windows_certificate_verification',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
         );
         return refreshed;
       } catch (error) {
-        unawaited(
-          DiagnosticLog.recordFailure(
-            area: 'api_transport',
-            event: 'windows_trust_failed',
-            stage: 'windows_certificate_verification',
-            error: error,
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-          ),
+        _traceTransportFailure(
+          'windows_trust_failed',
+          error,
+          stage: 'windows_certificate_verification',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
         );
         return null;
       }
@@ -709,31 +475,36 @@ class ApiClient {
     return recovery;
   }
 
+  static String _pemCertificate(Uint8List der) {
+    final encoded = base64Encode(der);
+    final pem = StringBuffer('-----BEGIN CERTIFICATE-----\n');
+    for (var offset = 0; offset < encoded.length; offset += 64) {
+      final end = offset + 64 < encoded.length ? offset + 64 : encoded.length;
+      pem.writeln(encoded.substring(offset, end));
+    }
+    pem.writeln('-----END CERTIFICATE-----');
+    return pem.toString();
+  }
+
   Future<List<InternetAddress>> _resolvedAddresses() {
     final traceId = Zone.current[_apiTraceZoneKey] as int?;
     if (_addressResolution != null &&
         _addressAge != null &&
         _addressAge!.elapsed < const Duration(seconds: 30)) {
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_transport',
-          event: 'resolver_cache_hit',
-          stage: 'native_resolution',
-          requestId: traceId,
-        ),
+      _traceTransport(
+        'resolver_cache_hit',
+        stage: 'native_resolution',
+        requestId: traceId,
       );
       return _addressResolution!;
     }
     final generation = _addressGeneration;
     final resolving = () async {
       final timer = Stopwatch()..start();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_transport',
-          event: 'native_resolution_started',
-          stage: 'native_resolution',
-          requestId: traceId,
-        ),
+      _traceTransport(
+        'native_resolution_started',
+        stage: 'native_resolution',
+        requestId: traceId,
       );
       try {
         final values = await _resolveApiAddresses!().timeout(_requestTimeout);
@@ -755,27 +526,21 @@ class ApiClient {
           }
           if (seen.add(address.address)) addresses.add(address);
         }
-        unawaited(
-          DiagnosticLog.record(
-            area: 'api_transport',
-            event: 'native_resolution_completed',
-            stage: 'native_resolution',
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-            count: addresses.length,
-          ),
+        _traceTransport(
+          'native_resolution_completed',
+          stage: 'native_resolution',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
+          count: addresses.length,
         );
         return addresses;
       } catch (error) {
-        unawaited(
-          DiagnosticLog.recordFailure(
-            area: 'api_transport',
-            event: 'native_resolution_failed',
-            error: error,
-            stage: 'native_resolution',
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-          ),
+        _traceTransportFailure(
+          'native_resolution_failed',
+          error,
+          stage: 'native_resolution',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
         );
         if (generation == _addressGeneration) _forgetAddresses();
         throw ApiException._resolverFailure(error);
@@ -1155,10 +920,7 @@ class ApiClient {
             response.statusCode != HttpStatus.created) ||
         !_hasNoStore(response)) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: HttpStatus.badGateway,
-        errorCode: 'invalid_device_configuration',
-      );
+      throw _invalidProfileResponse(response, 'invalid_device_configuration');
     }
     return _readWireGuardConfiguration(
       response,
@@ -1186,15 +948,9 @@ class ApiClient {
       }
       return configuration;
     } on FormatException {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_device_configuration',
-      );
+      throw _invalidProfileResponse(response, 'invalid_device_configuration');
     } on TypeError {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_device_configuration',
-      );
+      throw _invalidProfileResponse(response, 'invalid_device_configuration');
     }
   }
 
@@ -1230,10 +986,7 @@ class ApiClient {
     if (response.statusCode != HttpStatus.ok &&
         response.statusCode != HttpStatus.accepted) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     }
     return _readLocationMigration(response, expectedDeviceId: deviceId);
   }
@@ -1250,10 +1003,7 @@ class ApiClient {
     );
     if (response.statusCode != HttpStatus.ok) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     }
     return _readLocationMigration(response, expectedDeviceId: deviceId);
   }
@@ -1264,10 +1014,7 @@ class ApiClient {
   }) async {
     if (!_hasNoStore(response)) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     }
     try {
       final decoded = jsonDecode(await _readResponseBody(response));
@@ -1280,15 +1027,9 @@ class ApiClient {
         retryAfterSeconds: _retryAfterSeconds(response),
       );
     } on FormatException {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     } on TypeError {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_migration_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_migration_response');
     }
   }
 
@@ -1349,10 +1090,7 @@ class ApiClient {
     );
     if (response.statusCode != HttpStatus.created || !_hasNoStore(response)) {
       await _readResponseBody(response);
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_activation_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_activation_response');
     }
     final body = await _readJsonObject(response);
     try {
@@ -1366,15 +1104,9 @@ class ApiClient {
       }
       return activation;
     } on FormatException {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_activation_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_activation_response');
     } on TypeError {
-      throw const ApiException(
-        statusCode: 502,
-        errorCode: 'invalid_activation_response',
-      );
+      throw _invalidProfileResponse(response, 'invalid_activation_response');
     }
   }
 
@@ -1545,29 +1277,13 @@ class ApiClient {
   }) {
     final traceId = DiagnosticLog.nextRequestId();
     final timer = Stopwatch()..start();
-    // A fixed route category identifies the operation without exposing paths,
-    // query parameters, device/account identifiers or authentication data.
-    final category = switch (path.split('?').first) {
-      '/v1/locations' => 'locations',
-      '/v1/updates/windows/latest' => 'update_manifest',
-      '/v1/billing/subscription' => 'subscription',
-      '/v1/auth/login' => 'login',
-      '/v1/auth/desktop/token' => 'browser_auth_token',
-      '/v1/me' => 'account',
-      '/v1/devices' => 'devices',
-      '/v1/diagnostics' => 'diagnostic_report',
-      final route when route.startsWith('/v1/devices/') => 'device_operation',
-      _ => 'other',
-    };
+    final category = _routeCategory(path);
     return runZoned(() async {
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_request',
-          event: 'started',
-          code: category,
-          stage: 'request',
-          requestId: traceId,
-        ),
+      _traceRequest(
+        'started',
+        stage: 'request',
+        code: category,
+        requestId: traceId,
       );
       Future<HttpClientResponse> attempt(String? bearer) => _requestImpl(
         method,
@@ -1592,15 +1308,12 @@ class ApiClient {
           cancellation?.check();
           // The other kept connections are as old: the repeat opens its own.
           renewConnections();
-          unawaited(
-            DiagnosticLog.recordFailure(
-              area: 'api_request',
-              event: 'attempt_failed',
-              error: error,
-              stage: 'request',
-              requestId: traceId,
-              durationMs: timer.elapsedMilliseconds,
-            ),
+          _traceRequestFailure(
+            'attempt_failed',
+            error,
+            stage: 'request',
+            requestId: traceId,
+            durationMs: timer.elapsedMilliseconds,
           );
           return attempt(bearer);
         }
@@ -1624,46 +1337,52 @@ class ApiClient {
           if (retry == null) rethrow;
           response = await send(retry);
         }
-        unawaited(
-          DiagnosticLog.record(
-            area: 'api_request',
-            event: 'headers_completed',
-            stage: 'response_headers',
-            requestId: traceId,
-            durationMs: timer.elapsedMilliseconds,
-            httpStatus: response.statusCode,
-          ),
+        _traceRequest(
+          'headers_completed',
+          stage: 'response_headers',
+          requestId: traceId,
+          durationMs: timer.elapsedMilliseconds,
+          httpStatus: response.statusCode,
         );
         return response;
       } catch (error) {
         if (error is DiagnosticsFailure &&
             error.code == 'diagnostic_cancelled') {
-          unawaited(
-            DiagnosticLog.record(
-              area: 'api_request',
-              event: 'cancelled',
-              code: 'diagnostic_cancelled',
-              stage: 'request',
-              requestId: traceId,
-              durationMs: timer.elapsedMilliseconds,
-            ),
+          _traceRequest(
+            'cancelled',
+            stage: 'request',
+            code: 'diagnostic_cancelled',
+            requestId: traceId,
+            durationMs: timer.elapsedMilliseconds,
           );
         } else {
-          unawaited(
-            DiagnosticLog.recordFailure(
-              area: 'api_request',
-              event: 'failed',
-              error: error,
-              stage: 'request',
-              requestId: traceId,
-              durationMs: timer.elapsedMilliseconds,
-            ),
+          _traceRequestFailure(
+            'failed',
+            error,
+            stage: 'request',
+            requestId: traceId,
+            durationMs: timer.elapsedMilliseconds,
           );
         }
         rethrow;
       }
     }, zoneValues: {_apiTraceZoneKey: traceId});
   }
+
+  /// A fixed route category identifies the operation without exposing paths,
+  /// query parameters, device/account identifiers or authentication data.
+  static String _routeCategory(String path) => switch (path.split('?').first) {
+    '/v1/locations' => 'locations',
+    '/v1/updates/windows/latest' => 'update_manifest',
+    '/v1/billing/subscription' => 'subscription',
+    '/v1/auth/login' => 'login',
+    '/v1/auth/desktop/token' => 'browser_auth_token',
+    '/v1/me' => 'account',
+    '/v1/devices' => 'devices',
+    '/v1/diagnostics' => 'diagnostic_report',
+    final route when route.startsWith('/v1/devices/') => 'device_operation',
+    _ => 'other',
+  };
 
   Future<HttpClientResponse> _requestImpl(
     String method,
@@ -1689,14 +1408,7 @@ class ApiClient {
 
     var openingExpired = false;
     final traceId = Zone.current[_apiTraceZoneKey] as int?;
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'open_started',
-        stage: 'open_connection',
-        requestId: traceId,
-      ),
-    );
+    _traceRequest('open_started', stage: 'open_connection', requestId: traceId);
     try {
       final opening = _client.openUrl(method, _baseUri.resolve(path));
       // Future.timeout does not cancel openUrl. Abort a request that arrives
@@ -1712,37 +1424,20 @@ class ApiClient {
       final activeRequest = await (cancellation?.wait(pending) ?? pending);
       request = activeRequest;
       cancellation?.check();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_request',
-          event: 'open_completed',
-          stage: 'open_connection',
-          requestId: traceId,
-          durationMs: clock.elapsedMilliseconds,
-        ),
+      _traceRequest(
+        'open_completed',
+        stage: 'open_connection',
+        requestId: traceId,
+        durationMs: clock.elapsedMilliseconds,
       );
-      // API responses must never redirect a request carrying a bearer token.
-      // Handle redirects as errors instead of allowing dart:io to follow them
-      // automatically, including to a subdomain of the API host.
-      activeRequest.followRedirects = false;
-      activeRequest.headers.contentType = ContentType.json;
-      activeRequest.headers.set(HttpHeaders.cacheControlHeader, cacheControl);
-      if (ifNoneMatch != null) {
-        activeRequest.headers.set(HttpHeaders.ifNoneMatchHeader, ifNoneMatch);
-      }
-      if (token != null) {
-        activeRequest.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Bearer $token',
-        );
-      }
-      if (body != null) {
-        activeRequest.write(jsonEncode(body));
-      }
-      if (bodyBytes != null) {
-        activeRequest.contentLength = bodyBytes.length;
-        activeRequest.add(bodyBytes);
-      }
+      _prepareRequest(
+        activeRequest,
+        token: token,
+        body: body,
+        bodyBytes: bodyBytes,
+        cacheControl: cacheControl,
+        ifNoneMatch: ifNoneMatch,
+      );
     } on TimeoutException {
       openingExpired = true;
       request?.abort();
@@ -1755,14 +1450,7 @@ class ApiClient {
 
     late final HttpClientResponse response;
     final activeRequest = request;
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'send_started',
-        stage: 'send_request',
-        requestId: traceId,
-      ),
-    );
+    _traceRequest('send_started', stage: 'send_request', requestId: traceId);
     try {
       // Read first: once the time is up, nothing is sent and nobody would be
       // left to receive the failure of the request.
@@ -1782,46 +1470,89 @@ class ApiClient {
       final observe = Zone.current[_locationsStatusKey];
       if (observe is void Function(int)) observe(response.statusCode);
     }
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'response_received',
-        stage: 'response_headers',
-        requestId: traceId,
-        durationMs: clock.elapsedMilliseconds,
-        httpStatus: response.statusCode,
-      ),
+    _traceRequest(
+      'response_received',
+      stage: 'response_headers',
+      requestId: traceId,
+      durationMs: clock.elapsedMilliseconds,
+      httpStatus: response.statusCode,
     );
     if ((response.statusCode < 200 || response.statusCode >= 300) &&
         !(allowNotModified && response.statusCode == HttpStatus.notModified)) {
-      final reading = _readResponseBody(response, cancellation: cancellation);
-      String errorBody;
-      try {
-        errorBody = await (cancellation?.wait(reading) ?? reading);
-      } catch (error) {
-        // These decisions depend on headers alone, even for an old API's
-        // HTML error page or an oversized intermediary response.
-        final headersAlone =
-            path.endsWith('/stealth') &&
-            (response.statusCode == HttpStatus.notFound ||
-                response.statusCode == HttpStatus.tooManyRequests);
-        // A page in another encoding says no more than any other page.
-        final unreadable =
-            error is ApiException && error.errorCode == _invalidAnswerCode;
-        if (!headersAlone && !unreadable) rethrow;
-        errorBody = '';
-      }
-      throw ApiException.fromResponse(
-        statusCode: response.statusCode,
-        body: errorBody,
-        retryAfterHeader: _retryAfterSeconds(response)?.toString(),
+      throw await _refusal(
+        response,
+        path,
         keepServerRequestId:
             path.endsWith('/amneziawg') ||
             (path == '/v1/devices' && body?['protocol'] == 'amneziawg'),
-        now: _retryAfterClock(),
+        cancellation: cancellation,
       );
     }
     return response;
+  }
+
+  /// Fills [request] once its connection is open and still wanted: the token is
+  /// never written before that.
+  static void _prepareRequest(
+    HttpClientRequest request, {
+    required String? token,
+    required Map<String, dynamic>? body,
+    required Uint8List? bodyBytes,
+    required String cacheControl,
+    required String? ifNoneMatch,
+  }) {
+    // API responses must never redirect a request carrying a bearer token.
+    // Handle redirects as errors instead of allowing dart:io to follow them
+    // automatically, including to a subdomain of the API host.
+    request.followRedirects = false;
+    request.headers.contentType = ContentType.json;
+    request.headers.set(HttpHeaders.cacheControlHeader, cacheControl);
+    if (ifNoneMatch != null) {
+      request.headers.set(HttpHeaders.ifNoneMatchHeader, ifNoneMatch);
+    }
+    if (token != null) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    }
+    if (body != null) {
+      request.write(jsonEncode(body));
+    }
+    if (bodyBytes != null) {
+      request.contentLength = bodyBytes.length;
+      request.add(bodyBytes);
+    }
+  }
+
+  /// Reads the error that [response] gives in place of an answer.
+  Future<ApiException> _refusal(
+    HttpClientResponse response,
+    String path, {
+    required bool keepServerRequestId,
+    required DiagnosticRequestCancellation? cancellation,
+  }) async {
+    final reading = _readResponseBody(response, cancellation: cancellation);
+    String errorBody;
+    try {
+      errorBody = await (cancellation?.wait(reading) ?? reading);
+    } catch (error) {
+      // These decisions depend on headers alone, even for an old API's
+      // HTML error page or an oversized intermediary response.
+      final headersAlone =
+          path.endsWith('/stealth') &&
+          (response.statusCode == HttpStatus.notFound ||
+              response.statusCode == HttpStatus.tooManyRequests);
+      // A page in another encoding says no more than any other page.
+      final unreadable =
+          error is ApiException && error.errorCode == _invalidAnswerCode;
+      if (!headersAlone && !unreadable) rethrow;
+      errorBody = '';
+    }
+    return ApiException.fromResponse(
+      statusCode: response.statusCode,
+      body: errorBody,
+      retryAfterHeader: _retryAfterSeconds(response)?.toString(),
+      keepServerRequestId: keepServerRequestId,
+      now: _retryAfterClock(),
+    );
   }
 
   Future<Map<String, dynamic>> _readJsonObject(
@@ -1831,36 +1562,23 @@ class ApiClient {
     final text = await _readResponseBody(response, cancellation: cancellation);
     final timer = Stopwatch()..start();
     final traceId = _responseRequestIds[response];
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'json_started',
-        stage: 'decode_response',
-        requestId: traceId,
-      ),
-    );
+    _traceRequest('json_started', stage: 'decode_response', requestId: traceId);
     try {
       final result = jsonDecode(text) as Map<String, dynamic>;
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_request',
-          event: 'json_completed',
-          stage: 'decode_response',
-          requestId: traceId,
-          durationMs: timer.elapsedMilliseconds,
-        ),
+      _traceRequest(
+        'json_completed',
+        stage: 'decode_response',
+        requestId: traceId,
+        durationMs: timer.elapsedMilliseconds,
       );
       return result;
     } catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'api_request',
-          event: 'json_failed',
-          error: error,
-          stage: 'decode_response',
-          requestId: traceId,
-          durationMs: timer.elapsedMilliseconds,
-        ),
+      _traceRequestFailure(
+        'json_failed',
+        error,
+        stage: 'decode_response',
+        requestId: traceId,
+        durationMs: timer.elapsedMilliseconds,
       );
       rethrow;
     }
@@ -1892,14 +1610,7 @@ class ApiClient {
     final clock = _responseClocks[response]!;
     final traceId = _responseRequestIds[response];
     final timer = Stopwatch()..start();
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_request',
-        event: 'body_started',
-        stage: 'read_response',
-        requestId: traceId,
-      ),
-    );
+    _traceRequest('body_started', stage: 'read_response', requestId: traceId);
     try {
       if (response.contentLength > _maxResponseBytes) {
         throw _responseTooLargeException();
@@ -1931,27 +1642,21 @@ class ApiClient {
         // The page of a filter, in another encoding.
         throw _invalidAnswer(response);
       }
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_request',
-          event: 'body_completed',
-          stage: 'read_response',
-          requestId: traceId,
-          durationMs: timer.elapsedMilliseconds,
-          bytes: length,
-        ),
+      _traceRequest(
+        'body_completed',
+        stage: 'read_response',
+        requestId: traceId,
+        durationMs: timer.elapsedMilliseconds,
+        bytes: length,
       );
       return text;
     } catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'api_request',
-          event: 'body_failed',
-          error: error,
-          stage: 'read_response',
-          requestId: traceId,
-          durationMs: timer.elapsedMilliseconds,
-        ),
+      _traceRequestFailure(
+        'body_failed',
+        error,
+        stage: 'read_response',
+        requestId: traceId,
+        durationMs: timer.elapsedMilliseconds,
       );
       rethrow;
     } finally {
@@ -1968,502 +1673,78 @@ class ApiClient {
     statusCode: HttpStatus.badGateway,
     errorCode: 'response_too_large',
   );
-}
 
-/// A cancellable connection attempt. The factory returns its task immediately
-/// so HttpClient's own deadline also covers native DNS resolution and TLS.
-class _ResolvedApiConnection {
-  _ResolvedApiConnection({
-    required this.uri,
-    required this.resolve,
-    required this.context,
-    required this.timeout,
-    required this.onFailure,
-    this.recoverTlsTrust,
-  });
-
-  final Uri uri;
-  final Future<List<InternetAddress>> Function() resolve;
-  final SecurityContext? context;
-  final Duration timeout;
-  final void Function() onFailure;
-  final Future<SecurityContext?> Function(Uint8List)? recoverTlsTrust;
-  bool _cancelled = false;
-  final _cancellation = Completer<void>();
-  ConnectionTask<RawSocket>? _task;
-  RawSocket? _transport;
-  Socket? _socket;
-
-  void cancel() {
-    _cancelled = true;
-    if (!_cancellation.isCompleted) _cancellation.complete();
-    _task?.cancel();
-    _socket?.destroy();
-    _closeTransport();
-  }
-
-  void _closeTransport() {
-    final transport = _transport;
-    _transport = null;
-    if (transport != null) {
-      unawaited(() async {
-        try {
-          await transport.close();
-        } catch (_) {}
-      }());
-    }
-  }
-
-  void _checkCancelled() {
-    if (_cancelled) throw const SocketException('API connection cancelled.');
-  }
-
-  static const _shortestAttempt = Duration(seconds: 2);
-
-  /// HttpClient leaves [timeout] to the whole connection, resolution included:
-  /// a silent address must leave time for the [others]. The last one may use
-  /// all that remains.
-  Duration _attemptTimeout(Duration elapsed, int others) {
-    if (others == 0) return timeout;
-    final share = (timeout - elapsed) ~/ (others + 1);
-    return share > _shortestAttempt ? share : _shortestAttempt;
-  }
-
-  Future<Socket> connect() async {
-    final traceId = Zone.current[_apiTraceZoneKey] as int?;
-    final timer = Stopwatch()..start();
-    final opening = Stopwatch()..start();
-    var stage = 'resolution';
-    var attempt = 0;
-    var recoveryAttempted = false;
-    var activeContext = context;
-    String? family;
-    unawaited(
-      DiagnosticLog.record(
-        area: 'api_transport',
-        event: 'connection_started',
-        stage: stage,
-        requestId: traceId,
-        connectionId: traceId,
-      ),
-    );
-    try {
-      final addresses = await resolve();
-      unawaited(
-        DiagnosticLog.record(
-          area: 'api_transport',
-          event: 'resolution_completed',
-          stage: stage,
-          requestId: traceId,
-          count: addresses.length,
-          durationMs: timer.elapsedMilliseconds,
-        ),
-      );
-      _checkCancelled();
-      Object? lastError;
-      final targets = addresses.isEmpty ? <Object>[uri.host] : addresses;
-      for (final (index, address) in targets.indexed) {
-        final others = targets.length - index - 1;
-        var retryAddress = false;
-        do {
-          retryAddress = false;
-          attempt++;
-          Uint8List? rejectedCertificate;
-          family = address is InternetAddress
-              ? (address.type == InternetAddressType.IPv6 ? 'ipv6' : 'ipv4')
-              : 'system';
-          stage = address is InternetAddress
-              ? 'tcp_connect'
-              : 'system_dns_and_tcp';
-          final started = opening.elapsed;
-          final limit = _attemptTimeout(started, others);
-          timer.reset();
-          _checkCancelled();
-          try {
-            unawaited(
-              DiagnosticLog.record(
-                area: 'api_transport',
-                event: 'tcp_started',
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-              ),
-            );
-            _task = await RawSocket.startConnect(address, uri.port);
-            // Cancelled before it is awaited, its error belongs to no one.
-            _task!.socket.ignore();
-            _checkCancelled();
-            _transport = await _task!.socket.timeout(limit);
-            unawaited(
-              DiagnosticLog.record(
-                area: 'api_transport',
-                event: 'tcp_completed',
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-                durationMs: timer.elapsedMilliseconds,
-              ),
-            );
-            _checkCancelled();
-            final transport = _transport!;
-            stage = 'tls_handshake';
-            timer.reset();
-            unawaited(
-              DiagnosticLog.record(
-                area: 'api_transport',
-                event: 'tls_started',
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-              ),
-            );
-            final handshake = RawSecureSocket.secure(
-              transport,
-              host: uri.host,
-              context: activeContext,
-              onBadCertificate: recoverTlsTrust == null
-                  ? null
-                  : (certificate) {
-                      final der = certificate.der;
-                      if (der.isNotEmpty && der.length <= 65536) {
-                        rejectedCertificate ??= Uint8List.fromList(der);
-                      }
-                      // Inspection never accepts the rejected certificate.
-                      return false;
-                    },
-            );
-            // Keep the raw transport while TLS negotiates: Socket.secure would
-            // detach its public TCP wrapper, making destroy() a no-op until the
-            // handshake finishes. A late success must also be closed explicitly.
-            unawaited(
-              handshake.then<void>((secure) {
-                if (_cancelled || !identical(_transport, transport)) {
-                  unawaited(() async {
-                    try {
-                      await secure.close();
-                    } catch (_) {}
-                  }());
-                }
-              }, onError: (Object _, StackTrace _) {}),
-            );
-            final secure = await handshake.timeout(
-              others == 0 ? limit : limit - (opening.elapsed - started),
-            );
-            unawaited(
-              DiagnosticLog.record(
-                area: 'api_transport',
-                event: 'tls_completed',
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-                durationMs: timer.elapsedMilliseconds,
-              ),
-            );
-            _socket = _ApiSecureSocket(secure);
-            _checkCancelled();
-            return _socket!;
-          } catch (error) {
-            unawaited(
-              DiagnosticLog.recordFailure(
-                area: 'api_transport',
-                event: 'attempt_failed',
-                error: error,
-                stage: stage,
-                requestId: traceId,
-                attempt: attempt,
-                family: family,
-                durationMs: timer.elapsedMilliseconds,
-              ),
-            );
-            lastError = error;
-            _task?.cancel();
-            _socket?.destroy();
-            _socket = null;
-            _closeTransport();
-            if (!recoveryAttempted &&
-                error is TlsException &&
-                DiagnosticLog.tlsFailureReason(error) ==
-                    'certificate_issuer_missing' &&
-                rejectedCertificate != null &&
-                recoverTlsTrust != null) {
-              recoveryAttempted = true;
-              _checkCancelled();
-              final refreshed = await Future.any<SecurityContext?>([
-                recoverTlsTrust!(rejectedCertificate!).timeout(timeout),
-                _cancellation.future.then<SecurityContext?>(
-                  (_) =>
-                      throw const SocketException('API connection cancelled.'),
-                ),
-              ]);
-              _checkCancelled();
-              if (refreshed != null) {
-                activeContext = refreshed;
-                retryAddress = true;
-                unawaited(
-                  DiagnosticLog.record(
-                    area: 'api_transport',
-                    event: 'tls_retry_started',
-                    stage: 'tls_handshake',
-                    requestId: traceId,
-                    attempt: attempt,
-                    family: family,
-                  ),
-                );
-              }
-            }
-          }
-        } while (retryAddress);
-      }
-      throw lastError ?? const SocketException('API connection unavailable.');
-    } catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'api_transport',
-          event: 'connection_failed',
-          error: error,
-          stage: stage,
-          requestId: traceId,
-          attempt: attempt == 0 ? null : attempt,
-          family: family,
-          durationMs: timer.elapsedMilliseconds,
-        ),
-      );
-      onFailure();
-      rethrow;
-    }
-  }
-}
-
-/// Public Socket/IOSink adapter for RawSecureSocket. Retaining the raw TCP
-/// transport lets the connection task abort even a silent TLS peer. The
-/// adapter observes read pauses and writes only after native write readiness.
-class _ApiSecureSocket extends Stream<Uint8List> implements SecureSocket {
-  _ApiSecureSocket(this._raw) {
-    _incoming = StreamController<Uint8List>(
-      sync: true,
-      onListen: () => _raw.readEventsEnabled = true,
-      onPause: () => _raw.readEventsEnabled = false,
-      onResume: () => _raw.readEventsEnabled = true,
-      onCancel: destroy,
-    );
-    _sink = IOSink(_ApiSocketConsumer(this));
-    unawaited(
-      _sink.done.then<void>(
-        (_) {
-          if (!_done.isCompleted) _done.complete();
-        },
-        onError: (Object error, StackTrace stack) {
-          if (!_done.isCompleted) _done.completeError(error, stack);
-        },
-      ),
-    );
-    unawaited(
-      _done.future.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
-    );
-    _raw.listen(_event, onError: _error, onDone: _remoteClosed);
-    _raw.readEventsEnabled = false;
-    _raw.writeEventsEnabled = false;
-  }
-
-  final RawSecureSocket _raw;
-  // A persistent socket can serve later requests. Its creation identifier is
-  // a connection reference, never evidence of the currently active request.
-  final int? _connectionTraceId = Zone.current[_apiTraceZoneKey] as int?;
-  late final StreamController<Uint8List> _incoming;
-  late final IOSink _sink;
-  final Completer<void> _done = Completer<void>();
-  StreamIterator<List<int>>? _outgoing;
-  Completer<void>? _writeReady;
-  bool _destroyed = false;
-
-  void _event(RawSocketEvent event) {
-    if (_destroyed) return;
-    if (event == RawSocketEvent.read) {
-      while (!_destroyed && !_incoming.isClosed && !_incoming.isPaused) {
-        final data = _raw.read();
-        if (data == null) break;
-        _incoming.add(data);
-      }
-    } else if (event == RawSocketEvent.write) {
-      _raw.writeEventsEnabled = false;
-      final ready = _writeReady;
-      _writeReady = null;
-      ready?.complete();
-    } else if (event == RawSocketEvent.readClosed) {
-      _remoteClosed();
-    } else if (event == RawSocketEvent.closed) {
-      destroy();
-    }
-  }
-
-  void _remoteClosed() {
-    if (!_incoming.isClosed) unawaited(_incoming.close());
-  }
-
-  void _error(Object error, StackTrace stack) {
-    unawaited(
-      DiagnosticLog.recordFailure(
-        area: 'api_transport',
-        event: 'socket_failed',
-        error: error,
-        stage: 'socket_read',
-        connectionId: _connectionTraceId,
-      ),
-    );
-    if (!_incoming.isClosed) _incoming.addError(error, stack);
-    destroy();
-  }
-
-  Future<void> _write(Stream<List<int>> stream) async {
-    if (_destroyed) throw const SocketException('API socket closed.');
-    final iterator = StreamIterator<List<int>>(stream);
-    _outgoing = iterator;
-    try {
-      while (await iterator.moveNext()) {
-        final data = iterator.current;
-        var offset = 0;
-        while (offset < data.length) {
-          if (_destroyed) throw const SocketException('API socket closed.');
-          offset += _raw.write(data, offset, data.length - offset);
-          if (offset < data.length) {
-            final ready = Completer<void>();
-            _writeReady = ready;
-            _raw.writeEventsEnabled = true;
-            await ready.future;
-          }
-        }
-      }
-      if (_destroyed) throw const SocketException('API socket closed.');
-    } catch (error) {
-      unawaited(
-        DiagnosticLog.recordFailure(
-          area: 'api_transport',
-          event: 'socket_failed',
-          error: error,
-          stage: 'socket_write',
-          connectionId: _connectionTraceId,
-        ),
-      );
-      rethrow;
-    } finally {
-      if (identical(_outgoing, iterator)) _outgoing = null;
-      await iterator.cancel();
-    }
-  }
-
-  @override
-  void destroy() {
-    if (_destroyed) return;
-    _destroyed = true;
-    final ready = _writeReady;
-    _writeReady = null;
-    ready?.completeError(const SocketException('API socket closed.'));
-    final outgoing = _outgoing;
-    if (outgoing != null) {
-      unawaited(() async {
-        try {
-          await outgoing.cancel();
-        } catch (_) {}
-      }());
-    }
-    if (!_done.isCompleted) _done.complete();
-    unawaited(() async {
-      try {
-        await _raw.close();
-      } catch (_) {}
-    }());
-    _remoteClosed();
-  }
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => _incoming.stream.listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
+  /// One line of the local trace about a request. Nothing waits for it.
+  static void _traceRequest(
+    String event, {
+    required String stage,
+    required int? requestId,
+    String? code,
+    int? durationMs,
+    int? httpStatus,
+    int? bytes,
+  }) => unawaited(
+    DiagnosticLog.record(
+      area: 'api_request',
+      event: event,
+      code: code,
+      stage: stage,
+      requestId: requestId,
+      durationMs: durationMs,
+      httpStatus: httpStatus,
+      bytes: bytes,
+    ),
   );
 
-  @override
-  void add(List<int> data) => _sink.add(data);
-  @override
-  Future<void> addStream(Stream<List<int>> stream) => _sink.addStream(stream);
-  @override
-  void addError(Object error, [StackTrace? stackTrace]) =>
-      throw UnsupportedError('Socket sinks do not support addError.');
-  @override
-  void write(Object? object) => _sink.write(object);
-  @override
-  void writeAll(Iterable<Object?> objects, [String separator = '']) =>
-      _sink.writeAll(objects, separator);
-  @override
-  void writeln([Object? object = '']) => _sink.writeln(object);
-  @override
-  void writeCharCode(int charCode) => _sink.writeCharCode(charCode);
-  @override
-  Future<void> flush() => _sink.flush();
-  @override
-  Future<void> close() {
-    unawaited(_sink.close());
-    return done;
-  }
+  static void _traceRequestFailure(
+    String event,
+    Object error, {
+    required String stage,
+    required int? requestId,
+    required int durationMs,
+  }) => unawaited(
+    DiagnosticLog.recordFailure(
+      area: 'api_request',
+      event: event,
+      error: error,
+      stage: stage,
+      requestId: requestId,
+      durationMs: durationMs,
+    ),
+  );
 
-  @override
-  Future<void> get done => _done.future;
-  @override
-  Encoding get encoding => _sink.encoding;
-  @override
-  set encoding(Encoding value) => _sink.encoding = value;
-  @override
-  InternetAddress get address => _raw.address;
-  @override
-  InternetAddress get remoteAddress => _raw.remoteAddress;
-  @override
-  int get port => _raw.port;
-  @override
-  int get remotePort => _raw.remotePort;
-  @override
-  bool setOption(SocketOption option, bool enabled) =>
-      _raw.setOption(option, enabled);
-  @override
-  Uint8List getRawOption(RawSocketOption option) => _raw.getRawOption(option);
-  @override
-  void setRawOption(RawSocketOption option) => _raw.setRawOption(option);
-  @override
-  X509Certificate? get peerCertificate => _raw.peerCertificate;
-  @override
-  String? get selectedProtocol => _raw.selectedProtocol;
-  // SecureSocket documents renegotiate as an unimplemented no-op. Keep that
-  // contract without invoking the deprecated RawSecureSocket stub.
-  @override
-  @Deprecated('Not implemented')
-  void renegotiate({
-    bool useSessionCache = true,
-    bool requestClientCertificate = false,
-    bool requireClientCertificate = false,
-  }) {}
+  /// The same about what a connection needs before it opens.
+  static void _traceTransport(
+    String event, {
+    required String stage,
+    required int? requestId,
+    int? durationMs,
+    int? count,
+  }) => unawaited(
+    DiagnosticLog.record(
+      area: 'api_transport',
+      event: event,
+      stage: stage,
+      requestId: requestId,
+      durationMs: durationMs,
+      count: count,
+    ),
+  );
 
-  // Socket has a dart:io-private upgrade hook. This is already a secure,
-  // direct connection: proxy upgrades are rejected by the factory above.
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _ApiSocketConsumer implements StreamConsumer<List<int>> {
-  _ApiSocketConsumer(this.socket);
-  final _ApiSecureSocket socket;
-  @override
-  Future<void> addStream(Stream<List<int>> stream) => socket._write(stream);
-  @override
-  Future<void> close() async {
-    if (!socket._destroyed) socket._raw.shutdown(SocketDirection.send);
-  }
+  static void _traceTransportFailure(
+    String event,
+    Object error, {
+    required String stage,
+    required int? requestId,
+    required int durationMs,
+  }) => unawaited(
+    DiagnosticLog.recordFailure(
+      area: 'api_transport',
+      event: event,
+      error: error,
+      stage: stage,
+      requestId: requestId,
+      durationMs: durationMs,
+    ),
+  );
 }

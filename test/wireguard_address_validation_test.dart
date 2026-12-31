@@ -161,11 +161,27 @@ void main() {
       final rejection = connect.indexOf('return false;', validation);
       expect(validation, greaterThanOrEqualTo(0));
       expect(rejection, greaterThan(validation));
+      // Before the validation, only the identity is read.
+      final identityStart = source.indexOf('bool LoadTunnelIdentity(');
+      final beforeRejection =
+          source.substring(
+            identityStart,
+            source.indexOf('\n}', identityStart),
+          ) +
+          connect.substring(0, rejection);
       for (final mutation in [
         'PrepareNetworkProtection(',
         'StopServiceForReuse(',
         'WriteWireGuardConfiguration(',
         'StartServiceForConfig(',
+      ]) {
+        expect(beforeRejection, isNot(contains(mutation)), reason: mutation);
+      }
+      for (final mutation in [
+        'StopTunnelsLeftUnprotected(',
+        'PrepareStealthEndpoint(',
+        'PrepareDirectEndpoints(',
+        'CandidateAttempt(',
       ]) {
         expect(
           connect.indexOf(mutation),

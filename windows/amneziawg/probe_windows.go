@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"math/bits"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"syscall"
 	"time"
 
@@ -28,14 +30,12 @@ func probeTunnel(ctx context.Context, index uint32, addresses []conf.IPCidr, ser
 		if !usableIPv4(address) || !usableIPv4(server) {
 			return false
 		}
-		// The control plane can be unreachable on a working tunnel. Use
-		// one independent question only when the HTTPS check did not pass.
 		ip, _ := netip.AddrFromSlice(server.To4())
-		if attemptProbe(ctx, index, address, server) ||
-			probeDNS(ctx, index, address, netip.AddrPortFrom(ip, 53)) {
+		if checkTraffic(ctx, index, address, netip.AddrPortFrom(ip, 53)) {
 			return true
 		}
-		timer := time.NewTimer(time.Second)
+		// A check that fails at once must not be repeated without a pause.
+		timer := time.NewTimer(100 * time.Millisecond)
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
@@ -44,6 +44,14 @@ func probeTunnel(ctx context.Context, index uint32, addresses []conf.IPCidr, ser
 		}
 	}
 	return false
+}
+
+// One answer of the tunnel's own resolver proves traffic in both directions,
+// even when the control plane is unreachable. The HTTPS check needs that
+// resolver too: it is only tried after an unusable answer.
+func checkTraffic(ctx context.Context, index uint32, localIP net.IP, resolver netip.AddrPort) bool {
+	confirmed, answered := probeDNS(ctx, index, localIP, resolver)
+	return confirmed || answered && attemptProbe(ctx, index, localIP, resolver)
 }
 
 func bindTunnelIPv4(index uint32) func(string, string, syscall.RawConn) error {
@@ -67,17 +75,17 @@ func bindTunnelIPv4(index uint32) func(string, string, syscall.RawConn) error {
 // the configured tunnel resolver only. This check bypasses the system DNS
 // cache. No returned address is used. A matching negative answer also
 // proves that the authenticated tunnel carried data in both directions.
-func probeDNS(ctx context.Context, index uint32, localIP net.IP, resolver netip.AddrPort) bool {
+func probeDNS(ctx context.Context, index uint32, localIP net.IP, resolver netip.AddrPort) (confirmed, answered bool) {
 	if ctx.Err() != nil || index == 0 || localIP.To4() == nil || localIP.IsUnspecified() ||
 		!resolver.Addr().Is4() || resolver.Addr().IsUnspecified() || resolver.Port() == 0 {
-		return false
+		return false, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	dialer := net.Dialer{LocalAddr: &net.UDPAddr{IP: localIP}, Control: bindTunnelIPv4(index)}
 	conn, err := dialer.DialContext(ctx, "udp4", resolver.String())
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -94,34 +102,43 @@ func probeDNS(ctx context.Context, index uint32, localIP net.IP, resolver netip.
 	}
 	request, err := query.Pack()
 	if err != nil {
-		return false
-	}
-	if _, err := conn.Write(request); err != nil {
-		return false
+		return false, false
 	}
 	var packet [513]byte // No EDNS: reject truncated or oversized responses.
-	n, err := conn.Read(packet[:])
+	var n int
+	for {
+		if _, err := conn.Write(request); err != nil {
+			return false, false
+		}
+		// Until the service opens the firewall for the tunnel, Windows can drop
+		// the question without an error: ask again instead of waiting.
+		conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+		if n, err = conn.Read(packet[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+			break
+		}
+	}
+	answered = n > 0
 	var reply dnsmessage.Message
 	if err != nil || ctx.Err() != nil || n > 512 || reply.Unpack(packet[:n]) != nil ||
 		reply.ID != query.ID || !reply.Response || reply.Truncated || reply.OpCode != 0 ||
 		len(reply.Questions) != 1 || reply.Questions[0] != question {
-		return false
+		return false, answered
 	}
 	if reply.RCode == dnsmessage.RCodeNameError {
-		return len(reply.Answers) == 0
+		return len(reply.Answers) == 0, answered
 	}
 	if reply.RCode == dnsmessage.RCodeSuccess {
 		for _, answer := range reply.Answers {
 			if answer.Header.Type == question.Type && answer.Header.Class == question.Class &&
 				answer.Header.Name == question.Name {
-				return true
+				return true, answered
 			}
 		}
 	}
-	return false
+	return false, answered
 }
 
-func attemptProbe(ctx context.Context, index uint32, localIP, server net.IP) bool {
+func attemptProbe(ctx context.Context, index uint32, localIP net.IP, server netip.AddrPort) bool {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
@@ -137,7 +154,7 @@ func attemptProbe(ctx context.Context, index uint32, localIP, server net.IP) boo
 				dialer.LocalAddr = &net.UDPAddr{IP: localIP}
 				network = "udp4"
 			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(server.String(), "53"))
+			return dialer.DialContext(ctx, network, server.String())
 		},
 	}
 	dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: localIP}, Resolver: resolver, Control: bindInterface}

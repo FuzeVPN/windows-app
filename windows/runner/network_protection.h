@@ -152,7 +152,7 @@ bool PromoteNetworkProtection(NetworkProtectionOwner owner,
                               const NetworkProtectionOptions& options,
                               bool establish);
 // Commit a provisionally allowed AmneziaWG interface after the authenticated
-// peer and routed HTTPS probe have succeeded. Only then does it replace a
+// peer and the check of its traffic have succeeded. Only then does it replace a
 // kill-switch block kept for its attempt.
 bool ConfirmAmneziaWgNetworkProtection(std::uint64_t tunnel_interface_luid);
 

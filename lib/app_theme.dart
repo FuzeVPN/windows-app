@@ -106,8 +106,131 @@ abstract final class AppTheme {
     Locale? locale,
     bool highContrast,
   ) {
-    final naturalSpacing = _needsNaturalSpacing(locale);
     final isDark = brightness == Brightness.dark;
+    final palette = _palette(isDark: isDark, highContrast: highContrast);
+    final scheme = _scheme(brightness, palette);
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: palette.background,
+      // A dropdown menu has no border: it must differ from the page.
+      canvasColor: palette.highContrast
+          ? palette.surfaceMuted
+          : palette.surface,
+      fontFamily: 'Archivo',
+      fontFamilyFallback: _fontFallback(locale),
+      dividerColor: palette.separator,
+      splashFactory: InkRipple.splashFactory,
+      visualDensity: VisualDensity.standard,
+      focusColor: palette.foreground.withValues(alpha: 0.16),
+      textTheme: _textTheme(brightness, locale, palette.foreground),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: scheme.surface,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(
+            color: palette.separator,
+            width: palette.highContrast ? 1.5 : 1,
+          ),
+        ),
+      ),
+      appBarTheme: AppBarTheme(
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: palette.surface,
+        foregroundColor: palette.foreground,
+        shape: Border(bottom: BorderSide(color: palette.separator)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: palette.isDark ? const Color(0xFF121C23) : Colors.white,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 15,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide(color: palette.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide(color: palette.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide(color: scheme.primary, width: 2),
+        ),
+      ),
+      filledButtonTheme: _filledButtons(locale, scheme, palette),
+      outlinedButtonTheme: _outlinedButtons(palette),
+      textButtonTheme: _textButtons(palette),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          side: WidgetStateProperty.fromMap({
+            WidgetState.focused: palette.focusSide,
+          }),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: palette.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: palette.separator),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: palette.separator,
+        thickness: 1,
+        space: 1,
+      ),
+      switchTheme: SwitchThemeData(
+        trackOutlineColor: WidgetStatePropertyAll(palette.border),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: palette.surface,
+        selectedColor: scheme.primaryContainer,
+        side: WidgetStateBorderSide.fromMap({
+          WidgetState.focused: palette.focusSide,
+          WidgetState.any: BorderSide(color: palette.separator),
+        }),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        labelStyle: TextStyle(
+          fontFamily: 'Archivo',
+          fontFamilyFallback: _fontFallback(locale),
+          color: palette.foreground,
+          fontWeight: FontWeight.w600,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: palette.isDark ? signal : brand,
+        linearTrackColor: palette.surfaceMuted,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: network,
+        contentTextStyle: const TextStyle(color: ivory, fontFamily: 'Archivo'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: palette.foreground,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        textStyle: TextStyle(
+          fontFamily: 'Archivo',
+          fontFamilyFallback: _fontFallback(locale),
+          color: palette.background,
+          fontSize: 12,
+        ),
+      ),
+    );
+  }
+
+  static _Palette _palette({required bool isDark, required bool highContrast}) {
     final background = highContrast
         ? (isDark ? Colors.black : Colors.white)
         : isDark
@@ -143,173 +266,144 @@ abstract final class AppTheme {
       color: foreground,
       width: highContrast ? 3 : 2,
     );
-    final scheme = ColorScheme(
-      brightness: brightness,
-      primary: isDark ? signal : brand,
-      onPrimary: isDark ? brand : ivory,
-      primaryContainer: isDark ? const Color(0xFF393526) : signalSoft,
-      onPrimaryContainer: foreground,
-      secondary: isDark ? signal : brand,
-      onSecondary: isDark ? brand : ivory,
-      secondaryContainer: surfaceMuted,
-      onSecondaryContainer: foreground,
-      tertiary: isDark ? const Color(0xFF66D9AA) : success,
-      onTertiary: isDark ? background : Colors.white,
-      error: isDark ? const Color(0xFFFF8C85) : danger,
-      onError: isDark ? background : Colors.white,
+    return (
+      isDark: isDark,
+      highContrast: highContrast,
+      background: background,
       surface: surface,
-      onSurface: foreground,
-      surfaceContainerLowest: isDark ? const Color(0xFF121C23) : Colors.white,
-      surfaceContainerLow: surface,
-      surfaceContainer: surfaceMuted,
-      surfaceContainerHigh: surfaceMuted,
-      surfaceContainerHighest: surfaceMuted,
-      onSurfaceVariant: highContrast
-          ? foreground
-          : isDark
-          ? const Color(0xFFC6BEB2)
-          : const Color(0xFF625D54),
-      outline: border,
-      outlineVariant: separator,
-      shadow: Colors.black,
-      scrim: Colors.black,
-      inverseSurface: foreground,
-      onInverseSurface: background,
-      inversePrimary: background,
+      surfaceMuted: surfaceMuted,
+      foreground: foreground,
+      border: border,
+      separator: separator,
+      focusSide: focusSide,
     );
-    return ThemeData(
-      useMaterial3: true,
-      brightness: brightness,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: background,
-      // A dropdown menu has no border: it must differ from the page.
-      canvasColor: highContrast ? surfaceMuted : surface,
-      fontFamily: 'Archivo',
-      fontFamilyFallback: _fontFallback(locale),
-      dividerColor: separator,
-      splashFactory: InkRipple.splashFactory,
-      visualDensity: VisualDensity.standard,
-      focusColor: foreground.withValues(alpha: 0.16),
-      textTheme: ThemeData(brightness: brightness).textTheme
-          .copyWith(
-            displayLarge: TextStyle(
-              color: foreground,
-              fontSize: 52,
-              height: naturalSpacing ? 1.25 : 1.05,
-              letterSpacing: naturalSpacing ? 0 : -2.2,
-              fontWeight: FontWeight.w700,
-            ),
-            headlineLarge: TextStyle(
-              color: foreground,
-              fontSize: 36,
-              height: naturalSpacing ? 1.25 : 1.1,
-              letterSpacing: naturalSpacing ? 0 : -1.3,
-              fontWeight: FontWeight.w700,
-            ),
-            headlineMedium: TextStyle(
-              color: foreground,
-              fontSize: 28,
-              height: naturalSpacing ? 1.25 : 1.16,
-              letterSpacing: naturalSpacing ? 0 : -0.75,
-              fontWeight: FontWeight.w700,
-            ),
-            titleLarge: TextStyle(
-              color: foreground,
-              fontSize: 21,
-              fontWeight: FontWeight.w700,
-            ),
-            bodyLarge: TextStyle(color: foreground, fontSize: 15, height: 1.5),
-            bodyMedium: TextStyle(color: foreground, fontSize: 14, height: 1.5),
-            labelLarge: TextStyle(
-              color: foreground,
-              fontWeight: FontWeight.w700,
-              letterSpacing: naturalSpacing ? 0 : 0.1,
-            ),
-          )
-          .apply(
+  }
+
+  static ColorScheme _scheme(Brightness brightness, _Palette palette) =>
+      ColorScheme(
+        brightness: brightness,
+        primary: palette.isDark ? signal : brand,
+        onPrimary: palette.isDark ? brand : ivory,
+        primaryContainer: palette.isDark ? const Color(0xFF393526) : signalSoft,
+        onPrimaryContainer: palette.foreground,
+        secondary: palette.isDark ? signal : brand,
+        onSecondary: palette.isDark ? brand : ivory,
+        secondaryContainer: palette.surfaceMuted,
+        onSecondaryContainer: palette.foreground,
+        tertiary: palette.isDark ? const Color(0xFF66D9AA) : success,
+        onTertiary: palette.isDark ? palette.background : Colors.white,
+        error: palette.isDark ? const Color(0xFFFF8C85) : danger,
+        onError: palette.isDark ? palette.background : Colors.white,
+        surface: palette.surface,
+        onSurface: palette.foreground,
+        surfaceContainerLowest: palette.isDark
+            ? const Color(0xFF121C23)
+            : Colors.white,
+        surfaceContainerLow: palette.surface,
+        surfaceContainer: palette.surfaceMuted,
+        surfaceContainerHigh: palette.surfaceMuted,
+        surfaceContainerHighest: palette.surfaceMuted,
+        onSurfaceVariant: palette.highContrast
+            ? palette.foreground
+            : palette.isDark
+            ? const Color(0xFFC6BEB2)
+            : const Color(0xFF625D54),
+        outline: palette.border,
+        outlineVariant: palette.separator,
+        shadow: Colors.black,
+        scrim: Colors.black,
+        inverseSurface: palette.foreground,
+        onInverseSurface: palette.background,
+        inversePrimary: palette.background,
+      );
+
+  static TextTheme _textTheme(
+    Brightness brightness,
+    Locale? locale,
+    Color foreground,
+  ) {
+    final naturalSpacing = _needsNaturalSpacing(locale);
+    return ThemeData(brightness: brightness).textTheme
+        .copyWith(
+          displayLarge: TextStyle(
+            color: foreground,
+            fontSize: 52,
+            height: naturalSpacing ? 1.25 : 1.05,
+            letterSpacing: naturalSpacing ? 0 : -2.2,
+            fontWeight: FontWeight.w700,
+          ),
+          headlineLarge: TextStyle(
+            color: foreground,
+            fontSize: 36,
+            height: naturalSpacing ? 1.25 : 1.1,
+            letterSpacing: naturalSpacing ? 0 : -1.3,
+            fontWeight: FontWeight.w700,
+          ),
+          headlineMedium: TextStyle(
+            color: foreground,
+            fontSize: 28,
+            height: naturalSpacing ? 1.25 : 1.16,
+            letterSpacing: naturalSpacing ? 0 : -0.75,
+            fontWeight: FontWeight.w700,
+          ),
+          titleLarge: TextStyle(
+            color: foreground,
+            fontSize: 21,
+            fontWeight: FontWeight.w700,
+          ),
+          bodyLarge: TextStyle(color: foreground, fontSize: 15, height: 1.5),
+          bodyMedium: TextStyle(color: foreground, fontSize: 14, height: 1.5),
+          labelLarge: TextStyle(
+            color: foreground,
+            fontWeight: FontWeight.w700,
+            letterSpacing: naturalSpacing ? 0 : 0.1,
+          ),
+        )
+        .apply(
+          fontFamily: 'Archivo',
+          fontFamilyFallback: _fontFallback(locale),
+        );
+  }
+
+  static FilledButtonThemeData _filledButtons(
+    Locale? locale,
+    ColorScheme scheme,
+    _Palette palette,
+  ) => FilledButtonThemeData(
+    style:
+        FilledButton.styleFrom(
+          backgroundColor: signal,
+          foregroundColor: brand,
+          disabledBackgroundColor: signal.withValues(
+            alpha: palette.isDark ? 0.18 : 0.3,
+          ),
+          disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.55),
+          minimumSize: const Size(0, 46),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+          textStyle: TextStyle(
             fontFamily: 'Archivo',
             fontFamilyFallback: _fontFallback(locale),
+            fontWeight: FontWeight.w700,
           ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: scheme.surface,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: separator, width: highContrast ? 1.5 : 1),
-        ),
-      ),
-      appBarTheme: AppBarTheme(
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        backgroundColor: surface,
-        foregroundColor: foreground,
-        shape: Border(bottom: BorderSide(color: separator)),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: isDark ? const Color(0xFF121C23) : Colors.white,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 15,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide(color: border),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide(color: border),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide(color: scheme.primary, width: 2),
-        ),
-      ),
-      navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: scheme.surface,
-        indicatorColor: scheme.primaryContainer,
-        selectedIconTheme: IconThemeData(color: scheme.primary),
-        selectedLabelTextStyle: TextStyle(
-          color: scheme.primary,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style:
-            FilledButton.styleFrom(
-              backgroundColor: signal,
-              foregroundColor: brand,
-              disabledBackgroundColor: signal.withValues(
-                alpha: isDark ? 0.18 : 0.3,
-              ),
-              disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.55),
-              minimumSize: const Size(0, 46),
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-              textStyle: TextStyle(
-                fontFamily: 'Archivo',
-                fontFamilyFallback: _fontFallback(locale),
-                fontWeight: FontWeight.w700,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(6),
-              ),
-            ).copyWith(
-              side: WidgetStateProperty.fromMap({
-                // Inside the fill, on gold as on red: around it, gold and the
-                // light text color of the dark theme are too close.
-                WidgetState.focused: const BorderSide(
-                  color: brand,
-                  width: 2,
-                  strokeAlign: -3,
-                ),
-                WidgetState.any: highContrast
-                    ? BorderSide(color: border)
-                    : null,
-              }),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        ).copyWith(
+          side: WidgetStateProperty.fromMap({
+            // Inside the fill, on gold as on red: around it, gold and the
+            // light text color of the dark theme are too close.
+            WidgetState.focused: const BorderSide(
+              color: brand,
+              width: 2,
+              strokeAlign: -3,
             ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
+            WidgetState.any: palette.highContrast
+                ? BorderSide(color: palette.border)
+                : null,
+          }),
+        ),
+  );
+
+  static OutlinedButtonThemeData _outlinedButtons(_Palette palette) =>
+      OutlinedButtonThemeData(
         style:
             OutlinedButton.styleFrom(
               minimumSize: const Size(0, 46),
@@ -319,12 +413,14 @@ abstract final class AppTheme {
               ),
             ).copyWith(
               side: WidgetStateProperty.fromMap({
-                WidgetState.focused: focusSide,
-                WidgetState.any: BorderSide(color: border),
+                WidgetState.focused: palette.focusSide,
+                WidgetState.any: BorderSide(color: palette.border),
               }),
             ),
-      ),
-      textButtonTheme: TextButtonThemeData(
+      );
+
+  static TextButtonThemeData _textButtons(_Palette palette) =>
+      TextButtonThemeData(
         style:
             TextButton.styleFrom(
               minimumSize: const Size(0, 44),
@@ -334,64 +430,31 @@ abstract final class AppTheme {
               ),
             ).copyWith(
               side: WidgetStateProperty.fromMap({
-                WidgetState.focused: focusSide,
+                WidgetState.focused: palette.focusSide,
               }),
             ),
-      ),
-      iconButtonTheme: IconButtonThemeData(
-        style: ButtonStyle(
-          side: WidgetStateProperty.fromMap({WidgetState.focused: focusSide}),
-        ),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: separator),
-        ),
-      ),
-      dividerTheme: DividerThemeData(color: separator, thickness: 1, space: 1),
-      switchTheme: SwitchThemeData(
-        trackOutlineColor: WidgetStatePropertyAll(border),
-      ),
-      chipTheme: ChipThemeData(
-        backgroundColor: surface,
-        selectedColor: scheme.primaryContainer,
-        side: WidgetStateBorderSide.fromMap({
-          WidgetState.focused: focusSide,
-          WidgetState.any: BorderSide(color: separator),
-        }),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-        labelStyle: TextStyle(
-          fontFamily: 'Archivo',
-          fontFamilyFallback: _fontFallback(locale),
-          color: foreground,
-          fontWeight: FontWeight.w600,
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      ),
-      progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: isDark ? signal : brand,
-        linearTrackColor: surfaceMuted,
-      ),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: network,
-        contentTextStyle: const TextStyle(color: ivory, fontFamily: 'Archivo'),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-      tooltipTheme: TooltipThemeData(
-        decoration: BoxDecoration(
-          color: foreground,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        textStyle: TextStyle(
-          fontFamily: 'Archivo',
-          fontFamilyFallback: _fontFallback(locale),
-          color: background,
-          fontSize: 12,
-        ),
-      ),
-    );
-  }
+      );
 }
+
+typedef _Palette = ({
+  bool isDark,
+  bool highContrast,
+  Color background,
+  Color surface,
+  Color surfaceMuted,
+  Color foreground,
+  Color border,
+  Color separator,
+  BorderSide focusSide,
+});
+
+/// The gold tile at the head of a panel.
+Widget panelIcon(IconData icon) => Container(
+  width: 40,
+  height: 40,
+  decoration: BoxDecoration(
+    color: AppTheme.signal.withValues(alpha: 0.18),
+    borderRadius: BorderRadius.circular(12),
+  ),
+  child: Icon(icon, size: 20),
+);

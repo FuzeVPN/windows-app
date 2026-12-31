@@ -88,7 +88,7 @@
       ],
       "dartErrorMapping": "wireguard",
       "handledElsewhere": {
-        "api_bootstrap_unavailable": "lib/core/api_client.dart",
+        "api_bootstrap_unavailable": "lib/core/api_exception.dart",
         "stealth_transport_failed": "lib/controller/stealth_flow.dart"
       },
       "notEmittedOnChannel": {

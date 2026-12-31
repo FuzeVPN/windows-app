@@ -388,10 +388,11 @@ module, run `go get <module>@<version>` with the pinned Go in
 `windows/amneziawg`: it updates `go.mod` and `go.sum`. After an update of
 `amneziawg-windows`, compare `tunnel_windows.go`, an adapted copy, with the new
 release. After an update of Xray-core, adapt `xray-windows.patch`, then the
-version and file hashes in `tools/build-amneziawg.ps1`. Run
-`tools/bootstrap-windows.ps1`, which downloads and verifies the modules, then
-`tools/build-amneziawg.ps1 -Architecture x64 -Test`. The WireGuard tunnel
-service contains the Go runtime too: rebuild it with the same Go release.
+version and file hashes in `tools/build-amneziawg.ps1`, and the same version in
+`windows/runner/wireguard_tunnel.cpp` (`stealthEngineVersion`), which the API
+receives. Run `tools/bootstrap-windows.ps1`, which downloads and verifies the
+modules, then `tools/build-amneziawg.ps1 -Architecture x64 -Test`. The WireGuard
+tunnel service contains the Go runtime too: rebuild it with the same Go release.
 
 **WireGuard tunnel service.** Extract
 `third_party/wireguard/1.1/wireguard-windows-1.1.1-source.zip`, create its

@@ -11,14 +11,18 @@ const _dates = {
     '_now = now ?? DateTime.now,',
     // The time shown since the connection, then counted on its own clock.
     'final elapsed = _now().difference(value);',
-    'connectedAt = _now();',
+    // The end of a certificate.
+    'if (notAfter != null && !notAfter.isAfter(_now())) {',
+    '!notAfter.isAfter(_now().add(_openVpnRenewalWindow))) ||',
+  ],
+  'lib/controller/command_flow.dart': [
     // The time of a tunnel accepted by a server, stored for the next start.
     'final now = _now();',
     'final now = _now();',
+  ],
+  'lib/controller/openvpn_flow.dart': [
     // The end of a certificate.
     'if (fallback == null || !fallback.notAfter.isAfter(_now())) rethrow;',
-    'if (notAfter != null && !notAfter.isAfter(_now())) {',
-    '!notAfter.isAfter(_now().add(_openVpnRenewalWindow))) ||',
     '_knownOpenVpnNotAfter(deviceId)?.isAfter(_now()) ?? false;',
     'final remaining = notAfter.difference(_now());',
   ],
@@ -32,9 +36,15 @@ const _dates = {
     'final current = _now();',
     '!grant.validUntil.isAfter(_now())) {',
   ],
+  'lib/controller/tunnel_state_flow.dart': [
+    // The time shown since the connection, then counted on its own clock.
+    'connectedAt = _now();',
+  ],
   // A Retry-After given as a date.
-  'lib/core/api_client.dart': [
+  'lib/core/api_exception.dart': [
     'final clock = (now ?? DateTime.now()).toUtc();',
+  ],
+  'lib/core/api_client.dart': [
     '_retryAfterClock = retryAfterClock ?? DateTime.now,',
   ],
   // The day a network is remembered, stored.

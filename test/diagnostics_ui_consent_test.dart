@@ -211,6 +211,22 @@ class _ReceivingApi extends fixtures.ProbeApi {
   }
 }
 
+/// Counts how many times the report is written out.
+class _CountedReport extends Fake implements FrozenDiagnosticReport {
+  _CountedReport(this._report);
+
+  final FrozenDiagnosticReport _report;
+  int written = 0;
+
+  @override
+  String get reportId => _report.reportId;
+  @override
+  Map<String, Object?> get json {
+    written++;
+    return _report.json;
+  }
+}
+
 class _UiController extends AppController {
   _UiController(DiagnosticsController diagnostics, {super.now})
     : super(
@@ -916,6 +932,50 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('the complete diagnostic is written out only while it is open', (
+    tester,
+  ) async {
+    final diagnostics = _Diagnostics();
+    final report = _CountedReport(diagnostics.prepareManualReport()!);
+    final app = _UiController(diagnostics)
+      ..preparedDiagnosticReport = report
+      ..diagnosticMessage = _localOnly;
+    await _mount(tester, app);
+    final title = find.text('Diagnostic complet');
+    Future<void> toggle() async {
+      await tester.ensureVisible(title);
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+    }
+
+    Finder shown(FrozenDiagnosticReport report) =>
+        find.textContaining(report.reportId);
+
+    app.rebuild();
+    await tester.pump();
+    expect(title, findsOneWidget);
+    expect(report.written, 0);
+
+    await toggle();
+    expect(shown(report), findsOneWidget);
+    // A new diagnostic replaces the text of an open section.
+    final next = _CountedReport(diagnostics.prepareManualReport()!);
+    app
+      ..preparedDiagnosticReport = next
+      ..rebuild();
+    await tester.pump();
+    expect(shown(report), findsNothing);
+    expect(shown(next), findsOneWidget);
+
+    await toggle();
+    expect(shown(next), findsNothing);
+    final written = next.written;
+    app.rebuild();
+    await tester.pump();
+    expect(next.written, written);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('signed-out diagnostics offer Copier but never Envoyer', (
     tester,
   ) async {
@@ -1310,6 +1370,55 @@ void main() {
         app.rebuild();
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: '$size $language');
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('each failed or unknown check has its own advice', (
+    tester,
+  ) async {
+    const reconnect =
+        'Déconnectez puis reconnectez manuellement le VPN, puis relancez le diagnostic. Si le problème persiste, contactez l’assistance.';
+    const unconfirmed =
+        'Cette protection n’est pas confirmée. Ne supposez pas que le trafic est bloqué. Vérifiez les réglages et contactez l’assistance si le problème persiste.';
+    const unavailable =
+        'Cette mesure est indisponible. Relancez le diagnostic. Si elle reste indéterminée, contactez l’assistance.';
+    const advice = {
+      'connectivity': 'Vérifiez votre connexion Internet, puis relancez le diagnostic. Le tunnel peut fonctionner même si l’API ne répond pas.',
+      'tunnel_configuration': reconnect,
+      'tunnel_connection': reconnect,
+      'handshake': reconnect,
+      'routing': reconnect,
+      'dns': reconnect,
+      'ipv4': reconnect,
+      'ipv6': reconnect,
+      'driver_availability': 'Le pilote VPN doit être vérifié. Contactez l’assistance avant de le modifier.',
+      'service_availability': 'Le moteur VPN n’est pas disponible. Relancez l’application. Si le problème persiste, contactez l’assistance.',
+      'secure_storage': 'L’accès au stockage protégé a échoué. Relancez l’application, puis contactez l’assistance si le problème persiste.',
+      'certificate': 'Le certificat VPN n’est pas confirmé. Réessayez la connexion VPN, puis contactez l’assistance si le problème persiste.',
+      'permissions': 'Windows n’a pas confirmé les autorisations nécessaires. Contactez l’assistance pour vérifier les permissions.',
+      'cleanup': 'La déconnexion n’est pas confirmée. Utilisez « Terminer la déconnexion » si cette action est proposée. Sinon, contactez l’assistance.',
+      'kill_switch': unconfirmed,
+      'webrtc': unconfirmed,
+      'proxy_settings': 'Cette vérification a échoué. Relancez le diagnostic. Si le problème persiste, contactez l’assistance.',
+    };
+    final app = _UiController(_Diagnostics());
+    await _mount(tester, app);
+    for (final MapEntry(key: id, value: failed) in advice.entries) {
+      for (final (result, expected) in [
+        ('failed', failed),
+        ('unknown', failed == unconfirmed ? unconfirmed : unavailable),
+      ]) {
+        app
+          ..diagnosticResults = {
+            'checks': [
+              {'id': id, 'result': result},
+            ],
+          }
+          ..rebuild();
+        await tester.pumpAndSettle();
+        expect(find.text(expected), findsOneWidget, reason: '$id $result');
       }
     }
     await tester.pumpWidget(const SizedBox.shrink());

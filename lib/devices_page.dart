@@ -118,8 +118,7 @@ class _DeviceList extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final inline =
-                  constraints.maxWidth >= 600 &&
-                  MediaQuery.textScalerOf(context).scale(14) <= 18;
+                  constraints.maxWidth >= 600 && !_largeText(context);
               final summary = Row(
                 children: [
                   Container(
@@ -335,9 +334,7 @@ class _DeviceRow extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final stacked =
-              constraints.maxWidth < 640 ||
-              MediaQuery.textScalerOf(context).scale(14) > 18;
+          final stacked = constraints.maxWidth < 640 || _largeText(context);
           if (stacked) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

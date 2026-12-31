@@ -6,7 +6,9 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
+#include <future>
 #include <memory>
+#include <vector>
 
 #include "win32_window.h"
 #include "maintenance_state.h"
@@ -37,6 +39,16 @@ class FlutterWindow : public Win32Window {
 
  private:
   void RegisterWindowChannel();
+  void HandleWindowCall(
+      HWND window, const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void BeginSessionEndCleanup(HWND window, const flutter::EncodableValue* arguments,
+                              flutter::MethodResult<flutter::EncodableValue>* result);
+  // Computes an answer on another thread: the window keeps working meanwhile.
+  void AnswerInBackground(
+      flutter::EncodableValue (*compute)(),
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void SendBackgroundAnswers();
   void NotifyDart(const char* method);
   // A message can come from the loop of a menu or a dialog that a call of the
   // Flutter engine opened: destroying the engine there would leave that call
@@ -67,6 +79,13 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<UpdateChannel> update_channel_;
   std::unique_ptr<DiagnosticsStoreChannel> diagnostics_store_channel_;
   std::unique_ptr<TlsTrustChannel> tls_trust_channel_;
+  // Only the window's thread touches these: Flutter results never leave it,
+  // including destruction.
+  struct BackgroundAnswer {
+    std::future<flutter::EncodableValue> value;
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result;
+  };
+  std::vector<BackgroundAnswer> background_answers_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

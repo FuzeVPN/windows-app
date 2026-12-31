@@ -48,12 +48,21 @@ class _Api extends fixture.ProbeApi {
   }
 }
 
+/// Holds the file picker of Windows open until the test answers it.
+class _Window extends fixture.ProbeWindow {
+  Completer<String?> picker = Completer();
+
+  @override
+  Future<String?> pickSplitTunnelApplication({required String title}) =>
+      (picker = Completer()).future;
+}
+
 class _Settings extends AppController {
-  _Settings({_Api? api})
+  _Settings({_Api? api, _Window? window})
     : super(
         api: api ?? _Api(),
         store: _Store(),
-        window: fixture.ProbeWindow(),
+        window: window ?? fixture.ProbeWindow(),
         wireguard: fixture.ProbeWireGuard(),
         openVpn: fixture.ProbeOpenVpn(),
       ) {
@@ -467,6 +476,76 @@ void main() {
     );
     await _press(tester, LogicalKeyboardKey.tab);
     expect(_key('split-tunnel-add-app'), _hasFocus);
+    await _close(tester, controller);
+  });
+
+  testWidgets('an application chosen once a connection has begun is said not '
+      'to be kept', (tester) async {
+    const notKept = 'Le tunnel fractionné n’a pas pu être enregistré.';
+    final window = _Window();
+    final controller = _Settings(window: window)
+      ..splitTunnel = SplitTunnelSettings.disabled.copyWith(enabled: true);
+    await _open(tester, controller, 'privacy');
+    Future<void> openPicker() async {
+      await tester.ensureVisible(_key('split-tunnel-add-app'));
+      await tester.tap(_key('split-tunnel-add-app'));
+      await tester.pumpAndSettle();
+    }
+
+    Iterable<String> kept() =>
+        controller.splitTunnel.excludedApps.map((app) => app.fileName);
+
+    await openPicker();
+    window.picker.complete(r'C:\Games\one.exe');
+    await tester.pumpAndSettle();
+    expect(kept(), ['one.exe']);
+    expect(find.text(notKept), findsNothing);
+
+    // The second press of a double one, once the picker is closed, is held.
+    await tester.pump(const Duration(seconds: 1));
+    await openPicker();
+    controller
+      ..vpnStatus = VpnStatus.connected
+      ..rebuild();
+    await tester.pumpAndSettle();
+    tester.takeAnnouncements();
+    window.picker.complete(r'C:\Games\two.exe');
+    await tester.pumpAndSettle();
+    expect(kept(), ['one.exe']);
+    expect(find.text(notKept), findsOneWidget);
+    expect(tester.takeAnnouncements().single.message, notKept);
+    await _close(tester, controller);
+  });
+
+  testWidgets('an application not kept is said above an open dialog', (
+    tester,
+  ) async {
+    final window = _Window();
+    final controller = _Settings(window: window)
+      ..splitTunnel = SplitTunnelSettings.disabled.copyWith(enabled: true);
+    await _open(tester, controller, 'privacy');
+    await tester.ensureVisible(_key('split-tunnel-add-app'));
+    await tester.tap(_key('split-tunnel-add-app'));
+    controller
+      ..vpnStatus = VpnStatus.connected
+      ..rebuild();
+    await tester.pumpAndSettle();
+    // The notification area asks before it quits, behind the file picker.
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.byType(Scaffold).first),
+        builder: (_) => const AlertDialog(content: Text('open')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    window.picker.complete(r'C:\Games\one.exe');
+    await tester.pumpAndSettle();
+    expect(
+      find
+          .text('Le tunnel fractionné n’a pas pu être enregistré.')
+          .hitTestable(),
+      findsOneWidget,
+    );
     await _close(tester, controller);
   });
 

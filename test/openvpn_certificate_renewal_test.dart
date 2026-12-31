@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -1471,6 +1472,67 @@ void main() {
         );
       });
     }
+  });
+
+  group('renouvellement demandé sans accès au service', () {
+    for (final (failure, code, message) in const <(Object, String, String)>[
+      (
+        SocketException('private-network-failure'),
+        'network_error',
+        'Impossible de joindre le service de connexion. Vérifiez votre connexion Internet puis réessayez.',
+      ),
+      (
+        HandshakeException('private-tls-failure'),
+        'tls_handshake_failed',
+        'La connexion sécurisée au service n’a pas pu être vérifiée.',
+      ),
+    ]) {
+      for (final killSwitch in [true, false]) {
+        test('la cause est nommée ($code, ${_mode(killSwitch)})', () async {
+          final h = _Harness(
+            storedNotAfter: _now.add(const Duration(days: 60)),
+            killSwitch: killSwitch,
+          );
+          addTearDown(h.controller.dispose);
+          h.api.renewFailures = [failure];
+          final marker = markTrace();
+
+          await h.controller.renewOpenVpnProfile();
+
+          expect(h.api.renewCalls, 1);
+          h.expectFailedAttempt(blockedMessage: message);
+          expect(h.controller.errorMessage, message);
+          expect(h.controller.deviceEnrollmentIssue, isNull);
+          expect(
+            renewalTrace(marker, 'certificate_renewal_failed').single,
+            contains(' code=$code stage=certificate_renewal '),
+          );
+          expect(since(marker).join('\n'), isNot(contains('private-')));
+
+          // The access is back: the same pending key is renewed.
+          await h.controller.renewOpenVpnProfile();
+          expect(h.api.renewedCsrs, ['pending-csr-1', 'pending-csr-1']);
+          h.expectConnectedWith(h.api.renewedNotAfter);
+        });
+      }
+    }
+
+    test('un arrêt demandé pendant la requête n’affiche rien', () async {
+      final h = _Harness(storedNotAfter: _now.add(const Duration(days: 60)));
+      addTearDown(h.controller.dispose);
+      h.api.renewFailures = [const SocketException('private-network-failure')];
+      Future<void>? stopping;
+      h.api.onRenew = (_) => stopping = h.controller.disconnectVpn();
+      final marker = markTrace();
+
+      await h.controller.renewOpenVpnProfile();
+      await stopping;
+
+      expect(h.api.renewCalls, 1);
+      expect(h.controller.vpnStatus, VpnStatus.disconnected);
+      expect(h.controller.errorMessage, isNull);
+      expect(renewalTrace(marker, 'certificate_renewal_failed'), isEmpty);
+    });
   });
 
   test('aucun journal ne contient de matériel de certificat', () async {

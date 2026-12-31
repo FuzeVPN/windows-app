@@ -125,6 +125,65 @@ String _diagnosticApiCheckLabel(String? code, int? httpStatus) {
   };
 }
 
+// No incident: someone chose it, or another user or a maintenance holds the
+// VPN. The installed copy also keeps what it holds, on purpose.
+const _expectedRefusalCodes = {
+  'operation_cancelled',
+  connectionCancelledCode,
+  installedCopyActiveCode,
+  'permission_denied',
+  'runtime_owned_by_another_user',
+  'maintenance_in_progress',
+};
+
+/// The step of the versioned report an event of the tunnels belongs to.
+String _diagnosticStageOf(String event) => switch (event) {
+  _ when event.contains('disconnect') => 'disconnect',
+  _ when event.contains('protection') => 'guard_verify',
+  _ when event.contains('enrollment') => 'enrollment',
+  _ when event.contains('renew') => 'certificate_renewal',
+  _ when event.contains('identity') || event.contains('binding') => 'storage',
+  _ when event.contains('release') => 'profile_revoke',
+  _ when event.contains('profile') => 'profile_create',
+  _ => 'tunnel_start',
+};
+
+String _diagnosticOutcomeOf(String event) => switch (event) {
+  _ when event.endsWith('_failed') => 'error',
+  _ when event.endsWith('_started') => 'begin',
+  _ when event.contains('cancel') => 'cancelled',
+  _ when event.contains('pending') => 'waiting',
+  _ => 'end',
+};
+
+String _diagnosticCheckLabel(
+  DiagnosticCheck check,
+  String? code,
+  int? httpStatus,
+) => switch (check.id) {
+  'api_reachability' =>
+    check.result == 'passed'
+        ? 'Accès aux services FuzeVPN'
+        : _diagnosticApiCheckLabel(code, httpStatus),
+  'service_availability' => 'Moteur VPN',
+  'driver_availability' => 'Pilote VPN',
+  'secure_storage' => 'Stockage protégé',
+  'tunnel_configuration' => 'Configuration du tunnel',
+  'tunnel_connection' => 'État du tunnel',
+  'handshake' => 'Échange avec le serveur VPN',
+  'routing' => 'Routes du tunnel',
+  'dns' => 'Configuration DNS',
+  'ipv4' => 'Configuration IPv4',
+  'ipv6' => 'Configuration IPv6',
+  'kill_switch' => 'Kill switch',
+  'webrtc' => 'Protection WebRTC',
+  'certificate' => 'Certificat VPN',
+  'cleanup' => 'Nettoyage du tunnel',
+  'connectivity' => 'Accès Internet',
+  'permissions' => 'Autorisations',
+  _ => 'Vérification technique',
+};
+
 // Native detail is for the local view only. The versioned report retains its
 // existing code schema and never includes raw exception text or details.
 class _LocalDiagnosticApiFailure {
@@ -140,8 +199,56 @@ class _LocalDiagnosticApiFailure {
   final String? tlsReason;
 }
 
-final _diagnosticApiFailures = Expando<_LocalDiagnosticApiFailure>();
-final _diagnosticNativeFailures = Expando<_LocalDiagnosticApiFailure>();
+/// What [error] says of the service, whose answer had [answeredStatus].
+_LocalDiagnosticApiFailure _apiFailureOf(Object error, int? answeredStatus) {
+  final code = _localDiagnosticCode(switch (error) {
+    final ApiException error => error.diagnosticErrorCode,
+    final PlatformException error => error.code,
+    TlsException _ => 'tls_handshake_failed',
+    SocketException _ => 'network_unreachable',
+    TimeoutException _ => 'request_timeout',
+    // The peer closed an established exchange, also after the client's
+    // retry on another connection: the API did not answer.
+    HttpException _ => 'network_error',
+    FormatException _ || TypeError _ => 'invalid_api_response',
+    _ => 'unexpected_error',
+  })!;
+  final nativeCode = switch (error) {
+    final ApiException error => error.windowsError,
+    final SocketException error => error.osError?.errorCode,
+    _ => null,
+  };
+  final windowsError =
+      nativeCode != null &&
+          nativeCode >= -0x80000000 &&
+          nativeCode <= 0xffffffff
+      ? nativeCode
+      : null;
+  final observedStatus =
+      answeredStatus ??
+      (error is ApiException ? error.observedHttpStatus : null);
+  final httpStatus =
+      observedStatus != null && observedStatus >= 100 && observedStatus <= 599
+      ? observedStatus
+      : null;
+  // Dart's TLS osError code belongs to the TLS implementation, not Win32.
+  // Only a canonical reason from its bounded allowlist reaches the UI.
+  final tlsReason = error is TlsException
+      ? DiagnosticLog.tlsFailureReason(error)
+      : null;
+  return _LocalDiagnosticApiFailure(code, windowsError, httpStatus, tlsReason);
+}
+
+Map<String, Object?> _unavailableCollection(
+  String status, {
+  int? windowsError,
+}) => {
+  'status': status,
+  'truncated': false,
+  'discarded_lines': 0,
+  if (windowsError != null && windowsError >= 0 && windowsError <= 0xffffffff)
+    'win32_error': windowsError,
+};
 
 class DiagnosticDeliveryView {
   const DiagnosticDeliveryView(
@@ -471,61 +578,16 @@ extension AppDiagnostics on AppController {
   Future<Map<String, Object?>> _collectCompleteSupport({
     required String report,
   }) async {
-    Map<String, Object?> unavailable(String status, {int? windowsError}) => {
-      'status': status,
-      'truncated': false,
-      'discarded_lines': 0,
-      if (windowsError != null &&
-          windowsError >= 0 &&
-          windowsError <= 0xffffffff)
-        'win32_error': windowsError,
-    };
-    final applicationFuture = () async {
-      try {
-        return await LocalDiagnosticTrace.collect(
-          currentLines: DiagnosticLog.recentLines,
-        ).timeout(const Duration(seconds: 3));
-      } on TimeoutException {
-        return {...unavailable('timeout'), 'events': <Object?>[]};
-      } catch (_) {
-        return {...unavailable('read_failed'), 'events': <Object?>[]};
-      }
-    }();
-    final nativeFuture = () async {
-      try {
-        final value = await _diagnosticsBridge
-            .collectLocalDiagnostics()
-            .timeout(const Duration(seconds: 5));
-        return <String, Object?>{
-          'observation': value,
-          'collection': value['collection'] ?? unavailable('ok'),
-        };
-      } on TimeoutException {
-        return <String, Object?>{'collection': unavailable('timeout')};
-      } on FormatException {
-        return <String, Object?>{'collection': unavailable('rejected')};
-      } on TypeError {
-        return <String, Object?>{'collection': unavailable('rejected')};
-      } on PlatformException catch (error) {
-        final details = error.details;
-        final code = details is Map ? details['win32_error'] : null;
-        return <String, Object?>{
-          'collection': unavailable(
-            'unavailable',
-            windowsError: code is int ? code : null,
-          ),
-        };
-      } catch (_) {
-        return <String, Object?>{'collection': unavailable('unavailable')};
-      }
-    }();
+    // Both are read at the same time.
+    final applicationFuture = _collectApplicationLog();
+    final nativeFuture = _collectNativeLog();
     final application = await applicationFuture;
     final native = await nativeFuture;
     final observation =
         native['observation'] as Map<String, Object?>? ?? const {};
     final nativeLog =
         observation['native_log'] as Map<String, Object?>? ??
-        unavailable('unavailable');
+        _unavailableCollection('unavailable');
     final timeline = <Map<String, Object?>>[];
     Map<String, Object?> addLog(String source, Map<String, Object?> value) {
       final metadata = Map.of(value);
@@ -567,6 +629,47 @@ extension AppDiagnostics on AppController {
       if (observation['runtime'] != null) 'runtime': observation['runtime'],
       'timeline': timeline,
     });
+  }
+
+  Future<Map<String, Object?>> _collectApplicationLog() async {
+    try {
+      return await LocalDiagnosticTrace.collect(
+        currentLines: DiagnosticLog.recentLines,
+      ).timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      return {..._unavailableCollection('timeout'), 'events': <Object?>[]};
+    } catch (_) {
+      return {..._unavailableCollection('read_failed'), 'events': <Object?>[]};
+    }
+  }
+
+  Future<Map<String, Object?>> _collectNativeLog() async {
+    try {
+      final value = await _diagnosticsBridge.collectLocalDiagnostics().timeout(
+        const Duration(seconds: 5),
+      );
+      return {
+        'observation': value,
+        'collection': value['collection'] ?? _unavailableCollection('ok'),
+      };
+    } on TimeoutException {
+      return {'collection': _unavailableCollection('timeout')};
+    } on FormatException {
+      return {'collection': _unavailableCollection('rejected')};
+    } on TypeError {
+      return {'collection': _unavailableCollection('rejected')};
+    } on PlatformException catch (error) {
+      final details = error.details;
+      final code = details is Map ? details['win32_error'] : null;
+      return {
+        'collection': _unavailableCollection(
+          'unavailable',
+          windowsError: code is int ? code : null,
+        ),
+      };
+    } catch (_) {
+      return {'collection': _unavailableCollection('unavailable')};
+    }
   }
 
   Object get _diagnosticVpnState => (
@@ -626,35 +729,13 @@ extension AppDiagnostics on AppController {
     return checks
         .map((check) {
           final failure = check.id == 'api_reachability'
-              ? _diagnosticApiFailures[this]
+              ? _diagnosticApiFailure
               : check.id == 'service_availability'
-              ? _diagnosticNativeFailures[this]
+              ? _diagnosticNativeFailure
               : null;
           final code = _localDiagnosticCode(failure?.code ?? check.code);
           return DiagnosticCheckView(
-            switch (check.id) {
-              'api_reachability' =>
-                check.result == 'passed'
-                    ? 'Accès aux services FuzeVPN'
-                    : _diagnosticApiCheckLabel(code, failure?.httpStatus),
-              'service_availability' => 'Moteur VPN',
-              'driver_availability' => 'Pilote VPN',
-              'secure_storage' => 'Stockage protégé',
-              'tunnel_configuration' => 'Configuration du tunnel',
-              'tunnel_connection' => 'État du tunnel',
-              'handshake' => 'Échange avec le serveur VPN',
-              'routing' => 'Routes du tunnel',
-              'dns' => 'Configuration DNS',
-              'ipv4' => 'Configuration IPv4',
-              'ipv6' => 'Configuration IPv6',
-              'kill_switch' => 'Kill switch',
-              'webrtc' => 'Protection WebRTC',
-              'certificate' => 'Certificat VPN',
-              'cleanup' => 'Nettoyage du tunnel',
-              'connectivity' => 'Accès Internet',
-              'permissions' => 'Autorisations',
-              _ => 'Vérification technique',
-            },
+            _diagnosticCheckLabel(check, code, failure?.httpStatus),
             check.result,
             id: check.id,
             code: code,
@@ -782,19 +863,27 @@ extension AppDiagnostics on AppController {
     try {
       final env = await const WindowsUpdateBridge().getEnvironment();
       if (_disposed) return;
-      diagnostics.updateEnvironment(
-        appVersion: env.version.toString(),
-        environment: {
-          'architecture': env.arch,
-          'os_family': 'windows',
-          'os_major': env.windowsBuild >= 22000 ? 11 : 10,
-          'windows_build': env.windowsBuild,
-          'installation_mode': env.installationMode.name,
-        },
-      );
+      _updateDiagnosticEnvironment(env);
     } catch (_) {
       /* The collection remains independent of startup. */
     }
+  }
+
+  Map<String, Object?> _updateDiagnosticEnvironment(
+    WindowsUpdateEnvironment environment,
+  ) {
+    final fields = <String, Object?>{
+      'architecture': environment.arch,
+      'os_family': 'windows',
+      'os_major': environment.windowsBuild >= 22000 ? 11 : 10,
+      'windows_build': environment.windowsBuild,
+      'installation_mode': environment.installationMode.name,
+    };
+    diagnostics.updateEnvironment(
+      appVersion: environment.version.toString(),
+      environment: fields,
+    );
+    return fields;
   }
 
   void _suspendDiagnostics({required bool purge}) {
@@ -840,18 +929,7 @@ extension AppDiagnostics on AppController {
       final environment = await const WindowsUpdateBridge()
           .getEnvironment()
           .timeout(const Duration(seconds: 3));
-      final fields = <String, Object?>{
-        'architecture': environment.arch,
-        'os_family': 'windows',
-        'os_major': environment.windowsBuild >= 22000 ? 11 : 10,
-        'windows_build': environment.windowsBuild,
-        'installation_mode': environment.installationMode.name,
-      };
-      diagnostics.updateEnvironment(
-        appVersion: environment.version.toString(),
-        environment: fields,
-      );
-      result['environment'] = fields;
+      result['environment'] = _updateDiagnosticEnvironment(environment);
     } catch (error) {
       await DiagnosticLog.recordFailure(
         area: 'runtime_state',
@@ -861,185 +939,20 @@ extension AppDiagnostics on AppController {
       );
       /* Environment remains unknown, never guessed from UI. */
     }
-    if (_disposed || generation != _diagnosticGeneration || isConnectionBusy) {
-      throw const DiagnosticsFailure('diagnostic_cancelled');
-    }
-    _diagnosticNativeFailures[this] = null;
-    try {
-      final native = await _diagnosticsBridge.collectSnapshot().timeout(
-        DiagnosticsBridge.snapshotTimeout,
-      );
-      result.addAll(native);
-      final runtime = native['runtime'];
-      if (runtime is Map && runtime['collection_pending'] == true) {
-        // The service answered but its passive reads did not end in time:
-        // keep the answer, and say why the other measures are missing.
-        await DiagnosticLog.record(
-          area: 'runtime_state',
-          event: 'failed',
-          stage: 'native_snapshot',
-          code: 'request_timeout',
-        );
-        result['checks'] = <Object?>[
-          for (final check in native['checks'] as List? ?? const [])
-            check is Map && check['result'] == 'unknown'
-                ? {'code': 'request_timeout', ...check}
-                : check,
-        ];
-      }
-      if (protocol != 'unknown' &&
-          runtime is Map &&
-          const {'openvpn', 'wireguard'}.contains(runtime['protocol'])) {
-        protocol = runtime['protocol'] as String;
-      }
-    } catch (error) {
-      await DiagnosticLog.recordFailure(
-        area: 'runtime_state',
-        event: 'failed',
-        stage: 'native_snapshot',
-        error: error,
-      );
-      final details = error is PlatformException ? error.details : null;
-      final nativeCode = details is Map ? details['win32_error'] : null;
-      final windowsError =
-          nativeCode is int && nativeCode >= 0 && nativeCode <= 0xffffffff
-          ? nativeCode
-          : null;
-      final code = _localDiagnosticCode(
-        error is PlatformException
-            ? error.code
-            : error is TimeoutException
-            ? 'request_timeout'
-            : 'native_bridge_unavailable',
-      )!;
-      _diagnosticNativeFailures[this] = _LocalDiagnosticApiFailure(
-        code,
-        windowsError,
-        null,
-        null,
-      );
-      result['runtime'] = <String, Object?>{'presence': 'unknown'};
-      result['checks'] = <Object?>[
-        {
-          'id': 'service_availability',
-          'result': 'unknown',
-          'code': diagnosticCode(code),
-        },
-        {'id': 'tunnel_connection', 'result': 'unknown'},
-        {'id': 'kill_switch', 'result': 'unknown'},
-      ];
-    }
-    if (_disposed || generation != _diagnosticGeneration || isConnectionBusy) {
-      throw const DiagnosticsFailure('diagnostic_cancelled');
+    _requireCurrentDiagnostic(generation);
+    await _addNativeSnapshot(result);
+    _requireCurrentDiagnostic(generation);
+    final runtime = result['runtime'];
+    if (protocol != 'unknown' &&
+        runtime is Map &&
+        const {'openvpn', 'wireguard'}.contains(runtime['protocol'])) {
+      protocol = runtime['protocol'] as String;
     }
     final checks = <Object?>[...?result['checks'] as List?];
-    final clock = Stopwatch()..start();
-    _diagnosticApiFailures[this] = null;
-    // The same unauthenticated request measures Internet access: any HTTP
-    // reply proves it, only a network-level failure disproves it, and a local
-    // resolver, broker or storage failure leaves it unmeasured.
-    var connectivity = 'skipped';
-    String? connectivityCode;
-    int? locationsStatus;
-    try {
-      await _api.diagnosticLocations((status) => locationsStatus = status);
-      connectivity = 'passed';
-      checks.add(
-        DiagnosticCheck(
-          id: 'api_reachability',
-          result: 'passed',
-          durationMs: clock.elapsedMilliseconds,
-          ageMs: 0,
-        ).toJson(),
-      );
-    } catch (error) {
-      final code = _localDiagnosticCode(switch (error) {
-        final ApiException error => error.diagnosticErrorCode,
-        final PlatformException error => error.code,
-        TlsException _ => 'tls_handshake_failed',
-        SocketException _ => 'network_unreachable',
-        TimeoutException _ => 'request_timeout',
-        // The peer closed an established exchange, also after the client's
-        // retry on another connection: the API did not answer.
-        HttpException _ => 'network_error',
-        FormatException _ || TypeError _ => 'invalid_api_response',
-        _ => 'unexpected_error',
-      })!;
-      final nativeCode = switch (error) {
-        final ApiException error => error.windowsError,
-        final SocketException error => error.osError?.errorCode,
-        _ => null,
-      };
-      final windowsError =
-          nativeCode != null &&
-              nativeCode >= -0x80000000 &&
-              nativeCode <= 0xffffffff
-          ? nativeCode
-          : null;
-      final observedStatus =
-          locationsStatus ??
-          (error is ApiException ? error.observedHttpStatus : null);
-      final httpStatus =
-          observedStatus != null &&
-              observedStatus >= 100 &&
-              observedStatus <= 599
-          ? observedStatus
-          : null;
-      // Dart's TLS osError code belongs to the TLS implementation, not Win32.
-      // Only a canonical reason from its bounded allowlist reaches the UI.
-      final tlsReason = error is TlsException
-          ? DiagnosticLog.tlsFailureReason(error)
-          : null;
-      _diagnosticApiFailures[this] = _LocalDiagnosticApiFailure(
-        code,
-        windowsError,
-        httpStatus,
-        tlsReason,
-      );
-      final localUnavailable =
-          httpStatus == null &&
-          (error is PlatformException ||
-              error is ApiException && error.localErrorCode != null ||
-              const {
-                'Moteur VPN',
-                'Stockage protégé',
-                'Résolution réseau',
-                'Autorisations',
-                'Vérification technique',
-              }.contains(_diagnosticApiCheckLabel(code, null)) ||
-              code == 'api_transport_unsupported' ||
-              code == 'unknown_error' ||
-              code == 'unexpected_error');
-      if (httpStatus != null) {
-        connectivity = 'passed';
-      } else if (!localUnavailable &&
-          // A closed exchange had a connection: it does not disprove access.
-          error is! HttpException &&
-          const {
-            'network_unreachable',
-            'network_error',
-            'network_unavailable',
-            'network_timeout',
-            'request_timeout',
-          }.contains(code)) {
-        connectivity = 'failed';
-        connectivityCode = code;
-      }
-      checks.add(
-        DiagnosticCheck(
-          id: 'api_reachability',
-          result: localUnavailable ? 'unknown' : 'failed',
-          code: code == 'runtime_detection_failed'
-              ? 'runtime_status_unavailable'
-              : code,
-          durationMs: clock.elapsedMilliseconds,
-          ageMs: 0,
-        ).toJson(),
-      );
-    }
-    if (_disposed || generation != _diagnosticGeneration || isConnectionBusy) {
-      throw const DiagnosticsFailure('diagnostic_cancelled');
-    }
+    var (:check, :connectivity, :connectivityCode) =
+        await _measureApiReachability();
+    _requireCurrentDiagnostic(generation);
+    checks.add(check);
     // While FuzeVPN's filters hold traffic, or may hold it, they decide this
     // request, so it says nothing about the Internet connection itself.
     if (requiresExplicitDisconnect && vpnStatus != VpnStatus.connected) {
@@ -1066,10 +979,150 @@ extension AppDiagnostics on AppController {
     return result;
   }
 
-  Future<void> runUserDiagnostic({bool send = false}) async {
+  void _requireCurrentDiagnostic(int generation) {
+    if (_disposed || generation != _diagnosticGeneration || isConnectionBusy) {
+      throw const DiagnosticsFailure('diagnostic_cancelled');
+    }
+  }
+
+  /// Adds what the native runner measured, or why it could not be asked.
+  Future<void> _addNativeSnapshot(Map<String, Object?> result) async {
+    _diagnosticNativeFailure = null;
+    try {
+      final native = await _diagnosticsBridge.collectSnapshot().timeout(
+        DiagnosticsBridge.snapshotTimeout,
+      );
+      result.addAll(native);
+      final runtime = native['runtime'];
+      if (runtime is Map && runtime['collection_pending'] == true) {
+        // The service answered but its passive reads did not end in time:
+        // keep the answer, and say why the other measures are missing.
+        await DiagnosticLog.record(
+          area: 'runtime_state',
+          event: 'failed',
+          stage: 'native_snapshot',
+          code: 'request_timeout',
+        );
+        result['checks'] = <Object?>[
+          for (final check in native['checks'] as List? ?? const [])
+            check is Map && check['result'] == 'unknown'
+                ? {'code': 'request_timeout', ...check}
+                : check,
+        ];
+      }
+    } catch (error) {
+      await DiagnosticLog.recordFailure(
+        area: 'runtime_state',
+        event: 'failed',
+        stage: 'native_snapshot',
+        error: error,
+      );
+      final details = error is PlatformException ? error.details : null;
+      final nativeCode = details is Map ? details['win32_error'] : null;
+      final windowsError =
+          nativeCode is int && nativeCode >= 0 && nativeCode <= 0xffffffff
+          ? nativeCode
+          : null;
+      final code = _localDiagnosticCode(
+        error is PlatformException
+            ? error.code
+            : error is TimeoutException
+            ? 'request_timeout'
+            : 'native_bridge_unavailable',
+      )!;
+      _diagnosticNativeFailure = _LocalDiagnosticApiFailure(
+        code,
+        windowsError,
+        null,
+        null,
+      );
+      result['runtime'] = <String, Object?>{'presence': 'unknown'};
+      result['checks'] = <Object?>[
+        {
+          'id': 'service_availability',
+          'result': 'unknown',
+          'code': diagnosticCode(code),
+        },
+        {'id': 'tunnel_connection', 'result': 'unknown'},
+        {'id': 'kill_switch', 'result': 'unknown'},
+      ];
+    }
+  }
+
+  Future<({Object? check, String connectivity, String? connectivityCode})>
+  _measureApiReachability() async {
+    final clock = Stopwatch()..start();
+    _diagnosticApiFailure = null;
+    // The same unauthenticated request measures Internet access: any HTTP
+    // reply proves it, only a network-level failure disproves it, and a local
+    // resolver, broker or storage failure leaves it unmeasured.
+    int? locationsStatus;
+    try {
+      await _api.diagnosticLocations((status) => locationsStatus = status);
+      return (
+        check: DiagnosticCheck(
+          id: 'api_reachability',
+          result: 'passed',
+          durationMs: clock.elapsedMilliseconds,
+          ageMs: 0,
+        ).toJson(),
+        connectivity: 'passed',
+        connectivityCode: null,
+      );
+    } catch (error) {
+      final failure = _apiFailureOf(error, locationsStatus);
+      _diagnosticApiFailure = failure;
+      final _LocalDiagnosticApiFailure(:code, :httpStatus) = failure;
+      final localUnavailable =
+          httpStatus == null &&
+          (error is PlatformException ||
+              error is ApiException && error.localErrorCode != null ||
+              const {
+                'Moteur VPN',
+                'Stockage protégé',
+                'Résolution réseau',
+                'Autorisations',
+                'Vérification technique',
+              }.contains(_diagnosticApiCheckLabel(code, null)) ||
+              code == 'api_transport_unsupported' ||
+              code == 'unknown_error' ||
+              code == 'unexpected_error');
+      var connectivity = 'skipped';
+      String? connectivityCode;
+      if (httpStatus != null) {
+        connectivity = 'passed';
+      } else if (!localUnavailable &&
+          // A closed exchange had a connection: it does not disprove access.
+          error is! HttpException &&
+          const {
+            'network_unreachable',
+            'network_error',
+            'network_unavailable',
+            'network_timeout',
+            'request_timeout',
+          }.contains(code)) {
+        connectivity = 'failed';
+        connectivityCode = code;
+      }
+      return (
+        check: DiagnosticCheck(
+          id: 'api_reachability',
+          result: localUnavailable ? 'unknown' : 'failed',
+          code: code == 'runtime_detection_failed'
+              ? 'runtime_status_unavailable'
+              : code,
+          durationMs: clock.elapsedMilliseconds,
+          ageMs: 0,
+        ).toJson(),
+        connectivity: connectivity,
+        connectivityCode: connectivityCode,
+      );
+    }
+  }
+
+  Future<void> runUserDiagnostic() async {
     if (!canRunDiagnostic) return;
     final generation = ++_diagnosticGeneration;
-    final account = profile?.userId;
     diagnosticRunning = true;
     _clearDiagnosticPresentation();
     _notifyDiagnosticView();
@@ -1101,12 +1154,6 @@ extension AppDiagnostics on AppController {
           : 'Diagnostic terminé. Consultez les résultats ci-dessous.';
       diagnosticRunning = false;
       _notifyDiagnosticView();
-      if (send &&
-          account != null &&
-          account == profile?.userId &&
-          preparedDiagnosticReport != null) {
-        unawaited(diagnostics.sendPreparedReport(preparedDiagnosticReport!));
-      }
     } catch (_) {
       if (!_disposed && generation == _diagnosticGeneration) {
         diagnosticMessage = 'Le diagnostic est incomplet. Réessayez.';
@@ -1173,16 +1220,10 @@ extension AppDiagnostics on AppController {
             if (confirmed) {
               confirmed = _markNativeDisconnected(operationId: operationId);
             } else {
-              await _restoreNetworkStateAfterFailedDisconnect(
-                protocol,
-                operationId: operationId,
-              );
+              await _readAndShowNativeState(protocol, operationId: operationId);
             }
           } catch (_) {
-            await _restoreNetworkStateAfterFailedDisconnect(
-              protocol,
-              operationId: operationId,
-            );
+            await _readAndShowNativeState(protocol, operationId: operationId);
           }
         },
         initialState: vpnStatus == VpnStatus.disconnected
@@ -1260,31 +1301,9 @@ extension AppDiagnostics on AppController {
         const {'started', 'completed', 'attempt_failed'}.contains(event);
     final stage = renewalStep
         ? 'certificate_renewal'
-        : event.contains('disconnect')
-        ? 'disconnect'
-        : event.contains('protection')
-        ? 'guard_verify'
-        : event.contains('enrollment')
-        ? 'enrollment'
-        : event.contains('renew')
-        ? 'certificate_renewal'
-        : event.contains('identity') || event.contains('binding')
-        ? 'storage'
-        : event.contains('release')
-        ? 'profile_revoke'
-        : event.contains('profile')
-        ? 'profile_create'
-        : 'tunnel_start';
+        : _diagnosticStageOf(event);
     final failed = event.endsWith('_failed');
-    // The installed copy keeps what it holds, on purpose: no incident either.
-    final cancelled = const {
-      'operation_cancelled',
-      connectionCancelledCode,
-      installedCopyActiveCode,
-      'permission_denied',
-      'runtime_owned_by_another_user',
-      'maintenance_in_progress',
-    }.contains(code);
+    final cancelled = _expectedRefusalCodes.contains(code);
     final outcome = cancelled
         ? 'cancelled'
         : renewalStep
@@ -1293,15 +1312,7 @@ extension AppDiagnostics on AppController {
             'attempt_failed' => 'retry',
             _ => 'end',
           }
-        : failed
-        ? 'error'
-        : event.endsWith('_started')
-        ? 'begin'
-        : event.contains('cancel')
-        ? 'cancelled'
-        : event.contains('pending')
-        ? 'waiting'
-        : 'end';
+        : _diagnosticOutcomeOf(event);
     diagnostics.recordEvent(
       DiagnosticEvent(
         stage: stage,
@@ -1373,12 +1384,7 @@ extension AppDiagnostics on AppController {
     int? httpStatus,
   }) {
     if (const {
-      'operation_cancelled',
-      connectionCancelledCode,
-      installedCopyActiveCode,
-      'permission_denied',
-      'runtime_owned_by_another_user',
-      'maintenance_in_progress',
+      ..._expectedRefusalCodes,
       'update_cancelled',
       'update_busy',
       'update_portable_manual',

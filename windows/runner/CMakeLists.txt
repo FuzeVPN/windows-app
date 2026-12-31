@@ -841,6 +841,23 @@ set_target_properties(fuzevpn_single_instance_test PROPERTIES
 fuzevpn_add_native_test(single_instance fuzevpn_single_instance_test)
 set_tests_properties(single_instance PROPERTIES TIMEOUT 10)
 
+# Includes flutter_window.cpp with a simulated Flutter engine: flutter_windows.dll
+# is neither linked nor loaded.
+add_executable(fuzevpn_window_answers_test EXCLUDE_FROM_ALL
+  "../tests/window_answers_test.cpp" "win32_window.cpp")
+apply_standard_settings(fuzevpn_window_answers_test)
+target_compile_features(fuzevpn_window_answers_test PRIVATE cxx_std_20)
+target_compile_definitions(fuzevpn_window_answers_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+  CERT_CHAIN_PARA_HAS_EXTRA_FIELDS FLUTTER_DESKTOP_LIBRARY)
+target_include_directories(fuzevpn_window_answers_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${CMAKE_SOURCE_DIR}" "${FLUTTER_MANAGED_DIR}/ephemeral")
+target_link_libraries(fuzevpn_window_answers_test PRIVATE fuzevpn_service_codec
+  advapi32 bcrypt dwmapi iphlpapi ole32 shell32)
+set_target_properties(fuzevpn_window_answers_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-tests")
+fuzevpn_add_native_test(window_answers fuzevpn_window_answers_test)
+set_tests_properties(window_answers PROPERTIES TIMEOUT 30)
+
 add_executable(fuzevpn_native_dialog_localization_test EXCLUDE_FROM_ALL
   "../tests/native_dialog_localization_test.cpp")
 apply_standard_settings(fuzevpn_native_dialog_localization_test)
@@ -1513,7 +1530,7 @@ foreach(fuzevpn_flutter_header_test IN ITEMS
     fuzevpn_wireguard_local_identity_test
     fuzevpn_diagnostics_snapshot_test fuzevpn_diagnostics_local_test
     fuzevpn_runtime_absent_channel_test fuzevpn_update_channel_test
-    fuzevpn_single_instance_test)
+    fuzevpn_single_instance_test fuzevpn_window_answers_test)
   add_dependencies(${fuzevpn_flutter_header_test} flutter_assemble)
 endforeach()
 

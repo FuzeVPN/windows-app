@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuzevpn_windows/app_controller.dart';
 import 'package:fuzevpn_windows/core/api_client.dart';
@@ -82,6 +84,82 @@ void _open(
     course: course,
   );
   expect(run.play(), isEmpty);
+}
+
+/// Plays [course] once this PC slept without a kill switch, [refused] keeping
+/// every attempt from bringing its VPN back: no tunnel and no protection left.
+void _afterFailedAttempts(
+  VpnProtocolPreference protocol,
+  String refused,
+  void Function(SequenceRun run) course,
+) {
+  final run = SequenceRun(
+    Settings(protocol, killSwitch: false, seed: 21),
+    const [],
+    course: (run) {
+      moves[refused]!(run);
+      run
+        ..sleep(const Duration(hours: 2), networkBackIn: 60)
+        ..advance(7200);
+      expect(run.world.up, isFalse);
+      expect(run.app.requiresExplicitDisconnect, isFalse);
+      course(run);
+    },
+  );
+  expect(run.play(), isEmpty, reason: '${protocol.name}, $refused');
+}
+
+/// The session ends, and the person signs in again.
+void _signInAgain(SequenceRun run) {
+  moves['session refused']!(run);
+  moves['refresh devices']!(run);
+  run.advance(100);
+  expect(run.app.profile, isNull);
+  run.world.sessionValid = true;
+  run
+    ..setting(
+      (app) =>
+          app.signIn(email: 'audit@example.invalid', password: 'synthetic'),
+    )
+    ..advance(100);
+  expect(run.app.profile, isNotNull, reason: run.app.errorMessage);
+}
+
+/// An administrator releases the VPN from another account while the service is
+/// stopped, just before the PC wakes up. The service that starts again does not
+/// answer at first: the attempt made then cannot know, or only [late].
+void _releaseUnseen(SequenceRun run, String fault, {bool late = false}) {
+  expect(run.world.up, isTrue);
+  run.advance(150);
+  run.world.stopService(4);
+  run.advance(1);
+  moves['released by an administrator']!(run);
+  run.world.faults['prepare'] = fault;
+  if (!late) run.world.unansweredReads = (1, 4);
+  run.advance(1);
+  moves['PC resumed']!(run);
+  if (late) {
+    run
+      ..advance(19)
+      ..world.slowReads = true;
+  }
+}
+
+/// The same with a service that left the checks without an answer. Between the
+/// wake-up and its attempt, the third one makes the state unknown.
+void _releaseUnconfirmed(SequenceRun run) {
+  expect(run.world.up, isTrue);
+  run.world.unreadableUntil =
+      run.world.elapsed() + const Duration(milliseconds: 10700);
+  run.advance(104);
+  run.world.stopService(1);
+  moves['released by an administrator']!(run);
+  run.world.startService();
+  moves['PC resumed']!(run);
+  expect(run.app.vpnStatus, VpnStatus.connected);
+  run.advance(19);
+  expect(run.app.vpnStatus, VpnStatus.error);
+  run.world.slowReads = true;
 }
 
 void _choose(SequenceRun run, _Choice choice) {
@@ -232,5 +310,231 @@ void main() {
         DeviceEnrollmentIssueKind.emailVerificationRequired,
       ]),
     );
+  });
+
+  test('attempts that all failed do not keep anyone from signing in', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      for (final refused in const [
+        'subscription ended',
+        'PC removed from the account',
+        'server retired',
+      ]) {
+        _afterFailedAttempts(protocol, refused, _signInAgain);
+      }
+    }
+  });
+
+  test('nor the card of a removed PC from adding it again', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      _afterFailedAttempts(protocol, 'PC removed from the account', (run) {
+        expect(run.pressCard(), isTrue);
+        run.settle(120);
+        expect(run.world.up, isTrue, reason: run.app.errorMessage);
+      });
+    }
+  });
+
+  test('nor does a protection that could not be prepared any more', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      final run = SequenceRun(
+        Settings(protocol, killSwitch: false, seed: 5),
+        const [],
+        course: (run) {
+          // Only then is a protection prepared without a kill switch.
+          run
+            ..pressStop()
+            ..settle(30)
+            ..setting((app) => app.setIpv4Only(true), protection: true)
+            ..advance(20)
+            ..pressMain()
+            ..settle(60);
+          expect(run.world.up, isTrue);
+          // The service restarts while the PC sleeps, then refuses each time.
+          run.world
+            ..stopService(1)
+            ..startService();
+          run.sleep(const Duration(hours: 2), networkBackIn: 60);
+          for (var second = 0; second < 120; second++) {
+            run.world.faults['prepare'] = 'network_protection_failed';
+            run.advance(10);
+          }
+          run.world.faults.clear();
+          expect(run.app.requiresExplicitDisconnect, isFalse);
+          _signInAgain(run);
+        },
+      );
+      expect(run.play(), isEmpty, reason: protocol.name);
+    }
+  });
+
+  test('attempts that all failed after the service stopped answering leave '
+      'nothing to disconnect', () {
+    for (final ipv4Only in [false, true]) {
+      for (final protocol in VpnProtocolPreference.values) {
+        // The third unanswered check comes between the end of the sleep and the
+        // attempt that follows it.
+        for (var silence = 90; silence <= 125; silence += 5) {
+          final run = SequenceRun(
+            Settings(protocol, killSwitch: false, seed: 7 + silence),
+            const [],
+            course: (run) {
+              if (ipv4Only) {
+                run
+                  ..pressStop()
+                  ..settle(30)
+                  ..setting((app) => app.setIpv4Only(true), protection: true)
+                  ..advance(20)
+                  ..pressMain()
+                  ..settle(60);
+              }
+              expect(run.world.up, isTrue);
+              moves['all servers silent']!(run);
+              run.world.unreadableUntil =
+                  run.world.elapsed() +
+                  Duration(milliseconds: silence * 100 + 300);
+              run.advance(silence);
+              run.world
+                ..stopService(1)
+                ..startService();
+              moves['PC resumed']!(run);
+              for (var second = 0; second < 600; second++) {
+                run.world.faults['prepare'] = 'network_protection_failed';
+                run.advance(10);
+              }
+              expect(run.world.tunnel, isNull);
+              expect(run.world.policyActive, isFalse);
+              expect(run.app.requiresExplicitDisconnect, isFalse);
+              expect(run.app.canRetryConnection, isTrue);
+            },
+          );
+          expect(
+            run.play(),
+            isEmpty,
+            reason: '${protocol.name}, IPv4 only $ipv4Only, silence $silence',
+          );
+        }
+      }
+    }
+  });
+
+  test('an attempt that failed does not bring back a VPN that an administrator '
+      'released, nor keep anyone from signing in', () {
+    for (final protocol in VpnProtocolPreference.values) {
+      for (final fault in const [
+        'broker_unavailable',
+        'network_protection_failed',
+      ]) {
+        for (final followed in [true, false]) {
+          (bool, VpnStatus)? ended;
+          final run = SequenceRun(
+            Settings(protocol, seed: 9),
+            const [],
+            course: (run) {
+              _releaseUnseen(run, fault);
+              run.advance(50);
+              if (!followed) {
+                run.setting((app) => app.setAutomaticReconnect(false));
+              }
+              run.advance(1200);
+              _signInAgain(run);
+              ended = (run.world.up, run.app.vpnStatus);
+            },
+          );
+          run.play();
+          expect(ended, (
+            false,
+            VpnStatus.disconnected,
+          ), reason: '${protocol.name}, $fault, followed: $followed');
+        }
+      }
+    }
+  });
+
+  test('nor does it when this PC was being removed from the account', () {
+    final releases = <String, void Function(SequenceRun)>{
+      'unseen': (run) => _releaseUnseen(run, 'broker_unavailable'),
+      'late': (run) => _releaseUnseen(run, 'broker_unavailable', late: true),
+      'unconfirmed': _releaseUnconfirmed,
+    };
+    for (final protocol in VpnProtocolPreference.values) {
+      for (final MapEntry(key: how, value: release) in releases.entries) {
+        bool? signedIn;
+        final run = SequenceRun(
+          Settings(protocol, seed: 9),
+          const [],
+          course: (run) {
+            release(run);
+            for (var tenth = 0; tenth < 50; tenth++) {
+              if (run.app.isConnectionBusy) break;
+              run.advance(1);
+            }
+            expect(run.app.isConnectionBusy, isTrue);
+            // The session is over, which the API only says once the attempt has
+            // failed: nothing is removed.
+            run.world
+              ..api = ApiMode.slow
+              ..sessionValid = false;
+            unawaited(
+              run.app.revokeDevice(
+                run.app.devices.firstWhere(run.app.isCurrentDevice),
+              ),
+            );
+            run.advance(3);
+            run.world.slowReads = false;
+            run.advance(300);
+            run.world
+              ..api = ApiMode.ok
+              ..sessionValid = true;
+            unawaited(
+              run.app
+                  .signIn(email: 'audit@example.invalid', password: 'synthetic')
+                  .then((value) => signedIn = value),
+            );
+            run.advance(100);
+          },
+        );
+        run.play();
+        expect(signedIn, isTrue, reason: '${protocol.name}, $how');
+      }
+    }
+  });
+
+  test('a session refused once the attempt no longer waits for the answer is '
+      'told to the window', () {
+    for (var seed = 1; seed <= 12; seed++) {
+      final run = SequenceRun(
+        Settings(
+          VpnProtocolPreference.automatic,
+          killSwitch: false,
+          seed: seed,
+        ),
+        const [],
+        course: (run) {
+          // Opened again, the window does not know the account yet.
+          run
+            ..pressStop()
+            ..settle(60);
+          run.world.api = ApiMode.silent;
+          run
+            ..reopen(10)
+            ..advance(450);
+          run.world
+            ..silentServers.addAll([sourceServer.id, targetServer.id])
+            ..sessionValid = false
+            ..api = ApiMode.slow;
+          var shown = true;
+          void show() => shown = run.app.savedSessionVerificationPending;
+          run.app.addListener(show);
+          run
+            ..pressMain()
+            ..settle(180)
+            ..advance(300);
+          run.app.removeListener(show);
+          expect(run.app.savedSessionVerificationPending, isFalse);
+          expect(shown, isFalse, reason: 'seed $seed');
+        },
+      );
+      expect(run.play(), isEmpty, reason: 'seed $seed');
+    }
   });
 }

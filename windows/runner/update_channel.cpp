@@ -232,6 +232,29 @@ struct UpdateChannel::Impl {
     prepared = std::move(next);
     return {};
   }
+  Failure AwaitHelper(const FileHandle& read_pipe, const FileHandle& launched) {
+    const ULONGLONG deadline = GetTickCount64() + 120000;
+    DWORD available = 0;
+    for (;;) {
+      if (!PeekNamedPipe(read_pipe.value, nullptr, 0, nullptr, &available, nullptr))
+        return Failed("update_install_failed", "portable_ready", GetLastError());
+      if (available >= sizeof(DWORD)) break;
+      if (stopping || GetTickCount64() >= deadline)
+        return Failed(stopping ? "update_cancelled" : "update_install_failed", "portable_ready", ERROR_TIMEOUT);
+      if (WaitForSingleObject(launched.value, 50) == WAIT_OBJECT_0) {
+        // A helper that refuses writes its reason and ends with it at once.
+        DWORD code = ERROR_SUCCESS;
+        if (!GetExitCodeProcess(launched.value, &code) || code == ERROR_SUCCESS) code = ERROR_PROCESS_ABORTED;
+        return Failed("update_install_failed", "portable_ready", code);
+      }
+    }
+    DWORD result = ERROR_INVALID_DATA, read = 0;
+    if (!ReadFile(read_pipe.value, &result, sizeof(result), &read, nullptr) || read != sizeof(result))
+      return Failed("update_install_failed", "portable_ready", GetLastError());
+    if (result != ERROR_SUCCESS)
+      return Failed("update_install_failed", "portable_ready", result);
+    return {};
+  }
   Failure InstallPortable(const std::filesystem::path& directory,
                           const PinnedFile& helper, const std::vector<BYTE>& publisher) {
     Failure portable_target;
@@ -305,22 +328,8 @@ struct UpdateChannel::Impl {
       ~CancelUnacknowledged() { if (event.value != INVALID_HANDLE_VALUE) SetEvent(event.value); }
     } cancel_unacknowledged{cancel};
     CloseHandle(write_pipe.value); write_pipe.value = INVALID_HANDLE_VALUE;
-    const ULONGLONG deadline = GetTickCount64() + 120000;
-    DWORD available = 0;
-    for (;;) {
-      if (!PeekNamedPipe(read_pipe.value, nullptr, 0, nullptr, &available, nullptr))
-        return Failed("update_install_failed", "portable_ready", GetLastError());
-      if (available >= sizeof(DWORD)) break;
-      if (stopping || GetTickCount64() >= deadline)
-        return Failed(stopping ? "update_cancelled" : "update_install_failed", "portable_ready", ERROR_TIMEOUT);
-      if (WaitForSingleObject(launched.value, 50) == WAIT_OBJECT_0)
-        return Failed("update_install_failed", "portable_ready", ERROR_PROCESS_ABORTED);
-    }
-    DWORD result = ERROR_INVALID_DATA, read = 0;
-    if (!ReadFile(read_pipe.value, &result, sizeof(result), &read, nullptr) || read != sizeof(result))
-      return Failed("update_install_failed", "portable_ready", GetLastError());
-    if (result != ERROR_SUCCESS)
-      return Failed("update_install_failed", "portable_ready", result);
+    const Failure answer = AwaitHelper(read_pipe, launched);
+    if (!answer.code.empty()) return answer;
     // The helper waits for this process to exit; keeping its random private
     // directory lets it continue after the prepared object is released.
     attempt.keep = true;

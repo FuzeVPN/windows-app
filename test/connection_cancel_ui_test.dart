@@ -26,6 +26,7 @@ class _HeroController extends ConnectionUxController {
   bool retained = false;
   bool commandRunning = false;
   bool otherSession = false;
+  bool stateRead = true;
   bool planned = false;
   bool recovering = false;
   bool blockedAmneziaWg = false;
@@ -51,6 +52,9 @@ class _HeroController extends ConnectionUxController {
   bool get isStoppingVpn => stopping;
   @override
   bool get isConnectionCommandRunning => commandRunning;
+  @override
+  bool get canDisconnectDuringLaunch =>
+      stateRead && super.canDisconnectDuringLaunch;
   @override
   bool get runtimeVerificationPending => unknown;
   @override
@@ -918,6 +922,7 @@ void main() {
     window(tester, const Size(1080, 640));
     final app = _HeroController()
       ..isInitialized = false
+      ..stateRead = false
       ..vpnStatus = VpnStatus.blocked;
     await _pump(tester, app);
     // Nothing runs yet: the state is still being read, nothing to act on.

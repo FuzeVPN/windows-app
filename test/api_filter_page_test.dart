@@ -14,10 +14,7 @@ import 'support/foreign_answers.dart' show answeredWithoutBody, apiRequests;
 void main() {
   test('every request of the client is tried below', () {
     final source = File('lib/core/api_client.dart').readAsStringSync();
-    final client = source.substring(
-      source.indexOf('\nclass ApiClient'),
-      source.indexOf('\nclass _ResolvedApiConnection'),
-    );
+    final client = source.substring(source.indexOf('\nclass ApiClient'));
     expect(
       RegExp(r'^  Future<.*> ([a-z]\w*)\(', multiLine: true)
           .allMatches(client)
@@ -92,11 +89,21 @@ void main() {
   }
 
   /// A client of a server that answers every request alike.
-  Future<ApiClient> behind(int status, [String? body]) async {
+  Future<ApiClient> behind(
+    int status, [
+    String? body,
+    bool noStore = false,
+  ]) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((incoming) async {
       await incoming.drain<void>();
       incoming.response.statusCode = status;
+      if (noStore) {
+        incoming.response.headers.set(
+          HttpHeaders.cacheControlHeader,
+          'no-store',
+        );
+      }
       if (body != null) incoming.response.write(body);
       await incoming.response.close();
     });
@@ -109,6 +116,33 @@ void main() {
     });
     return api;
   }
+
+  // Without its status, a diagnostic report puts the failure on this PC.
+  test('an answer that is not the expected one keeps its status', () async {
+    for (final request in const [
+      'registerDevice',
+      'attachWireGuardProfile',
+      'startLocationMigration',
+      'getLocationMigration',
+      'createOpenVpnProfile',
+      'renewOpenVpnProfile',
+    ]) {
+      for (final status in const [200, 201, 202]) {
+        for (final noStore in const [false, true]) {
+          await expectLater(
+            apiRequests[request]!.$2(await behind(status, '{}', noStore)),
+            throwsA(
+              isA<ApiException>()
+                  .having((error) => error.statusCode, 'status', 502)
+                  .having((error) => error.observedHttpStatus, 'seen', status)
+                  .having((error) => error.apiStatus, 'API status', isNull),
+            ),
+            reason: '$request, $status, no-store: $noStore',
+          );
+        }
+      }
+    }
+  });
 
   for (final request in answeredWithoutBody) {
     test('AUDIT8516-541 only an empty answer confirms $request', () async {

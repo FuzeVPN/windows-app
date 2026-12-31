@@ -67,42 +67,16 @@ extension DeviceFlow on AppController {
       if (!current() || !devicesReachable) return false;
       final name = await _deviceRegistry.name();
       if (!current()) return false;
-      final servers = <String, Location>{
-        for (final sameName in [true, false])
-          for (final device in devices)
-            if (device.location case final server?
-                when (device.name == name) == sameName &&
-                    server.id != target.id)
-              server.id: locations
-                      .where((item) => item.id == server.id)
-                      .firstOrNull ??
-                  server,
-      };
-      for (final server in servers.values) {
+      for (final server in _serversToSearch(name, except: target)) {
         final String? deviceId;
         try {
-          if (protocol == VpnProtocol.amneziaWg) {
-            final enrolled = await _requestAmneziaProfile(
-              token: token,
-              userId: userId,
-              deviceId: null,
-              location: server,
-              current: current,
-            );
-            deviceId = enrolled?.profile.deviceId;
-          } else {
-            final publicKey = await _wireguard.getOrCreatePublicKey(
-              accountId: userId,
-            );
-            if (!current()) return false;
-            final registered = await _registerNewActivation(
-              token,
-              publicKey,
-              server,
-              current,
-            );
-            deviceId = registered?.configuration.deviceId;
-          }
+          deviceId = await _enrollSameKey(
+            token,
+            userId: userId,
+            protocol: protocol,
+            server: server,
+            current: current,
+          );
         } on ApiException catch (error) {
           // This server holds another device of the account.
           if (current() && _isDeviceLocationLocked(error)) continue;
@@ -126,6 +100,50 @@ extension DeviceFlow on AppController {
       // The refusal of the requested server is the failure to report.
     }
     return false;
+  }
+
+  /// The servers of the account's devices, those with this PC's [name] first.
+  Iterable<Location> _serversToSearch(
+    String name, {
+    required Location except,
+  }) => <String, Location>{
+    for (final sameName in [true, false])
+      for (final device in devices)
+        if (device.location case final server?
+            when (device.name == name) == sameName && server.id != except.id)
+          server.id:
+              locations.where((item) => item.id == server.id).firstOrNull ??
+              server,
+  }.values;
+
+  /// The device that holds this PC's key on [server]. Null when the answer
+  /// names none, or when the command no longer needs it.
+  Future<String?> _enrollSameKey(
+    String token, {
+    required String userId,
+    required VpnProtocol protocol,
+    required Location server,
+    required bool Function() current,
+  }) async {
+    if (protocol == VpnProtocol.amneziaWg) {
+      final enrolled = await _requestAmneziaProfile(
+        token: token,
+        userId: userId,
+        deviceId: null,
+        location: server,
+        current: current,
+      );
+      return enrolled?.profile.deviceId;
+    }
+    final publicKey = await _wireguard.getOrCreatePublicKey(accountId: userId);
+    if (!current()) return null;
+    final registered = await _registerNewActivation(
+      token,
+      publicKey,
+      server,
+      current,
+    );
+    return registered?.configuration.deviceId;
   }
 
   /// Best effort: if the server cannot retire the old device now, the new
@@ -204,38 +222,36 @@ extension DeviceFlow on AppController {
       stage: 'device_catalogue_session_storage',
       area: 'storage',
     );
-    if (!current()) {
-      _traceControllerPhase(
-        'devices',
-        'device_catalogue_refresh',
-        'discarded',
-        code: 'superseded',
-        durationMs: clock.elapsedMilliseconds,
-      );
-      finishLoading();
-      return;
-    }
-    if (token == null || token.isEmpty || profile == null) {
-      _traceControllerPhase(
-        'devices',
-        'device_catalogue_refresh',
-        'skipped',
-        code: 'session_unavailable',
-        durationMs: clock.elapsedMilliseconds,
-      );
-      if (profile == null) {
-        devices = const [];
-      } else {
-        // A failed local read says nothing about the last server snapshot.
-        // Keep it for this account, but don't present its quota as current.
-        devicesReachable = false;
-        deviceErrorMessage = AppController._sessionUnreadableMessage;
-      }
-      finishLoading();
-      return;
-    }
-
     try {
+      if (!current()) {
+        _traceControllerPhase(
+          'devices',
+          'device_catalogue_refresh',
+          'discarded',
+          code: 'superseded',
+          durationMs: clock.elapsedMilliseconds,
+        );
+        return;
+      }
+      if (token == null || token.isEmpty || profile == null) {
+        _traceControllerPhase(
+          'devices',
+          'device_catalogue_refresh',
+          'skipped',
+          code: 'session_unavailable',
+          durationMs: clock.elapsedMilliseconds,
+        );
+        if (profile == null) {
+          devices = const [];
+        } else {
+          // A failed local read says nothing about the last server snapshot.
+          // Keep it for this account, but don't present its quota as current.
+          devicesReachable = false;
+          deviceErrorMessage = AppController._sessionUnreadableMessage;
+        }
+        return;
+      }
+
       final deviceList = await _api.devices(token);
       if (!current()) return;
       deviceLimit = deviceList.limit;
@@ -255,22 +271,7 @@ extension DeviceFlow on AppController {
         if (!current()) return;
         _migration.clear();
       }
-      if (_deviceRegistry.current != null) _noteDeviceAccount();
-      final currentLocation = _deviceRegistry.current?.location;
-      if (_deviceRegistry.current?.hasWireGuardProfile == false) {
-        // A missing profile invalidates the grant that depended on it.
-        // Preparation, or the next connection, will attach WireGuard again
-        // to this same device: Stealth is then no longer refused for it.
-        _forgetStealthActivation();
-        _stealth.missingWireGuard = null;
-      }
-      if (currentLocation != null) {
-        realDeviceLocation = currentLocation;
-        if (_stealth.cache != null &&
-            _stealth.cache!.location.id != currentLocation.id) {
-          _forgetStealthActivation();
-        }
-      }
+      _applyCurrentDevice();
       await _refreshCurrentAmneziaWgProfile(
         token,
         expectedRefreshEpoch: refreshEpoch,
@@ -291,9 +292,7 @@ extension DeviceFlow on AppController {
         durationMs: clock.elapsedMilliseconds,
       );
       if (!current()) return;
-      if (error is ApiException &&
-          error.isUnauthorized &&
-          !_hasLocalApiCause(error)) {
+      if (error is ApiException && _sessionRefused(error)) {
         await _expireLocalSession();
         return;
       }
@@ -302,6 +301,26 @@ extension DeviceFlow on AppController {
           'La liste de vos appareils ne peut pas être chargée pour le moment.';
     } finally {
       finishLoading();
+    }
+  }
+
+  /// What the list just accepted says about this PC's device.
+  void _applyCurrentDevice() {
+    if (_deviceRegistry.current != null) _noteDeviceAccount();
+    final currentLocation = _deviceRegistry.current?.location;
+    if (_deviceRegistry.current?.hasWireGuardProfile == false) {
+      // A missing profile invalidates the grant that depended on it.
+      // Preparation, or the next connection, will attach WireGuard again
+      // to this same device: Stealth is then no longer refused for it.
+      _forgetStealthActivation();
+      _stealth.missingWireGuard = null;
+    }
+    if (currentLocation != null) {
+      realDeviceLocation = currentLocation;
+      if (_stealth.cache != null &&
+          _stealth.cache!.location.id != currentLocation.id) {
+        _forgetStealthActivation();
+      }
     }
   }
 
@@ -369,9 +388,7 @@ extension DeviceFlow on AppController {
       await _removeFromAccount(token, deviceId);
     } catch (error) {
       if (_isCurrentSession(sessionEpoch, userId)) {
-        if (error is ApiException &&
-            error.isUnauthorized &&
-            !_hasLocalApiCause(error)) {
+        if (error is ApiException && _sessionRefused(error)) {
           await _expireLocalSession();
         } else {
           deviceErrorMessage = 'Cet appareil n’a pas pu être retiré. Vérifiez votre connexion puis réessayez.';
@@ -427,7 +444,7 @@ extension DeviceFlow on AppController {
     await cleanup(_openVpn.deleteProfile);
     // No command can begin while this device is being removed, so this
     // read settles the state the invalidation above left in `disconnecting`.
-    await _restoreNetworkStateAfterFailedDisconnect(activeProtocol);
+    await _readAndShowNativeState(activeProtocol);
     if (_disposed) return false;
     if (currentDeviceId == null || currentDeviceId == deviceId) {
       currentDeviceId = null;
@@ -500,40 +517,11 @@ extension DeviceFlow on AppController {
       await _safe<void>(
         _runConnectionCommand(
           (operationId) async {
-            ran = true;
-            _cancelAutomaticReconnect();
-            _migration.reconnectProtocol = null;
-            var cleanupFailed = false;
-            try {
-              await _disconnectActiveTunnel();
-            } catch (_) {
-              cleanupFailed = true;
-            }
-            await _restoreNetworkStateAfterFailedDisconnect(
-              activeProtocol ?? _retainedProtectionProtocol,
-              operationId: operationId,
+            // Failed until every step has succeeded: one could throw.
+            ran = localCleanupFailed = true;
+            localCleanupFailed = !await _eraseIdentityWithoutDevice(
+              operationId,
             );
-            // An identity is erased only once its tunnel is confirmed down.
-            if (!cleanupFailed && vpnStatus == VpnStatus.disconnected) {
-              for (final erase in [
-                _wireguard.resetIdentity,
-                _wireguard.resetAmneziaWgIdentity,
-                _openVpn.deleteProfile,
-                _eraseStealthActivation,
-                // It names the device this identity belonged to, which the
-                // next sign-in would take back without its key.
-                _store.clearLocationMigration,
-              ]) {
-                try {
-                  await erase();
-                } catch (_) {
-                  cleanupFailed = true;
-                }
-              }
-            } else {
-              cleanupFailed = true;
-            }
-            localCleanupFailed = cleanupFailed;
           },
           initialState: VpnStatus.disconnecting,
           // Like the revocation of this device, this stop is not cancellable.
@@ -560,6 +548,44 @@ extension DeviceFlow on AppController {
     return deviceId == null
         ? DeviceForgetResult.forgottenLocallyOnly
         : DeviceForgetResult.forgotten;
+  }
+
+  /// Stops the VPN and erases the identity of this PC, which has no device.
+  /// Returns whether every step succeeded.
+  Future<bool> _eraseIdentityWithoutDevice(int operationId) async {
+    _cancelAutomaticReconnect();
+    _migration.reconnectProtocol = null;
+    var cleanupFailed = false;
+    try {
+      await _disconnectActiveTunnel();
+    } catch (_) {
+      cleanupFailed = true;
+    }
+    await _readAndShowNativeState(
+      activeProtocol ?? _retainedProtectionProtocol,
+      operationId: operationId,
+    );
+    // An identity is erased only once its tunnel is confirmed down.
+    if (!cleanupFailed && vpnStatus == VpnStatus.disconnected) {
+      for (final erase in [
+        _wireguard.resetIdentity,
+        _wireguard.resetAmneziaWgIdentity,
+        _openVpn.deleteProfile,
+        _eraseStealthActivation,
+        // It names the device this identity belonged to, which the
+        // next sign-in would take back without its key.
+        _store.clearLocationMigration,
+      ]) {
+        try {
+          await erase();
+        } catch (_) {
+          cleanupFailed = true;
+        }
+      }
+    } else {
+      cleanupFailed = true;
+    }
+    return !cleanupFailed;
   }
 
   /// Removes the session from this PC at once: a window closed while the VPN
@@ -591,16 +617,14 @@ extension DeviceFlow on AppController {
     _clearSubscriptionState();
     _clearDnsFilterState();
     final unverified = profile == null && savedSessionVerificationPending;
-    _session.validationPending = false;
-    _session.storageUnavailable = false;
-    _session.verificationErrorMessage = null;
-    _cancelSavedSessionVerificationRetry();
+    _session.settleVerification();
     _cancelAutomaticReconnect();
     _migration.clear();
     final stopped = Completer<void>();
     final sessionEnded = _endStoredSession(stopped.future)..ignore();
     try {
       final mayNeedDisconnect =
+          _startupStatePending ||
           requiresExplicitDisconnect ||
           activeProtocol != null ||
           _retainedProtectionProtocol != null ||
@@ -628,10 +652,10 @@ extension DeviceFlow on AppController {
         } catch (_) {
           // As after an unconfirmed Disconnect: its end is no loss.
           _userStoppedVpn = true;
-          await _restoreNetworkStateAfterFailedDisconnect(protocolToDisconnect);
+          await _readAndShowNativeState(protocolToDisconnect);
         }
       } else if (!_runtimeVerificationPending) {
-        await _restoreNetworkStateAfterFailedDisconnect(null);
+        await _readAndShowNativeState(null);
       }
       stopped.complete();
       try {

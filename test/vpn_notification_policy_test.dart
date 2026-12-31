@@ -39,6 +39,27 @@ void main() {
     }
   });
 
+  test('a VPN released while a connection is awaited is told, whatever is '
+      'shown before', () {
+    for (final previous in VpnStatus.values) {
+      for (final intentional in [true, false]) {
+        expect(
+          vpnNotificationEventFor(
+            previous: previous,
+            current: VpnStatus.disconnected,
+            initialized: true,
+            enabled: true,
+            intentional: intentional,
+            released: true,
+            awaited: true,
+          ),
+          intentional ? isNull : VpnNotificationEvent.unexpectedDisconnection,
+          reason: '${previous.name}, $intentional',
+        );
+      }
+    }
+  });
+
   // Several states may have come since the one the person knows of, whatever
   // the last of them.
   test('AUDIT8516-609 a loss is told from the last state the person knows', () {

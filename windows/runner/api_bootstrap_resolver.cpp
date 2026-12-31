@@ -303,6 +303,10 @@ bool ResolveDirectAddresses(const std::string& host, bool public_only, bool requ
           std::vector<std::uint8_t>* response) {
         if (public_only && NetworkProtectionBootstrapTunnelLuid() != tunnel) return false;
         return Exchange(server, std::move(query), tcp, until, response);
+      },
+      [](std::uint64_t until) {
+        const auto now = GetTickCount64();
+        if (now < until) Sleep(static_cast<DWORD>(until - now));
       }, &resolved,
       known.empty() ? fuzevpn::bootstrap::kMaximumLookupRounds : 1)) {
     if (known.empty()) return false;

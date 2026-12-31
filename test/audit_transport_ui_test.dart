@@ -7,25 +7,33 @@ import 'package:fuzevpn_windows/app_theme.dart';
 
 import 'package:fuzevpn_windows/core/diagnostic_log.dart';
 
+/// Where the application writes its log, which the tests keep in memory.
+String? _applicationLog() {
+  final redirected = DiagnosticLog.debugFilePathOverride;
+  DiagnosticLog.debugFilePathOverride = null;
+  final path = DiagnosticLog.filePath;
+  DiagnosticLog.debugFilePathOverride = redirected;
+  return path;
+}
+
 void main() {
   test(
     'diagnostics serialize asynchronous writes and redact unsafe fields',
     () async {
       expect(
-        DiagnosticLog.filePath,
+        _applicationLog(),
         isNotNull,
         reason: 'Use the isolated project test runner.',
       );
-      // Other test files run in parallel processes and write to the shared
-      // profile log, which can rotate twice during this test; use a private
-      // log file so the assertion only sees this test's writes.
+      // This test writes a private file, to read it.
+      final redirected = DiagnosticLog.debugFilePathOverride;
       await DiagnosticLog.flush();
       final directory = await Directory.systemTemp.createTemp('fuzevpn-log-');
       final path = '${directory.path}${Platform.pathSeparator}diagnostic.log';
       DiagnosticLog.debugFilePathOverride = path;
       addTearDown(() async {
         await DiagnosticLog.flush();
-        DiagnosticLog.debugFilePathOverride = null;
+        DiagnosticLog.debugFilePathOverride = redirected;
         await directory.delete(recursive: true);
       });
       final file = File(path);
@@ -48,6 +56,17 @@ void main() {
       expect(content, isNot(contains('secret with spaces')));
     },
   );
+
+  test('a test never writes to the log of the application', () async {
+    final event = 'event_$pid';
+    await DiagnosticLog.record(area: 'audit_test', event: event);
+    await DiagnosticLog.flush();
+    final log = File(_applicationLog()!);
+    expect(
+      log.existsSync() ? log.readAsStringSync() : '',
+      isNot(contains(event)),
+    );
+  });
 
   testWidgets('semantic text colors remain readable in both themes', (
     tester,

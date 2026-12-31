@@ -15,6 +15,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -453,6 +454,35 @@ void TestBoundedProfileAccess() {
   if (server != INVALID_HANDLE_VALUE) CloseHandle(server);
 }
 
+// A computer whose processors are all busy, reduced to one: this program keeps
+// a single processor and shares it with a thread that never waits.
+void TestProfileAccessOnBusyProcessor() {
+  DWORD_PTR processors = 0, system = 0;
+  Check(GetProcessAffinityMask(GetCurrentProcess(), &processors, &system) &&
+            SetProcessAffinityMask(GetCurrentProcess(),
+                                   DWORD_PTR{1} << GetCurrentProcessorNumber()),
+        "keep a single processor");
+  std::atomic<bool> stop{false};
+  std::thread busy([&stop] { while (!stop) {} });
+  auto& access = *new fuzevpn::BoundedProfileAccess(500);
+  // Most accesses of a series, as another program may take this processor for a
+  // moment. For a few seconds after a build, Windows also delays every thread of
+  // the new program: the series is then repeated.
+  int prompt = 0;
+  for (const ULONGLONG end = GetTickCount64() + 15000; prompt < 8 && GetTickCount64() < end;) {
+    prompt = 0;
+    for (int count = 0; count < 15; ++count) {
+      const auto started = std::chrono::steady_clock::now();
+      if (access.Run("a", [] {}) &&
+          std::chrono::steady_clock::now() - started < std::chrono::milliseconds(10)) ++prompt;
+    }
+  }
+  stop = true;
+  busy.join();
+  SetProcessAffinityMask(GetCurrentProcess(), processors);
+  Check(prompt >= 8, "an access to the profile does not wait for its turn on a busy processor");
+}
+
 // ---------------------------------------------------------------- M4 ----
 std::string Base64(const std::vector<std::uint8_t>& bytes) {
   constexpr char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -721,6 +751,7 @@ int main() {
   TestConcurrentInstancesRealPipe();
   TestSessionPolicy();
   TestBoundedProfileAccess();
+  TestProfileAccessOnBusyProcessor();
   TestServerAuthorizationPolicy();
   TestConnectCancellation();
   std::cout << (failures == 0 ? "PASS" : "FAIL")

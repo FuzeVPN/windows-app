@@ -1062,7 +1062,11 @@ class SequenceRun {
 
   void pressStop() {
     final window = app;
-    if (!window.isInitialized && !window.canCancelConnection) return;
+    if (!window.isInitialized &&
+        !window.canCancelConnection &&
+        !window.canDisconnectDuringLaunch) {
+      return;
+    }
     if (!_stopOffered) return;
     _asksStop();
     final asked = _connectionsAsked;
@@ -1075,11 +1079,13 @@ class SequenceRun {
 
   void pressMain() {
     final window = app;
-    if (window.canCancelConnection || window.canCancelPlannedConnection) {
+    if (window.canCancelConnection ||
+        window.canCancelPlannedConnection ||
+        window.canDisconnectDuringLaunch) {
       return pressStop();
     }
-    if (!window.isInitialized || window.isConnectionBusy) return;
-    if (window.isSigningOut) return;
+    if (!window.isInitialized && !window.canConnectDuringLaunch) return;
+    if (window.isConnectionBusy || window.isSigningOut) return;
     if (window.isSigningIn && !window.requiresExplicitDisconnect) return;
     if (window.runtimeVerificationPending) {
       return _run(window.retryRuntimeVerification);

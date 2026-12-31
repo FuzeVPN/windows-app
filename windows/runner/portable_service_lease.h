@@ -34,6 +34,8 @@ class InstalledServiceLease final {
   bool Restore(DWORD* error);
  private:
   bool AcquireService(const fuzevpn_update::PinnedFile& helper, HANDLE parent, DWORD* error);
+  bool RequestYield(HANDLE parent, DWORD* error);
+  bool AwaitYield(HANDLE parent, DWORD* error);
   bool Query(SERVICE_STATUS_PROCESS* state, DWORD* error);
   bool SameConfiguration(DWORD* error);
   bool ProcessesEnded(DWORD* error);

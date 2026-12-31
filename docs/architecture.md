@@ -162,14 +162,19 @@ administrators can open. The broker overwrites and deletes it once loaded. Its
 cleanups, the one at startup included, do the same to a temporary file left by
 an engine that stopped while writing it.
 
-A connection waits only for the profile it starts with. Automatic starts
-direct WireGuard as soon as the server returns its configuration, also on a
-device just enrolled or moved, and prepares the other profiles behind it. It
-waits for them only when WireGuard gets no answer. A protocol chosen by hand
-never waits for the profile of another one. Cancelling a connection
-never waits for the background preparation, which goes on, nor for an answer it
-only reads (session, subscription, devices, locations) or for a Stealth access.
-A request that enrolls, removes or moves a device is always waited for.
+Except with OpenVPN, a connection waits only for the profile it starts with.
+Automatic starts direct WireGuard as soon as the server returns its
+configuration, also on a device just enrolled or moved, and prepares the other
+profiles behind it. It waits for them only when WireGuard gets no answer. A
+protocol chosen by hand does not wait for the profile of another one once its
+own is ready. Until then, it waits for a preparation in progress. Nothing is
+prepared for OpenVPN: a connection with it waits for the end of that
+preparation, which gives AmneziaWG up to 30 seconds to become active. Its own
+request thus comes after those that change the same device, and AmneziaWG is
+normally ready if OpenVPN then fails. Cancelling a connection never waits for
+the background preparation, which goes on, nor for an answer it only reads
+(session, subscription, devices, locations) or for a Stealth access. A request
+that enrolls, removes or moves a device is always waited for.
 
 An attached AmneziaWG profile locks the device to its node
 (`device_location_locked`). The user never removes it: when a connection
@@ -331,11 +336,13 @@ These initial timings are subject to
   the tunnel to generate traffic. It records the driver's receive counter at
   the handshake and requires an increase for the same handshake.
 - For AmneziaWG, the broker requires a fresh handshake and an increase in
-  both transmit and receive counters. The helper also checks
-  `https://api.fuzevpn.com/healthz`.
-  If HTTPS fails, a matching DNS reply from the VPN resolver can confirm
-  traffic, including a valid NXDOMAIN response. Both probes use the tunnel
-  interface and its assigned address.
+  both transmit and receive counters. The helper also asks the VPN resolver
+  one DNS question. A matching reply confirms traffic, including a valid
+  NXDOMAIN response. The helper repeats the question four times a second:
+  Windows can drop it without an error until the broker opens the firewall
+  for the tunnel. The helper checks `https://api.fuzevpn.com/healthz` only
+  after an unusable reply, since that check needs the same resolver. Both
+  probes use the tunnel interface and its assigned address.
 
 A handshake or traffic timeout lets Automatic try the next available step.
 So does an engine that does not start on this PC (`tunnel_failure`,

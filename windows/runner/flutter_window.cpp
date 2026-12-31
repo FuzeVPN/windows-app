@@ -10,8 +10,10 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <chrono>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <flutter/method_channel.h>
@@ -38,6 +40,7 @@
 namespace {
 
 constexpr UINT kConnectivityRestoredMessage = WM_APP + 41;
+constexpr UINT kBackgroundAnswerMessage = WM_APP + 46;
 constexpr UINT_PTR kMaintenanceTimer = 0x4655;
 constexpr size_t kMaximumShutdownReasonLength = 256;
 
@@ -407,6 +410,97 @@ HANDLE RegisterConnectivityNotification(FlutterWindow* window) {
   return notification;
 }
 
+void AnswerSplitTunnelPicker(HWND window, const flutter::EncodableValue* arguments,
+                             flutter::MethodResult<flutter::EncodableValue>* result) {
+  // Null when cancelled; otherwise the chosen executable's path.
+  const auto* title_value = StringArgument(arguments, "title");
+  const auto title = title_value == nullptr ? std::wstring() : Utf16FromUtf8(*title_value);
+  std::wstring path;
+  switch (PickSplitTunnelApplication(window, title, &path)) {
+    case PickedApplication::cancelled:
+      result->Success();
+      break;
+    case PickedApplication::selected:
+      result->Success(flutter::EncodableValue(Utf8FromUtf16(path.c_str())));
+      break;
+    case PickedApplication::invalid:
+      result->Error("split_tunnel_app_invalid");
+      break;
+    case PickedApplication::forbidden:
+      result->Error("split_tunnel_app_forbidden");
+      break;
+    case PickedApplication::failed:
+      result->Error("split_tunnel_app_picker_failed");
+      break;
+  }
+}
+
+void ShowTrayNotification(HWND window, const flutter::EncodableValue* arguments,
+                          flutter::MethodResult<flutter::EncodableValue>* result) {
+  const auto* title_value = StringArgument(arguments, "title");
+  const auto* message_value = StringArgument(arguments, "message");
+  if (title_value == nullptr || message_value == nullptr) {
+    result->Error("invalid_argument");
+    return;
+  }
+  const auto title = Utf16FromUtf8(*title_value);
+  const auto message = Utf16FromUtf8(*message_value);
+  if (title.empty() || message.empty()) {
+    result->Error("invalid_argument");
+    return;
+  }
+  NOTIFYICONDATAW notification = {};
+  notification.cbSize = sizeof(notification);
+  notification.hWnd = window;
+  notification.uID = 1;
+  notification.uFlags = NIF_INFO;
+  notification.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+  wcsncpy_s(notification.szInfoTitle, title.c_str(), _TRUNCATE);
+  wcsncpy_s(notification.szInfo, message.c_str(), _TRUNCATE);
+  result->Success(flutter::EncodableValue(
+      Shell_NotifyIconW(NIM_MODIFY, &notification) == TRUE));
+}
+
+// Answers the calls that need no window. False for any other one.
+bool AnswerApplicationCall(const flutter::MethodCall<flutter::EncodableValue>& call,
+                           flutter::MethodResult<flutter::EncodableValue>* result) {
+  if (call.method_name() == "isLaunchAtStartupEnabled") {
+    result->Success(flutter::EncodableValue(IsLaunchAtStartupEnabled()));
+    return true;
+  }
+  if (call.method_name() == "isLaunchAtStartupBlocked") {
+    result->Success(flutter::EncodableValue(IsLaunchAtStartupEnabled() &&
+        fuzevpn_startup::BlockedByWindows(HKEY_CURRENT_USER, RegGetValueW)));
+    return true;
+  }
+  if (call.method_name() == "isOtherCopyLaunchedAtStartup") {
+    result->Success(flutter::EncodableValue(IsOtherCopyLaunchedAtStartup()));
+    return true;
+  }
+  if (call.method_name() == "setLaunchAtStartup") {
+    const bool* enabled = BoolArgument(call.arguments(), "enabled");
+    if (enabled == nullptr) {
+      result->Error("invalid_argument");
+    } else if (!SetLaunchAtStartupEnabled(*enabled)) {
+      result->Error("startup_update_failed");
+    } else {
+      result->Success();
+    }
+    return true;
+  }
+  if (call.method_name() == "getDeviceName") {
+    result->Success(flutter::EncodableValue(DeviceName()));
+    return true;
+  }
+  if (call.method_name() == "physicalNetworkId") {
+    const auto id = PhysicalNetworkId();
+    if (id) result->Success(flutter::EncodableValue(*id));
+    else result->Success();
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -475,164 +569,125 @@ void FlutterWindow::RegisterWindowChannel() {
           flutter_controller_->engine()->messenger(), "fuzevpn/window",
           &flutter::StandardMethodCodec::GetInstance());
   window_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
-    if (call.method_name() == "isLaunchAtStartupEnabled") {
-      result->Success(flutter::EncodableValue(IsLaunchAtStartupEnabled()));
-      return;
-    }
-    if (call.method_name() == "isLaunchAtStartupBlocked") {
-      result->Success(flutter::EncodableValue(IsLaunchAtStartupEnabled() &&
-          fuzevpn_startup::BlockedByWindows(HKEY_CURRENT_USER, RegGetValueW)));
-      return;
-    }
-    if (call.method_name() == "isOtherCopyLaunchedAtStartup") {
-      result->Success(flutter::EncodableValue(IsOtherCopyLaunchedAtStartup()));
-      return;
-    }
-    if (call.method_name() == "setLaunchAtStartup") {
-      const bool* enabled = BoolArgument(call.arguments(), "enabled");
-      if (enabled == nullptr) {
-        result->Error("invalid_argument");
-      } else if (!SetLaunchAtStartupEnabled(*enabled)) {
-        result->Error("startup_update_failed");
-      } else {
-        result->Success();
-      }
-      return;
-    }
-    if (call.method_name() == "getDeviceName") {
-      result->Success(flutter::EncodableValue(DeviceName()));
-      return;
-    }
-    if (call.method_name() == "physicalNetworkId") {
-      const auto id = PhysicalNetworkId();
-      if (id) result->Success(flutter::EncodableValue(*id));
-      else result->Success();
-      return;
-    }
-    if (call.method_name() == "splitTunnelAppsAvailability") {
-      result->Success(SplitTunnelAppsAvailability());
-      return;
-    }
+    if (AnswerApplicationCall(call, result.get())) return;
     HWND window = GetHandle();
     if (window == nullptr) {
       result->Error("window_unavailable");
       return;
     }
-    if (call.method_name() == "show") {
-      ActivateFuzeVpnWindow(window);
-      result->Success();
-      return;
-    }
-    if (call.method_name() == "setTheme") {
-      const auto* theme = StringArgument(call.arguments(), "theme");
-      if (theme == nullptr) {
-        result->Error("invalid_argument");
-        return;
-      }
-      SetFrameTheme(*theme == "dark"    ? FrameTheme::dark
-                    : *theme == "light" ? FrameTheme::light
-                                        : FrameTheme::system);
-      result->Success();
-      return;
-    }
-    if (call.method_name() == "pickSplitTunnelApplication") {
-      // Null when cancelled; otherwise the chosen executable's path.
-      const auto* title_value = StringArgument(call.arguments(), "title");
-      const auto title = title_value == nullptr ? std::wstring() : Utf16FromUtf8(*title_value);
-      std::wstring path;
-      switch (PickSplitTunnelApplication(window, title, &path)) {
-        case PickedApplication::cancelled:
-          result->Success();
-          break;
-        case PickedApplication::selected:
-          result->Success(flutter::EncodableValue(Utf8FromUtf16(path.c_str())));
-          break;
-        case PickedApplication::invalid:
-          result->Error("split_tunnel_app_invalid");
-          break;
-        case PickedApplication::forbidden:
-          result->Error("split_tunnel_app_forbidden");
-          break;
-        case PickedApplication::failed:
-          result->Error("split_tunnel_app_picker_failed");
-          break;
-      }
-      return;
-    }
-    if (call.method_name() == "releaseRuntimeAsAdministrator") {
-      // Shared-PC recovery: a UAC prompt parented to this window
-      // relaunches the signed UI elevated; only the service decides whether
-      // the other account's runtime is released. Answered asynchronously.
-      RequestElevatedRuntimeRelease(std::move(result));
-      return;
-    }
-    if (call.method_name() == "quit") {
-      if (PostMessage(window, WM_APP + 98, 0, 0)) result->Success();
-      else result->Error("window_unavailable");
-      return;
-    }
-    if (call.method_name() == "setTrayAvailable") {
-      const bool* available = BoolArgument(call.arguments(), "available");
-      if (available == nullptr) {
-        result->Error("invalid_argument");
-        return;
-      }
-      tray_available_ = *available;
-      if (!tray_available_) ActivateFuzeVpnWindow(window);
-      result->Success();
-      return;
-    }
-    if (call.method_name() == "beginSessionEndCleanup") {
-      // Dart stops the VPN before the session ends; Windows shows why it
-      // waits. The reason is localized by Dart.
-      const auto* reason_value = StringArgument(call.arguments(), "reason");
-      auto reason =
-          reason_value == nullptr ? std::wstring() : Utf16FromUtf8(*reason_value);
-      if (reason.empty()) {
-        result->Error("invalid_argument");
-        return;
-      }
-      if (reason.size() > kMaximumShutdownReasonLength) {
-        reason.resize(kMaximumShutdownReasonLength);
-      }
-      session_end_.SetRunning(true);
-      ShutdownBlockReasonCreate(window, reason.c_str());
-      result->Success();
-      return;
-    }
-    if (call.method_name() == "endSessionEndCleanup") {
-      if (session_end_.running()) ShutdownBlockReasonDestroy(window);
-      session_end_.SetRunning(false);
-      result->Success();
-      return;
-    }
-    if (call.method_name() == "showNotification") {
-      const auto* title_value = StringArgument(call.arguments(), "title");
-      const auto* message_value = StringArgument(call.arguments(), "message");
-      if (title_value == nullptr || message_value == nullptr) {
-        result->Error("invalid_argument");
-        return;
-      }
-      const auto title = Utf16FromUtf8(*title_value);
-      const auto message = Utf16FromUtf8(*message_value);
-      if (title.empty() || message.empty()) {
-        result->Error("invalid_argument");
-        return;
-      }
-      NOTIFYICONDATAW notification = {};
-      notification.cbSize = sizeof(notification);
-      notification.hWnd = window;
-      notification.uID = 1;
-      notification.uFlags = NIF_INFO;
-      notification.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
-      wcsncpy_s(notification.szInfoTitle, title.c_str(), _TRUNCATE);
-      wcsncpy_s(notification.szInfo, message.c_str(), _TRUNCATE);
-      result->Success(flutter::EncodableValue(
-          Shell_NotifyIconW(NIM_MODIFY, &notification) == TRUE));
-      return;
-    }
-    result->NotImplemented();
+    HandleWindowCall(window, call, std::move(result));
   });
+}
+
+void FlutterWindow::HandleWindowCall(
+    HWND window, const flutter::MethodCall<flutter::EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  if (call.method_name() == "show") {
+    ActivateFuzeVpnWindow(window);
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "setTheme") {
+    const auto* theme = StringArgument(call.arguments(), "theme");
+    if (theme == nullptr) {
+      result->Error("invalid_argument");
+      return;
+    }
+    SetFrameTheme(*theme == "dark"    ? FrameTheme::dark
+                  : *theme == "light" ? FrameTheme::light
+                                      : FrameTheme::system);
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "splitTunnelAppsAvailability") {
+    // Reads every driver service of the PC.
+    AnswerInBackground(SplitTunnelAppsAvailability, std::move(result));
+    return;
+  }
+  if (call.method_name() == "pickSplitTunnelApplication") {
+    AnswerSplitTunnelPicker(window, call.arguments(), result.get());
+    return;
+  }
+  if (call.method_name() == "releaseRuntimeAsAdministrator") {
+    // Shared-PC recovery: a UAC prompt parented to this window
+    // relaunches the signed UI elevated; only the service decides whether
+    // the other account's runtime is released. Answered asynchronously.
+    RequestElevatedRuntimeRelease(std::move(result));
+    return;
+  }
+  if (call.method_name() == "quit") {
+    if (PostMessage(window, WM_APP + 98, 0, 0)) result->Success();
+    else result->Error("window_unavailable");
+    return;
+  }
+  if (call.method_name() == "setTrayAvailable") {
+    const bool* available = BoolArgument(call.arguments(), "available");
+    if (available == nullptr) {
+      result->Error("invalid_argument");
+      return;
+    }
+    tray_available_ = *available;
+    if (!tray_available_) ActivateFuzeVpnWindow(window);
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "beginSessionEndCleanup") {
+    BeginSessionEndCleanup(window, call.arguments(), result.get());
+    return;
+  }
+  if (call.method_name() == "endSessionEndCleanup") {
+    if (session_end_.running()) ShutdownBlockReasonDestroy(window);
+    session_end_.SetRunning(false);
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "showNotification") {
+    ShowTrayNotification(window, call.arguments(), result.get());
+    return;
+  }
+  result->NotImplemented();
+}
+
+void FlutterWindow::BeginSessionEndCleanup(HWND window,
+                                           const flutter::EncodableValue* arguments,
+                                           flutter::MethodResult<flutter::EncodableValue>* result) {
+  // Dart stops the VPN before the session ends; Windows shows why it
+  // waits. The reason is localized by Dart.
+  const auto* reason_value = StringArgument(arguments, "reason");
+  auto reason =
+      reason_value == nullptr ? std::wstring() : Utf16FromUtf8(*reason_value);
+  if (reason.empty()) {
+    result->Error("invalid_argument");
+    return;
+  }
+  if (reason.size() > kMaximumShutdownReasonLength) {
+    reason.resize(kMaximumShutdownReasonLength);
+  }
+  session_end_.SetRunning(true);
+  ShutdownBlockReasonCreate(window, reason.c_str());
+  result->Success();
+}
+
+void FlutterWindow::AnswerInBackground(
+    flutter::EncodableValue (*compute)(),
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  std::packaged_task<flutter::EncodableValue()> task(compute);
+  background_answers_.push_back({task.get_future(), std::move(result)});
+  std::thread([task = std::move(task), window = GetHandle()]() mutable {
+    task();
+    PostMessageW(window, kBackgroundAnswerMessage, 0, 0);
+  }).detach();
+}
+
+void FlutterWindow::SendBackgroundAnswers() {
+  for (auto answer = background_answers_.begin(); answer != background_answers_.end();) {
+    if (answer->value.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      ++answer;
+      continue;
+    }
+    answer->result->Success(answer->value.get());
+    answer = background_answers_.erase(answer);
+  }
 }
 
 void FlutterWindow::NotifyDart(const char* method) {
@@ -710,6 +765,9 @@ void FlutterWindow::OnDestroy() {
   // window still exists here; WM_DESTROY marks it otherwise.
   MarkFuzeVpnWindowClosing(GetHandle());
   fuzevpn_diagnostics::ShutdownLocalDiagnostics();
+  // A thread still at work completes a future that nobody reads any more.
+  for (const auto& answer : background_answers_) answer.result->Error("window_unavailable");
+  background_answers_.clear();
   tls_trust_channel_.reset();
   diagnostics_store_channel_.reset();
   update_channel_.reset();
@@ -790,6 +848,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       return 0;
     case kTlsTrustCompletedMessage:
       if (tls_trust_channel_) tls_trust_channel_->ProcessCompletions();
+      return 0;
+    case kBackgroundAnswerMessage:
+      SendBackgroundAnswers();
       return 0;
     case WM_CLOSE:
       if (fuzevpn_window::DecideClose(tray_available_) ==

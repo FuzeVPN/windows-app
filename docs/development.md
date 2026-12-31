@@ -9,6 +9,12 @@ Flutter 3.47.9 with Dart 3.13.7. WiX source builds additionally use .NET 10 (pin
 ARM64 packages are cross-compiled on the x64 host; the public build scripts do
 not support an ARM64 host.
 
+At each Flutter upgrade, measure again the time between the start of the
+application and its first frame, with and without the `set_impeller_switch`
+line of `windows/runner/main.cpp`. That line replaces the default renderer,
+which compiles all its shaders before the first frame (flutter/flutter#191860).
+A later engine may keep the option and ignore it, without a build error.
+
 The dependency versions and integrity pins are recorded in
 `tools/dependency-pins.json`, `pubspec.yaml`, `pubspec.lock` and the vendored
 OpenVPN build definitions. Bootstrap fetches the complete file tree for the
@@ -345,11 +351,12 @@ its public exit IPv6: the application then requests a dual-stack profile.
    same device and attach a new profile on a destination that offers
    AmneziaWG. **Devices** must not offer to remove the profile.
 2. Verify a fresh authenticated peer handshake, increasing transmit and
-   receive counters, and a successful HTTPS health check through the tunnel.
-   Make HTTPS unavailable while keeping the VPN resolver reachable. Check
-   that a matching DNS reply still validates the connection. Withhold both
-   replies and check for a timeout. Compare the IPv4 seen by the witness
-   with the expected exit IPv4.
+   receive counters, and a matching reply of the VPN resolver through the
+   tunnel, also with HTTPS unavailable. Make the resolver answer
+   `fuzevpn.com` with SERVFAIL, but not `api.fuzevpn.com`. Check that the
+   HTTPS health check then validates the connection. Withhold both replies
+   and check for a timeout. Compare the IPv4 seen by the witness with the
+   expected exit IPv4.
 3. Check that the outer UDP connection uses the physical interface, IPv6
    cannot leave outside the tunnel, and the kill switch lets nothing out
    while a tunnel is connected or connecting. A protocol change goes through

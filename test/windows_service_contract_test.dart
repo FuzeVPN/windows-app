@@ -70,6 +70,20 @@ void main() {
     expect(main, isNot(contains('fuzevpn-service')));
   });
 
+  test('the window does not wait for the shaders of the default renderer', () {
+    final main = source('windows/runner/main.cpp');
+    final project = main.indexOf('\n  flutter::DartProject project(L"data");');
+    final renderer = main.indexOf(
+      '\n  project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);',
+    );
+    // The window copies the project: a later choice would change nothing.
+    final window = main.indexOf('\n  FlutterWindow window(project);');
+
+    expect(project, isNot(-1));
+    expect(renderer, greaterThan(project));
+    expect(window, greaterThan(renderer));
+  });
+
   test(
     'le nom d’appareil Windows expose les versions sans numéro de build',
     () {
@@ -150,7 +164,7 @@ void main() {
     final openVpn = source('windows/runner/openvpn_tunnel.cpp');
 
     final wireGuardChannel = wireGuard.indexOf('void RegisterWireGuardChannel');
-    final wireGuardIdentity = wireGuard.substring(
+    final wireGuardRoute = wireGuard.substring(
       wireGuard.indexOf(
         'if (call.method_name() == "getOrCreatePublicKey")',
         wireGuardChannel,
@@ -159,6 +173,18 @@ void main() {
         'if (call.method_name() == "prepareIdentityForAccount")',
         wireGuardChannel,
       ),
+    );
+    expect(
+      wireGuardRoute,
+      contains('RouteGetOrCreatePublicKey(call, std::move(result));'),
+    );
+    expect(wireGuardRoute, isNot(contains('ForwardPrivilegedCall')));
+    final wireGuardIdentityStart = wireGuard.indexOf(
+      'void RouteGetOrCreatePublicKey(',
+    );
+    final wireGuardIdentity = wireGuard.substring(
+      wireGuardIdentityStart,
+      wireGuard.indexOf('\n}', wireGuardIdentityStart),
     );
     expect(wireGuardIdentity, contains('ReadStoredPublicKeyForAccount'));
     expect(wireGuardIdentity, contains('ForwardPrivilegedCall'));
@@ -285,24 +311,31 @@ void main() {
       final broker = source('windows/runner/privileged_broker.cpp');
 
       expect(broker, contains('SERVICE_CONFIG_FAILURE_ACTIONS'));
-      final recoveryPaths = RegExp(
-        r'const bool recovered = RestoreNetworkProtection\(&recovered_user, &recovered_session_user\)',
-      ).allMatches(broker);
-      expect(recoveryPaths, hasLength(2));
-      for (final recovery in recoveryPaths) {
-        final ownership = broker.indexOf(
-          'runtime_ownership.AuthorizeMutation(recovered_user, true)',
-          recovery.start,
+      final recovery = broker.indexOf(
+        'const bool recovered = RestoreNetworkProtection(recovered_user, &recovered_session_user)',
+      );
+      final ownership = broker.indexOf(
+        'runtime_ownership.AuthorizeMutation(*recovered_user, true)',
+        recovery,
+      );
+      // The cleanup is skipped, as before, when the recovery failed.
+      final cleanup = broker.indexOf(
+        'if (!recovered || !StopBrokerTunnels())',
+        recovery,
+      );
+      expect(recovery, greaterThan(-1));
+      expect(ownership, greaterThan(recovery));
+      expect(cleanup, greaterThan(ownership));
+      expect('RestoreNetworkProtection('.allMatches(broker), hasLength(1));
+      for (final runtime in ['int RunVpnServiceLoop()', 'int RunBroker(']) {
+        final start = broker.indexOf(runtime);
+        final recovered = broker.indexOf(
+          'RecoverPreviousRuntime(&recovered_user)',
+          start,
         );
-        // The cleanup is skipped, as before, when the recovery failed.
-        final cleanup = broker.indexOf(
-          'if (!recovered || !StopBrokerTunnels())',
-          recovery.start,
-        );
-        final status = broker.indexOf('PublishTunnelStatus', cleanup);
-        expect(ownership, greaterThan(recovery.start));
-        expect(cleanup, greaterThan(ownership));
-        expect(status, greaterThan(cleanup));
+        final status = broker.indexOf('PublishTunnelStatus', start);
+        expect(recovered, greaterThan(start));
+        expect(status, greaterThan(recovered));
       }
       expect(broker, contains('RemoveWireGuardTunnelService();'));
       expect(broker, contains('runtime_lock.AcquireMachineRuntime()'));
@@ -348,7 +381,7 @@ void main() {
     expect(server, contains('kMaxConnectionsPerAccount = 4'));
     expect(endpoint, contains('first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0'));
     final serviceLoop = broker.substring(
-      broker.indexOf('int RunVpnServiceLoop()'),
+      broker.indexOf('void RunServiceControlLoop('),
       broker.indexOf('void WINAPI VpnServiceMain('),
     );
     expect(serviceLoop, contains('fuzevpn_ipc::kServiceRequestPipeInstances'));
@@ -356,7 +389,7 @@ void main() {
     // The control thread never serves a client; runtime decisions share the
     // requests' gate.
     expect(serviceLoop, isNot(contains('ReadFrameOverlapped')));
-    expect(serviceLoop, contains('ProcessOwnerLogoffs(wireguard_status'));
+    expect(serviceLoop, contains('ProcessOwnerLogoffs(gate->wireguard_status'));
     final client = broker.substring(
       broker.indexOf('void ServeServiceClient('),
       broker.indexOf('int RunVpnServiceLoop()'),
@@ -368,13 +401,20 @@ void main() {
     final read = client.indexOf('ReadFrameOverlapped');
     final gate = client.indexOf('LockGateForClient(gate, pipe, stop, &lock)');
     final dispatch = client.indexOf('Dispatch(request');
-    final write = client.indexOf('WriteFrameOverlapped');
+    final write = client.indexOf('SendResponse(pipe, stop');
     expect(lease, greaterThan(-1));
     expect(authentication, greaterThan(lease));
     expect(read, greaterThan(authentication));
     expect(gate, greaterThan(read));
     expect(dispatch, greaterThan(gate));
     expect(write, greaterThan(dispatch));
+    expect(
+      broker.substring(
+        broker.indexOf('void SendResponse('),
+        broker.indexOf('void ServeServiceClient('),
+      ),
+      contains('WriteFrameOverlapped(pipe, stop, *response'),
+    );
     expect(client, contains('TokenUserSidString(user_token) == lease.account()'));
     expect(client, contains('PipeClientAwaitingResponse(pipe)'));
     // A worker queued behind a long dispatch notices an abandoned client.
@@ -545,28 +585,53 @@ void main() {
     expect(tunnel, isNot(contains('8000, connection_deadline')));
     // A stuck adapter lookup is reported as adapter_open, not starting.
     final adapterStage = tunnel.indexOf(
-      'snapshot.stage = Stage::adapter_open;',
+      'snapshot_.stage = Stage::adapter_open;',
     );
     final adapterLookup = tunnel.indexOf(
-      'TunnelRuntime::AdapterLuid(&interface_luid, attempts_deadline)',
+      'TunnelRuntime::AdapterLuid(&interface_luid_, connection_.attempts_deadline)',
     );
     expect(adapterStage, isNot(-1));
     expect(adapterLookup, greaterThan(adapterStage));
     // Every exit of a candidate attempt writes its snapshot.
-    final attemptStart = tunnel.indexOf('[&](const std::string& endpoint');
-    final attemptEnd = tunnel.indexOf(
-      'if (!connected && *failure',
-      adapterLookup,
-    );
+    final attemptStart = tunnel.indexOf('class CandidateAttempt {');
+    final attemptEnd = tunnel.indexOf('\n};', attemptStart);
     expect(attemptStart, greaterThanOrEqualTo(0));
     expect(attemptEnd, greaterThan(adapterLookup));
     final attempt = tunnel.substring(attemptStart, attemptEnd);
+    String method(String signature) {
+      final from = attempt.indexOf(signature);
+      expect(from, greaterThanOrEqualTo(0), reason: signature);
+      return attempt.substring(from, attempt.indexOf('\n  }', from));
+    }
+
     expect(
       attempt,
-      contains('WaitForAuthenticatedPeer(resolved, interface_luid'),
+      contains('WaitForAuthenticatedPeer(resolved_, interface_luid_'),
     );
-    expect(attempt, contains('WriteAttemptSnapshot(snapshot);'));
-    expect('return finish('.allMatches(attempt), hasLength(5));
-    expect(attempt, isNot(contains('return Outcome::')));
+    expect(
+      method('Outcome Finish(Outcome outcome) {'),
+      contains('WriteAttemptSnapshot(snapshot_);'),
+    );
+    // Run is the only way in, and Finish its only way out.
+    expect(
+      attempt.substring(0, attempt.indexOf(' private:')),
+      contains('Outcome Run() {'),
+    );
+    final run = method('Outcome Run() {');
+    expect('return Finish('.allMatches(run), hasLength(5));
+    expect(RegExp(r'\breturn\b').allMatches(run), hasLength(5));
+  });
+
+  test('the announced Stealth engine is the one of the helper', () {
+    // The API refuses Stealth to an engine it finds too old.
+    final built = RegExp(r'stealthBuild=([\d.]+)')
+        .firstMatch(source('tools/build-amneziawg.ps1'))
+        ?.group(1);
+    final announced = RegExp(
+      r'"stealthEngineVersion".*?EncodableValue\("(.*?)"\)',
+      dotAll: true,
+    ).firstMatch(source('windows/runner/wireguard_tunnel.cpp'))?.group(1);
+    expect(built, isNotNull);
+    expect(announced, built);
   });
 }

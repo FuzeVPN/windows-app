@@ -138,7 +138,9 @@ try {
   Copy-Item -LiteralPath $wintunDll -Destination (Join-Path $bundle 'wintun.dll') -Force
   Copy-Item -LiteralPath $wintunLicense -Destination (Join-Path $licenses 'Wintun-LICENSE.txt') -Force
   Copy-Item -LiteralPath $wintunReadme -Destination (Join-Path $licenses 'Wintun-README.md') -Force
-  Invoke-FuzeChecked $go @('build', '-trimpath', '-buildvcs=false', '-mod=readonly', "-ldflags=-H=windowsgui $stamp", '-o', (Join-Path $bundle 'fuzevpn-amneziawg.exe'), '.')
+  # -s -w: no debug information. Nothing reads it, and it doubled the size of
+  # this file in the packages.
+  Invoke-FuzeChecked $go @('build', '-trimpath', '-buildvcs=false', '-mod=readonly', "-ldflags=-s -w -H=windowsgui $stamp", '-o', (Join-Path $bundle 'fuzevpn-amneziawg.exe'), '.')
 } finally {
   Restore-FuzeEnvironment $saved
   Pop-Location

@@ -8,7 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// The lines of [source], formatted by dart format, where a member that takes
 /// an `operationId` writes a message or a card after a wait, without having
-/// checked since that this command still runs.
+/// checked since that this command still runs. A member that takes the run of a
+/// command begins after a wait of its caller.
 List<String> _uncheckedWrites(
   File source, {
   required void Function() onCommand,
@@ -30,6 +31,17 @@ List<String> _uncheckedWrites(
     r'^(\} else )?(errorMessage|deviceEnrollmentIssue|_refusalReason|'
     r'_migration\.error) (\?\?)?=( |$)',
   );
+  // These write a message before they wait, or without waiting.
+  final refusals = RegExp(
+    r'\bawait (_refuseConnection|_settleFailedPreparation|'
+    r'_settleFailedIdentityReset|_settleFailedReconnect|'
+    r'_followReconnectPlan|_refusePausedAmneziaWg|'
+    r'_waitForServerChange|_settleStealthEngineFailure|'
+    r'_settleAmneziaRefusal)\(|'
+    r'\b_commandRefusal\(|'
+    r'^ +(_showReconnectError|_refuseChosenLocation|_applyNativeState|'
+    r'_announceStoredChange|_followRunningChange)\(',
+  );
   final leaves = RegExp(r'^(return|throw|rethrow|continue|break)\b');
   final found = <String>[];
   var (command, checked) = (false, true);
@@ -50,6 +62,9 @@ List<String> _uncheckedWrites(
     if (RegExp(r'\bint\?? operationId\b').hasMatch(line)) {
       command = true;
       onCommand();
+    }
+    if (RegExp(r'\b_PreparedRun run\b').hasMatch(line)) {
+      (command, checked) = (true, false);
     }
     var alternative = false;
     ({bool before, bool? otherEnds, bool closure})? closed;
@@ -81,8 +96,14 @@ List<String> _uncheckedWrites(
         blocks.isNotEmpty) {
       checked = blocks.last.before;
     }
+    if (command && !checked && refusals.hasMatch(line)) {
+      found.add('${source.path}:${index + 1} $text');
+    }
     if (waits.hasMatch(line)) checked = false;
-    if (checks.hasMatch(text)) checked = true;
+    // Given to what is awaited, or only defined, a check is not made yet.
+    if (checks.hasMatch(text.replaceFirst(RegExp(r'\(\) =>.*'), ''))) {
+      checked = true;
+    }
     if (command && !checked && writes.hasMatch(text)) {
       found.add('${source.path}:${index + 1} $text');
     }
@@ -112,5 +133,26 @@ void main() {
     ];
     expect(commands, greaterThan(50));
     expect(unchecked, isEmpty);
+  });
+
+  test('a check given to what a command waits for is not one made after the '
+      'wait', () {
+    final folder = Directory.systemTemp.createTempSync();
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final source = File('${folder.path}/source.dart')
+      ..writeAsStringSync('''
+  Future<void> _connect(int operationId) async {
+    await _waitWhile(() => _acceptConnectionOperation(operationId), read);
+    errorMessage = 'Late';
+    await _releaseAmneziaWgLock(
+      token,
+      current: () => _acceptConnectionOperation(operationId),
+    );
+    errorMessage = 'Late';
+    if (!_acceptConnectionOperation(operationId)) return;
+    errorMessage = 'In time';
+  }
+''');
+    expect(_uncheckedWrites(source, onCommand: () {}), hasLength(2));
   });
 }

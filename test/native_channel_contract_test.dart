@@ -613,6 +613,14 @@ void main() {
         'wireguard.disconnect',
         'openvpn.disconnect',
       });
+      // A change of location suspends the tunnel of either engine.
+      expect(
+        outcomes,
+        containsAll([
+          'wireguard.suspendForMigration',
+          'openvpn.suspendForMigration',
+        ]),
+      );
     });
 
     test('AUDIT151-4 AUDIT151-23 new operations never reach the backend', () {

@@ -649,73 +649,17 @@ class SplitTunnelSettings {
       _ => null,
     };
     if (enabled is! bool || lan is! bool || mode == null) return null;
-    List<SplitTunnelRange>? ranges(Object? items, {bool include = false}) {
-      if (items is! List) return null;
-      final result = <SplitTunnelRange>[];
-      for (final item in items) {
-        final range = item is String ? SplitTunnelRange.tryParse(item) : null;
-        if (range != null && result.contains(range)) continue;
-        if (include &&
-            range != null &&
-            result.length >= SplitTunnelRange.maximumCount) {
-          if (result.any((known) => known.contains(range))) continue;
-          result.removeWhere(range.contains);
-        }
-        if (range == null || result.length >= SplitTunnelRange.maximumCount) {
-          if (include) return null;
-          continue;
-        }
-        result.add(range);
-      }
-      return List.unmodifiable(result);
-    }
-
-    List<SplitTunnelDomain>? domains(Object? items, {bool include = false}) {
-      if (items is! List) return null;
-      final result = <SplitTunnelDomain>[];
-      for (final item in items) {
-        final domain = item is String ? SplitTunnelDomain.tryParse(item) : null;
-        if (domain == null || domain.name != item) {
-          if (include) return null;
-          continue;
-        }
-        if (result.any((known) => known.covers(domain))) continue;
-        result.removeWhere(domain.covers);
-        if (result.length >= SplitTunnelDomain.maximumCount) {
-          if (include) return null;
-          continue;
-        }
-        result.add(domain);
-      }
-      return List.unmodifiable(result);
-    }
-
-    final excluded = ranges(decoded['exclude']);
-    final included = ranges(decoded['include'], include: true);
+    final excluded = _readRanges(decoded['exclude']);
+    final included = _readRanges(decoded['include'], include: true);
     if (excluded == null || included == null) return null;
-    List<SplitTunnelApp>? apps(Object? items) {
-      if (items is! List) return null;
-      final result = <SplitTunnelApp>[];
-      for (final item in items) {
-        if (item is! String) continue;
-        final app = SplitTunnelApp.tryParse(item);
-        if (app != null &&
-            !result.contains(app) &&
-            result.length < SplitTunnelApp.maximumCount) {
-          result.add(app);
-        }
-      }
-      return List.unmodifiable(result);
-    }
-
     final excludedNames = version != 1
-        ? domains(decoded['excludeDomains'])
+        ? _readDomains(decoded['excludeDomains'])
         : const <SplitTunnelDomain>[];
     final includedNames = version != 1
-        ? domains(decoded['includeDomains'], include: true)
+        ? _readDomains(decoded['includeDomains'], include: true)
         : const <SplitTunnelDomain>[];
     final excludedApps = version == 3
-        ? apps(decoded['excludeApps'])
+        ? _readApps(decoded['excludeApps'])
         : const <SplitTunnelApp>[];
     if (excludedNames == null ||
         includedNames == null ||
@@ -732,6 +676,68 @@ class SplitTunnelSettings {
       includedDomains: includedNames,
       excludedApps: excludedApps,
     );
+  }
+
+  static List<SplitTunnelRange>? _readRanges(
+    Object? items, {
+    bool include = false,
+  }) {
+    if (items is! List) return null;
+    final result = <SplitTunnelRange>[];
+    for (final item in items) {
+      final range = item is String ? SplitTunnelRange.tryParse(item) : null;
+      if (range != null && result.contains(range)) continue;
+      if (include &&
+          range != null &&
+          result.length >= SplitTunnelRange.maximumCount) {
+        if (result.any((known) => known.contains(range))) continue;
+        result.removeWhere(range.contains);
+      }
+      if (range == null || result.length >= SplitTunnelRange.maximumCount) {
+        if (include) return null;
+        continue;
+      }
+      result.add(range);
+    }
+    return List.unmodifiable(result);
+  }
+
+  static List<SplitTunnelDomain>? _readDomains(
+    Object? items, {
+    bool include = false,
+  }) {
+    if (items is! List) return null;
+    final result = <SplitTunnelDomain>[];
+    for (final item in items) {
+      final domain = item is String ? SplitTunnelDomain.tryParse(item) : null;
+      if (domain == null || domain.name != item) {
+        if (include) return null;
+        continue;
+      }
+      if (result.any((known) => known.covers(domain))) continue;
+      result.removeWhere(domain.covers);
+      if (result.length >= SplitTunnelDomain.maximumCount) {
+        if (include) return null;
+        continue;
+      }
+      result.add(domain);
+    }
+    return List.unmodifiable(result);
+  }
+
+  static List<SplitTunnelApp>? _readApps(Object? items) {
+    if (items is! List) return null;
+    final result = <SplitTunnelApp>[];
+    for (final item in items) {
+      if (item is! String) continue;
+      final app = SplitTunnelApp.tryParse(item);
+      if (app != null &&
+          !result.contains(app) &&
+          result.length < SplitTunnelApp.maximumCount) {
+        result.add(app);
+      }
+    }
+    return List.unmodifiable(result);
   }
 }
 

@@ -53,6 +53,21 @@ class StealthCache {
     );
   }
 
+  StealthCache withGrant(
+    StealthGrant? grant, {
+    bool suppressEarlyRefresh = false,
+  }) => StealthCache(
+    accountId: accountId,
+    publicKey: publicKey,
+    location: location,
+    configuration: configuration,
+    grant: grant,
+    suppressEarlyRefresh: suppressEarlyRefresh,
+    amneziaWg: amneziaWg,
+    amneziaPublicKey: amneziaPublicKey,
+    amneziaRemoved: amneziaRemoved,
+  );
+
   void _checkBinding(AmneziaWgConfiguration? profile, String? key) {
     if ((profile == null) != (key == null) ||
         (profile != null &&

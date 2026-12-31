@@ -499,6 +499,36 @@ void main() {
       expect(fixture.controller.hasSession, false);
     },
   );
+  for (final account in const [null, 'b']) {
+    test('a session that ends while an expired report is removed starts no '
+        'other delivery (${account ?? 'signed out'})', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      await fixture.bind('a');
+      final expired = fixture.controller.prepareManualReport()!;
+      fixture.now = fixture.now.add(const Duration(hours: 24));
+      final due = fixture.controller.prepareManualReport()!;
+      for (final report in [expired, due]) {
+        fixture.store.entries.add(
+          QueuedDiagnosticReport(
+            report: report,
+            expiresAt: report.createdAt.add(const Duration(hours: 24)),
+          ),
+        );
+      }
+      final removal = Completer<void>();
+      fixture.store.removeGate = removal.future;
+      final resumed = fixture.controller.resumePending();
+      await _settle();
+      await (account == null
+          ? fixture.controller.suspendSession()
+          : fixture.bind(account));
+      removal.complete();
+      await resumed;
+      expect(fixture.controller.isSending, isFalse);
+      expect(fixture.api.calls, isEmpty);
+    });
+  }
   test(
     'attempt reservation failure never sends and does not close injected API',
     () async {
@@ -960,6 +990,7 @@ class _Api extends ApiClient {
 
 class _MemoryStore extends DiagnosticsStore {
   Future<void>? enqueueGate;
+  Future<void>? removeGate;
   int reads = 0;
   String? account;
   int generation = 0;
@@ -1121,6 +1152,7 @@ class _MemoryStore extends DiagnosticsStore {
     required String reportId,
   }) async {
     guard(generation);
+    await removeGate;
     if (failRemove) {
       throw const DiagnosticsFailure('diagnostics_storage_failed');
     }

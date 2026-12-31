@@ -17,6 +17,22 @@ import 'window_bridge.dart';
 /// What the menu's connection item does, as decided when that menu was built.
 enum _ConnectionItemIntent { connect, stop, retryVerification, retrySession }
 
+/// What a notification of the controller changed for the VPN of this account.
+typedef _StatusChange = ({
+  VpnStatus previous,
+  VpnStatus current,
+  bool anothersTunnelLost,
+  bool intentional,
+  bool sessionEnded,
+  bool sessionExpired,
+  bool settled,
+  // The connection that the person asked for runs, or ends with it.
+  bool answersPress,
+  bool released,
+  bool needsAttention,
+  bool locationChangeFailed,
+});
+
 class TrayController with tray.TrayListener, WidgetsBindingObserver {
   TrayController(
     this._controller, {
@@ -36,10 +52,10 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   // A real resume began while reading the startup state. Remember it until
   // initialization finishes, even if the command has already settled.
   VpnStatus? _startupAttempt;
-  // The last settled state that the person knows of: a notification told it,
-  // or it answered their own press. Null until such an answer. The state just
-  // before a loss is not enough: an attempt that began by itself, or a state
-  // that nobody could read, may have come in between without a word.
+  // The last settled state that the person knows of: a notification told it, it
+  // answered their own press, or the startup met a tunnel. Null until then. The
+  // state just before a loss is not enough: an attempt that began by itself, or
+  // a state that nobody could read, may have come in between without a word.
   VpnStatus? _knownStatus;
   // The last state shown, and whether it comes from the VPN of another Windows
   // account. Once that account is done, it is still on screen for a moment.
@@ -174,6 +190,35 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
   void _notifyForImportantStatusChange() {
     // The error shown until then says neither why nor that Internet is blocked.
     if (_controller.isSettlingExpiredConnection) return;
+    final change = _observeStatusChange();
+    if (!_tells(change)) {
+      _rememberStartupAttempt(change);
+      return;
+    }
+    final startupAttempt = _startupAttempt;
+    _startupAttempt = null;
+    if (!_isReady) return;
+    if (_controller.runtimeVerificationPending) return;
+    // A connection that just failed still reads whether the kill switch
+    // blocks: only then is it known what to tell.
+    if (_shownStatus == VpnStatus.error &&
+        !change.intentional &&
+        _controller.isConnectionCommandRunning) {
+      _previousStatus = change.previous;
+      return;
+    }
+    final event = _eventToTell(change, startupAttempt);
+    if (event == null) return;
+    final (:title, :message) = _notificationFor(
+      event,
+      change,
+      AppStrings.forLanguage(_shownLanguage),
+    );
+    unawaited(_window.showNotification(title: title, message: message));
+  }
+
+  /// Compares the state shown now with the last one, and remembers it.
+  _StatusChange _observeStatusChange() {
     final previous = _previousStatus;
     final anothersTunnel =
         _showsAnothersVpn && _shownStatus == VpnStatus.connected;
@@ -190,10 +235,15 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     // goes away. A session that expires while the kill switch waits for a
     // server change, or for a connection, is not: nothing connects any more,
     // and the user must act. Nor is the connection that such an end stops
-    // without any block a connection replaced on purpose.
+    // without any block a connection replaced on purpose, nor the server
+    // change that it ends.
     final hasProfile = _controller.profile != null;
     final sessionExpired = _controller.sessionExpiredWhileBlocked;
-    final profileLost = _hadProfile && !hasProfile && !sessionExpired;
+    final profileLost =
+        _hadProfile &&
+        !hasProfile &&
+        !sessionExpired &&
+        !(_awaitsOutcome && _controller.locationChangeLostTunnel);
     _hadProfile = hasProfile;
     // An update or the removal of this device first waits for an answer, and
     // stops nothing without it: until then, a loss is still one.
@@ -225,6 +275,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     }
     final userConnect = _controller.isUserConnectRunning;
     final connectBegins = userConnect && !_userConnectRunning;
+    final answersPress = userConnect || _userConnectRunning;
     if (stoppingOnPurpose || current == VpnStatus.connected || connectBegins) {
       _reportedFailures.clear();
     }
@@ -236,76 +287,106 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     if (stopRequested || connectBegins) _awaitsOutcome = connectBegins;
     final locationChangeFailedBefore = _locationChangeFailed;
     _locationChangeFailed = _controller.locationChangeFailedWhileBlocked;
-    final startupAttempt = _startupAttempt;
     final released = _controller.releasedByAdministrator;
-    final needsAttention =
-        current == VpnStatus.blocked ||
-        current == VpnStatus.error ||
-        current == VpnStatus.disconnected && released;
-    if (!_controller.isInitialized) {
-      if (intentional ||
-          !_controller.windowsNotificationsEnabled ||
-          _controller.runtimeVerificationPending) {
-        _startupAttempt = null;
-      } else if (_controller.isConnectionCommandRunning &&
-          (current == VpnStatus.preparing || current == VpnStatus.connecting)) {
-        _startupAttempt = current;
-      } else if (!needsAttention) {
-        _startupAttempt = null;
-      }
-      return;
-    }
-    _startupAttempt = null;
-    if (!_isReady) return;
-    if (_controller.runtimeVerificationPending) return;
-    // A connection that just failed still reads whether the kill switch
-    // blocks: only then is it known what to tell.
-    if (_shownStatus == VpnStatus.error &&
-        !intentional &&
-        _controller.isConnectionCommandRunning) {
-      _previousStatus = previous;
-      return;
-    }
-    final event = vpnNotificationEventFor(
-      previous: needsAttention && !intentional
-          ? startupAttempt ?? previous
-          : previous,
+    return (
+      previous: previous,
       current: current,
-      initialized: _controller.isInitialized,
-      enabled: _controller.windowsNotificationsEnabled,
+      anothersTunnelLost: anothersTunnel && _shownStatus == VpnStatus.blocked,
       intentional: intentional,
       sessionEnded: sessionEnded,
-      cancelled: _controller.connectCancelledWhileBlocked,
+      sessionExpired: sessionExpired,
+      settled: settled,
+      answersPress: answersPress,
+      released: released,
+      needsAttention:
+          current == VpnStatus.blocked ||
+          current == VpnStatus.error ||
+          current == VpnStatus.disconnected && released,
       locationChangeFailed:
           _locationChangeFailed && !locationChangeFailedBefore,
+    );
+  }
+
+  /// Before the end of the startup, nothing is told (see [_startupAttempt]),
+  /// except what becomes of a tunnel, and how a connection that the person
+  /// asked for ends. That of a press made before the VPN was read means nothing:
+  /// the end of the startup answers it.
+  bool _tells(_StatusChange change) =>
+      _controller.isInitialized ||
+      _isReady &&
+          (_knownStatus != null || _showsLiveState && change.answersPress);
+
+  void _rememberStartupAttempt(_StatusChange change) {
+    if (change.settled && change.current == VpnStatus.connected) {
+      _knownStatus = VpnStatus.connected;
+    }
+    if (change.intentional ||
+        !_controller.windowsNotificationsEnabled ||
+        _controller.runtimeVerificationPending) {
+      _startupAttempt = null;
+    } else if (_controller.isConnectionCommandRunning &&
+        (change.current == VpnStatus.preparing ||
+            change.current == VpnStatus.connecting)) {
+      _startupAttempt = change.current;
+    } else if (!change.needsAttention) {
+      _startupAttempt = null;
+    }
+  }
+
+  /// The event that this change calls for, null when there is nothing to tell
+  /// or when it was already told.
+  VpnNotificationEvent? _eventToTell(
+    _StatusChange change,
+    VpnStatus? startupAttempt,
+  ) {
+    final settled = change.settled;
+    final event = vpnNotificationEventFor(
+      previous: change.needsAttention && !change.intentional
+          ? startupAttempt ?? change.previous
+          : change.previous,
+      current: change.current,
+      initialized: _tells(change),
+      enabled: _controller.windowsNotificationsEnabled,
+      intentional: change.intentional,
+      sessionEnded: change.sessionEnded,
+      cancelled: _controller.connectCancelledWhileBlocked,
+      locationChangeFailed: change.locationChangeFailed,
+      locationChangeLostTunnel: _controller.locationChangeLostTunnel,
       waitingForLocationChange: _controller.isWaitingForLocationChange,
-      released: released,
+      released: change.released,
       anothers: _showsAnothersVpn,
-      anothersTunnelLost: anothersTunnel && _shownStatus == VpnStatus.blocked,
+      anothersTunnelLost: change.anothersTunnelLost,
       known: settled ? _knownStatus : null,
       awaited: settled && _awaitsOutcome,
     );
     if (event != null || settled && !_controller.isWaitingForLocationChange) {
-      _knownStatus = current;
+      _knownStatus = change.current;
       _awaitsOutcome = false;
     }
-    if (event == null) return;
+    if (event == null) return null;
     if ((event == VpnNotificationEvent.failedWhileBlocked ||
             event == VpnNotificationEvent.importantError) &&
         !_reportedFailures.add(event) &&
-        !sessionExpired) {
-      return;
+        !change.sessionExpired) {
+      return null;
     }
-    final language = _controller.language == AppLanguage.system
-        ? AppLanguageLocale.fromLocales(
-            WidgetsBinding.instance.platformDispatcher.locales,
-          )
-        : _controller.language;
-    final strings = AppStrings.forLanguage(language);
-    if (event == VpnNotificationEvent.connected) {
-      final location = _controller.tunnelLocation?.displayName;
-      unawaited(
-        _window.showNotification(
+    return event;
+  }
+
+  /// The language of the notifications and of the menu.
+  AppLanguage get _shownLanguage => _controller.language.shownFor(
+    WidgetsBinding.instance.platformDispatcher.locales,
+  );
+
+  ({String title, String message}) _notificationFor(
+    VpnNotificationEvent event,
+    _StatusChange change,
+    AppStrings strings,
+  ) {
+    switch (event) {
+      case VpnNotificationEvent.connected:
+        final location = _controller.tunnelLocation?.displayName;
+        return (
           title: strings.text('VPN connecté'),
           message: location == null
               ? strings.text(
@@ -316,26 +397,18 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
               : strings
                     .text('Connexion établie sur {location}.')
                     .replaceAll('{location}', location),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.heldByAnotherAccount) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.heldByAnotherAccount:
+        return (
           title: strings.text(switch (_shownStatus) {
             VpnStatus.connected => 'VPN connecté',
             VpnStatus.blocked => 'VPN : trafic bloqué',
             _ => 'Connexion VPN impossible',
           }),
           message: strings.text(otherSessionMessage),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.unexpectedDisconnection) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.unexpectedDisconnection:
+        return (
           title: strings.text('VPN déconnecté'),
           message: [
             strings.text(
@@ -343,78 +416,57 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
             ),
             if (_showsAnothersVpn)
               strings.text(otherSessionMessage)
-            else if (current == VpnStatus.blocked)
+            else if (change.current == VpnStatus.blocked)
               strings.text(_controller.trafficBlockMessage),
           ].join('\n'),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.failedWhileBlocked) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.failedWhileBlocked:
+        return (
           title: strings.text('Connexion VPN impossible'),
           message: [
-            if (sessionExpired)
+            if (change.sessionExpired)
               strings.text(
                 'Votre session a expiré. Connectez-vous de nouveau.',
               ),
             strings.text(_controller.trafficBlockMessage),
           ].join('\n'),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.cancelledWhileBlocked) {
-      // Calm: the connect was cancelled at the user's request; only the
-      // kill switch it leaves in place needs the user's attention.
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.cancelledWhileBlocked:
+        // Calm: the connect was cancelled at the user's request; only the
+        // kill switch it leaves in place needs the user's attention.
+        return (
           title: strings.text('VPN : trafic bloqué'),
           message: strings.text(
             _controller.blockNotice(connectionCancelledBlockedMessage),
           ),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.stopFailed) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.stopFailed:
+        return (
           title: 'FuzeVPN',
-          message: current == VpnStatus.connected
+          message: change.current == VpnStatus.connected
               ? strings.text(
                   'Le tunnel VPN est toujours actif. Réessayez la déconnexion.',
                 )
               : strings.text(
                   'La déconnexion VPN n’a pas pu être confirmée. Réessayez la déconnexion.',
                 ),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.stopFailedWhileBlocked) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.stopFailedWhileBlocked:
+        return (
           title: strings.text('VPN : trafic bloqué'),
           message: strings.text(
             _controller.blockNotice(
               'Le kill switch bloque toujours le trafic réseau. Réessayez la déconnexion.',
             ),
           ),
-        ),
-      );
-      return;
-    }
-    if (event == VpnNotificationEvent.importantError) {
-      unawaited(
-        _window.showNotification(
+        );
+      case VpnNotificationEvent.importantError:
+        return (
           title: strings.text('Connexion VPN impossible'),
           message: strings.text(
             'FuzeVPN n’a pas pu établir ou rétablir la protection.',
           ),
-        ),
-      );
+        );
     }
   }
 
@@ -443,54 +495,23 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     final canCancel = _controller.canCancelConnection;
     // Nothing runs, but a server change will connect once it ends.
     final cancelsPlanned = _controller.canCancelPlannedConnection;
-    final stops =
-        canCancel || cancelsPlanned || _controller.requiresExplicitDisconnect;
-    final intent = verificationPending
-        ? _ConnectionItemIntent.retryVerification
-        : stops
-        ? _ConnectionItemIntent.stop
-        // As in the window: nothing can connect before that verification, or
-        // the new sign-in that the page it opens then offers.
-        : _controller.savedSessionVerificationPending &&
-              !_controller.canResumeOffline
-        ? _ConnectionItemIntent.retrySession
-        : _ConnectionItemIntent.connect;
+    final intent = _connectionIntent();
     // The unknown state keeps its passive retry and adds the explicit stop.
     final offersForcedStop =
         verificationPending && _controller.canDisconnectVpn;
     final isBusy = _controller.isConnectionBusy;
     final canQuickConnect =
         _controller.profile != null || _controller.canResumeOffline;
-    final trayLanguage = _controller.language == AppLanguage.system
-        ? AppLanguageLocale.fromLocales(
-            WidgetsBinding.instance.platformDispatcher.locales,
-          )
-        : _controller.language;
+    final trayLanguage = _shownLanguage;
     final strings = AppStrings.forLanguage(trayLanguage);
-    // The startup resume runs before the controller is initialized: its
-    // live state is shown, as in the window.
-    final status = verificationPending
-        ? strings.text('État VPN inconnu')
-        : !(_controller.isInitialized ||
-              _controller.isConnectionCommandRunning ||
-              _controller.isStoppingVpn)
-        ? strings.text('VPN : vérification en cours')
-        : switch (_controller.vpnStatus) {
-            VpnStatus.connected when _controller.runtimeOwnedByAnotherUser =>
-              strings.text('VPN connecté'),
-            VpnStatus.connected
-                when _controller.splitTunnel.effectiveMode == 'include' =>
-              strings.text('VPN : protection partielle'),
-            VpnStatus.connected => strings.text('VPN : protégé'),
-            VpnStatus.preparing => strings.text('VPN : préparation'),
-            VpnStatus.connecting => strings.text('VPN : connexion en cours'),
-            VpnStatus.disconnecting => strings.text(
-              'VPN : déconnexion en cours',
-            ),
-            VpnStatus.blocked => strings.text('VPN : trafic bloqué'),
-            VpnStatus.error => strings.text('VPN : connexion impossible'),
-            VpnStatus.disconnected => strings.text('VPN : non protégé'),
-          };
+    final status = _statusLabel(strings);
+    final connectionLabel = strings.text(switch (intent) {
+      _ConnectionItemIntent.retryVerification ||
+      _ConnectionItemIntent.retrySession => 'Réessayer',
+      _ConnectionItemIntent.stop => cancelsPlanned ? 'Annuler' : 'Déconnecter',
+      _ConnectionItemIntent.connect =>
+        canQuickConnect ? 'Connexion rapide' : 'Se connecter',
+    });
 
     await tray.trayManager.setToolTip('FuzeVPN — $status');
     if (!_isReady || generation != _generation) return;
@@ -499,10 +520,7 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     final badge = trayIconBadgeFor(
       status: _controller.vpnStatus,
       verificationPending: verificationPending,
-      initialized:
-          _controller.isInitialized ||
-          _controller.isConnectionCommandRunning ||
-          _controller.isStoppingVpn,
+      initialized: _showsLiveState,
     );
     if (badge != _appliedBadge) {
       try {
@@ -524,53 +542,24 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     // to a call made after that comes after the click: replaced earlier, the
     // menu would no longer know the line that was clicked.
     if (closedMenus != _closedMenus) return _applyMenuRefresh(generation);
-    final menu = tray.Menu(
-      items: [
-        tray.MenuItem(key: 'open', label: strings.text('Ouvrir FuzeVPN')),
-        tray.MenuItem(label: status, disabled: true),
-        tray.MenuItem.separator(),
-        tray.MenuItem(
-          key: 'connection',
-          label: switch (intent) {
-            _ConnectionItemIntent.retryVerification ||
-            _ConnectionItemIntent.retrySession => strings.text('Réessayer'),
-            _ConnectionItemIntent.stop => strings.text(
-              cancelsPlanned ? 'Annuler' : 'Déconnecter',
-            ),
-            _ConnectionItemIntent.connect =>
-              canQuickConnect
-                  ? strings.text('Connexion rapide')
-                  : strings.text('Se connecter'),
-          },
-          disabled:
-              (isBusy && !canCancel) ||
-              _controller.runtimeOwnedByAnotherUser ||
-              // The controller ignores both during a sign-in.
-              ((intent == _ConnectionItemIntent.connect ||
-                      intent == _ConnectionItemIntent.retrySession) &&
-                  _controller.isSigningIn),
-        ),
-        if (offersForcedStop)
-          tray.MenuItem(key: 'disconnect', label: strings.text('Déconnecter')),
-        // The item above lifts the block; this one connects again under it.
-        if (_controller.offersRetryWhileBlocked)
-          tray.MenuItem(key: 'retry', label: strings.text('Réessayer')),
-        // The item above connects now; this one gives up what would connect
-        // by itself.
-        if (_controller.canCancelAutomaticConnection)
-          tray.MenuItem(
-            key: 'cancel-automatic',
-            label: strings.text('Annuler'),
-          ),
-        tray.MenuItem(
-          key: 'locations',
-          label: strings.text('Choisir un emplacement'),
-        ),
-        tray.MenuItem(key: 'settings', label: strings.text('Réglages')),
-        tray.MenuItem(key: 'help', label: strings.text('Aide')),
-        tray.MenuItem.separator(),
-        tray.MenuItem(key: 'quit', label: strings.text('Quitter FuzeVPN')),
-      ],
+    final menu = _buildMenu(
+      strings,
+      status: status,
+      connectionLabel: connectionLabel,
+      connectionDisabled:
+          (isBusy && !canCancel) ||
+          _controller.runtimeOwnedByAnotherUser ||
+          // As in the window: the launch may have a server change to resume,
+          // or be about to connect by itself.
+          (intent == _ConnectionItemIntent.connect &&
+              canQuickConnect &&
+              !_controller.isInitialized &&
+              !_controller.canConnectDuringLaunch) ||
+          // The controller ignores both during a sign-in.
+          ((intent == _ConnectionItemIntent.connect ||
+                  intent == _ConnectionItemIntent.retrySession) &&
+              _controller.isSigningIn),
+      offersForcedStop: offersForcedStop,
     );
     // Without the identifiers, which are new for every menu.
     final content = [
@@ -589,6 +578,90 @@ class TrayController with tray.TrayListener, WidgetsBindingObserver {
     );
     _appliedMenu = content;
   }
+
+  _ConnectionItemIntent _connectionIntent() {
+    if (_controller.runtimeVerificationPending) {
+      return _ConnectionItemIntent.retryVerification;
+    }
+    if (_controller.canCancelConnection ||
+        _controller.canCancelPlannedConnection ||
+        _controller.requiresExplicitDisconnect) {
+      return _ConnectionItemIntent.stop;
+    }
+    // As in the window: nothing can connect before that verification, or
+    // the new sign-in that the page it opens then offers.
+    if (_controller.savedSessionVerificationPending &&
+        !_controller.canResumeOffline) {
+      return _ConnectionItemIntent.retrySession;
+    }
+    return _ConnectionItemIntent.connect;
+  }
+
+  /// What this window does before the controller is initialized is shown, as
+  /// in the window itself.
+  bool get _showsLiveState =>
+      _controller.isInitialized ||
+      _controller.canConnectDuringLaunch ||
+      _controller.settledDuringLaunch ||
+      _controller.isConnectionCommandRunning ||
+      _controller.isStoppingVpn;
+
+  String _statusLabel(AppStrings strings) {
+    if (_controller.runtimeVerificationPending) {
+      return strings.text('État VPN inconnu');
+    }
+    if (!_showsLiveState) return strings.text('VPN : vérification en cours');
+    return strings.text(switch (_controller.vpnStatus) {
+      VpnStatus.connected when _controller.runtimeOwnedByAnotherUser =>
+        'VPN connecté',
+      VpnStatus.connected
+          when _controller.splitTunnel.effectiveMode == 'include' =>
+        'VPN : protection partielle',
+      VpnStatus.connected => 'VPN : protégé',
+      VpnStatus.preparing => 'VPN : préparation',
+      VpnStatus.connecting => 'VPN : connexion en cours',
+      VpnStatus.disconnecting => 'VPN : déconnexion en cours',
+      VpnStatus.blocked => 'VPN : trafic bloqué',
+      VpnStatus.error => 'VPN : connexion impossible',
+      VpnStatus.disconnected => 'VPN : non protégé',
+    });
+  }
+
+  tray.Menu _buildMenu(
+    AppStrings strings, {
+    required String status,
+    required String connectionLabel,
+    required bool connectionDisabled,
+    required bool offersForcedStop,
+  }) => tray.Menu(
+    items: [
+      tray.MenuItem(key: 'open', label: strings.text('Ouvrir FuzeVPN')),
+      tray.MenuItem(label: status, disabled: true),
+      tray.MenuItem.separator(),
+      tray.MenuItem(
+        key: 'connection',
+        label: connectionLabel,
+        disabled: connectionDisabled,
+      ),
+      if (offersForcedStop)
+        tray.MenuItem(key: 'disconnect', label: strings.text('Déconnecter')),
+      // The item above lifts the block; this one connects again under it.
+      if (_controller.offersRetryWhileBlocked)
+        tray.MenuItem(key: 'retry', label: strings.text('Réessayer')),
+      // The item above connects now; this one gives up what would connect
+      // by itself.
+      if (_controller.canCancelAutomaticConnection)
+        tray.MenuItem(key: 'cancel-automatic', label: strings.text('Annuler')),
+      tray.MenuItem(
+        key: 'locations',
+        label: strings.text('Choisir un emplacement'),
+      ),
+      tray.MenuItem(key: 'settings', label: strings.text('Réglages')),
+      tray.MenuItem(key: 'help', label: strings.text('Aide')),
+      tray.MenuItem.separator(),
+      tray.MenuItem(key: 'quit', label: strings.text('Quitter FuzeVPN')),
+    ],
+  );
 
   @override
   void onTrayIconUnavailable() {

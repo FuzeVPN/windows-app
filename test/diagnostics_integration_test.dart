@@ -88,6 +88,15 @@ class _DisconnectedSnapshot extends _Snapshot {
   }
 }
 
+class _RefusedSnapshot extends _Snapshot {
+  @override
+  Future<Map<String, Object?>> collectSnapshot() async =>
+      throw PlatformException(
+        code: 'broker_unavailable',
+        details: {'win32_error': 5},
+      );
+}
+
 class _UiController extends AppController {
   _UiController(_Snapshot snapshot)
     : super(
@@ -537,9 +546,11 @@ void main() {
         diagnosticsBridge: bridge,
       );
       addTearDown(app.dispose);
-      await app.runUserDiagnostic(
-        send: true,
-      ); // No account => no sending, even if requested.
+      await app.runCompleteDiagnostic();
+      // No account => no sending, even if requested: an attempt would leave a
+      // failure.
+      await app.sendCompleteDiagnostic();
+      expect(app.diagnostics.lastFailure, isNull);
       expect(bridge.calls, 1);
       expect(app.preparedDiagnosticReport, isNotNull);
       expect(app.diagnostics.pendingReports, isEmpty);
@@ -660,7 +671,7 @@ void main() {
         accountId: fixtures.account.userId,
         tokenProvider: () async => 'synthetic-first-token',
       );
-      final collecting = app.runUserDiagnostic(send: true);
+      final collecting = app.runCompleteDiagnostic();
       while (bridge.calls == 0) {
         await Future<void>.delayed(Duration.zero);
       }
@@ -673,12 +684,26 @@ void main() {
       );
       bridge.gate!.complete();
       await collecting;
+      await app.sendCompleteDiagnostic();
       expect(app.profile!.userId, 'second-test-account');
       expect(app.preparedDiagnosticReport, isNull);
       expect(app.diagnosticResults, isNull);
       expect(app.diagnostics.pendingReports, isEmpty);
     },
   );
+
+  test('a refused native check keeps its code and its Windows error', () async {
+    final app = _UiController(_RefusedSnapshot());
+    addTearDown(app.dispose);
+    await app.runUserDiagnostic();
+    final check = app.diagnosticChecks.firstWhere(
+      (check) => check.id == 'service_availability',
+    );
+    expect(
+      (check.result, check.code, check.windowsError),
+      ('unknown', 'broker_unavailable', 5),
+    );
+  });
 
   test('another Windows owner is never offered cleanup', () async {
     final bridge = _Snapshot()

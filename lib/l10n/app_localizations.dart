@@ -466,6 +466,10 @@ extension AppLanguageLocale on AppLanguage {
     return AppLanguage.english;
   }
 
+  /// The language shown to a user whose Windows prefers [locales].
+  AppLanguage shownFor(Iterable<Locale> locales) =>
+      this == AppLanguage.system ? fromLocales(locales) : this;
+
   static AppLanguage? _offered(Locale locale) {
     final code = locale.languageCode.toLowerCase();
     if (code == 'zh') {

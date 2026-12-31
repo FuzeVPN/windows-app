@@ -145,6 +145,8 @@ class LocalDnsServer {
   // Without upstream it answers SERVFAIL, as a proxy whose own queries the
   // kill switch blocks.
   std::atomic<bool> upstream{true};
+  // How many questions it still answers so, as a router whose link comes back.
+  std::atomic<unsigned> failing{0};
   std::atomic<unsigned> questions{0};
   std::atomic<bool> silent{false};
   // The protected tunnel that comes up while it is asked, 0 for none.
@@ -163,9 +165,14 @@ class LocalDnsServer {
       if (tunnel_meanwhile != 0) fixture_preferred_luid = tunnel_meanwhile.load();
       if (silent) continue;
       std::vector<std::uint8_t> reply(message.begin(), message.begin() + size);
+      bool answers = upstream;
+      if (failing != 0) {
+        --failing;
+        answers = false;
+      }
       reply[2] = 0x81;
-      reply[3] = upstream ? 0x80 : 0x82;
-      if (upstream && reply[size - 3] == 1) {
+      reply[3] = answers ? 0x80 : 0x82;
+      if (answers && reply[size - 3] == 1) {
         reply[7] = 1;
         for (const int value : {0xc00c, 1, 1, 0, 60, 4})
           fuzevpn::bootstrap::Put16(&reply, static_cast<std::uint16_t>(value));
@@ -198,6 +205,11 @@ void LocalResolver() {
   Check(ResolveWireGuardEndpointAddresses("wg.example.test", 0, false, &addresses) &&
             addresses == std::vector<std::string>{"203.0.113.9"},
         "AUDIT8516-109 a WireGuard host name resolves through the local resolver");
+  dns.failing = 2;
+  Check(ResolveWireGuardEndpointAddresses("waking.example.test", 0, false, &addresses) &&
+            addresses == std::vector<std::string>{"203.0.113.9"},
+        "the only DNS server is asked again when it fails for a moment");
+  dns.failing = 0;
 
   // A connect may run beside the API lookup.
   dns.questions = 0;
@@ -260,6 +272,13 @@ void LocalResolver() {
   Check(ResolveApiBootstrapAddresses(&addresses) &&
             addresses == std::vector<std::string>{"203.0.113.9"},
         "a later preparation learns the address that was missed");
+  known_hosts.clear();
+  fixture_protection_active = false;
+  dns.questions = 0;
+  const ULONGLONG failing_since = GetTickCount64();
+  LearnApiBootstrapAddresses();
+  Check(dns.questions > 2 && GetTickCount64() - failing_since < 2000,
+        "a local resolver that fails holds a preparation for a moment only");
 
   Reset();
   Add(17, 17, {"::1", "fd00::53"});
@@ -311,7 +330,7 @@ void EndpointLookup() {
           else response->insert(response->end(), {0x20, 1, 0xd, 0xb8, 0, 0, 0, 0,
                                                   0, 0, 0, 0, 0, 0, 0, 1});
           return true;
-        }, &result);
+        }, [](std::uint64_t) { Check(false, "a lookup without a failed server never pauses"); }, &result);
   };
   Check(lookup(false, true, 6000) && questions == std::vector<unsigned>{101, 201} &&
             result.size() == 1 && !result[0].ipv6 && result[0].bytes[3] == 4,
@@ -330,22 +349,25 @@ void EndpointLookup() {
         "IPv4-only API bootstrap never asks for AAAA records");
 }
 
-// What a scripted DNS server does with one question.
-enum class Reply { lost, refused, empty, address };
+// What a scripted DNS server does with one question. The last three are the
+// byte that carries the return code of the answer.
+enum class Reply { lost, refused, empty, address, failed = 0x82, unknown_name = 0x83, denied = 0x85 };
 
 void LostPackets() {
   using namespace fuzevpn::bootstrap;
   std::uint64_t clock = 0;
   std::vector<unsigned> questions;  // server * 100 + record type
   std::vector<Address> result;
+  std::uint64_t limit = 6000;
+  bool api = true;
   const auto lookup = [&](std::vector<unsigned> servers, bool v4, auto reply) {
     clock = 0;
     questions.clear();
-    return LookupServers(servers, kHost, true, v4, 6000, [&] { return clock; },
+    return LookupServers(servers, api ? kHost : "wg.example.test", api, v4, limit, [&] { return clock; },
         [](std::uint16_t* id) { *id = 42; return true; },
         [&](unsigned server, const std::vector<std::uint8_t>& query, bool,
             std::uint64_t deadline, std::vector<std::uint8_t>* response) {
-          Check(deadline > clock && deadline <= 6000, "a question exceeded the lookup budget");
+          Check(deadline > clock && deadline <= limit, "a question exceeded the lookup budget");
           const unsigned type = query[query.size() - 3];
           questions.push_back(server * 100 + type);
           const auto answer = reply(server, type, deadline - clock);
@@ -353,8 +375,8 @@ void LostPackets() {
           if (answer == Reply::lost || answer == Reply::refused) return false;
           *response = query;
           (*response)[2] = 0x81;
-          (*response)[3] = 0x80;
-          if (answer == Reply::empty) return true;
+          (*response)[3] = answer >= Reply::failed ? static_cast<std::uint8_t>(answer) : 0x80;
+          if (answer == Reply::empty || answer >= Reply::failed) return true;
           (*response)[7] = 1;
           for (const int value : {0xc00c, static_cast<int>(type), 1, 0, 60, type == 1 ? 4 : 16})
             Put16(response, static_cast<std::uint16_t>(value));
@@ -362,6 +384,10 @@ void LostPackets() {
           else response->insert(response->end(), {0x20, 1, 0xd, 0xb8, 0, 0, 0, 0,
                                                   0, 0, 0, 0, 0, 0, 0, 9});
           return true;
+        },
+        [&](std::uint64_t until) {
+          Check(until < limit, "a pause leaves time for another question");
+          clock = std::max(clock, until);
         }, &result);
   };
   const auto times = [&](unsigned question) {
@@ -393,6 +419,60 @@ void LostPackets() {
   Check(!lookup({1}, false, [](unsigned, unsigned, std::uint64_t) { return Reply::refused; }) &&
             questions.size() <= 8 && clock == 0,
         "a server that refuses at once is asked a bounded number of times");
+
+  // A server that answers SERVFAIL, here at once, may work a moment later.
+  const auto fails = [](unsigned, unsigned, std::uint64_t) { return Reply::failed; };
+  Check(lookup({1}, true, [&](unsigned, unsigned, std::uint64_t) {
+          return times(101) <= 2 ? Reply::failed : Reply::address;
+        }) && result.size() == 1 && clock == 1000,
+        "the only DNS server is asked again half a second after each failure");
+  Check(!lookup({1}, false, fails) && questions.size() == 8 && clock == 1500,
+        "a server that always fails ends the lookup soon");
+  Check(lookup({1, 2}, false, [](unsigned server, unsigned, std::uint64_t) {
+          return server == 1 ? Reply::failed : Reply::address;
+        }) && questions == std::vector<unsigned>{101, 128, 201, 228} && clock == 0,
+        "the next server is asked at once after a failure");
+  Check(lookup({1}, false, [](unsigned, unsigned type, std::uint64_t) {
+          return type == 1 ? Reply::failed : Reply::address;
+        }) && questions == std::vector<unsigned>{101, 128} && clock == 0 && result.front().ipv6,
+        "a failed A question still lets the IPv6 address of the name be found at once");
+  Check(!lookup({1, 2}, true, [](unsigned server, unsigned, std::uint64_t) {
+          return server == 1 ? Reply::failed : Reply::lost;
+        }) && times(201) == 4 && clock == 6000,
+        "a failed server takes no time from the one that stays silent");
+  Check(lookup({1, 2, 3}, false, [&](unsigned server, unsigned, std::uint64_t wait) {
+          if (server == 3) return times(301) == 1 ? Reply::lost : Reply::address;
+          if (wait < 900) return Reply::lost;
+          clock += 900;
+          return Reply::failed;
+        }) && clock == 4600,
+        "servers that are slow to fail take no time from one that lost a question");
+  Check(lookup({1, 2}, false, [&](unsigned server, unsigned, std::uint64_t) {
+          if (server == 1) return times(101) == 1 ? Reply::failed : Reply::address;
+          return times(201) == 1 ? Reply::lost : Reply::unknown_name;
+        }) && questions == std::vector<unsigned>{101, 128, 201, 201, 228, 101, 128} &&
+            clock == 1500,
+        "a failed server is asked again once no other stays silent");
+  Check(lookup({1, 2}, true, [&](unsigned server, unsigned, std::uint64_t) {
+          return server == 2 ? Reply::refused : times(101) == 1 ? Reply::failed : Reply::address;
+        }) && clock == 500,
+        "a server that refuses at once does not keep a failed one from being asked again");
+  for (const auto negative : {Reply::unknown_name, Reply::denied}) {
+    Check(!lookup({1, 2}, false, [&](unsigned, unsigned, std::uint64_t) { return negative; }) &&
+              questions == std::vector<unsigned>{101, 128, 201, 228} && clock == 0,
+          "a name that does not exist, or a refusal, is final");
+  }
+  limit = 400;
+  Check(!lookup({1}, false, fails) && questions == std::vector<unsigned>{101, 128} && clock == 0,
+        "no pause runs into the connection deadline");
+  api = false;
+  limit = 1400;
+  Check(!lookup({1}, true, fails) && questions == std::vector<unsigned>{101, 128} && clock == 0,
+        "no pause takes the time of the AAAA diagnostic");
+  limit = 6000;
+  Check(!lookup({1}, true, fails) && clock == 1500 &&
+            questions == std::vector<unsigned>{101, 101, 101, 101, 128},
+        "an IPv4-only endpoint lookup asks a failed server again, then for AAAA once");
 }
 }
 int main() {
