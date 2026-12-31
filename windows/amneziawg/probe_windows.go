@@ -20,10 +20,17 @@ import (
 
 const probeURL = "https://api.fuzevpn.com/healthz"
 
-func probeTunnel(ctx context.Context, index uint32, addresses []conf.IPCidr, servers []net.IP) bool {
+// A filtering network can let a tunnel start and cut it within seconds. Only
+// an answer that comes after this time confirms the tunnel, so that Automatic
+// can still go on to Stealth.
+const settleTime = 4 * time.Second
+
+func probeTunnel(ctx context.Context, index uint32, addresses []conf.IPCidr, servers []net.IP,
+	check func(context.Context, uint32, net.IP, netip.AddrPort) bool) bool {
 	if index == 0 || len(addresses) == 0 || len(servers) == 0 {
 		return false
 	}
+	started := time.Now()
 	for attempt := 0; ctx.Err() == nil; attempt++ {
 		address := addresses[(attempt/len(servers))%len(addresses)].IP
 		server := servers[attempt%len(servers)]
@@ -31,11 +38,14 @@ func probeTunnel(ctx context.Context, index uint32, addresses []conf.IPCidr, ser
 			return false
 		}
 		ip, _ := netip.AddrFromSlice(server.To4())
-		if checkTraffic(ctx, index, address, netip.AddrPortFrom(ip, 53)) {
-			return true
-		}
 		// A check that fails at once must not be repeated without a pause.
-		timer := time.NewTimer(100 * time.Millisecond)
+		pause := 100 * time.Millisecond
+		if check(ctx, index, address, netip.AddrPortFrom(ip, 53)) {
+			if pause = settleTime - time.Since(started); pause <= 0 {
+				return true
+			}
+		}
+		timer := time.NewTimer(pause)
 		select {
 		case <-timer.C:
 		case <-ctx.Done():

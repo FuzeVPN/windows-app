@@ -363,7 +363,9 @@ its public exit IPv6: the application then requests a dual-stack profile.
    Disconnect, which releases the kill switch as its setting states. Block
    UDP 51821 to verify that the application reports the failure and offers
    compatible alternatives, and that choosing one keeps the kill switch in
-   place.
+   place. Then unblock it, choose Automatic with direct WireGuard blocked, and
+   block UDP 51821 again one second after `FuzeAWG` appears: the connection
+   must go on to Stealth.
 4. Change servers to release the AmneziaWG profile and verify the node's withdrawal confirmation
    and that the previous configuration cannot pass traffic after a restart.
    On a mixed device, verify that its other profiles continue to work.

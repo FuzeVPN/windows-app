@@ -94,7 +94,7 @@ func serveTunnel(ctx context.Context, config *conf.Config, output io.Writer) str
 	defer stopProbe()
 	probe := make(chan struct{}, 1)
 	go func() {
-		if probeTunnel(probeCtx, iface.InterfaceIndex, familyEntries(config.Interface.Addresses, 32), config.Interface.DNS) {
+		if probeTunnel(probeCtx, iface.InterfaceIndex, familyEntries(config.Interface.Addresses, 32), config.Interface.DNS, checkTraffic) {
 			probe <- struct{}{}
 		}
 	}()
