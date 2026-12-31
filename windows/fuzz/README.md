@@ -166,6 +166,14 @@ before `fuzevpn_native_tests`, because several tests include the Flutter C++
 wrapper headers that `flutter_assemble` copies into `windows/flutter/ephemeral`
 without depending on it.
 
+The images linked with `/DEPENDENTLOADFLAG:0x800` (the elevated helpers, their
+`elevated_dll_search` test and the tunnel host) are built without the
+sanitizer. Windows searches System32 only for their DLLs, so it would not find
+the sanitizer runtime and would never start them. `elevated_dll_search` still
+runs here and checks the helpers with the DLL search options of a release.
+Except for the files that hold their entry points, the helpers' sources are
+instrumented in the other tests.
+
 Excluded by default (override with `-Exclude <regex>`):
 
 - the PowerShell contract tests `release_audit` and `build_provenance`, which
