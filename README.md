@@ -54,11 +54,10 @@ list of installed apps.
 
 ## Windows versions
 
-[FuzeVPN 1.5.3](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.3)
-opens its window faster and corrects defects found by a full review of 1.5.2.
-Check the
+[FuzeVPN 1.5.4](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.4)
+corrects server changes made with OpenVPN. Check the
 [latest release](https://github.com/FuzeVPN/windows-app/releases/latest)
-for signed packages. This repository contains **1.5.4** in development.
+for signed packages.
 See the [support policy](SECURITY.md#supported-versions).
 
 ### Changes introduced in 1.4.6
@@ -68,12 +67,13 @@ unavailable. Signing back in to view the account no longer starts a VPN
 connection. Changing protocol cancels a pending retry. Portable updates
 started by 1.4.6 retain the entire previous folder until you remove it.
 
-### 1.5.4 source
+### Version 1.5.4
 
-The next version corrects a server change made with OpenVPN: the client no
+This version corrects a server change made with OpenVPN: the client no
 longer refuses OpenVPN on the new server, or on the current one when the change
 cannot be completed. AmneziaWG chosen by hand also connects without the account
-service on a server that began to offer it after this PC was added.
+service on a server that began to offer it after this PC was added, once its
+access is saved on this PC.
 
 ### Version 1.5.3
 
