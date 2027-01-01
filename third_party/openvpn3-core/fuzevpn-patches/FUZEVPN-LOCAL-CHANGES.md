@@ -97,6 +97,7 @@ other builds of these headers.
 | 0016 | `openvpn/win/command_context.hpp`, `openvpn/tun/win/client/tunsetup.hpp` | `service_blocks_dns` keeps Core from blocking DNS outside the tunnel in its own sublayer. It is set only when applications are excluded from the VPN: the service blocks the same ports and lets these applications through. |
 | 0017 | `openvpn/win/reg.hpp`, `openvpn/tun/win/client/tunsetup.hpp` | The check at the end of the setup reads the names of the NRPT rule (`Reg::get_multi_string`) and refuses a rule that does not cover every name (`.`). |
 | 0018 | `openvpn/win/dco_adapter_reuse.hpp`, `openvpn/tun/win/tunutil.hpp` | `tap_open()` tries the ovpn-dco adapters that FuzeVPN marked first (device property `kFuzeVpnOwnerKey`, the same as in `windows/runner/openvpn_dco_package.h`), then the others in their usual order. The adapter of another OpenVPN product stays free for it. |
+| 0019 | `openvpn/tun/win/client/tunsetup.hpp`, `openvpn/win/owned_route.hpp` | Every five seconds the DCO event loop checks the server route and excluded ranges owned by the session. It restores lost routes only when the default route returns on the same adapter through the same gateway for that address family. The existing cleanup removes them. |
 
 The three FuzeVPN-only hooks used by these headers are defined in
 `windows/runner/openvpn_core_module.cpp`: `FUZEVPN_OPENVPN_DCO_DIAGNOSTIC`,

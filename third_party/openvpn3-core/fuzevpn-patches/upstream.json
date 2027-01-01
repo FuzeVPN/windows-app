@@ -34,6 +34,7 @@
     "0015-tun-win-complete-a-failed-removal-before-reopening.patch",
     "0016-tun-win-leave-the-dns-block-to-the-service.patch",
     "0017-tun-win-require-a-dns-rule-for-every-name.patch",
-    "0018-tun-win-open-the-FuzeVPN-adapter-first.patch"
+    "0018-tun-win-open-the-FuzeVPN-adapter-first.patch",
+    "0019-tun-win-restore-lost-routes-on-the-same-gateway.patch"
   ]
 }
