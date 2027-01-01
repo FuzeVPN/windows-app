@@ -22,8 +22,9 @@ minimal synthetic reproduction.
 
 ## Supported versions
 
-| Version | Status as of 31 December 2026 |
+| Version | Status as of 1 January 2027 |
 | --- | --- |
+| 1.5.4 | In development. No official release yet. |
 | [1.5.3](https://github.com/FuzeVPN/windows-app/releases/tag/v1.5.3) | Current release. Use this version for reproduction. |
 | 1.5.0 | Development builds only. |
 | Earlier releases, including 1.5.2 | Superseded. No separate backport commitment is documented here. |

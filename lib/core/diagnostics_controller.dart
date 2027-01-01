@@ -20,7 +20,7 @@ class DiagnosticsController extends ChangeNotifier {
     this.collectSnapshot,
     String appVersion = const String.fromEnvironment(
       'FLUTTER_BUILD_NAME',
-      defaultValue: '1.5.3',
+      defaultValue: '1.5.4',
     ),
     int? appBuild,
     DateTime Function()? now,
