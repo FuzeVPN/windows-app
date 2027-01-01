@@ -1173,14 +1173,16 @@ extension LocationMigrationFlow on AppController {
     _migration.clear();
     locationMigrationError = message;
     if (confirmedLocation != null) {
+      // The device record can name its server without the protocols it offers.
+      final location = _readyLocation(confirmedLocation.id);
       _chosenLocationId = confirmedLocation.id;
-      selectedLocation = confirmedLocation;
-      realDeviceLocation = confirmedLocation;
+      selectedLocation = location;
+      realDeviceLocation = location;
       _locationSelectionUnavailable = false;
       _unavailableLocationId = null;
       if (_automaticReconnectLocation != null) {
         // The recovery follows the server shown, not the one just refused.
-        _automaticReconnectLocation = confirmedLocation;
+        _automaticReconnectLocation = location;
       }
       _prepareProfilesAfterMigration();
     }

@@ -256,8 +256,15 @@ void main() {
   testWidgets('AUDIT151-41 a change the server cannot carry on does not lose '
       'the launch connection', (tester) async {
     // The device list, which says where this PC now is, answers later.
+    // It names the server without its protocols.
     final h = _Harness(['draining', 'blocked']);
-    h.api.deviceLocation = _a;
+    h.api.deviceLocation = Location.ofDevice({
+      'id': _a.id,
+      'city': _a.city,
+      'country_code': _a.countryCode,
+      'display_name': _a.displayName,
+      'supported_protocols': null,
+    })!;
     try {
       await h.app.initialize();
       expect(h.app.isLocationMigrationActive, isTrue);
