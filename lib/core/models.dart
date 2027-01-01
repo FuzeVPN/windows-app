@@ -299,8 +299,8 @@ class Location {
   final String displayName;
   final Set<VpnProtocol> supportedProtocols;
 
-  /// Abbreviated device records can omit the list. Their legacy default
-  /// must not override a known destination's explicit protocol list.
+  /// Abbreviated device records can omit the list or send it null. They must
+  /// not override a known destination's explicit protocol list.
   final bool protocolsAdvertised;
   final Set<IpFamily> supportedIpFamilies;
 
@@ -339,8 +339,9 @@ class Location {
       city: json['city'] as String,
       countryCode: json['country_code'] as String,
       displayName: json['display_name'] as String,
-      protocolsAdvertised: json.containsKey('supported_protocols'),
-      // Only a legacy location without the field defaults to WireGuard.
+      protocolsAdvertised: json['supported_protocols'] != null,
+      // Only a legacy location without the field defaults to WireGuard. A null
+      // list stays empty: no access is prepared from it.
       supportedProtocols: json.containsKey('supported_protocols')
           ? protocols
           : const {VpnProtocol.wireGuard},

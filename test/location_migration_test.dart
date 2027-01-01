@@ -314,6 +314,51 @@ void main() {
     },
   );
 
+  // GET /v1/devices names the server of a device without its protocols: the
+  // field is null there, and only GET /v1/locations lists them.
+  for (final (shape, field) in [
+    ('une liste nulle', {'supported_protocols': null}),
+    ('aucune liste', <String, Object?>{}),
+  ]) {
+    test(
+      'OpenVPN repart sur le nouveau serveur, fiche d’appareil avec $shape',
+      () async {
+        final api = MigrationApi(device: _device(frankfurt1))
+          ..startResult = _migration('draining')
+          ..pollResults = [_migration('ready')];
+        final openVpn = MigrationOpenVpn();
+        final controller =
+            _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
+              ..openVpnRuntimeAvailable = true
+              ..protocolPreference = VpnProtocolPreference.openVpn
+              ..vpnProtocol = VpnProtocol.openVpn;
+        addTearDown(controller.dispose);
+        await controller.prepareLocationChange(frankfurt2);
+        await controller.quickConnect();
+        api.device = _device(
+          Location.ofDevice({
+            'id': frankfurt2.id,
+            'display_name': frankfurt2.displayName,
+            'city': frankfurt2.city,
+            'country_code': frankfurt2.countryCode,
+            'latency_url': null,
+            ...field,
+          })!,
+        );
+        await controller.pollLocationMigrationNow();
+        expect(controller.errorMessage, isNull);
+        expect(controller.vpnStatus, VpnStatus.connected);
+        expect(openVpn.importCalls, 1);
+        expect(controller.selectedLocation?.id, frankfurt2.id);
+        expect(
+          controller.selectedLocation?.supportedProtocols,
+          frankfurt2.supportedProtocols,
+        );
+        expect(controller.isLocationMigrationActive, isFalse);
+      },
+    );
+  }
+
   test('parse strictement les quatre états de migration', () {
     for (final value in ['draining', 'activating', 'ready', 'blocked']) {
       final migration = LocationMigration.fromJson(

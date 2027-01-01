@@ -333,5 +333,42 @@ void main() {
       expect(devices[2].location, isNull);
       expect(devices[3].location, isNull);
     });
+
+    test('a null protocol list withdraws no protocol', () async {
+      final api = await _serve(
+        (request) => request.response.write(
+          jsonEncode({
+            'limit': 5,
+            'devices': [
+              for (final location in [
+                _locationJson('server-a')..['supported_protocols'] = null,
+                _locationJson('server-b')..remove('supported_protocols'),
+                _locationJson('server-c')..['supported_protocols'] = <String>[],
+              ])
+                {
+                  'device_id': location['id'],
+                  'name': 'PC',
+                  'location': location,
+                },
+            ],
+          }),
+        ),
+      );
+      final locations = [
+        for (final device in (await api.devices('synthetic')).devices)
+          device.location!,
+      ];
+      expect(locations.map((location) => location.protocolsAdvertised), [
+        false,
+        false,
+        true,
+      ]);
+      // Nothing is assumed from a null list: no access is prepared from it.
+      expect(locations.map((location) => location.supportedProtocols), [
+        <VpnProtocol>{},
+        {VpnProtocol.wireGuard},
+        <VpnProtocol>{},
+      ]);
+    });
   });
 }
