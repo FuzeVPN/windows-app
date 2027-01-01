@@ -314,6 +314,110 @@ void main() {
     },
   );
 
+  // GET /v1/devices names the server of a device without its protocols: the
+  // field is null there, and only GET /v1/locations lists them.
+  for (final (shape, field) in [
+    ('une liste nulle', {'supported_protocols': null}),
+    ('aucune liste', <String, Object?>{}),
+  ]) {
+    test(
+      'OpenVPN repart sur le nouveau serveur, fiche d’appareil avec $shape',
+      () async {
+        final api = MigrationApi(device: _device(frankfurt1))
+          ..startResult = _migration('draining')
+          ..pollResults = [_migration('ready')];
+        final openVpn = MigrationOpenVpn();
+        final controller =
+            _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
+              ..openVpnRuntimeAvailable = true
+              ..protocolPreference = VpnProtocolPreference.openVpn
+              ..vpnProtocol = VpnProtocol.openVpn;
+        addTearDown(controller.dispose);
+        await controller.prepareLocationChange(frankfurt2);
+        await controller.quickConnect();
+        api.device = _device(
+          Location.ofDevice({
+            'id': frankfurt2.id,
+            'display_name': frankfurt2.displayName,
+            'city': frankfurt2.city,
+            'country_code': frankfurt2.countryCode,
+            'latency_url': null,
+            ...field,
+          })!,
+        );
+        await controller.pollLocationMigrationNow();
+        expect(controller.errorMessage, isNull);
+        expect(controller.vpnStatus, VpnStatus.connected);
+        expect(openVpn.importCalls, 1);
+        expect(controller.selectedLocation?.id, frankfurt2.id);
+        expect(
+          controller.selectedLocation?.supportedProtocols,
+          frankfurt2.supportedProtocols,
+        );
+        expect(controller.isLocationMigrationActive, isFalse);
+      },
+    );
+  }
+
+  for (final missing in [false, true]) {
+    test('OpenVPN repart sur le serveur d’origine après un changement '
+        '${missing ? 'introuvable' : 'bloqué puis réglé'}', () async {
+      final api = MigrationApi(
+        device: _device(
+          Location.ofDevice({
+            'id': frankfurt1.id,
+            'display_name': frankfurt1.displayName,
+            'city': frankfurt1.city,
+            'country_code': frankfurt1.countryCode,
+            'supported_protocols': null,
+          })!,
+        ),
+      )..startResult = _migration('draining');
+      final openVpn = MigrationOpenVpn();
+      final controller =
+          _controller(api: api, openVpn: openVpn, device: _device(frankfurt1))
+            ..openVpnRuntimeAvailable = true
+            ..protocolPreference = VpnProtocolPreference.openVpn
+            ..vpnProtocol = VpnProtocol.openVpn;
+      addTearDown(controller.dispose);
+      await controller.prepareLocationChange(frankfurt2);
+      await controller.quickConnect();
+      if (missing) {
+        api.migrationPollFailure = const ApiException(
+          statusCode: HttpStatus.notFound,
+          errorCode: 'not_found',
+          observedHttpStatus: HttpStatus.notFound,
+        );
+      } else {
+        // No profile is issued until the server has settled this change.
+        api
+          ..pollResults = [_migration('blocked')]
+          ..openVpnFailure = const ApiException(
+            statusCode: HttpStatus.conflict,
+            errorCode: 'location_migration_pending',
+            observedHttpStatus: HttpStatus.conflict,
+          );
+      }
+      await controller.pollLocationMigrationNow();
+      expect(controller.isLocationMigrationActive, isFalse);
+      expect(controller.selectedLocation?.id, frankfurt1.id);
+      expect(
+        controller.selectedLocation?.supportedProtocols,
+        frankfurt1.supportedProtocols,
+      );
+      expect(openVpn.importCalls, 0);
+      await controller.retryConnection();
+      if (!missing) {
+        expect(controller.errorMessage, contains('La connexion VPN a échoué'));
+        api.openVpnFailure = null;
+        await controller.retryConnection();
+      }
+      expect(controller.errorMessage, isNull);
+      expect(controller.vpnStatus, VpnStatus.connected);
+      expect(openVpn.importCalls, 1);
+    });
+  }
+
   test('parse strictement les quatre états de migration', () {
     for (final value in ['draining', 'activating', 'ready', 'blocked']) {
       final migration = LocationMigration.fromJson(
@@ -1247,6 +1351,7 @@ class MigrationApi extends ApiClient {
   LocationMigration? startResult;
   ApiException? startError;
   ApiException? migrationPollFailure;
+  ApiException? openVpnFailure;
   List<LocationMigration> pollResults = [];
   int startCalls = 0;
   int pollCalls = 0;
@@ -1301,21 +1406,24 @@ class MigrationApi extends ApiClient {
     required String deviceId,
     required String csrPem,
     List<IpFamily>? ipFamilies,
-  }) async => OpenVpnActivation(
-    deviceId: 'device-1',
-    protocol: 'openvpn',
-    certificatePem: 'not-observed',
-    caCertificatePem: 'not-observed',
-    tlsCryptV2ClientKey: 'not-observed',
-    endpoint: '198.51.100.1',
-    dns: const ['1.1.1.1'],
-    address: '10.20.0.2/24',
-    serverName: 'frankfurt-01.openvpn.internal',
-    remoteCertTlsServer: true,
-    ciphers: const ['AES-256-GCM'],
-    // Far from expiry: an activation due for renewal would be renewed first.
-    notAfter: DateTime.utc(2099),
-  );
+  }) async {
+    if (openVpnFailure != null) throw openVpnFailure!;
+    return OpenVpnActivation(
+      deviceId: 'device-1',
+      protocol: 'openvpn',
+      certificatePem: 'not-observed',
+      caCertificatePem: 'not-observed',
+      tlsCryptV2ClientKey: 'not-observed',
+      endpoint: '198.51.100.1',
+      dns: const ['1.1.1.1'],
+      address: '10.20.0.2/24',
+      serverName: 'frankfurt-01.openvpn.internal',
+      remoteCertTlsServer: true,
+      ciphers: const ['AES-256-GCM'],
+      // Far from expiry: an activation due for renewal would be renewed first.
+      notAfter: DateTime.utc(2099),
+    );
+  }
 }
 
 class _UnavailableDeviceMigrationApi extends MigrationApi {

@@ -63,6 +63,7 @@ ouvre sa fenêtre plus vite et corrige des défauts trouvés par une relecture
 complète de la 1.5.2.
 Les paquets signés sont disponibles sur la page de la
 [dernière version](https://github.com/FuzeVPN/windows-app/releases/latest).
+La version **1.5.4** de ce dépôt est en développement.
 Consultez la [politique de prise en charge](SECURITY.md#supported-versions).
 
 ### Changements introduits en 1.4.6
@@ -72,6 +73,13 @@ temporairement indisponible. Se réidentifier pour consulter son compte ne
 déclenche plus de connexion VPN. Un changement de protocole annule la reprise
 en attente. Les mises à jour portables lancées depuis la 1.4.6 conservent
 l’intégralité du dossier précédent jusqu’à sa suppression manuelle.
+
+### Sources 1.5.4
+
+La prochaine version corrige le changement de serveur avec OpenVPN : le client
+ne refuse plus OpenVPN sur le nouveau serveur, ni sur le serveur actuel quand le
+changement n’a pas pu se terminer. AmneziaWG choisi à la main se connecte aussi
+sans le service de compte, sur un serveur qui l’a proposé après l’ajout de ce PC.
 
 ### Version 1.5.3
 

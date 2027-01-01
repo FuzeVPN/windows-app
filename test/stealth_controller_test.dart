@@ -3258,6 +3258,34 @@ void main() {
     expect(api.locationsCalls, 1);
   });
 
+  test('an AmneziaWG profile added to an older activation also works offline '
+      'when chosen by hand', () async {
+    // The activation dates from before the server list announced AmneziaWG.
+    api
+      ..advertiseAll = true
+      ..hasWireGuard = true;
+    bridge.amneziaAvailable = true;
+    seedCache();
+    store.preference = 'amneziawg';
+    expect(
+      store.cache!.location.supportedProtocols,
+      isNot(contains(VpnProtocol.amneziaWg)),
+    );
+    await initialize();
+    expect(api.amneziaAttachments, hasLength(1));
+    expect(store.cache?.amneziaWg, isNotNull);
+    // The next launch reads the record from the disk, as the store does.
+    store.cache = StealthCache.fromJson(
+      jsonDecode(jsonEncode(store.cache!.toJson())) as Map<String, dynamic>,
+    );
+    api.offline = true;
+    final app = await initialize();
+    await app.quickConnect();
+    expect(app.errorMessage, isNull);
+    expect(app.activeProtocol, VpnProtocol.amneziaWg);
+    expect(app.tunnelLocationId, audit.source.id);
+  });
+
   test(
     'a stealth quick connect loads the locations missing since launch',
     () async {
