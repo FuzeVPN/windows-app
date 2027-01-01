@@ -135,6 +135,9 @@ class StealthCache {
         supportedProtocols: {
           for (final p in metadata['protocols'] as List)
             VpnProtocol.values.byName(p as String),
+          // The description can be older than the profile, which only a server
+          // that offers AmneziaWG gives.
+          if (json['amneziawg'] != null) VpnProtocol.amneziaWg,
         },
         protocolsAdvertised: metadata['advertised'] as bool,
         supportedIpFamilies: {

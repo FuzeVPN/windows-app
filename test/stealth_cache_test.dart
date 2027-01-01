@@ -193,6 +193,31 @@ void main() {
     },
   );
 
+  test('a saved AmneziaWG profile makes up for an older description', () {
+    // Version 1.5.3 added the profile without updating the description.
+    final json = _record()
+        .withAmnezia(
+          AmneziaWgProfile.fromJson(
+            profileJson(),
+            expectedDeviceId: 'dev_fixture',
+            expectedLocationId: 'frankfurt-01',
+          ).configuration,
+          amneziaKey,
+        )
+        .toJson();
+    final location = json['location']! as Map<String, Object?>;
+    location['protocols'] = ['wireGuard'];
+    Set<VpnProtocol> read() => StealthCache.fromJson(
+      jsonDecode(jsonEncode(json)) as Map<String, dynamic>,
+    ).location.supportedProtocols;
+    expect(read(), {VpnProtocol.wireGuard, VpnProtocol.amneziaWg});
+    // Without a profile, the description is taken as it was saved.
+    json
+      ..remove('amneziawg')
+      ..remove('amnezia_public_key');
+    expect(read(), {VpnProtocol.wireGuard});
+  });
+
   test('malformed protected data is never reflected in errors', () async {
     final json = _record(grant: _grant).toJson();
     final config = json['configuration'] as Map;
