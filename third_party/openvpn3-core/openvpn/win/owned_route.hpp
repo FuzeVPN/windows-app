@@ -67,6 +67,19 @@ public:
             throw std::runtime_error("Windows route action failed: " + std::to_string(status));
         }
     }
+    void RestoreIfLost(DWORD tunnel_interface) noexcept {
+        const auto& row = route_->row;
+        if (!route_->ownership.owned() || row.InterfaceIndex == tunnel_interface) return;
+        const auto status = Lookup();
+        if (status != ERROR_NOT_FOUND && status != ERROR_FILE_NOT_FOUND) return;
+
+        // Wait for the same adapter and next hop to carry this family again.
+        auto gateway = row;
+        gateway.DestinationPrefix = {};
+        gateway.DestinationPrefix.Prefix.si_family = row.DestinationPrefix.Prefix.si_family;
+        if (GetIpForwardEntry2(&gateway) == NO_ERROR)
+            CreateIpForwardEntry2(&row); // Already owned and journaled. Retry on the next pass.
+    }
     std::string to_string() const override { return create_ ? "Create owned VPN route" : "Remove owned VPN route"; }
 private:
     DWORD Lookup() const { auto row = route_->row; return GetIpForwardEntry2(&row); }

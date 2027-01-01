@@ -1494,11 +1494,16 @@ redémarrage de Windows l’efface en même temps que cet état.
   session s’arrêterait. Ce qui échoue encore attend **Déconnecter**.
 - La route vers le serveur et les plages exclues passent par la carte que
   Windows préfère, au coût le plus bas, parmi les cartes connectées.
-- Limite connue : quand une interface tombe, Windows supprime ces routes
-  pendant la connexion. OpenVPN ne les recrée qu’à sa propre reconnexion,
-  après son keepalive (environ 3 minutes). Relancer la session dès le retour
-  du réseau bloquait le moteur DCO dans un appel noyau ; ce n’est donc pas
-  fait.
+- Quand une carte réseau tombe, Windows supprime ces routes. Toutes les cinq
+  secondes, le moteur vérifie celles que la session a créées hors du tunnel.
+  Il rétablit les routes manquantes dès que la route par défaut de la même
+  famille d’adresses revient sur la même carte et par la même passerelle.
+- **Limite connue** — Avec une autre carte ou une autre passerelle, le trafic
+  peut encore attendre la reconnexion d’OpenVPN, soit environ trois minutes.
+  Après une coupure de plus d’une minute, c’est la reconnexion d’OpenVPN qui
+  recrée les routes. Relancer la session dès le retour du réseau bloquait le
+  moteur DCO dans un appel noyau. FuzeVPN laisse donc OpenVPN se reconnecter
+  de lui-même.
 
 Le trafic exclu sort avec l’adresse IP réelle.
 

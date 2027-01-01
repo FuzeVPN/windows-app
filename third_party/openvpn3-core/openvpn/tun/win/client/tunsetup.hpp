@@ -69,6 +69,7 @@ class Setup : public SetupBase
 
     Setup(openvpn_io::io_context &io_context_arg, const Type tun_type, bool allow_local_dns_resolvers_arg)
         : delete_route_timer(io_context_arg),
+          owned_routes_timer(io_context_arg),
           tun_type_(tun_type),
           allow_local_dns_resolvers(allow_local_dns_resolvers_arg)
     {
@@ -196,6 +197,7 @@ class Setup : public SetupBase
                 destroy(os);
                 throw tun_win_setup("Windows network configuration postconditions failed");
             }
+            watch_owned_routes();
         }
 #endif
 
@@ -303,6 +305,7 @@ class Setup : public SetupBase
         }
 
         delete_route_timer.cancel();
+        owned_routes_timer.cancel();
 
         vpn_interface_index_ = INVALID_ADAPTER_INDEX;
     }
@@ -355,6 +358,27 @@ class Setup : public SetupBase
     }
 
   private:
+    void watch_owned_routes() noexcept
+    {
+        try
+        {
+            owned_routes_timer.expires_after(Time::Duration::seconds(5));
+            owned_routes_timer.async_wait([self = Ptr(this)](const openvpn_io::error_code &error) noexcept
+            {
+                if (error || !self->remove_cmds || !self->remove_cmds->destruction_enabled())
+                    return;
+                for (const auto &action : *self->remove_cmds)
+                    if (auto *route = dynamic_cast<Win::OwnedRouteAction *>(action.get()))
+                        route->RestoreIfLost(self->vpn_interface_index_);
+                self->watch_owned_routes();
+            });
+        }
+        catch (...)
+        {
+            // Failing to schedule a route check must never end the session.
+        }
+    }
+
     // Tells the DNS client that a removal took DNS settings away. Without this
     // service, stopped or failing, there is nothing left to undo: the failure
     // is recorded, and tried again when the session ends, but it never makes
@@ -1282,6 +1306,7 @@ class Setup : public SetupBase
     ActionList::Ptr remove_cmds;
 
     AsioTimer delete_route_timer;
+    AsioTimer owned_routes_timer;
 
     const Type tun_type_;
     Util::TapNameGuidPair tap_;

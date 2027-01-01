@@ -40,6 +40,7 @@ bool fuzevpn::ResolveSplitTunnelApps(SplitTunnelPolicy* policy) {
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <initializer_list>
 #include <iostream>
 #include <map>
@@ -445,6 +446,11 @@ struct RemoveCommands {
   friend Type Open(RemoveCommands);
 };
 template struct Opener<RemoveCommands, &openvpn::TunWin::Setup::remove_cmds>;
+struct WatchOwnedRoutes {
+  using Type = void (openvpn::TunWin::Setup::*)() noexcept;
+  friend Type Open(WatchOwnedRoutes);
+};
+template struct Opener<WatchOwnedRoutes, &openvpn::TunWin::Setup::watch_owned_routes>;
 struct VerifyConfiguration {
   using Type = bool (openvpn::TunWin::Setup::*)(const openvpn::TunBuilderCapture&);
   friend Type Open(VerifyConfiguration);
@@ -2086,6 +2092,175 @@ void TestInterruptedRouteIsRemoved() {
   }
 }
 
+// The IP Helper table seen by this test only. A link drop erases its rows
+// without executing Core's removal actions or changing the journal.
+struct RouteTable {
+  using Row = MIB_IPFORWARD_ROW2;
+  std::vector<Row> rows, attempts;
+  DWORD create_error = NO_ERROR;
+  DWORD lookup_error = ERROR_NOT_FOUND;
+  windows_doubles::RouteCalls calls;
+
+  static bool SameKey(const Row& a, const Row& b) {
+    return a.InterfaceIndex == b.InterfaceIndex &&
+        a.DestinationPrefix.PrefixLength == b.DestinationPrefix.PrefixLength &&
+        std::memcmp(&a.DestinationPrefix.Prefix, &b.DestinationPrefix.Prefix, sizeof(SOCKADDR_INET)) == 0 &&
+        std::memcmp(&a.NextHop, &b.NextHop, sizeof(SOCKADDR_INET)) == 0;
+  }
+  bool contains(const Row& row) const {
+    return std::any_of(rows.begin(), rows.end(), [&](const Row& entry) { return SameKey(entry, row); });
+  }
+  void add_default(const char* gateway, DWORD index) {
+    Row row{};
+    Check(openvpn::Win::BuildOwnedRouteRow(std::strchr(gateway, ':') ? "::" : "0.0.0.0", 0, index,
+        gateway, 0, &row), "a fixture default route is valid");
+    rows.push_back(row);
+  }
+  RouteTable() {
+    calls.lookup = [&](const Row& row) { return contains(row) ? NO_ERROR : lookup_error; };
+    calls.create = [&](const Row& row) -> DWORD {
+      attempts.push_back(row);
+      if (create_error) return create_error;
+      if (contains(row)) return ERROR_OBJECT_ALREADY_EXISTS;
+      rows.push_back(row);
+      return NO_ERROR;
+    };
+    calls.remove = [&](const Row& row) {
+      return std::erase_if(rows, [&](const Row& entry) { return SameKey(entry, row); }) ? NO_ERROR : ERROR_NOT_FOUND;
+    };
+    windows_doubles::route_calls = &calls;
+  }
+  ~RouteTable() { windows_doubles::route_calls = nullptr; }
+};
+
+void TestLostRoutes() {
+  using namespace openvpn::Win;
+  const fixture::PrivateMachineKey machine;
+  CommandControl control;
+  ScopedCommandControl scope(&control);
+  RouteTable table;
+  const auto adapter = fixture::adapter_index;
+  constexpr DWORD tunnel = 0x7ffffff0;
+  openvpn::ActionList create, remove;
+  AddOwnedRoutePair(create, remove, "198.51.100.10", 32, adapter, "192.0.2.1", MAXDWORD);
+  AddOwnedRoutePair(create, remove, "203.0.113.0", 24, adapter, "192.0.2.1", 13);
+  AddOwnedRoutePair(create, remove, "2001:db8:1::", 48, adapter, "2001:db8::1", 7);
+  const auto restore = [&] {
+    for (const auto& action : remove) dynamic_cast<OwnedRouteAction&>(*action).RestoreIfLost(tunnel);
+  };
+  const auto journal = [] {
+    std::vector<JournalEntry> entries;
+    Check(ReadNetworkJournal(&entries), "the private route journal is readable");
+    std::set<std::wstring> routes;
+    for (const auto& entry : entries) routes.insert(entry.routes.begin(), entry.routes.end());
+    return routes;
+  };
+  std::ostringstream log;
+  Check(create.execute(log).empty() && table.rows.size() == 3, "the session installs all three routes");
+  const auto original = table.rows;
+  std::set<std::wstring> expected;
+  for (const auto& row : original) expected.insert(JournalRouteName(row).value());
+  Check(expected.size() == 3 && journal() == expected, "the journal holds each original route");
+
+  table.rows.clear();
+  table.attempts.clear();
+  restore();
+  Check(table.attempts.empty(), "no route is recreated while the adapter is down");
+  table.add_default("192.0.2.2", adapter);
+  table.add_default("192.0.2.1", adapter + 1);
+  restore();
+  Check(table.attempts.empty(), "a different gateway or adapter cannot restore a route");
+  table.rows.clear();
+  table.add_default("192.0.2.1", adapter);
+  table.lookup_error = ERROR_ACCESS_DENIED;
+  restore();
+  Check(table.attempts.empty(), "a failed lookup does not prove a route was lost");
+  table.lookup_error = ERROR_NOT_FOUND;
+  restore();
+  restore();
+  Check(table.attempts.size() == 2, "an IPv4 default restores only the server and IPv4 exclusion, once each");
+  table.add_default("2001:db8::1", adapter);
+  table.lookup_error = ERROR_FILE_NOT_FOUND;
+  restore();
+  restore();
+  Check(table.attempts.size() == 3, "the IPv6 exclusion waits for its own default route");
+  for (const auto& row : original) {
+    Check(std::count_if(table.attempts.begin(), table.attempts.end(), [&](const auto& attempt) {
+      return RouteTable::SameKey(row, attempt) && row.Metric == attempt.Metric && row.Protocol == attempt.Protocol &&
+          row.ValidLifetime == attempt.ValidLifetime && row.PreferredLifetime == attempt.PreferredLifetime;
+    }) == 1, "each lost route is recreated once with its original settings");
+  }
+  Check(journal() == expected, "restoration preserves the original journal");
+  Check(remove.execute_failures(log).empty() && table.rows.size() == 2 &&
+      std::all_of(table.rows.begin(), table.rows.end(), [](const auto& row) {
+        return row.DestinationPrefix.PrefixLength == 0;
+      }), "cleanup removes every restored route and leaves the default routes");
+  Check(journal().empty(), "cleanup clears all route entries");
+}
+
+void TestRouteRestorationLimits() {
+  using namespace openvpn::Win;
+  const fixture::PrivateMachineKey machine;
+  CommandControl control;
+  ScopedCommandControl scope(&control);
+  RouteTable table;
+  const auto adapter = fixture::adapter_index;
+  constexpr DWORD tunnel = 0x7ffffff0;
+  openvpn::ActionList create, remove;
+  AddOwnedRoutePair(create, remove, "203.0.113.0", 24, adapter, "192.0.2.1", 1);
+  AddOwnedRoutePair(create, remove, "0.0.0.0", 1, tunnel, "10.8.0.1", 1);
+  AddOwnedRoutePair(create, remove, "198.51.100.10", 32, adapter, "192.0.2.1", MAXDWORD);
+  const auto restore = [&](std::size_t i) { dynamic_cast<OwnedRouteAction&>(*remove[i]).RestoreIfLost(tunnel); };
+  std::ostringstream log;
+  table.rows.emplace_back();
+  Check(BuildOwnedRouteRow("203.0.113.0", 24, adapter, "192.0.2.1", 1, &table.rows.back()),
+      "the first route predates the tunnel");
+  Check(create.execute(log).empty(), "a pre-existing route is borrowed");
+  table.rows.clear();
+  table.attempts.clear();
+  table.add_default("192.0.2.1", adapter);
+  table.add_default("10.8.0.1", tunnel);
+  restore(0);
+  restore(1);
+  Check(table.attempts.empty(), "borrowed routes and tunnel routes are never restored");
+  table.create_error = ERROR_ACCESS_DENIED;
+  restore(2);
+  Check(table.attempts.size() == 1, "a missing route is tried once even when creation is refused");
+  Check(control.first_failed_action.load() == DiagnosticAction::none,
+      "a refused restoration leaves the connection diagnostics alone");
+  table.create_error = NO_ERROR;
+  restore(2);
+  Check(table.attempts.size() == 2 && table.rows.size() == 3, "the next pass retries a failed creation");
+  Check(remove.execute_failures(log).empty() && table.rows.size() == 2, "the retried route is still owned");
+}
+
+void TestOwnedRouteTimer() {
+  const fixture::PrivateMachineKey machine;
+  RouteTable table;
+  openvpn_io::io_context engine(1);
+  openvpn::TunWin::Setup::Ptr setup(new openvpn::TunWin::Setup(engine, openvpn::TunWin::OvpnDco, false));
+  auto& removal = (*setup).*Open(core::RemoveCommands{});
+  removal.reset(new openvpn::ActionList());
+  removal->enable_destroy(true);
+  openvpn::ActionList create;
+  openvpn::Win::AddOwnedRoutePair(create, *removal, "198.51.100.10", 32, fixture::adapter_index,
+      "192.0.2.1", MAXDWORD);
+  std::ostringstream log;
+  Check(create.execute(log).empty(), "the server route is installed before the outage");
+  table.rows.clear();
+  table.attempts.clear();
+  table.add_default("192.0.2.1", fixture::adapter_index);
+  ((*setup).*Open(core::WatchOwnedRoutes{}))();
+  engine.run_one_for(std::chrono::seconds(6));
+  Check(table.attempts.size() == 1 && table.rows.size() == 2 && !engine.stopped(),
+      "the timer restores the route within six seconds and rearms");
+  const auto attempts = table.attempts.size();
+  setup->destroy(log);
+  engine.run_for(std::chrono::seconds(1));
+  Check(engine.stopped() && table.attempts.size() == attempts && table.rows.size() == 1,
+      "destroy cancels the next check and the event loop drains without another creation");
+}
+
 void TestSplitDomainLoopbackDnsFilter() {
   for (const auto mode : {fuzevpn::SplitTunnelMode::exclude, fuzevpn::SplitTunnelMode::include}) {
     fixture::Reset();
@@ -2148,6 +2323,9 @@ int main() {
     TestBlockLocalKeepsHostConfiguration();
     TestDnsClientNeverBlocksCleanup();
     TestInterruptedRouteIsRemoved();
+    TestLostRoutes();
+    TestRouteRestorationLimits();
+    TestOwnedRouteTimer();
     TestReconnectCompletesRemovalFirst();
     TestOwnAdapterIsOpenedFirst();
     TestDelayedCommandsNeverEndTheTunnel();
